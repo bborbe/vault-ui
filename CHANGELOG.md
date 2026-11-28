@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.120.3
 
 - fix: keep held cards out of the Done column — a held card is parked work awaiting a start, not finished work, so `bucketCards` never places one in Done: a held card whose phase is `done` falls back to Todo. Held cards also sink to the last group in every other column, below the `recently_completed` cards that previously sorted under them, and flag-first ordering still applies inside the held group
 
