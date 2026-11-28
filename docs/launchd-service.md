@@ -127,10 +127,13 @@ Unlike the other `bborbe` Go tools (`vault-cli`, `dark-factory`, …), which are
 
 ```bash
 git fetch --tags
-git archive vX.Y.Z | tar -x -C /tmp/vault-ui-X.Y.Z
-cd /tmp/vault-ui-X.Y.Z && make types frontend
+mkdir -p /tmp/vault-ui-build-X.Y.Z
+git archive vX.Y.Z | tar -x -C /tmp/vault-ui-build-X.Y.Z
+cd /tmp/vault-ui-build-X.Y.Z && make types frontend
 go build -buildvcs=false -o /tmp/vault-ui-X.Y.Z .
 ```
+
+The build directory and the output binary are deliberately different paths: `tar -x -C` needs the directory to exist first, and a binary written into the tree it was built from is easy to mistake for a source file later.
 
 Building into a temp path also keeps the build off the live service: `make build` writes straight to `~/Documents/workspaces/go/bin/vault-ui` (`Makefile:38`), the path launchd runs with `KeepAlive`, so its mere completion changes what the service does on its next start.
 
