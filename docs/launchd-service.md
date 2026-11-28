@@ -119,23 +119,48 @@ The `lsof` line is the check that catches a bind-address regression: a `*:8000` 
 
 ## 5. Upgrade flow
 
-The plist runs the **built binary** at `~/Documents/workspaces/go/bin/vault-ui`, not the repo checkout — the frontend is embedded in the binary at build time. A `git pull` alone leaves the live board on the old code, so rebuild and restart after every pull:
+The plist runs the **built binary** at `~/Documents/workspaces/go/bin/vault-ui`, not the repo checkout — the frontend is embedded in the binary at build time. A `git pull` alone leaves the live board on the old code.
+
+Unlike the other `bborbe` Go tools (`vault-cli`, `dark-factory`, …), which are `make install` → `go install` CLIs with no service attached, vault-ui is a long-running launchd service: there is a process to replace, so an upgrade has two steps, not one.
+
+**Build from the released tag, not from whatever the checkout is on.** `make build` builds the working tree, so on a dirty or stale checkout it ships something that was never released:
 
 ```bash
-cd ~/Documents/workspaces/vault-ui
-git pull
-make build
+git fetch --tags
+git archive vX.Y.Z | tar -x -C /tmp/vault-ui-X.Y.Z
+cd /tmp/vault-ui-X.Y.Z && make types frontend
+go build -buildvcs=false -o /tmp/vault-ui-X.Y.Z .
+```
+
+Building into a temp path also keeps the build off the live service: `make build` writes straight to `~/Documents/workspaces/go/bin/vault-ui` (`Makefile:38`), the path launchd runs with `KeepAlive`, so its mere completion changes what the service does on its next start.
+
+**Verify before you swap.** Run the new binary on spare ports and probe it. `:9090` is the default admin port (`defaultAdminListen`, `pkg/factory/api.go`), so it has to be overridden as well or the run dies `bind: address already in use`:
+
+```bash
+cd /tmp/vault-ui-X.Y.Z && \
+  VAULT_UI_LISTEN=127.0.0.1:18030 VAULT_UI_ADMIN_LISTEN=127.0.0.1:18031 \
+  /tmp/vault-ui-X.Y.Z
+curl -s http://127.0.0.1:18030/ | grep -c 'assets/index-'   # expect >= 1
+curl -s http://127.0.0.1:18030/ | grep -c 'app.js'          # expect 0
+```
+
+**Then install and restart:**
+
+```bash
+cp /tmp/vault-ui-X.Y.Z ~/Documents/workspaces/go/bin/vault-ui
 launchctl kickstart -k gui/$(id -u)/com.github.bborbe.vault-ui
 ```
 
-After a static-file change the browser also needs a hard refresh: the `app.js` URL is version-pinned (`?v=…`), so an old tab keeps the cached copy.
-
-Verify the rebuild actually landed — compare the binary's mtime against the pull, and the served token against the tree:
+**Verify the live board:**
 
 ```bash
-ls -l ~/Documents/workspaces/go/bin/vault-ui          # mtime must be after the pull
-curl -s http://127.0.0.1:8000/ | grep -o 'app.js?v=[^"]*'
+ls -l ~/Documents/workspaces/go/bin/vault-ui                  # mtime must be after the build
+curl -s http://127.0.0.1:8000/ | grep -c 'assets/index-'      # expect >= 1
+curl -s http://127.0.0.1:8000/ | grep -c 'app.js'             # expect 0
+curl -s http://127.0.0.1:8000/api/events | head -2            # expect "event: board"
 ```
+
+No hard refresh is needed. Vite content-hashes the bundle filename (`assets/index-<hash>.js`), so a new deploy is a new URL and a stale tab fetches it. The old `app.js?v=…` token this page used to grep does not exist after the React cutover — a probe that still greps it returns nothing and reads as a failed upgrade.
 
 ## 6. Logging
 
