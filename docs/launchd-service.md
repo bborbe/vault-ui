@@ -126,14 +126,17 @@ Unlike the other `bborbe` Go tools (`vault-cli`, `dark-factory`, …), which are
 **Build from the released tag, not from whatever the checkout is on.** `make build` builds the working tree, so on a dirty or stale checkout it ships something that was never released:
 
 ```bash
+cd ~/Documents/workspaces/vault-ui
 git fetch --tags
 mkdir -p /tmp/vault-ui-build-X.Y.Z
 git archive vX.Y.Z | tar -x -C /tmp/vault-ui-build-X.Y.Z
 cd /tmp/vault-ui-build-X.Y.Z && make types frontend
-go build -buildvcs=false -o /tmp/vault-ui-X.Y.Z .
+GOPRIVATE=github.com/bborbe/vault-markdown go build -buildvcs=false -o /tmp/vault-ui-X.Y.Z .
 ```
 
 The build directory and the output binary are deliberately different paths: `tar -x -C` needs the directory to exist first, and a binary written into the tree it was built from is easy to mistake for a source file later.
+
+`GOPRIVATE` is not decoration — the Makefile exports it for `github.com/bborbe/vault-markdown`, because `proxy.golang.org` and `sum.golang.org` still serve cached "not found" results for that module. A bare `go build` without it fails to resolve the dependency; `make build` would set it, but `make build` also writes to the live launchd path, which is the step being avoided here.
 
 Building into a temp path also keeps the build off the live service: `make build` writes straight to `~/Documents/workspaces/go/bin/vault-ui` (`Makefile:38`), the path launchd runs with `KeepAlive`, so its mere completion changes what the service does on its next start.
 
@@ -154,9 +157,11 @@ The `&` is load-bearing: the binary serves in the foreground, so without it the 
 **Then install and restart:**
 
 ```bash
-cp /tmp/vault-ui-X.Y.Z ~/Documents/workspaces/go/bin/vault-ui
+mv /tmp/vault-ui-X.Y.Z ~/Documents/workspaces/go/bin/vault-ui
 launchctl kickstart -k gui/$(id -u)/com.github.bborbe.vault-ui
 ```
+
+`mv`, not `cp`: the destination is the executable the running service was started from, and `cp` truncates it in place, which macOS refuses with `Text file busy`. A rename swaps the directory entry, so the running process keeps its old inode and the next start picks up the new binary.
 
 **Verify the live board:**
 
