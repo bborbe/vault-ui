@@ -140,12 +140,16 @@ Building into a temp path also keeps the build off the live service: `make build
 **Verify before you swap.** Run the new binary on spare ports and probe it. `:9090` is the default admin port (`defaultAdminListen`, `pkg/factory/api.go`), so it has to be overridden as well or the run dies `bind: address already in use`:
 
 ```bash
-cd /tmp/vault-ui-X.Y.Z && \
-  VAULT_UI_LISTEN=127.0.0.1:18030 VAULT_UI_ADMIN_LISTEN=127.0.0.1:18031 \
-  /tmp/vault-ui-X.Y.Z
+cd /tmp/vault-ui-build-X.Y.Z
+VAULT_UI_LISTEN=127.0.0.1:18030 VAULT_UI_ADMIN_LISTEN=127.0.0.1:18031 \
+  /tmp/vault-ui-X.Y.Z &
+sleep 2
 curl -s http://127.0.0.1:18030/ | grep -c 'assets/index-'   # expect >= 1
 curl -s http://127.0.0.1:18030/ | grep -c 'app.js'          # expect 0
+kill %1
 ```
+
+The `&` is load-bearing: the binary serves in the foreground, so without it the probes never run. `kill %1` stops the throwaway instance — leave it running and the next upgrade's spare-port probe fails `bind: address already in use`.
 
 **Then install and restart:**
 
