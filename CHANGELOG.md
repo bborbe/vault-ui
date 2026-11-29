@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.121.0
 
 - feat: serve the React page view on the page route — `GET /v/{vault}/page/{path}` now returns the SPA shell and the client renders the page from the new `GET /api/pages/{vault}/{path}` (`{title, body, obsidian_url, backlinks, hold}`, the vault-markdown renderer's trusted HTML), replacing the server-rendered document that linked a 404ing `/style.css`. `pageview.Service` gains `RenderBody` and the document-wrapper path (`Render`, `buildDocument`, `NewPageHandler`) is removed; the hold badge is carried in the response, so the React page view keeps the server render's parity
 
