@@ -217,13 +217,14 @@ both return HTTP 404.
 
 ### `GET /api/pages/{vault}/{path}`
 
-Returns `{"title": "...", "body": "..."}` for a vault-relative markdown page: the
-page name without its `.md` suffix, and the rendered body HTML. Tables become
-`<table>`, callouts keep their title, `![[embed]]`s are inlined and
-`[[wikilinks]]` resolve to the page route. The body is the `vault-markdown`
-renderer's trusted output; every other value is escaped. An unknown vault, a
-missing page or a path that escapes the vault returns `404`, never `500`. `GET`
-only.
+Returns `{"title", "body", "obsidian_url", "backlinks", "hold"}` for a
+vault-relative markdown page: the page name without its `.md` suffix, the
+rendered body HTML, the `obsidian://` hand-off, the pages that link to it, and
+claude-wrapper's hold badge when one applies. Tables become `<table>`, callouts
+keep their title, `![[embed]]`s are inlined and `[[wikilinks]]` resolve to the
+page route. The body is the `vault-markdown` renderer's trusted output; every
+other value is escaped. An unknown vault, a missing page or a path that escapes
+the vault returns `404`, never `500`. `GET` only.
 
 ### `GET /v/{vault}/page/{path}`
 

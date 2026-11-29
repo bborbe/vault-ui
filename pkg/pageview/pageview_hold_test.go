@@ -53,19 +53,21 @@ var _ = Describe("Page view hold reason", func() {
 		return pageview.NewServiceWithHolds(folderVaults{dir: dir}, newFixtureSource(GinkgoT(), dir), lookup)
 	}
 
-	It("renders the badge, escaped summary and PR link on a held task page", func() {
-		got, err := newHoldService(holds).Render(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
+	It("returns the badge, summary and PR link on a held task page", func() {
+		got, err := newHoldService(holds).RenderBody(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring(`class="page-hold hold-reason"`))
-		Expect(got).To(ContainSubstring("🔗 waiting on PR"))
-		Expect(got).To(ContainSubstring("re-check &lt;after&gt; deploy"))
-		Expect(got).To(ContainSubstring(`href="https://github.com/bborbe/x/pull/1"`))
+		Expect(got.Hold).NotTo(BeNil())
+		Expect(got.Hold.Label).To(ContainSubstring("🔗 waiting on PR"))
+		Expect(got.Hold.Summary).NotTo(BeNil())
+		Expect(*got.Hold.Summary).To(Equal("re-check <after> deploy"))
+		Expect(got.Hold.PRURL).NotTo(BeNil())
+		Expect(*got.Hold.PRURL).To(Equal("https://github.com/bborbe/x/pull/1"))
 	})
 
-	It("renders no badge for a page whose kind does not match the hold", func() {
-		got, err := newHoldService(holds).Render(context.Background(), vaultName, "24 Goals/Cross Folder Goal.md")
+	It("returns no badge for a page whose kind does not match the hold", func() {
+		got, err := newHoldService(holds).RenderBody(context.Background(), vaultName, "24 Goals/Cross Folder Goal.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).NotTo(ContainSubstring("page-hold"))
+		Expect(got.Hold).To(BeNil())
 	})
 
 	It("drops a non-http PR link", func() {
@@ -75,15 +77,16 @@ var _ = Describe("Page view hold reason", func() {
 				Reason: "parked-on-pr", Label: "🔗 waiting on PR", PRURL: &bad, Blockers: []string{},
 			},
 		}
-		got, err := newHoldService(lookup).Render(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
+		got, err := newHoldService(lookup).RenderBody(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring("🔗 waiting on PR"))
-		Expect(got).NotTo(ContainSubstring("hold-reason-pr"))
+		Expect(got.Hold).NotTo(BeNil())
+		Expect(got.Hold.Label).To(ContainSubstring("🔗 waiting on PR"))
+		Expect(got.Hold.PRURL).To(BeNil())
 	})
 
-	It("renders no badge without a lookup", func() {
-		got, err := newHoldService(nil).Render(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
+	It("returns no badge without a lookup", func() {
+		got, err := newHoldService(nil).RenderBody(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).NotTo(ContainSubstring("page-hold"))
+		Expect(got.Hold).To(BeNil())
 	})
 })

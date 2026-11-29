@@ -272,6 +272,8 @@ type PageResponse struct {
 	ObsidianURL string `json:"obsidian_url"`
 	// Backlinks are the pages that link to this one; always non-nil.
 	Backlinks []PageBacklink `json:"backlinks"`
+	// Hold is claude-wrapper's hold reason badge, nil when there is none.
+	Hold *HoldResponse `json:"hold"`
 }
 
 // PageBacklink is one rendered backlinks entry.

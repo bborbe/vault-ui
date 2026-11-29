@@ -10,7 +10,6 @@ package pageview
 
 import (
 	"context"
-	"html/template"
 	"net/url"
 	"path"
 	"strings"
@@ -42,10 +41,8 @@ func (e NotFoundError) Error() string { return e.Message }
 
 // Service renders a page and reports whether one exists.
 type Service interface {
-	// Render returns the rendered HTML document for a vault-relative page path.
-	Render(ctx context.Context, vaultName string, pagePath string) (string, error)
-	// RenderBody returns the page title and rendered body HTML, without the
-	// document wrapper the server-rendered page route used.
+	// RenderBody returns the page title, rendered body HTML, Obsidian hand-off,
+	// backlinks and hold badge for a vault-relative page path.
 	RenderBody(ctx context.Context, vaultName string, pagePath string) (api.PageResponse, error)
 	// Exists reports whether the page can be served.
 	Exists(ctx context.Context, vaultName string, pagePath string) (bool, error)
@@ -85,40 +82,6 @@ type service struct {
 	holds  openable.Lookup
 }
 
-// Render reads the requested page and its backlinks from the vault service and
-// renders the page wrapped in a document.
-func (s *service) Render(
-	ctx context.Context,
-	vaultName string,
-	pagePath string,
-) (string, error) {
-	vault, err := s.resolveVault(ctx, vaultName)
-	if err != nil {
-		return "", err
-	}
-	dir, name, err := splitPagePath(pagePath)
-	if err != nil {
-		return "", err
-	}
-	page, err := s.readPage(ctx, vault, pagePath)
-	if err != nil {
-		return "", err
-	}
-	rendered, err := newRenderer(vault.Name, pagePath, name, page).Render(ctx, page.Content)
-	if err != nil {
-		return "", errors.Wrap(ctx, err, "render page")
-	}
-	links, err := s.pages.Backlinks(ctx, vault.Name, pagePath)
-	if err != nil {
-		return "", errors.Wrap(ctx, err, "read backlinks")
-	}
-	backlinks := make([]string, 0, len(links))
-	for _, link := range links {
-		backlinks = append(backlinks, link.Path)
-	}
-	return buildDocument(ctx, vault, pagePath, name, rendered, backlinks, s.holdFor(vault, dir, name))
-}
-
 // RenderBody resolves the vault and path, reads the page and returns its title
 // and rendered body HTML without the document wrapper. The React page view
 // renders the body itself.
@@ -131,7 +94,7 @@ func (s *service) RenderBody(
 	if err != nil {
 		return api.PageResponse{}, err
 	}
-	_, name, err := splitPagePath(pagePath)
+	dir, name, err := splitPagePath(pagePath)
 	if err != nil {
 		return api.PageResponse{}, err
 	}
@@ -163,7 +126,23 @@ func (s *service) RenderBody(
 		Body:        rendered,
 		ObsidianURL: board.ObsidianURL(vault.VaultName, pagePath),
 		Backlinks:   backlinks,
+		Hold:        sanitizedHold(s.holdFor(vault, dir, name)),
 	}, nil
+}
+
+// sanitizedHold returns a copy of hold with PRURL dropped unless it is http(s),
+// so a hostile value cannot become a script href in the page view.
+func sanitizedHold(hold *api.HoldResponse) *api.HoldResponse {
+	if hold == nil || hold.PRURL == nil {
+		return hold
+	}
+	parsed, err := url.Parse(*hold.PRURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		clone := *hold
+		clone.PRURL = nil
+		return &clone
+	}
+	return hold
 }
 
 // holdFor resolves the page's kind from the folder it lives in and returns the
@@ -305,115 +284,4 @@ func splitPagePath(pagePath string) (string, string, error) {
 		return "", "", NotFoundError{Message: "Page not found: " + pagePath}
 	}
 	return strings.Join(segments[:len(segments)-1], "/"), name, nil
-}
-
-// backlink is one rendered backlinks entry.
-type backlink struct {
-	Name string
-	URL  string
-}
-
-// document is the template data for the page wrapper.
-type document struct {
-	Title string
-	// ObsidianURL is a template.URL because html/template refuses an
-	// `obsidian://` href as an unsafe scheme and renders `#ZgotmplZ` instead.
-	ObsidianURL template.URL
-	Body        template.HTML
-	Backlinks   []backlink
-	// Hold is the wrapper's hold reason badge, nil when there is none.
-	Hold *holdBadge
-}
-
-// holdBadge is the page header's rendering of a wrapper hold.
-type holdBadge struct {
-	Reason  string
-	Label   string
-	Title   string
-	Summary string
-	// PRURL is a template.URL only after it is checked to be http(s).
-	PRURL template.URL
-}
-
-// newHoldBadge renders a hold for the page header. The PR link is kept only
-// for an http(s) URL so a hostile value cannot become a script href.
-func newHoldBadge(hold *api.HoldResponse) *holdBadge {
-	if hold == nil {
-		return nil
-	}
-	badge := &holdBadge{Reason: hold.Reason, Label: hold.Label, Title: "held: " + hold.Reason}
-	if hold.Summary != nil {
-		badge.Summary = *hold.Summary
-		badge.Title = *hold.Summary + " (held: " + hold.Reason + ")"
-	}
-	if hold.PRURL != nil {
-		if parsed, err := url.Parse(*hold.PRURL); err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") {
-			badge.PRURL = template.URL(parsed.String()) //#nosec G203 -- scheme checked above
-		}
-	}
-	return badge
-}
-
-// pageTemplate wraps the rendered body in a small document that loads the
-// board's existing stylesheet.
-var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>{{.Title}}</title>
-</head>
-<body>
-<main class="page-view">
-<div class="page-header">
-<h1 class="page-title">{{.Title}}</h1>
-<a class="obsidian-link" href="{{.ObsidianURL}}" title="Open in Obsidian" aria-label="Open in Obsidian">&#8599;</a>
-</div>
-{{with .Hold}}<div class="page-hold hold-reason" data-reason="{{.Reason}}" title="{{.Title}}"><span class="hold-reason-label">{{.Label}}</span>{{if .Summary}} <span class="hold-reason-summary">{{.Summary}}</span>{{end}}{{if .PRURL}} <a class="hold-reason-pr" href="{{.PRURL}}" target="_blank" rel="noopener">PR</a>{{end}}</div>
-{{end}}{{.Body}}
-<section class="backlinks">
-<h2>Backlinks</h2>
-<ul>
-{{range .Backlinks}}<li><a href="{{.URL}}">{{.Name}}</a></li>
-{{end}}</ul>
-</section>
-</main>
-</body>
-</html>
-`))
-
-// buildDocument renders the document wrapper. Only the renderer output is
-// inserted as HTML; every other value is escaped by html/template. backlinks are
-// vault-relative paths.
-func buildDocument(
-	ctx context.Context,
-	vault board.Vault,
-	pagePath string,
-	name string,
-	rendered string,
-	backlinks []string,
-	hold *api.HoldResponse,
-) (string, error) {
-	entries := make([]backlink, 0, len(backlinks))
-	for _, rel := range backlinks {
-		linkName := strings.TrimSuffix(path.Base(rel), ".md")
-		if linkName == name {
-			continue
-		}
-		entries = append(entries, backlink{
-			Name: linkName,
-			URL:  PageURL(vault.Name, rel),
-		})
-	}
-	var builder strings.Builder
-	err := pageTemplate.Execute(&builder, document{
-		Title:       name,
-		ObsidianURL: template.URL(board.ObsidianURL(vault.VaultName, pagePath)),
-		Body:        template.HTML(rendered), //#nosec G203 -- renderer output is trusted HTML
-		Backlinks:   entries,
-		Hold:        newHoldBadge(hold),
-	})
-	if err != nil {
-		return "", errors.Wrap(ctx, err, "render page document")
-	}
-	return builder.String(), nil
 }

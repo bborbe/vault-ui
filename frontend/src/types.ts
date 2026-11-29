@@ -366,6 +366,10 @@ export interface PageResponse {
    * Backlinks are the pages that link to this one; always non-nil.
    */
   backlinks: PageBacklink[];
+  /**
+   * Hold is claude-wrapper's hold reason badge, nil when there is none.
+   */
+  hold?: HoldResponse;
 }
 /**
  * PageBacklink is one rendered backlinks entry.
