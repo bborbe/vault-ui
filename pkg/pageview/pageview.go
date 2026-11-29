@@ -143,7 +143,27 @@ func (s *service) RenderBody(
 	if err != nil {
 		return api.PageResponse{}, errors.Wrap(ctx, err, "render page")
 	}
-	return api.PageResponse{Title: name, Body: rendered}, nil
+	links, err := s.pages.Backlinks(ctx, vault.Name, pagePath)
+	if err != nil {
+		return api.PageResponse{}, errors.Wrap(ctx, err, "read backlinks")
+	}
+	backlinks := make([]api.PageBacklink, 0, len(links))
+	for _, link := range links {
+		linkName := strings.TrimSuffix(path.Base(link.Path), ".md")
+		if linkName == name {
+			continue
+		}
+		backlinks = append(backlinks, api.PageBacklink{
+			Name: linkName,
+			URL:  PageURL(vault.Name, link.Path),
+		})
+	}
+	return api.PageResponse{
+		Title:       name,
+		Body:        rendered,
+		ObsidianURL: board.ObsidianURL(vault.VaultName, pagePath),
+		Backlinks:   backlinks,
+	}, nil
 }
 
 // holdFor resolves the page's kind from the folder it lives in and returns the

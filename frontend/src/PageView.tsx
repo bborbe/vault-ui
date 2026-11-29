@@ -35,8 +35,26 @@ export default function PageView({ vault, path }: PageViewProps) {
     <main className="page-view">
       <div className="page-header">
         <h1 className="page-title">{page.title}</h1>
+        <a
+          className="obsidian-link"
+          href={page.obsidian_url}
+          title="Open in Obsidian"
+          aria-label="Open in Obsidian"
+        >
+          ↗
+        </a>
       </div>
       <div dangerouslySetInnerHTML={{ __html: page.body }} />
+      <section className="backlinks">
+        <h2>Backlinks</h2>
+        <ul>
+          {page.backlinks.map((backlink) => (
+            <li key={backlink.url}>
+              <a href={backlink.url}>{backlink.name}</a>
+            </li>
+          ))}
+        </ul>
+      </section>
     </main>
   );
 }

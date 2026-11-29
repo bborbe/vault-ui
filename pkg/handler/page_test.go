@@ -203,6 +203,9 @@ func TestPageContentAPIReturnsRenderedBody(t *testing.T) {
 	if !strings.Contains(page.Body, "Important Title") {
 		t.Fatalf("body has no callout title:\n%s", page.Body)
 	}
+	if !strings.HasPrefix(page.ObsidianURL, "obsidian://open?") {
+		t.Fatalf("obsidian_url = %q, want an obsidian://open? hand-off", page.ObsidianURL)
+	}
 
 	beta := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/Beta.md")
 	var betaPage api.PageResponse

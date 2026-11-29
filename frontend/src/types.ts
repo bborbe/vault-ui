@@ -358,6 +358,21 @@ export interface PageResponse {
    * Body is the rendered body HTML.
    */
   body: string;
+  /**
+   * ObsidianURL is the obsidian:// hand-off link for the page.
+   */
+  obsidian_url: string;
+  /**
+   * Backlinks are the pages that link to this one; always non-nil.
+   */
+  backlinks: PageBacklink[];
+}
+/**
+ * PageBacklink is one rendered backlinks entry.
+ */
+export interface PageBacklink {
+  name: string;
+  url: string;
 }
 
 //////////

@@ -268,4 +268,14 @@ type PageResponse struct {
 	Title string `json:"title"`
 	// Body is the rendered body HTML.
 	Body string `json:"body"`
+	// ObsidianURL is the obsidian:// hand-off link for the page.
+	ObsidianURL string `json:"obsidian_url"`
+	// Backlinks are the pages that link to this one; always non-nil.
+	Backlinks []PageBacklink `json:"backlinks"`
+}
+
+// PageBacklink is one rendered backlinks entry.
+type PageBacklink struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
