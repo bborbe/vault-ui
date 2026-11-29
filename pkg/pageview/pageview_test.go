@@ -234,7 +234,7 @@ var _ = Describe("Page view", func() {
 		func(name string) {
 			dir := newFixture(GinkgoT())
 			service := pageview.NewService(displayNameVaults{dir: dir}, newFixtureSource(GinkgoT(), dir))
-			_, err := service.Render(context.Background(), name, "Alpha.md")
+			_, err := service.RenderBody(context.Background(), name, "Alpha.md")
 			Expect(err).NotTo(HaveOccurred())
 		},
 		Entry("config key", "fixture"),
@@ -246,46 +246,49 @@ var _ = Describe("Page view", func() {
 		service := newService(GinkgoT(), newFixture(GinkgoT()))
 		ctx := context.Background()
 
-		alpha, err := service.Render(ctx, vaultName, "Alpha.md")
+		alpha, err := service.RenderBody(ctx, vaultName, "Alpha.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(alpha).To(ContainSubstring(`<a class="wikilink" href="/v/private-personal/page/Beta.md">`))
-		Expect(alpha).To(ContainSubstring(`href="/v/private-personal/page/Links.md"`))
-		Expect(alpha).To(ContainSubstring("<table>"))
+		Expect(alpha.Body).To(ContainSubstring(`<a class="wikilink" href="/v/private-personal/page/Beta.md">`))
+		Expect(alpha.Body).To(ContainSubstring("<table>"))
+		Expect(alpha.Backlinks).To(HaveLen(1))
+		Expect(alpha.Backlinks[0].URL).To(ContainSubstring("/page/Links.md"))
 
-		beta, err := service.Render(ctx, vaultName, "Beta.md")
+		beta, err := service.RenderBody(ctx, vaultName, "Beta.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(beta).To(ContainSubstring(`href="/v/private-personal/page/Alpha.md"`))
-		Expect(beta).To(ContainSubstring(`href="/v/private-personal/page/Gamma.md"`))
-		Expect(beta).NotTo(ContainSubstring(`href="/v/private-personal/page/Delta.md"`))
+		betaURLs := make([]string, 0, len(beta.Backlinks))
+		for _, backlink := range beta.Backlinks {
+			betaURLs = append(betaURLs, backlink.URL)
+		}
+		Expect(betaURLs).To(ConsistOf(
+			ContainSubstring("/page/Alpha.md"),
+			ContainSubstring("/page/Gamma.md"),
+		))
 	})
 
 	// The page opened at its properties table and read as an untitled
 	// fragment. Obsidian shows the file name as a heading above the
 	// properties, and the hand-off is an icon beside it, not a toolbar.
-	It("renders the page name as the title above the body", func() {
+	It("returns the page name as the title with the Obsidian hand-off", func() {
 		service := newService(GinkgoT(), newFixture(GinkgoT()))
-		got, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		got, err := service.RenderBody(context.Background(), vaultName, "Alpha.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring(`<h1 class="page-title">Alpha</h1>`))
-		Expect(got).To(ContainSubstring(`aria-label="Open in Obsidian"`))
-		Expect(got).NotTo(ContainSubstring("page-toolbar"))
-		Expect(strings.Index(got, `<h1 class="page-title">`)).
-			To(BeNumerically("<", strings.Index(got, "<table>")))
+		Expect(got.Title).To(Equal("Alpha"))
+		Expect(got.ObsidianURL).To(HavePrefix("obsidian://open?"))
 	})
 
 	It("inlines an embedded page", func() {
 		service := newService(GinkgoT(), newFixture(GinkgoT()))
-		gamma, err := service.Render(context.Background(), vaultName, "Gamma.md")
+		gamma, err := service.RenderBody(context.Background(), vaultName, "Gamma.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(gamma).To(ContainSubstring("Beta body text."))
+		Expect(gamma.Body).To(ContainSubstring("Beta body text."))
 	})
 
 	It("leaves a missing link as plain text", func() {
 		service := newService(GinkgoT(), newFixture(GinkgoT()))
-		delta, err := service.Render(context.Background(), vaultName, "Delta.md")
+		delta, err := service.RenderBody(context.Background(), vaultName, "Delta.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(delta).To(ContainSubstring("Nope"))
-		Expect(delta).NotTo(ContainSubstring(`href="/v/private-personal/page/Nope.md"`))
+		Expect(delta.Body).To(ContainSubstring("Nope"))
+		Expect(delta.Body).NotTo(ContainSubstring(`href="/v/private-personal/page/Nope.md"`))
 	})
 
 	// The traversal case stays here even though the symlink guard moved to the
@@ -293,7 +296,7 @@ var _ = Describe("Page view", func() {
 	DescribeTable("returns a NotFoundError",
 		func(vault, pagePath string) {
 			service := newService(GinkgoT(), newFixture(GinkgoT()))
-			_, err := service.Render(context.Background(), vault, pagePath)
+			_, err := service.RenderBody(context.Background(), vault, pagePath)
 			Expect(err).To(HaveOccurred())
 			var notFound pageview.NotFoundError
 			Expect(stderrors.As(err, &notFound)).To(BeTrue())
@@ -323,7 +326,7 @@ var _ = Describe("Page view", func() {
 	It("maps a vault-service not-found to a page NotFoundError", func() {
 		source := errorSource{err: vaultapi.NotFoundError{Message: "not found"}}
 		service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
-		_, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		_, err := service.RenderBody(context.Background(), vaultName, "Alpha.md")
 		Expect(err).To(HaveOccurred())
 		var notFound pageview.NotFoundError
 		Expect(stderrors.As(err, &notFound)).To(BeTrue())
@@ -333,7 +336,7 @@ var _ = Describe("Page view", func() {
 	It("wraps a generic read error and does not classify it as not-found", func() {
 		source := errorSource{err: stderrors.New("permission denied")}
 		service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
-		_, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		_, err := service.RenderBody(context.Background(), vaultName, "Alpha.md")
 		Expect(err).To(HaveOccurred())
 		var notFound pageview.NotFoundError
 		Expect(stderrors.As(err, &notFound)).To(BeFalse())
@@ -350,31 +353,32 @@ var _ = Describe("Page view", func() {
 			err: stderrors.New("vault-api unreachable"),
 		}
 		service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
-		_, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		_, err := service.RenderBody(context.Background(), vaultName, "Alpha.md")
 		Expect(err).To(HaveOccurred())
 	})
 
 	It("renders a page without frontmatter", func() {
 		service := newService(GinkgoT(), newFolderFixture(GinkgoT()))
-		got, err := service.Render(context.Background(), vaultName, "50 Knowledge Base/Plain Page.md")
+		got, err := service.RenderBody(context.Background(), vaultName, "50 Knowledge Base/Plain Page.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring("No frontmatter body marker."))
-		Expect(got).NotTo(ContainSubstring("parse frontmatter"))
+		Expect(got.Body).To(ContainSubstring("No frontmatter body marker."))
+		Expect(got.Body).NotTo(ContainSubstring("parse frontmatter"))
 	})
 
 	It("resolves a wikilink to a page in another folder", func() {
 		service := newService(GinkgoT(), newFolderFixture(GinkgoT()))
-		got, err := service.Render(context.Background(), vaultName, "24 Goals/Cross Folder Goal.md")
+		got, err := service.RenderBody(context.Background(), vaultName, "24 Goals/Cross Folder Goal.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring(`href="/v/private-personal/page/25%20Tasks/Cross%20Folder%20Task.md"`))
+		Expect(got.Body).To(ContainSubstring(`href="/v/private-personal/page/25%20Tasks/Cross%20Folder%20Task.md"`))
 	})
 
 	It("lists a backlink from another folder", func() {
 		service := newService(GinkgoT(), newFolderFixture(GinkgoT()))
-		got, err := service.Render(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
+		got, err := service.RenderBody(context.Background(), vaultName, "25 Tasks/Cross Folder Task.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring(`href="/v/private-personal/page/24%20Goals/Cross%20Folder%20Goal.md"`))
-		Expect(got).To(ContainSubstring("Cross Folder Goal"))
+		Expect(got.Backlinks).To(HaveLen(1))
+		Expect(got.Backlinks[0].Name).To(Equal("Cross Folder Goal"))
+		Expect(got.Backlinks[0].URL).To(ContainSubstring("/page/24%20Goals/Cross%20Folder%20Goal.md"))
 	})
 })
 
@@ -392,9 +396,9 @@ var _ = Describe("Frontmatter metadata table", func() {
 		}
 		service := pageview.NewService(fixtureVaults{}, source)
 
-		got, err := service.Render(context.Background(), vaultName, "Goal.md")
+		got, err := service.RenderBody(context.Background(), vaultName, "Goal.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring(
+		Expect(got.Body).To(ContainSubstring(
 			`<td>goals</td><td><a class="wikilink" href="/v/private-personal/page/24%20Goals/Target%20Goal.md">Target Goal</a></td>`,
 		))
 	})
@@ -412,12 +416,12 @@ var _ = Describe("Frontmatter metadata table", func() {
 		}
 		service := pageview.NewService(fixtureVaults{}, source)
 
-		got, err := service.Render(context.Background(), vaultName, "Tags.md")
+		got, err := service.RenderBody(context.Background(), vaultName, "Tags.md")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(ContainSubstring(
+		Expect(got.Body).To(ContainSubstring(
 			`<a class="wikilink" href="/v/private-personal/page/Go.md">Go</a>`,
 		))
-		Expect(got).To(ContainSubstring(
+		Expect(got.Body).To(ContainSubstring(
 			`<a class="wikilink" href="/v/private-personal/page/Trading.md">Trading</a>`,
 		))
 	})

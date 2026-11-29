@@ -62,7 +62,7 @@ var _ = Describe("The vault-service seam", func() {
 		ctx := context.Background()
 
 		first := pageview.NewService(fixtureVaults{}, source)
-		_, err := first.Render(ctx, vaultName, "Alpha.md")
+		_, err := first.RenderBody(ctx, vaultName, "Alpha.md")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(source.calls).To(Equal([]recordedCall{
 			{"Page", vaultName, "Alpha.md"},
@@ -75,7 +75,7 @@ var _ = Describe("The vault-service seam", func() {
 		// 30 s TTL.
 		source.calls = nil
 		second := pageview.NewService(fixtureVaults{}, source)
-		_, err = second.Render(ctx, vaultName, "Alpha.md")
+		_, err = second.RenderBody(ctx, vaultName, "Alpha.md")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(source.calls).To(Equal([]recordedCall{
 			{"Page", vaultName, "Alpha.md"},

@@ -215,16 +215,22 @@ goals lands in `goals`, among tasks in `tasks`, and an unknown name in
 An unknown `vault` and a topic id that `vault-cli topic show` cannot resolve
 both return HTTP 404.
 
+### `GET /api/pages/{vault}/{path}`
+
+Returns `{"title", "body", "obsidian_url", "backlinks", "hold"}` for a
+vault-relative markdown page: the page name without its `.md` suffix, the
+rendered body HTML, the `obsidian://` hand-off, the pages that link to it, and
+claude-wrapper's hold badge when one applies. Tables become `<table>`, callouts
+keep their title, `![[embed]]`s are inlined and `[[wikilinks]]` resolve to the
+page route. The body is the `vault-markdown` renderer's trusted output; every
+other value is escaped. An unknown vault, a missing page or a path that escapes
+the vault returns `404`, never `500`. `GET` only.
+
 ### `GET /v/{vault}/page/{path}`
 
-Renders a vault-relative markdown page inside vault-ui and serves it as
-`text/html; charset=utf-8`. Tables become `<table>`, callouts keep their title,
-`![[embed]]`s are inlined, `[[wikilinks]]` resolve to this route for pages that
-exist (and stay as plain text for missing ones), and a backlinks section follows
-the body. Every read goes through the same on-demand page read and symlink guard
-the board uses; nothing is cached. An unknown vault, a missing page or a path
-that escapes the vault returns `404`, never `500`. The route serves `GET` only —
-every other verb returns `405`.
+Serves the SPA shell (`index.html`), so the React client router renders the page
+from `GET /api/pages/{vault}/{path}`. The route serves `GET` only — every other
+verb returns `405`.
 
 ### `GET /open`
 

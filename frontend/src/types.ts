@@ -344,6 +344,40 @@ export interface TopicDetailResponse {
 export interface DetailResponse {
   detail: string;
 }
+/**
+ * PageResponse is the wire shape of one vault page's rendered body, served to
+ * the React page view. Body is the vault-markdown renderer's trusted HTML; it is
+ * never raw markdown.
+ */
+export interface PageResponse {
+  /**
+   * Title is the page name without its .md suffix.
+   */
+  title: string;
+  /**
+   * Body is the rendered body HTML.
+   */
+  body: string;
+  /**
+   * ObsidianURL is the obsidian:// hand-off link for the page.
+   */
+  obsidian_url: string;
+  /**
+   * Backlinks are the pages that link to this one; always non-nil.
+   */
+  backlinks: PageBacklink[];
+  /**
+   * Hold is claude-wrapper's hold reason badge, nil when there is none.
+   */
+  hold?: HoldResponse;
+}
+/**
+ * PageBacklink is one rendered backlinks entry.
+ */
+export interface PageBacklink {
+  name: string;
+  url: string;
+}
 
 //////////
 // source: mutations.go

@@ -259,3 +259,25 @@ type TopicDetailResponse struct {
 type DetailResponse struct {
 	Detail string `json:"detail"`
 }
+
+// PageResponse is the wire shape of one vault page's rendered body, served to
+// the React page view. Body is the vault-markdown renderer's trusted HTML; it is
+// never raw markdown.
+type PageResponse struct {
+	// Title is the page name without its .md suffix.
+	Title string `json:"title"`
+	// Body is the rendered body HTML.
+	Body string `json:"body"`
+	// ObsidianURL is the obsidian:// hand-off link for the page.
+	ObsidianURL string `json:"obsidian_url"`
+	// Backlinks are the pages that link to this one; always non-nil.
+	Backlinks []PageBacklink `json:"backlinks"`
+	// Hold is claude-wrapper's hold reason badge, nil when there is none.
+	Hold *HoldResponse `json:"hold"`
+}
+
+// PageBacklink is one rendered backlinks entry.
+type PageBacklink struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
