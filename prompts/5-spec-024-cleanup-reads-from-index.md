@@ -11,7 +11,7 @@ created: "2026-11-30T00:55:00Z"
 - Its task, goal and topic lists are served from the page index built by prompt 1 instead.
 - A warm pass opens no vault file; a file is re-read only after the index marks its folder stale.
 - The index is built once for the process, not per pass and not per request.
-- Every other consumer of the op set sees exactly the same pages as before.
+- The mutation path keeps reading disk; only the cleanup ops read through the index.
 - The number of files actually read between two cleanup passes is logged, so the reduction is measurable.
 - The existing cleanup tests pass unchanged.
 </summary>
@@ -47,9 +47,9 @@ Coding guides (in-container paths):
 </context>
 
 <requirements>
-1. **Build the index ONCE, in the composition layer.** Construct vault-cli's `index.NewPageIndex(...)` in `CreateCleanupSweep` (`pkg/factory/cleanup.go:37`) so it outlives every pass, and inject it. Use `index.NewPageReader(<the existing storage.NewPageStorage>)`, `index.NewDirectoryLister()`, the injected clock, `libtime.NewWaiterDuration()` and a metrics adapter (see requirement 4). **Do not construct it inside `CreateOpSet`** — that function runs once per cleanup pass *and* once per mutation request, so an index built there is a cold full rebuild every time and delivers nothing.
+1. **Build the index ONCE, in `main.go`'s composition.** Add `CreatePageIndex(...)` to `pkg/factory` returning a vault-cli `index.PageIndex`, and call it exactly once from `main.go`'s `execute`, next to `apiHandler`; pass the instance into `CreateCleanupSweep`. Use `index.NewPageReader(<the existing storage.NewPageStorage>)`, `index.NewDirectoryLister()`, the injected clock, `libtime.NewWaiterDuration()` and a metrics adapter (see requirement 4). Do **not** build it in `CreateOpSet` (it runs once per vault per cleanup pass and several times per mutation request), and do **not** build it inside `CreateCleanupSweep`'s returned `run.Func` — the config, and therefore the vault/folder list, is only loaded there (`pkg/factory/cleanup.go:45`), and `main.go` could then neither start the rescan nor share the instance.
 
-2. **Change `CreateOpSet` to accept the index.** Add an `index` parameter and use `List: ops.NewListOperation(<index>)` in place of `storage.NewPageStorage`. Update **every** caller — `pkg/factory/mutations.go:64` plus any test call sites — and say in the summary which you changed. `CreateOpSet` returns an `OpSet` and must not start goroutines.
+2. **Give `CreateOpSet` an explicit list store.** Replace its internal `storage.NewPageStorage(storageConfig)` with a `listStore storage.PageStorage` parameter and keep `List: ops.NewListOperation(listStore)`. `mutationOpsFactory` (`pkg/factory/mutations.go:52`) passes `storage.NewPageStorage(vaultCLIConfig(vault))` so the mutation path keeps reading disk — spec constraint: *`pkg/mutations` reads keep reading disk directly*. `cleanupOpsFor` passes the index. Update every caller — `pkg/factory/mutations.go:64`, `pkg/factory/ops_test.go:103` and `:239`, `pkg/factory/cleanup_internal_test.go:28` — and say in the summary which you changed. `CreateOpSet` returns an `OpSet` and must not start goroutines.
 
 3. **Start the index's background loop.** Add its rescan/refresh entry point to the run group in `main.go` that already starts the cleanup loop, following `pkg/factory/api.go:300-315`. Do not use a bare `go func()` with no error path.
 
@@ -64,6 +64,7 @@ Coding guides (in-container paths):
 8. **Add tests**:
    - `CreateOpSet`'s list operation serves the same items as before for a fixture vault (same names, order, statuses, `claude_session_id` values);
    - a second list call after a file's mtime is advanced with `os.Chtimes` reflects the change once the index has refreshed;
+   - two consecutive list calls through the cleanup's op set with the same index make exactly one `ListPages` call per folder (a counting fake `storage.PageStorage` records it), proving a warm pass opens no vault file;
    - the existing cleanup suite passes unchanged.
 </requirements>
 
@@ -75,7 +76,8 @@ Coding guides (in-container paths):
 - Do NOT hand-edit any `mocks/`; vault-cli's fakes live in `github.com/bborbe/vault-cli/mocks`.
 - Do NOT run `go mod vendor`.
 - `CreateOpSet` has two production call sites at most — a signature change is acceptable and preferred over constructing the index inside it.
-- The index must be process-wide: one instance per vault, shared by the cleanup and the mutation path.
+- One process-wide index instance covers every vault's folders. Only the cleanup ops read through it; `pkg/mutations` keeps reading disk directly (spec constraint).
+- `pkg/factory/api.go:83` builds the board's list reads on `vaultapi.NewListOperation` over `vaultapi.Source`, an HTTP polling cache. Leave them alone — this prompt touches only the `CreateOpSet` path (mutations + cleanup).
 </constraints>
 
 <verification>
@@ -83,6 +85,6 @@ Coding guides (in-container paths):
 - `make test` passes, including the untouched cleanup suite.
 - `go build ./...` succeeds and every `CreateOpSet` caller is updated.
 - The new tests fail against a build where the list operation still uses `storage.NewPageStorage` directly (revert only that line, run, restore).
-- `grep -n 'ops.NewListOperation' pkg/factory/factory.go` shows the index, not a raw page store.
-- `grep -rn 'NewPageStorage' pkg/factory/` shows it no longer backs the list operation.
+- `grep -n 'ops.NewListOperation' pkg/factory/factory.go` shows the `listStore` parameter, not a locally built page store.
+- `grep -n 'NewPageStorage' pkg/factory/mutations.go` shows the mutation path still builds its own page store; `grep -n 'NewPageStorage' pkg/factory/cleanup.go` has no hit.
 </verification>
