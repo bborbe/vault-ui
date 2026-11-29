@@ -21,9 +21,11 @@ Point the cleanup sweep's list reads at the process-wide page index. Today `Crea
 </objective>
 
 <context>
-**Prompt 1 must have landed first** — this prompt consumes `pkg/pageindex`. Read it before starting:
+**No new package is needed.** vault-cli's `pkg/index` is the engine and already implements `storage.PageStorage`. Read it before starting:
 
-- `pkg/pageindex/` — the package prompt 1 created. Read its constructor, its `storage.PageStorage` implementation, its stale-mark / rebuild entry points, and its rescan loop. Everything below must use that API as written, not an invented one.
+- `$(go env GOMODCACHE)/github.com/bborbe/vault-cli@v0.200.7/pkg/index/` — `PageIndex` (embeds `storage.PageStorage`, so it has both `ListPages` and `ReadPage`), `NewPageIndex(reader, lister, clock, waiter, metrics)`, `NewPageReader(pageStorage)`, `NewDirectoryLister()`, `NewKey(vaultPath, pagesDir)`, `Refresh(ctx, key)`, and `Rescan(ctx)` which stat-diffs every known key once per `RescanInterval` (50 s) until the context is cancelled. The 5-arg `NewPageIndex` signature and the `index.Metrics` interface (`FileRead`, `ChangedPagesUnbounded`) are verified against v0.200.7.
+- vault-cli's own `docs/page-index.md` — the full contract.
+- **`docs/page-index.md` in this repo is stale**: it describes a `pkg/pageindex` adapter that was deleted in `bf58dfd` (its engine moved upstream in `20fe418`). Do not follow it. Note in the summary that it needs a follow-up correction; do not rewrite it in this prompt.
 - `specs/in-progress/024-serve-list-reads-from-page-index.md` — Desired Behaviors 1, 3, 6, 7 and the amended Constraint permitting `pkg/cleanup` to read through the index.
 
 Then read these in this order:
@@ -45,13 +47,13 @@ Coding guides (in-container paths):
 </context>
 
 <requirements>
-1. **Build the index ONCE, in the composition layer.** Construct the `pkg/pageindex` index in `CreateCleanupSweep` (`pkg/factory/cleanup.go:37`) so it outlives every pass, and inject it. **Do not construct it inside `CreateOpSet`** — that function runs once per cleanup pass *and* once per mutation request, so an index built there is a cold full rebuild every time and delivers nothing.
+1. **Build the index ONCE, in the composition layer.** Construct vault-cli's `index.NewPageIndex(...)` in `CreateCleanupSweep` (`pkg/factory/cleanup.go:37`) so it outlives every pass, and inject it. Use `index.NewPageReader(<the existing storage.NewPageStorage>)`, `index.NewDirectoryLister()`, the injected clock, `libtime.NewWaiterDuration()` and a metrics adapter (see requirement 4). **Do not construct it inside `CreateOpSet`** — that function runs once per cleanup pass *and* once per mutation request, so an index built there is a cold full rebuild every time and delivers nothing.
 
 2. **Change `CreateOpSet` to accept the index.** Add an `index` parameter and use `List: ops.NewListOperation(<index>)` in place of `storage.NewPageStorage`. Update **every** caller — `pkg/factory/mutations.go:64` plus any test call sites — and say in the summary which you changed. `CreateOpSet` returns an `OpSet` and must not start goroutines.
 
 3. **Start the index's background loop.** Add its rescan/refresh entry point to the run group in `main.go` that already starts the cleanup loop, following `pkg/factory/api.go:300-315`. Do not use a bare `go func()` with no error path.
 
-4. **Make the reduction measurable.** Log, once per cleanup pass, the number of page files actually read since the previous pass — via `glog`, so it appears in the daemon's log stream. Do not reference a host-specific log path. Without this the change cannot be shown to have worked.
+4. **Make the reduction measurable.** Implement vault-cli's `index.Metrics` interface (`FileRead(reason string)`, `ChangedPagesUnbounded(reason string)`) as a thread-safe counter and pass it to `NewPageIndex`. Then log, once per cleanup pass via `glog`, the number of `FileRead` calls since the previous pass — e.g. `[Cleanup] files read=%d`. Do not reference a host-specific log path. Without this the change cannot be shown to have worked.
 
 5. **Preserve list semantics.** The index serves pages with an empty `Content`; `ops.NewListOperation` and `cleanup.Item` carry no `Content` field, so this is safe — confirm it in the summary. Every other field of the op set keeps its current storage.
 

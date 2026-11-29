@@ -1,6 +1,6 @@
 ---
 spec: ["024-serve-list-reads-from-page-index"]
-status: draft
+status: cancelled
 created: "2026-10-05T19:39:53Z"
 ---
 
