@@ -120,6 +120,9 @@ type SweepParams struct {
 	SetFieldTimeout    time.Duration
 	LockAcquireTimeout time.Duration
 	CleanupInterval    time.Duration
+	// FilesRead reports the running count of page files the list store has read.
+	// Run logs the delta between two passes when set; nil disables the line.
+	FilesRead func() int64
 }
 
 // Sweep is the five-minute cleanup pass.
@@ -139,6 +142,9 @@ func NewSweep(params SweepParams) Sweep {
 
 type sweep struct {
 	params SweepParams
+	// lastFilesRead is the FilesRead total at the end of the previous pass, so
+	// each pass logs only the reads it caused.
+	lastFilesRead int64
 }
 
 // Run executes one cleanup pass across every vault. A vault-level failure is
@@ -162,6 +168,11 @@ func (s *sweep) Run(ctx context.Context) (int, error) {
 
 	glog.Infof("[Cleanup] registry size=%d", s.params.LaunchRegistry.Size())
 	glog.Infof("[Cleanup] Pass complete: cleared %d stale session(s)", cleared)
+	if s.params.FilesRead != nil {
+		total := s.params.FilesRead()
+		glog.Infof("[Cleanup] files read=%d", total-s.lastFilesRead)
+		s.lastFilesRead = total
+	}
 	return cleared, nil
 }
 
