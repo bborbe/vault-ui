@@ -6,6 +6,7 @@ package handler_test
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -16,8 +17,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	markdown "github.com/bborbe/vault-markdown"
-
+	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/board"
 	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/handler"
@@ -150,24 +150,9 @@ func doPageRequest(
 	return recorder
 }
 
-func TestPageRouteRendersReleasedRendererOutput(t *testing.T) {
+func TestPageRouteServesSPAShell(t *testing.T) {
 	vaultDir := newPageFixture(t)
 	router := newPageTestRouter(t, vaultDir)
-
-	expected, err := markdown.New(
-		markdown.WithResolver(markdown.ResolverFunc(func(target string) (string, bool) {
-			if target == "Beta" {
-				return "/v/private-personal/page/Beta.md", true
-			}
-			return "", false
-		})),
-		markdown.WithPages(markdown.PagesFunc(func(string) (string, bool) {
-			return "", false
-		})),
-	).Render(context.Background(), alphaSource)
-	if err != nil {
-		t.Fatalf("render expected output: %v", err)
-	}
 
 	recorder := doPageRequest(
 		router, http.MethodGet, "/v/private-personal/page/Alpha.md",
@@ -175,40 +160,17 @@ func TestPageRouteRendersReleasedRendererOutput(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
-	body := recorder.Body.String()
-	if !strings.Contains(body, expected) {
-		t.Fatalf("body does not contain the renderer output:\n%s", body)
-	}
-	if !strings.Contains(body, "<table>") {
-		t.Fatalf("body does not contain a rendered table:\n%s", body)
-	}
 	if contentType := recorder.Header().Get("Content-Type"); contentType != "text/html; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", contentType)
 	}
+	if body := recorder.Body.String(); body != "<html>index</html>" {
+		t.Fatalf("page route body = %q, want the SPA shell", body)
+	}
 }
 
-func TestPageRouteRendersAndIsReadOnly(t *testing.T) {
+func TestPageRouteRefusesNonGet(t *testing.T) {
 	vaultDir := newPageFixture(t)
 	router := newPageTestRouter(t, vaultDir)
-
-	alpha := doPageRequest(router, http.MethodGet, "/v/private-personal/page/Alpha.md")
-	if alpha.Code != http.StatusOK {
-		t.Fatalf("alpha status = %d, want 200", alpha.Code)
-	}
-	if !strings.Contains(alpha.Body.String(), "<table>") {
-		t.Fatalf("alpha body has no table")
-	}
-	if !strings.Contains(alpha.Body.String(), "Important Title") {
-		t.Fatalf("alpha body has no callout title")
-	}
-
-	beta := doPageRequest(router, http.MethodGet, "/v/private-personal/page/Beta.md")
-	if beta.Code != http.StatusOK {
-		t.Fatalf("beta status = %d, want 200", beta.Code)
-	}
-	if alpha.Body.String() == beta.Body.String() {
-		t.Fatalf("alpha and beta bodies are identical")
-	}
 
 	for _, method := range []string{
 		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
@@ -220,23 +182,68 @@ func TestPageRouteRendersAndIsReadOnly(t *testing.T) {
 	}
 }
 
-func TestPageRouteRendersScriptAsText(t *testing.T) {
+func TestPageContentAPIReturnsRenderedBody(t *testing.T) {
 	vaultDir := newPageFixture(t)
 	router := newPageTestRouter(t, vaultDir)
 
-	recorder := doPageRequest(router, http.MethodGet, "/v/private-personal/page/Echo.md")
+	recorder := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/Alpha.md")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
-	body := recorder.Body.String()
-	if strings.Contains(body, "<script>alert(1)</script>") {
-		t.Fatalf("page body carries an executable script tag:\n%s", body)
+	var page api.PageResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode response: %v", err)
 	}
-	if strings.Contains(body, "alert(1)") {
-		t.Fatalf("page body carries the script text:\n%s", body)
+	if page.Title != "Alpha" {
+		t.Fatalf("title = %q, want Alpha", page.Title)
 	}
-	if !strings.Contains(body, "<!-- raw HTML omitted -->") {
-		t.Fatalf("page body does not record that the raw HTML was dropped:\n%s", body)
+	if !strings.Contains(page.Body, "<table>") {
+		t.Fatalf("body has no rendered table:\n%s", page.Body)
+	}
+	if !strings.Contains(page.Body, "Important Title") {
+		t.Fatalf("body has no callout title:\n%s", page.Body)
+	}
+
+	beta := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/Beta.md")
+	var betaPage api.PageResponse
+	if err := json.Unmarshal(beta.Body.Bytes(), &betaPage); err != nil {
+		t.Fatalf("decode beta: %v", err)
+	}
+	if page.Body == betaPage.Body {
+		t.Fatalf("alpha and beta bodies are identical")
+	}
+}
+
+func TestPageContentAPIEscapesScript(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	recorder := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/Echo.md")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	var page api.PageResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if strings.Contains(page.Body, "<script>alert(1)</script>") {
+		t.Fatalf("body carries an executable script tag:\n%s", page.Body)
+	}
+	if strings.Contains(page.Body, "alert(1)") {
+		t.Fatalf("body carries the script text:\n%s", page.Body)
+	}
+	if !strings.Contains(page.Body, "<!-- raw HTML omitted -->") {
+		t.Fatalf("body does not record that the raw HTML was dropped:\n%s", page.Body)
+	}
+}
+
+func TestPageContentAPIMissingPageIsNotFound(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	recorder := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/Missing.md")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", recorder.Code)
 	}
 }
 

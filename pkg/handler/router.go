@@ -90,10 +90,14 @@ func CreateHTTPRouter(
 	router.Methods(http.MethodGet).Path("/api/events").
 		Handler(NewEventsHandler(hub, DefaultEventsHeartbeat))
 
-	// The page routes are registered without a method restriction so a non-GET
-	// request is refused by the handler with 405 rather than swallowed by the
-	// catch-all below, which matches every path and verb.
-	router.Path("/v/{vault}/page/{path:.+}").Handler(NewPageHandler(pages))
+	router.Methods(http.MethodGet).Path("/api/pages/{vault}/{path:.+}").
+		Handler(NewPageContentHandler(pages))
+
+	// The page route serves the SPA shell; the client router renders the page
+	// from /api/pages/{vault}/{path}. Registered without a method restriction so
+	// a non-GET request is refused by the handler with 405 rather than swallowed
+	// by the catch-all below, which matches every path and verb.
+	router.Path("/v/{vault}/page/{path:.+}").Handler(NewIndexHandler(staticFS))
 	router.Path("/open").Handler(NewOpenHandler(pages))
 
 	router.PathPrefix("/").Handler(NewStaticHandler(staticFS))

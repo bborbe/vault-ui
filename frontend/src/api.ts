@@ -23,6 +23,14 @@ export const SOURCE_STATUS_URL = "/api/source-status";
 export const CONFIG_RELOAD_URL = "/api/config/reload";
 export const EVENTS_URL = "/api/events";
 
+// PAGE_URL builds the page-content endpoint for one vault page. Each path
+// segment is escaped and the slashes between them preserved.
+export const PAGE_URL = (vault: string, path: string) =>
+  `/api/pages/${encodeURIComponent(vault)}/${path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+
 // BoardQuery is the filter set every list endpoint accepts. Empty fields are
 // omitted from the query string rather than sent blank.
 export interface BoardQuery {

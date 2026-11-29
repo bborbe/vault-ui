@@ -259,3 +259,13 @@ type TopicDetailResponse struct {
 type DetailResponse struct {
 	Detail string `json:"detail"`
 }
+
+// PageResponse is the wire shape of one vault page's rendered body, served to
+// the React page view. Body is the vault-markdown renderer's trusted HTML; it is
+// never raw markdown.
+type PageResponse struct {
+	// Title is the page name without its .md suffix.
+	Title string `json:"title"`
+	// Body is the rendered body HTML.
+	Body string `json:"body"`
+}

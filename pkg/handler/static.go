@@ -39,6 +39,26 @@ func NewStaticHandler(fsys fs.FS) http.Handler {
 	})
 }
 
+// NewIndexHandler serves the SPA's index.html for every path, so the client
+// router owns deep links such as /v/{vault}/page/{path}. A non-GET request is
+// refused with 405, matching the page route it replaces.
+func NewIndexHandler(fsys fs.FS) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet && req.Method != http.MethodHead {
+			writeDetail(resp, http.StatusMethodNotAllowed, "Method Not Allowed")
+			return
+		}
+		content, err := fs.ReadFile(fsys, "index.html")
+		if err != nil {
+			writeNotFound(resp)
+			return
+		}
+		resp.Header().Set("Content-Type", "text/html; charset=utf-8")
+		resp.WriteHeader(http.StatusOK)
+		_, _ = resp.Write(content)
+	})
+}
+
 // canonicalName cleans the request path and explicitly asserts the result stays
 // inside the tree: the canonical name must be a valid fs path (no "..", no
 // empty or absolute segments). Query strings are already excluded from

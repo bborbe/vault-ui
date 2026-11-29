@@ -344,6 +344,21 @@ export interface TopicDetailResponse {
 export interface DetailResponse {
   detail: string;
 }
+/**
+ * PageResponse is the wire shape of one vault page's rendered body, served to
+ * the React page view. Body is the vault-markdown renderer's trusted HTML; it is
+ * never raw markdown.
+ */
+export interface PageResponse {
+  /**
+   * Title is the page name without its .md suffix.
+   */
+  title: string;
+  /**
+   * Body is the rendered body HTML.
+   */
+  body: string;
+}
 
 //////////
 // source: mutations.go

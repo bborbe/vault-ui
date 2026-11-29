@@ -44,6 +44,9 @@ func (e NotFoundError) Error() string { return e.Message }
 type Service interface {
 	// Render returns the rendered HTML document for a vault-relative page path.
 	Render(ctx context.Context, vaultName string, pagePath string) (string, error)
+	// RenderBody returns the page title and rendered body HTML, without the
+	// document wrapper the server-rendered page route used.
+	RenderBody(ctx context.Context, vaultName string, pagePath string) (api.PageResponse, error)
 	// Exists reports whether the page can be served.
 	Exists(ctx context.Context, vaultName string, pagePath string) (bool, error)
 }
@@ -114,6 +117,33 @@ func (s *service) Render(
 		backlinks = append(backlinks, link.Path)
 	}
 	return buildDocument(ctx, vault, pagePath, name, rendered, backlinks, s.holdFor(vault, dir, name))
+}
+
+// RenderBody resolves the vault and path, reads the page and returns its title
+// and rendered body HTML without the document wrapper. The React page view
+// renders the body itself.
+func (s *service) RenderBody(
+	ctx context.Context,
+	vaultName string,
+	pagePath string,
+) (api.PageResponse, error) {
+	vault, err := s.resolveVault(ctx, vaultName)
+	if err != nil {
+		return api.PageResponse{}, err
+	}
+	_, name, err := splitPagePath(pagePath)
+	if err != nil {
+		return api.PageResponse{}, err
+	}
+	page, err := s.readPage(ctx, vault, pagePath)
+	if err != nil {
+		return api.PageResponse{}, err
+	}
+	rendered, err := newRenderer(vault.Name, pagePath, name, page).Render(ctx, page.Content)
+	if err != nil {
+		return api.PageResponse{}, errors.Wrap(ctx, err, "render page")
+	}
+	return api.PageResponse{Title: name, Body: rendered}, nil
 }
 
 // holdFor resolves the page's kind from the folder it lives in and returns the
@@ -311,7 +341,6 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 <head>
 <meta charset="utf-8">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <main class="page-view">
