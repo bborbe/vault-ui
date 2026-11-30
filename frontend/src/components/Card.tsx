@@ -105,6 +105,11 @@ export default function Card({
           ? (event) => {
               event.dataTransfer.effectAllowed = "move";
               event.dataTransfer.setData("text/plain", (card as { id: string }).id);
+              // The vault rides along on a second entry because a topic's id is
+              // its filename and is not unique across vaults: the drop has to
+              // resolve the card the operator actually grabbed, not the first
+              // one carrying the same id.
+              event.dataTransfer.setData("text/vault", (card as { vault?: string }).vault ?? "");
               event.currentTarget.classList.add("dragging");
               onDragStart?.((card as { id: string }).id);
             }

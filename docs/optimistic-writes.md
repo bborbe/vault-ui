@@ -83,7 +83,7 @@ wake-ups. Its fields are:
 - `type` — `write_failed`.
 - `task_id` — the **item id**; the key is `task_id` for goals too, like watcher
   frames.
-- `item_kind` — `task` or `goal`.
+- `item_kind` — `task`, `goal` or `topic`.
 - `vault` — the vault name.
 - `reason` — the failure text: an `HTTPError`'s detail, otherwise the vault-cli
   error.

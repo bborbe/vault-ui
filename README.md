@@ -142,6 +142,18 @@ refused with HTTP 422 before the request is accepted.
 `answers` is a **request-only field**: it is accepted on the way in and never
 echoed back.
 
+### `PATCH /api/goals/{id}/phase` and `PATCH /api/topics/{id}/phase`
+
+The same route shape, one per kind, so a goal or topic card drags between phase
+columns exactly as a task card does. The body carries `phase` (required); `reason`
+and `gate_successor` are accepted and ignored, as they are on the task route.
+
+The `todo` → `planning` move is the operator's approval here too: it runs
+`vault-cli`'s goal or topic approve operation — recording `approved_by` and
+`approved_at` in the same write — instead of setting the phase by hand. Neither
+kind carries open questions, so `answers` is refused with HTTP 400 rather than
+silently discarded.
+
 ### `GET /api/topics`
 
 Lists a vault's topics.

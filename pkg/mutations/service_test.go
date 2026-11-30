@@ -2203,7 +2203,11 @@ var _ = Describe("UpdatePhase for goals and topics", func() {
 
 		content := h.readGoal(goalOneID)
 		Expect(content).To(ContainSubstring("phase: planning"))
-		Expect(content).To(ContainSubstring("approved_by: operator"))
+		// The configured current user, the same provenance a task approval
+		// records — never a hardcoded role literal.
+		Expect(content).To(ContainSubstring("approved_by: fixtureuser"))
+		// Approval is phase-only: the status the row carried is preserved.
+		Expect(content).To(ContainSubstring("status: next"))
 		Expect(content).To(ContainSubstring("approved_at:"))
 	})
 
@@ -2219,7 +2223,8 @@ var _ = Describe("UpdatePhase for goals and topics", func() {
 
 		content := h.readTopic(topicOneID)
 		Expect(content).To(ContainSubstring("phase: planning"))
-		Expect(content).To(ContainSubstring("approved_by: operator"))
+		Expect(content).To(ContainSubstring("approved_by: fixtureuser"))
+		Expect(content).To(ContainSubstring("status: next"))
 	})
 
 	It("refuses answers on a goal, which carries no open questions", func() {

@@ -7,6 +7,7 @@ package mutations
 import (
 	"context"
 
+	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/ops"
 
@@ -14,6 +15,19 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
+
+// phaseApprover resolves the identity recorded as approved_by on a goal's or
+// topic's approval. A task resolves it inside its own approve operation; goals
+// and topics take the same configured current user, falling back to the
+// operator role when none is configured — neither kind requires an owner, so
+// there is no one else to name.
+func (s *service) phaseApprover(ctx context.Context) string {
+	cfg, err := s.deps.Config.Load(ctx)
+	if err != nil || cfg.CurrentUser == "" {
+		return "operator"
+	}
+	return cfg.CurrentUser
+}
 
 // phaseTarget is one kind's phase-writing operations. The per-kind fork lives
 // here and nowhere else — UpdatePhase's write body is shared by all three, the
@@ -69,8 +83,10 @@ func (s *service) phaseTargetFor(vault vaultconfig.Vault, kind, itemID string) (
 				return set.GoalSet.Execute(ctx, vault.Path, itemID, "status", value, "", "", "")
 			},
 			approve: func(ctx context.Context, _ []domain.OpenAnswer) error {
-				_, err := set.GoalApprove.Execute(ctx, vault.Path, itemID, vault.Name, "operator")
-				return err
+				_, err := set.GoalApprove.Execute(
+					ctx, vault.Path, itemID, vault.Name, s.phaseApprover(ctx),
+				)
+				return errors.Wrap(ctx, err, "approve goal")
 			},
 			written: s.goalWritten(vault, itemID),
 		}, true
@@ -82,8 +98,10 @@ func (s *service) phaseTargetFor(vault vaultconfig.Vault, kind, itemID string) (
 				return set.TopicSet.Execute(ctx, vault.Path, itemID, "status", value, "", "", "")
 			},
 			approve: func(ctx context.Context, _ []domain.OpenAnswer) error {
-				_, err := set.TopicApprove.Execute(ctx, vault.Path, itemID, vault.Name, "operator")
-				return err
+				_, err := set.TopicApprove.Execute(
+					ctx, vault.Path, itemID, vault.Name, s.phaseApprover(ctx),
+				)
+				return errors.Wrap(ctx, err, "approve topic")
 			},
 			written: s.topicWritten(vault, itemID),
 		}, true
@@ -144,6 +162,14 @@ func (s *service) UpdatePhase(
 	}
 	if !ok {
 		return api.PhaseUpdateResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	// Reject an unknown kind before building the op set: the fork below
+	// resolves every operation a vault can offer, which an unroutable kind has
+	// no use for.
+	switch kind {
+	case "task", "goal", "topic":
+	default:
+		return api.PhaseUpdateResponse{}, newHTTPError(400, "unknown kind: "+kind)
 	}
 	target, ok := s.phaseTargetFor(resolved, kind, itemID)
 	if !ok {

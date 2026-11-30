@@ -82,6 +82,7 @@ func CreateOpSet(
 		Defer:            ops.NewDeferOperation(taskStore, dailyStore, currentDateTime),
 		Complete:         ops.NewCompleteOperation(taskStore, dailyStore, currentDateTime, interactionCounter, goalComplete),
 		GoalSet:          ops.NewGoalSetOperation(goalStore, currentDateTime),
+		GoalShow:         ops.NewGoalShowOperation(goalStore),
 		GoalClear:        ops.NewGoalClearOperation(goalStore),
 		GoalWorkOn:       ops.NewGoalWorkOnOperation(goalStore, currentDateTime, uuidGenerator, starter, resumer),
 		GoalDefer:        ops.NewGoalDeferOperation(goalStore, currentDateTime),
