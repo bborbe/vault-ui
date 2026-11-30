@@ -184,4 +184,24 @@ var _ = Describe("deferred-visibility parity", func() {
 		Expect(goals[0].DeferDate).NotTo(BeNil())
 		Expect(*goals[0].DeferDate).To(Equal("2026-08-27 00:00:00 +0000 UTC"))
 	})
+
+	// An unquoted YAML timestamp that carries an offset projects as a nameless
+	// fixed zone, which Go renders with the offset twice. That shape used to
+	// match no layout, so one such topic failed to parse and the whole Topics
+	// view answered 500 instead of hiding a single row.
+	It("serves a topic whose defer carries a nameless zone", func() {
+		h := newHarness()
+		h.list.items["23 Topics"] = []ops.TaskListItem{{
+			Name:      "NamelessZoneTopic",
+			Status:    "in_progress",
+			DeferDate: "2026-12-31 00:00:00 +0100 +0100",
+		}}
+
+		topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(topics).To(HaveLen(1))
+		Expect(topics[0].DeferDate).NotTo(BeNil())
+		Expect(*topics[0].DeferDate).To(Equal("2026-12-31 00:00:00 +0100 +0100"))
+		Expect(topics[0].Deferred).To(BeTrue())
+	})
 })

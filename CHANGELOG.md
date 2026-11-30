@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: a `defer_date` projected in Go's nameless-zone time form (`2026-12-31 00:00:00 +0100 +0100` — what an unquoted YAML timestamp carrying an offset decodes to) no longer fails the whole list. `parseDeferDate` gained a layout for it beside the existing unquoted-YAML form, so one such page is served instead of answering 500 for every row in its view
+
 ## v0.124.0
 
 - feat: A row deferred beyond the upcoming window is no longer dropped — the Tasks, Goals and Topics list paths share one `deferVisibility` rule that now emits such a row with a new always-emitted `deferred` boolean (`upcoming` and `deferred` are never both true), so the board can park it at the bottom of its column instead of hiding it; `TopicResponse` also gains the `defer_date` the task and goal responses already carry
