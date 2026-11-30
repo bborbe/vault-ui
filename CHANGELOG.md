@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.124.1
 
 - fix: a `defer_date` projected in Go's nameless-zone time form (`2026-12-31 00:00:00 +0100 +0100` — what an unquoted YAML timestamp carrying an offset decodes to) no longer fails the whole list. `parseDeferDate` gained a layout for it beside the existing unquoted-YAML form, so one such page is served instead of answering 500 for every row in its view
 
