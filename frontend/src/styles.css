@@ -1267,6 +1267,39 @@ a.obsidian-handoff:hover {
     white-space: nowrap;
 }
 
+/* Role badge: who the row is for. The mode pill says how a row opens; this says
+   whether opening it is the operator's job or a worker's. Colour carries the
+   distinction at a glance — human is warm, agent is cool, manager is violet. */
+.role-badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1rem;
+    letter-spacing: 0.02em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.role-human {
+    color: #fcd34d;             /* amber-300 */
+    background: #78350f;        /* amber-900 */
+}
+
+.role-agent {
+    color: #67e8f9;             /* cyan-300 */
+    background: #164e63;        /* cyan-900 */
+}
+
+.role-manager {
+    color: #ddd6fe;             /* violet-200 */
+    background: #4c1d95;        /* violet-900 */
+}
+
 /* Time since anything last happened on the card. Deliberately plain text, not a
    chip — it is ambient context, and should lose against the badges beside it. */
 .activity-age {
@@ -1765,3 +1798,113 @@ a.obsidian-handoff:hover {
     transition: opacity 0.4s ease;
 }
 .toast.error { background: #c0392b; }
+
+/* Quick filters: the two questions the bar answers without opening anything.
+   Everything rarely touched lives behind More. */
+.quick-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: #3a3a3a;
+    border: 1px solid #4a4a4a;
+    color: #c6ccd3;
+    border-radius: 999px;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.85rem;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.quick-chip:hover {
+    background: #4a4a4a;
+}
+
+.quick-chip:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+}
+
+.quick-chip.active {
+    background: #1e3a5f;
+    border-color: #3b82f6;
+    color: #dbeafe;
+}
+
+.quick-chip-dot {
+    color: #34d399;
+    font-size: 0.7rem;
+}
+
+.quick-chip-count {
+    background: #1d4ed8;
+    color: #ffffff;
+    border-radius: 999px;
+    font-size: 0.65rem;
+    padding: 0 0.35rem;
+    font-weight: 700;
+}
+
+.more-selector {
+    position: relative;
+    font-size: 0.9rem;
+}
+
+.more-selector-toggle {
+    background: #3a3a3a;
+    border: 1px solid #4a4a4a;
+    color: #e0e0e0;
+    padding: 0.5rem 1rem;
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.more-selector-toggle:hover {
+    background: #4a4a4a;
+}
+
+.more-selector-arrow {
+    font-size: 0.75rem;
+    flex-shrink: 0;
+}
+
+.more-selector-dropdown {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    min-width: 220px;
+    background: #2a2a2a;
+    border: 1px solid #4a4a4a;
+    border-radius: 4px;
+    padding: 0.6rem;
+    z-index: 20;
+}
+
+.more-selector-dropdown.hidden {
+    display: none;
+}
+
+.more-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.more-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.85rem;
+    color: #c6ccd3;
+}
+
+.more-row select {
+    background: #3a3a3a;
+    border: 1px solid #4a4a4a;
+    color: #e0e0e0;
+    border-radius: 4px;
+    padding: 0.25rem 0.4rem;
+}

@@ -105,6 +105,15 @@ export interface TaskResponse {
    */
   mode?: string;
   /**
+   * Role is the page's own `role:` frontmatter value — who the session behind
+   * the row is for: `human`, `agent` or `manager`. Null when the page declares
+   * none, which is a real state (96 of the 365 open tasks in the primary vault),
+   * so the key is always emitted and never defaulted: a default would report an
+   * owner the page never named. It is what separates the operator's own work
+   * from the fleet's, which `assignee` cannot do.
+   */
+  role?: string;
+  /**
    * HoldReason is why claude-wrapper's flagged tick holds this card instead of
    * opening it, read from the wrapper's openable endpoint. It is Go-only and
    * always emitted: null when the wrapper does not hold the row, or when the

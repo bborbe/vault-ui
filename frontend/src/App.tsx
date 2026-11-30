@@ -18,7 +18,7 @@ import {
 import type { CardActions } from "./components/Card";
 import Toolbar from "./components/Toolbar";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, itemKey, matchesAssignee, matchesStatus, routeFor } from "./model";
+import { cardKey, itemKey, matchesAssignee, matchesRole, matchesStatus, routeFor } from "./model";
 import type { BoardState } from "./state";
 import {
   buildSearch,
@@ -187,13 +187,16 @@ export default function App() {
               ? await api.fetchTopics(query, signal)
               : await api.fetchTasks(query, signal);
         const filtered =
-          state.view === "topics"
-            ? list.filter(
-                (card) =>
-                  matchesStatus(state.statuses, card as TopicResponse) &&
-                  matchesAssignee(state.assignees, card as TopicResponse),
-              )
-            : list;
+          list
+            .filter(
+              (card) =>
+                state.view !== "topics" ||
+                (matchesStatus(state.statuses, card as TopicResponse) &&
+                  matchesAssignee(state.assignees, card as TopicResponse)),
+            )
+            // Role is filtered here rather than in the fetch: the endpoint has no
+            // role parameter, and the rows are already in hand.
+            .filter((card) => matchesRole(state.roles, card));
         if (seq !== loadSeq.current) return;
         setCards(mergePending(viewKind, filtered as CardModel[]));
         setError(null);
@@ -707,6 +710,13 @@ export default function App() {
     .filter((vault) => state.vaults.includes(vault.name) && vault.source === false)
     .map((vault) => vault.name);
 
+  // humanCount is what the Human chip shows: the rows on the board that declare
+  // `role: human`. It counts the loaded list, so it moves with the vault/status
+  // selection exactly as the cards do.
+  const humanCount = (cards ?? []).filter(
+    (card) => (card as { role?: string }).role === "human",
+  ).length;
+
   const closeTopic = useCallback(() => {
     openTopicID.current = null;
     setTopic(null);
@@ -732,6 +742,7 @@ export default function App() {
           state={state}
           vaults={vaults}
           assigneeOptions={assigneeOptions}
+          humanCount={humanCount}
           connected={connected}
           onChange={onChange}
           onRefresh={() => void refresh()}

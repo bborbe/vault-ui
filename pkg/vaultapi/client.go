@@ -116,6 +116,7 @@ type Task struct {
 	Priority        int            `json:"priority"`
 	Jira            *string        `json:"jira"`
 	Mode            *string        `json:"mode"`
+	Role            *string        `json:"role"`
 	OpenQuestions   []OpenQuestion `json:"open_questions"`
 }
 
