@@ -123,6 +123,7 @@ export default function Toolbar({
   state,
   vaults,
   assigneeOptions,
+  humanCount,
   connected,
   onChange,
   onRefresh,
@@ -130,6 +131,7 @@ export default function Toolbar({
   state: BoardState;
   vaults: VaultResponse[];
   assigneeOptions: { named: string[]; hasUnassigned: boolean };
+  humanCount: number;
   connected: boolean;
   onChange: (patch: Partial<BoardState>) => void;
   onRefresh: () => void;
@@ -186,6 +188,17 @@ export default function Toolbar({
     if (selected.has(value)) selected.delete(value);
     else selected.add(value);
     onChange({ assignees: Array.from(selected) });
+  };
+
+  // The Human chip is a single-value toggle on the page's own `role:` field. It
+  // is not the assignee filter: a headless worker keeps the operator's name on
+  // the task it holds, so `assignee = bborbe` cannot tell the two apart.
+  const humanSelected = state.roles.includes("human");
+  const toggleHuman = () => {
+    const selected = new Set(state.roles);
+    if (selected.has("human")) selected.delete("human");
+    else selected.add("human");
+    onChange({ roles: Array.from(selected) });
   };
 
   return (
@@ -332,41 +345,77 @@ export default function Toolbar({
           )}
         </Dropdown>
 
-        <select
-          id="upcoming-window"
-          title="How far ahead to show upcoming (greyed-out) deferred tasks"
-          value={state.upcomingHours}
-          onChange={(event) => onChange({ upcomingHours: clampUpcoming(Number(event.target.value)) })}
+        <button
+          type="button"
+          id="live-session-filter"
+          className={`quick-chip${state.liveOnly ? " active" : ""}`}
+          aria-pressed={state.liveOnly}
+          title="Show only items whose Claude session is running right now"
+          onClick={() => onChange({ liveOnly: !state.liveOnly })}
         >
-          {UPCOMING_OPTIONS.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
+          <span className="quick-chip-dot">●</span> Live
+        </button>
 
-        <select
-          id="sort-select"
-          title="Order cards within each column"
-          value={state.sort}
-          onChange={(event) => onChange({ sort: event.target.value as SortKey })}
+        <button
+          type="button"
+          id="human-filter"
+          className={`quick-chip${humanSelected ? " active" : ""}`}
+          aria-pressed={humanSelected}
+          title={
+            humanSelected
+              ? "Clear the Human filter"
+              : "Show only what a human works — rows that declare no role are excluded"
+          }
+          onClick={toggleHuman}
         >
-          {SORT_OPTIONS.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
+          👤 Human{humanCount > 0 && <span className="quick-chip-count">{humanCount}</span>}
+        </button>
 
-        <label id="live-session-label" title="Show only items whose Claude session is running right now">
-          <input
-            type="checkbox"
-            id="live-session-filter"
-            checked={state.liveOnly}
-            onChange={(event) => onChange({ liveOnly: event.target.checked })}
-          />{" "}
-          Live session
-        </label>
+        <Dropdown
+          containerID="more-selector"
+          toggleID="more-selector-toggle"
+          labelID="more-selector-label"
+          dropdownID="more-selector-dropdown"
+          containerClass="more-selector"
+          toggleClass="more-selector-toggle"
+          arrowClass="more-selector-arrow"
+          label="More"
+        >
+          <div className="more-panel">
+            <label className="more-row" htmlFor="upcoming-window">
+              <span>Upcoming</span>
+              <select
+                id="upcoming-window"
+                title="How far ahead to show upcoming (greyed-out) deferred tasks"
+                value={state.upcomingHours}
+                onChange={(event) =>
+                  onChange({ upcomingHours: clampUpcoming(Number(event.target.value)) })
+                }
+              >
+                {UPCOMING_OPTIONS.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label.replace("Upcoming: ", "")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="more-row" htmlFor="sort-select">
+              <span>Sort</span>
+              <select
+                id="sort-select"
+                title="Order cards within each column"
+                value={state.sort}
+                onChange={(event) => onChange({ sort: event.target.value as SortKey })}
+              >
+                {SORT_OPTIONS.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label.replace("Sort: ", "")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </Dropdown>
 
         <span
           id="ws-status"

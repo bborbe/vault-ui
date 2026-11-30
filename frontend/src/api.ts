@@ -156,14 +156,15 @@ export function assignToMe(kind: "tasks" | "goals", id: string, vault: string) {
 }
 
 export function updatePhase(
-  taskID: string,
+  kind: "tasks" | "goals" | "topics",
+  itemID: string,
   phase: string,
   vault: string,
   answers?: { index: number; answer: string }[],
 ) {
   return sendJSON<PhaseUpdateResponse>(
     "PATCH",
-    sessionURL("tasks", taskID, "phase", vault),
+    sessionURL(kind, itemID, "phase", vault),
     answers && answers.length > 0 ? { phase, answers } : { phase },
   );
 }

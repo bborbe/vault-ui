@@ -38,6 +38,7 @@ type taskSnapshotRow struct {
 	jumpPane      *string
 	jira          *string
 	mode          *string
+	role          *string
 	activityDate  *libtime.DateTime
 	openQuestions []domain.OpenQuestion
 }

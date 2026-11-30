@@ -541,75 +541,9 @@ func (s *service) AssignTaskToMe(
 	return api.AssignResponse{Status: "success", TaskID: taskID, Assignee: assignee}, nil
 }
 
-// UpdateTaskPhase queues a task's phase update, then its status to match. The
-// route answers 202 before the vault is written.
-//
-// The one exception is the todo → planning move, which is the operator's
-// approval and has its own command: it runs set.Approve instead of writing
-// phase and status by hand.
-func (s *service) UpdateTaskPhase(
-	ctx context.Context, vault, taskID string, req api.UpdatePhaseRequest,
-) (api.PhaseUpdateResponse, error) {
-	resolved, ok, err := s.vaultByName(ctx, vault)
-	if err != nil {
-		return api.PhaseUpdateResponse{}, err
-	}
-	if !ok {
-		return api.PhaseUpdateResponse{}, newHTTPError(400, unknownVault(vault))
-	}
-	if guard := s.approveOwnerGuard(ctx, resolved, taskID, req.Phase, req.Answers); guard != nil {
-		return api.PhaseUpdateResponse{}, guard
-	}
-	write := func(ctx context.Context) error {
-		set := s.opsForVault(resolved)
-		task, showErr := set.Show.Execute(ctx, resolved.Path, resolved.Name, taskID)
-		if showErr == nil && req.Phase == "planning" && task.Phase == "todo" {
-			if approveErr := s.approveTask(ctx, resolved, set, taskID, req.Answers); approveErr != nil {
-				return approveErr
-			}
-			s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
-				Phase: strPtr(req.Phase),
-			})
-			return nil
-		}
-		if setErr := set.FrontmatterSet.Execute(
-			ctx, resolved.Path, taskID, "phase", req.Phase, "", "", "", false,
-		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
-		}
-		newStatus := ""
-		if req.Phase == "done" {
-			newStatus = "completed"
-		} else {
-			currentStatus := ""
-			if showErr == nil {
-				currentStatus = task.Status
-			}
-			if currentStatus != "hold" {
-				newStatus = "in_progress"
-			}
-		}
-		if newStatus != "" {
-			if setErr := set.FrontmatterSet.Execute(
-				ctx, resolved.Path, taskID, "status", newStatus, "", "", "", false,
-			); setErr != nil {
-				return newHTTPError(500, setErr.Error())
-			}
-		}
-		pending := vaultapi.PendingFields{Phase: strPtr(req.Phase)}
-		if newStatus != "" {
-			pending.Status = strPtr(newStatus)
-		}
-		s.recordPending(resolved, vaultapi.KindTask, taskID, pending)
-		return nil
-	}
-	if err := s.enqueueWrite(
-		ctx, resolved, "task", taskID, write, s.taskWritten(resolved, taskID),
-	); err != nil {
-		return api.PhaseUpdateResponse{}, err
-	}
-	return api.PhaseUpdateResponse{Status: "success", TaskID: taskID, Phase: req.Phase}, nil
-}
+// UpdatePhase lives in phases.go: the board's drag gesture writes a phase for
+// all three kinds through one shared body, and the task-only method this file
+// used to carry was the fork that kept goals and topics off the board.
 
 // approveAndQueue approves a task waiting in the inbox. vault-cli's task approve
 // writes phase, approved_by and approved_at; this function adds one status

@@ -181,6 +181,36 @@ export function matchesStatus(statuses: string[], card: Card): boolean {
   return statuses.includes((card as { status?: string }).status || "in_progress");
 }
 
+// matchesRole filters on the page's own `role:` value. An empty selection
+// matches everything. A card declaring no role is excluded while a role is
+// selected — the board never guesses an owner the page did not name, and the
+// chip says so in its tooltip. This is the one filter that separates the
+// operator's own work from the fleet's: `assignee` cannot, because a headless
+// worker keeps the operator's name on the task it holds.
+export function matchesRole(roles: string[], card: Card): boolean {
+  if (roles.length === 0) return true;
+  return roles.includes((card as { role?: string }).role || "");
+}
+
+// roleLabel is the card badge's text for a page's `role:` value. The field is
+// free-form on disk, so the three known values get a friendly label and any
+// other value renders verbatim rather than being swallowed.
+export function roleLabel(role: string): string {
+  if (role === "human") return "👤 human";
+  if (role === "agent") return "🤖 agent";
+  if (role === "manager") return "🧭 manager";
+  return role;
+}
+
+// roleTitle spells the consequence of the value, so the badge is readable
+// without knowing the vocabulary.
+export function roleTitle(role: string): string {
+  if (role === "human") return "The operator works this task";
+  if (role === "agent") return "A fleet worker works this task";
+  if (role === "manager") return "A manager session owns this task";
+  return "Owner role";
+}
+
 export interface BucketedCards {
   byColumn: Map<string, Card[]>;
   pinned: Card[];
@@ -409,7 +439,7 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
     holdTitle: "On hold — blocked, not actively worked",
   },
   goal: {
-    draggable: false,
+    draggable: true,
     menu: true,
     detail: false,
     assigneeClickable: true,
@@ -422,7 +452,7 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
     holdTitle: "On hold — paused, not actively worked",
   },
   topic: {
-    draggable: false,
+    draggable: true,
     menu: false,
     detail: true,
     assigneeClickable: false,

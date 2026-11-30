@@ -233,7 +233,10 @@ type stubItem struct {
 	Status   string `json:"status"`
 	Phase    string `json:"phase,omitempty"`
 	Assignee string `json:"assignee,omitempty"`
-	Vault    string `json:"vault"`
+	// Role mirrors the vault-api's `role` projection. Without it the stub would
+	// drop the field and the role-badge specs could not fail.
+	Role  string `json:"role,omitempty"`
+	Vault string `json:"vault"`
 	// DeferDate mirrors the vault-api's `defer_date` projection so a seeded
 	// defer reaches the board the same way it does in production. Without it
 	// the stub silently dropped the field and the deferred-visibility specs
@@ -262,6 +265,7 @@ func stubList(dir string) string {
 			Status:    front["status"],
 			Phase:     front["phase"],
 			Assignee:  front["assignee"],
+			Role:      front["role"],
 			Vault:     "fixture",
 			DeferDate: front["defer_date"],
 		})
@@ -393,6 +397,8 @@ func seedFixture(ctx context.Context, root string) error {
 	}
 	files := map[string]string{
 		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"):        taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):         roleTaskBody("Human Role Fixture Task", "human"),
+		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):         roleTaskBody("Agent Role Fixture Task", "agent"),
 		filepath.Join("25 Tasks", "Held Fixture Task.md"):               taskBody("Held Fixture Task", "hold", "todo", ""),
 		filepath.Join("25 Tasks", "Card Page Fixture.md"):               cardPageBody(),
 		filepath.Join("25 Tasks", "Link Target Fixture.md"):             linkTargetBody(),
@@ -527,6 +533,26 @@ Tags: [[Task]]
 
 %s, written by the e2e fixture.
 `, status, phase, assigneeLine(assignee), title)
+}
+
+// roleTaskBody renders a task page that declares an owner role, so the role
+// badge and the Human chip have a real page value to read. The absence case is
+// the sessionless fixture, which declares no role at all.
+func roleTaskBody(title, role string) string {
+	return fmt.Sprintf(`---
+page_type: task
+status: in_progress
+phase: execution
+priority: 2
+created_date: "2026-11-13"
+role: %s
+---
+Tags: [[Task]]
+
+---
+
+%s, written by the e2e fixture.
+`, role, title)
 }
 
 // cardPageBody renders a task whose page carries a table and a resolvable

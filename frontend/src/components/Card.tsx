@@ -8,6 +8,8 @@ import {
   modeLabel,
   modeTitle,
   pageUrlFromObsidianUrl,
+  roleLabel,
+  roleTitle,
   startingElapsed,
   titleParts,
   urgencyTier,
@@ -54,6 +56,7 @@ export default function Card({
   const assignee = (card as { assignee?: string }).assignee || "";
   const priority = (card as { priority?: unknown }).priority;
   const mode = (card as { mode?: string }).mode || "";
+  const role = (card as { role?: string }).role || "";
   const activityDate = (card as { activity_date?: string }).activity_date;
   const blockers = ((card as { blockers?: string[] }).blockers ?? []) as string[];
   const upcoming = Boolean((card as { upcoming?: boolean }).upcoming);
@@ -102,6 +105,11 @@ export default function Card({
           ? (event) => {
               event.dataTransfer.effectAllowed = "move";
               event.dataTransfer.setData("text/plain", (card as { id: string }).id);
+              // The vault rides along on a second entry because a topic's id is
+              // its filename and is not unique across vaults: the drop has to
+              // resolve the card the operator actually grabbed, not the first
+              // one carrying the same id.
+              event.dataTransfer.setData("text/vault", (card as { vault?: string }).vault ?? "");
               event.currentTarget.classList.add("dragging");
               onDragStart?.((card as { id: string }).id);
             }
@@ -216,6 +224,11 @@ export default function Card({
               + Assign to me
             </a>
           ) : null}
+          {role && (
+            <span className={`role-badge role-${role}`} title={roleTitle(role)}>
+              {roleLabel(role)}
+            </span>
+          )}
           {priority !== null && priority !== undefined && priority !== "" && (
             <span className="priority-chip" title={`Priority ${String(priority)}`}>
               P{String(priority)}

@@ -18,7 +18,7 @@ three mappers; the single-template rule it established still holds.
 
 | Field | Meaning |
 | --- | --- |
-| `draggable` | Whether the card is draggable and writes a phase on drop. `true` for tasks only: the board writes a task's phase, while a goal's or topic's phase is owned by `vault-cli`. |
+| `draggable` | Whether the card is draggable and writes a phase on drop. `true` for all three kinds: the board writes a task's, a goal's and a topic's phase through one shared route shape, and a todo → planning drop runs that kind's approve command instead. |
 | `menu` | Whether the `⋮` lifecycle menu renders. Also what turns the status controls off for a kind: every status action (complete, defer, abort, hold, resume) lives in that menu. |
 | `detail` | Whether the `📋` button opens the topic detail modal. Topic only. |
 | `assigneeClickable` | Whether the assignee badge is a filter control (`active` state, click toggles the filter) or plain text. `false` for topics: no topic assign route exists. |

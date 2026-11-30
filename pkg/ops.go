@@ -25,6 +25,8 @@ type OpSet struct {
 	FrontmatterClear ops.FrontmatterClearOperation
 	WorkOn           ops.WorkOnOperation
 	Approve          ops.TaskApproveOperation
+	GoalApprove      ops.GoalApproveOperation
+	TopicApprove     ops.TopicApproveOperation
 	Answer           ops.TaskAnswerOperation
 	Defer            ops.DeferOperation
 	Complete         ops.CompleteOperation
@@ -34,6 +36,7 @@ type OpSet struct {
 	GoalDefer        ops.GoalDeferOperation
 	GoalComplete     ops.GoalCompleteOperation
 	TopicShow        ops.EntityShowOperation
+	GoalShow         ops.EntityShowOperation
 	TopicSet         ops.EntitySetOperation
 	TopicClear       ops.EntityClearOperation
 	TopicWorkOn      ops.TopicWorkOnOperation

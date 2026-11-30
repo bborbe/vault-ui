@@ -23,6 +23,11 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
+// baseFixtureTaskCount is how many task pages seedFixture writes outside the
+// deferred set: the sessionless task, the held task, the card-page task, the
+// link-target task, and the two role fixtures the badge and chip specs read.
+const baseFixtureTaskCount = 6
+
 // TestFreePortReturnsABindablePort proves freePort hands back a port the caller
 // can actually bind — the whole harness depends on it and a stale or reused
 // value fails as a confusing bind error much later.
@@ -90,8 +95,8 @@ func TestSeedFixtureParsesThroughTheRealLoader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTasksStrict: %v", err)
 	}
-	if len(tasks) != 4+len(deferredFixtures(time.Now().UTC())) {
-		t.Fatalf("expected %d fixture tasks, got %d", 4+len(deferredFixtures(time.Now().UTC())), len(tasks))
+	if len(tasks) != baseFixtureTaskCount+len(deferredFixtures(time.Now().UTC())) {
+		t.Fatalf("expected %d fixture tasks, got %d", baseFixtureTaskCount+len(deferredFixtures(time.Now().UTC())), len(tasks))
 	}
 	for _, task := range tasks {
 		if task.Name == "Sessionless Fixture Task" && task.ClaudeSessionID() != "" {
@@ -183,7 +188,7 @@ func TestDeferredFixturesAreRemovable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTasksStrict: %v", err)
 	}
-	if len(tasks) != 4 {
-		t.Fatalf("expected the 4 base fixture tasks to survive the cleanup, got %d", len(tasks))
+	if len(tasks) != baseFixtureTaskCount {
+		t.Fatalf("expected the %d base fixture tasks to survive the cleanup, got %d", baseFixtureTaskCount, len(tasks))
 	}
 }

@@ -23,7 +23,7 @@ export default function Board({
   now: Date;
   starting: Set<string>;
   activeAssignees: string[];
-  onDropPhase: (taskID: string, phase: string) => void;
+  onDropPhase: (itemID: string, vault: string, phase: string) => void;
 }) {
   const [dragOver, setDragOver] = useState<string | null>(null);
   const { byColumn } = bucketCards(kind, cards, sort);
@@ -54,12 +54,24 @@ export default function Board({
               onDrop={(event) => {
                 event.preventDefault();
                 setDragOver(null);
+                // The "—" lane is where a card with no recognised phase sits,
+                // not a phase the vault accepts: dropping there would PATCH
+                // phase "unknown" and be refused by the write.
+                if (column === UNKNOWN_COLUMN) return;
                 const taskID = event.dataTransfer.getData("text/plain");
+                const vault = event.dataTransfer.getData("text/vault");
                 // Only a card this board is showing may move: a stale or
-                // foreign drag must not PATCH an id the user cannot see.
+                // foreign drag must not PATCH an id the user cannot see. The
+                // vault is part of the match because a topic id is not unique
+                // across vaults.
                 if (!taskID) return;
-                if (!cards.some((card) => (card as { id: string }).id === taskID)) return;
-                onDropPhase(taskID, column);
+                const dropped = cards.find(
+                  (card) =>
+                    (card as { id: string }).id === taskID &&
+                    ((card as { vault?: string }).vault ?? "") === vault,
+                );
+                if (!dropped) return;
+                onDropPhase(taskID, vault, column);
               }}
             >
               {columnCards.map((card) => (

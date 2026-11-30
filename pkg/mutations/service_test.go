@@ -263,6 +263,9 @@ func opsFactory(vault vaultconfig.Vault) mutations.OpsFactory {
 			TopicClear:       ops.NewTopicClearOperation(topicStore),
 			TopicShow:        ops.NewTopicShowOperation(topicStore),
 			TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
+			GoalShow:         ops.NewGoalShowOperation(goalStore),
+			GoalApprove:      ops.NewGoalApproveOperation(goalStore, clock),
+			TopicApprove:     ops.NewTopicApproveOperation(topicStore, clock),
 		}
 	}
 }
@@ -300,6 +303,9 @@ func opsFactoryWithStarter(
 			TopicClear:       ops.NewTopicClearOperation(topicStore),
 			TopicShow:        ops.NewTopicShowOperation(topicStore),
 			TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
+			GoalShow:         ops.NewGoalShowOperation(goalStore),
+			GoalApprove:      ops.NewGoalApproveOperation(goalStore, clock),
+			TopicApprove:     ops.NewTopicApproveOperation(topicStore, clock),
 		}
 	}
 }
@@ -664,8 +670,8 @@ var _ = Describe("Mutation service", func() {
 
 	Describe("UpdateTaskPhase", func() {
 		It("writes phase and mirrors status to in_progress", func() {
-			result, err := h.service.UpdateTaskPhase(
-				ctx, "personal", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
+			result, err := h.service.UpdatePhase(
+				ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
 			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Phase).To(Equal("execution"))
@@ -675,8 +681,8 @@ var _ = Describe("Mutation service", func() {
 		})
 
 		It("mirrors phase done to status completed", func() {
-			_, err := h.service.UpdateTaskPhase(
-				ctx, "personal", taskOneID, api.UpdatePhaseRequest{Phase: "done"},
+			_, err := h.service.UpdatePhase(
+				ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{Phase: "done"},
 			)
 			Expect(err).NotTo(HaveOccurred())
 			h.drain()
@@ -1074,8 +1080,8 @@ var _ = Describe("Mutation service guard branches", func() {
 			return e
 		}, 400),
 		Entry("task phase", func() error {
-			_, e := h.service.UpdateTaskPhase(
-				ctx, "nope", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
+			_, e := h.service.UpdatePhase(
+				ctx, "task", "nope", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
 			)
 			return e
 		}, 400),
@@ -1168,8 +1174,8 @@ var _ = Describe("Mutation service remaining branches", func() {
 	})
 
 	It("202s update-task-phase for an unknown task and publishes write_failed", func() {
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Missing", api.UpdatePhaseRequest{Phase: "execution"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Missing", api.UpdatePhaseRequest{Phase: "execution"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1247,8 +1253,8 @@ var _ = Describe("Mutation service page-index invalidation", func() {
 			return h
 		}, "24 Tasks", taskOneID),
 		Entry("UpdateTaskPhase", func() *harness {
-			_, err := h.service.UpdateTaskPhase(
-				ctx, "personal", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
+			_, err := h.service.UpdatePhase(
+				ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
 			)
 			Expect(err).NotTo(HaveOccurred())
 			return h
@@ -1407,8 +1413,8 @@ var _ = Describe("Mutation service enqueue failure", func() {
 		Entry("task phase",
 			func() string { return h.readTask(taskOneID) },
 			func() error {
-				_, e := service.UpdateTaskPhase(
-					ctx, "personal", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
+				_, e := service.UpdatePhase(
+					ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{Phase: "execution"},
 				)
 				return e
 			}),
@@ -1593,8 +1599,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 	It("approves a todo task instead of writing the phase and status by hand", func() {
 		h.writeTodoTask("Inbox", "status: next\nphase: todo\nassignee: alice")
 
-		result, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		result, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Phase).To(Equal("planning"))
@@ -1618,8 +1624,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		// manager sweep's ready-to-start bucket.
 		h.writeTodoTask("Inbox", "status: todo\nphase: todo\nassignee: alice")
 
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1632,8 +1638,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 	It("promotes a backlog row to next on approval", func() {
 		h.writeTodoTask("Inbox", "status: backlog\nphase: todo\nassignee: alice")
 
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1648,8 +1654,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		// active must come back active, not queued.
 		h.writeTodoTask("Inbox", "status: in_progress\nphase: todo\nassignee: alice")
 
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1666,8 +1672,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 			"Which database?", "Which region?",
 		)
 
-		result, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{
+		result, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{
 				Phase:   "planning",
 				Answers: []domain.OpenAnswer{{Index: 1, Answer: "Postgres"}},
 			},
@@ -1694,8 +1700,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 			"Inbox", "status: todo\nphase: todo\nassignee: alice", "Which database?",
 		)
 
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1709,8 +1715,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 	It("400s answers carried by a non-planning phase and enqueues no write", func() {
 		h.writeTodoTask("Inbox", "status: todo\nphase: todo\nassignee: alice")
 
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{
 				Phase:   "execution",
 				Answers: []domain.OpenAnswer{{Index: 1, Answer: "yes"}},
 			},
@@ -1726,8 +1732,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 
 	It("400s answers for a task that is not at todo", func() {
 		// TaskOne is at phase planning, so the approval branch cannot run.
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", taskOneID, api.UpdatePhaseRequest{
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{
 				Phase:   "planning",
 				Answers: []domain.OpenAnswer{{Index: 1, Answer: "yes"}},
 			},
@@ -1743,8 +1749,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 	It("resolves an unassigned todo task's owner from the configured current user", func() {
 		h.writeTodoTask("Inbox", "status: todo\nphase: todo")
 
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1755,8 +1761,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		h.cfgPtr.CurrentUser = ""
 		h.writeTodoTask("Inbox", "status: todo\nphase: todo")
 
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(httpStatus(err)).To(Equal(400))
 		Expect(err.Error()).To(ContainSubstring("current_user is not configured"))
@@ -1772,8 +1778,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 
 		// vault-cli advances an already-approved inbox row to planning and
 		// preserves the existing record rather than refusing it.
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1785,8 +1791,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 
 	It("takes the old path for a planning request on a task already past todo", func() {
 		// TaskOne is at phase planning, so this is not an approval.
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", taskOneID, api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1800,8 +1806,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		func(phase string) {
 			h.writeTodoTask("Inbox", "status: todo\nphase: todo\nassignee: alice")
 
-			_, err := h.service.UpdateTaskPhase(
-				ctx, "personal", "Inbox", api.UpdatePhaseRequest{Phase: phase},
+			_, err := h.service.UpdatePhase(
+				ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: phase},
 			)
 			Expect(err).NotTo(HaveOccurred())
 			h.drain()
@@ -1819,8 +1825,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 
 	It("400s a planning request on a missing task only through the queued write", func() {
 		// A request-path read that fails leaves today's behaviour untouched.
-		_, err := h.service.UpdateTaskPhase(
-			ctx, "personal", "Missing", api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Missing", api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -1888,8 +1894,8 @@ var _ = Describe("UpdateTaskPhase answer ordering", func() {
 		}
 		service := newService(spyShow(), answer, approve)
 
-		_, err := service.UpdateTaskPhase(
-			ctx, "personal", taskOneID, api.UpdatePhaseRequest{
+		_, err := service.UpdatePhase(
+			ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{
 				Phase:   "planning",
 				Answers: []domain.OpenAnswer{{Index: 1, Answer: "yes"}},
 			},
@@ -1905,8 +1911,8 @@ var _ = Describe("UpdateTaskPhase answer ordering", func() {
 		approve := &vcmocks.TaskApproveOperation{}
 		service := newService(spyShow(), answer, approve)
 
-		_, err := service.UpdateTaskPhase(
-			ctx, "personal", taskOneID, api.UpdatePhaseRequest{
+		_, err := service.UpdatePhase(
+			ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{
 				Phase:   "planning",
 				Answers: []domain.OpenAnswer{{Index: 9, Answer: "yes"}},
 			},
@@ -1925,8 +1931,8 @@ var _ = Describe("UpdateTaskPhase answer ordering", func() {
 		approve := &vcmocks.TaskApproveOperation{}
 		service := newService(spyShow(), answer, approve)
 
-		_, err := service.UpdateTaskPhase(
-			ctx, "personal", taskOneID, api.UpdatePhaseRequest{Phase: "planning"},
+		_, err := service.UpdatePhase(
+			ctx, "task", "personal", taskOneID, api.UpdatePhaseRequest{Phase: "planning"},
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
@@ -2117,5 +2123,127 @@ var _ = Describe("Mutation service launcher resolution", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Command).To(HavePrefix("/s/cc-private --resume " + uuidOne))
+	})
+})
+
+var _ = Describe("UpdatePhase for goals and topics", func() {
+	var h *harness
+	var ctx context.Context
+
+	BeforeEach(func() {
+		h = newHarness()
+		ctx = context.Background()
+	})
+
+	It("writes a goal's phase and mirrors status to in_progress", func() {
+		result, err := h.service.UpdatePhase(
+			ctx, "goal", "personal", goalOneID, api.UpdatePhaseRequest{Phase: "execution"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Phase).To(Equal("execution"))
+		h.drain()
+
+		content := h.readGoal(goalOneID)
+		Expect(content).To(ContainSubstring("phase: execution"))
+		Expect(content).To(ContainSubstring("status: in_progress"))
+		Expect(h.publisher.PublishGoalUpdatedCallCount()).To(Equal(1))
+		Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(0))
+	})
+
+	It("mirrors a goal's phase done to status completed", func() {
+		_, err := h.service.UpdatePhase(
+			ctx, "goal", "personal", goalOneID, api.UpdatePhaseRequest{Phase: "done"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		h.drain()
+
+		content := h.readGoal(goalOneID)
+		Expect(content).To(ContainSubstring("phase: done"))
+		Expect(content).To(ContainSubstring("status: completed"))
+	})
+
+	It("writes a topic's phase and publishes the topic frame", func() {
+		result, err := h.service.UpdatePhase(
+			ctx, "topic", "personal", topicOneID, api.UpdatePhaseRequest{Phase: "ai_review"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Phase).To(Equal("ai_review"))
+		h.drain()
+
+		content := h.readTopic(topicOneID)
+		Expect(content).To(ContainSubstring("phase: ai_review"))
+		Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+	})
+
+	It("preserves hold on a goal's non-done drop", func() {
+		writeFile(filepath.Join(h.dir, "23 Goals", goalOneID+".md"),
+			"---\nstatus: hold\nphase: planning\n---\n\n# Goal One\n")
+
+		_, err := h.service.UpdatePhase(
+			ctx, "goal", "personal", goalOneID, api.UpdatePhaseRequest{Phase: "execution"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		h.drain()
+
+		content := h.readGoal(goalOneID)
+		Expect(content).To(ContainSubstring("phase: execution"))
+		Expect(content).To(ContainSubstring("status: hold"))
+	})
+
+	It("approves a todo goal instead of writing the phase by hand", func() {
+		writeFile(filepath.Join(h.dir, "23 Goals", goalOneID+".md"),
+			"---\nstatus: next\nphase: todo\n---\n\n# Goal One\n")
+
+		result, err := h.service.UpdatePhase(
+			ctx, "goal", "personal", goalOneID, api.UpdatePhaseRequest{Phase: "planning"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Phase).To(Equal("planning"))
+		h.drain()
+
+		content := h.readGoal(goalOneID)
+		Expect(content).To(ContainSubstring("phase: planning"))
+		// The configured current user, the same provenance a task approval
+		// records — never a hardcoded role literal.
+		Expect(content).To(ContainSubstring("approved_by: fixtureuser"))
+		// Approval is phase-only: the status the row carried is preserved.
+		Expect(content).To(ContainSubstring("status: next"))
+		Expect(content).To(ContainSubstring("approved_at:"))
+	})
+
+	It("approves a todo topic instead of writing the phase by hand", func() {
+		writeFile(filepath.Join(h.dir, "23 Topics", topicOneID+".md"),
+			"---\nstatus: next\nphase: todo\n---\n\n# Topic One\n\n## Goals\n")
+
+		_, err := h.service.UpdatePhase(
+			ctx, "topic", "personal", topicOneID, api.UpdatePhaseRequest{Phase: "planning"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		h.drain()
+
+		content := h.readTopic(topicOneID)
+		Expect(content).To(ContainSubstring("phase: planning"))
+		Expect(content).To(ContainSubstring("approved_by: fixtureuser"))
+		Expect(content).To(ContainSubstring("status: next"))
+	})
+
+	It("refuses answers on a goal, which carries no open questions", func() {
+		_, err := h.service.UpdatePhase(
+			ctx, "goal", "personal", goalOneID,
+			api.UpdatePhaseRequest{
+				Phase:   "planning",
+				Answers: []domain.OpenAnswer{{Index: 0, Answer: "x"}},
+			},
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("no open questions"))
+	})
+
+	It("refuses an unknown kind", func() {
+		_, err := h.service.UpdatePhase(
+			ctx, "widget", "personal", goalOneID, api.UpdatePhaseRequest{Phase: "execution"},
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("unknown kind"))
 	})
 })

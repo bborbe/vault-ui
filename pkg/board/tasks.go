@@ -43,6 +43,7 @@ type taskRow struct {
 	jumpPane          *string
 	jira              *string
 	mode              *string
+	role              *string
 	openQuestions     []domain.OpenQuestion
 }
 
@@ -104,6 +105,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.jumpPane = row.jumpPane
 			visibleTask.jira = row.jira
 			visibleTask.mode = row.mode
+			visibleTask.role = row.role
 			visibleTask.openQuestions = row.openQuestions
 			response := b.taskResponse(vault, visibleTask, row.activityDate)
 			response.HoldReason = b.holdFor(vault, holdKindTask, row.item.Name)
@@ -333,6 +335,7 @@ func (b *board) deriveTaskRow(
 		),
 		jira:          fields.jira,
 		mode:          fields.mode,
+		role:          fields.role,
 		openQuestions: fields.openQuestions,
 	}
 }
@@ -552,6 +555,7 @@ type taskPageFields struct {
 	openQuestions []domain.OpenQuestion
 	jira          *string
 	mode          *string
+	role          *string
 }
 
 // taskPageFields returns the per-task Open Questions and jira/mode values from
@@ -574,6 +578,7 @@ func (b *board) taskPageFieldsFromSource(vault Vault) map[string]taskPageFields 
 			openQuestions: convertOpenQuestions(t.OpenQuestions),
 			jira:          t.Jira,
 			mode:          t.Mode,
+			role:          t.Role,
 		}
 	}
 	return byName
@@ -791,6 +796,7 @@ func (b *board) taskResponse(
 		JumpPane:             row.jumpPane,
 		Jira:                 row.jira,
 		Mode:                 row.mode,
+		Role:                 row.role,
 		OpenQuestions:        openQuestions,
 	}
 }
