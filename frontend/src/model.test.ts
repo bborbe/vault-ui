@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card } from "./model";
 import {
+  CARD_CONFIG,
   UNKNOWN_COLUMN,
   bucketCards,
   cardKey,
@@ -241,5 +242,18 @@ describe("itemKey", () => {
 
   it("keeps topics vault-qualified", () => {
     expect(itemKey("topic", "a", "T")).not.toBe(itemKey("topic", "b", "T"));
+  });
+});
+
+describe("CARD_CONFIG draggable", () => {
+  it("lets every kind start a drag, so the board writes a goal's and a topic's phase too", () => {
+    expect(CARD_CONFIG.task.draggable).toBe(true);
+    expect(CARD_CONFIG.goal.draggable).toBe(true);
+    expect(CARD_CONFIG.topic.draggable).toBe(true);
+  });
+
+  it("keeps the per-kind affordances that are not the drag gesture", () => {
+    expect(CARD_CONFIG.topic.menu).toBe(false);
+    expect(CARD_CONFIG.topic.detail).toBe(true);
   });
 });

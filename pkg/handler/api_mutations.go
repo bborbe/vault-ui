@@ -392,9 +392,12 @@ func NewAssignTaskHandler(m mutations.Service) http.Handler {
 	})
 }
 
-// NewTaskPhaseHandler returns the PATCH /api/tasks/{task_id}/phase handler. The
+// NewPhaseHandler returns the phase handler for one kind ("task", "goal" or
+// "topic"), shared by PATCH /api/tasks/{task_id}/phase, /api/goals/{goal_id}/phase
+// and /api/topics/{topic_id}/phase. Kind is the route's own discriminator, so
+// the body never has to guess it — the same shape NewFlagHandler uses. The
 // write is queued, so the handler answers 202 with the requested phase.
-func NewTaskPhaseHandler(m mutations.Service) http.Handler {
+func NewPhaseHandler(m mutations.Service, kind string) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		vault, ok := requireVault(resp, req)
 		if !ok {
@@ -407,7 +410,7 @@ func NewTaskPhaseHandler(m mutations.Service) http.Handler {
 		if !validateAnswers(resp, body.Answers) {
 			return
 		}
-		result, err := m.UpdateTaskPhase(req.Context(), vault, pathVar(req, "task_id"), body)
+		result, err := m.UpdatePhase(req.Context(), kind, vault, pathVar(req, kind+"_id"), body)
 		if err != nil {
 			writeMutationError(resp, err)
 			return

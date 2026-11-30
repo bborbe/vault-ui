@@ -645,11 +645,16 @@ export default function App() {
     [addToast, ask, optimistic, patchStatus, runTaskCommand],
   );
 
-  // A drop writes a task's phase. Dropping a todo task into Planning is the
-  // operator's approval, so it asks first and may carry answers.
+  // A drop writes a phase. Dropping a todo item into Planning is the
+  // operator's approval, so it asks first and may carry answers — for a task
+  // only, since only a task carries open questions. The gesture is the same
+  // for all three kinds; only the route and the approve command differ, and
+  // the kind names both.
   const dropPhase = useCallback(
-    async (taskID: string, phase: string) => {
-      const card = cards?.find((candidate) => cardKey("task", candidate) === taskID);
+    async (kind: CardKind, itemID: string, vault: string, phase: string) => {
+      const card = cards?.find(
+        (candidate) => cardKey(kind, candidate) === itemKey(kind, vault, itemID),
+      );
       if (!card) {
         addToast("Item not found", true);
         return;
@@ -657,13 +662,13 @@ export default function App() {
       let answers: ApproveResult["answers"] = [];
       if (phase === "planning" && (card as { phase?: string }).phase === "todo") {
         const questions = ((card as { open_questions?: { index: number; text: string }[] }).open_questions ?? []);
-        const approval = await ask<ApproveResult | null>({ type: "approve", questions });
+        const approval = await ask<ApproveResult | null>({ type: "approve", kind, questions });
         if (approval === null) return;
         answers = approval.answers;
       }
       try {
-        const result = await api.updatePhase(taskID, phase, vaultOf(card), answers);
-        optimistic("task", card, { phase: result.phase });
+        const result = await api.updatePhase(routeFor(kind), itemID, phase, vaultOf(card), answers);
+        optimistic(kind, card, { phase: result.phase });
       } catch (err) {
         addToast((err as Error).message, true);
       }
@@ -765,7 +770,7 @@ export default function App() {
             now={now}
             starting={starting}
             activeAssignees={state.assignees}
-            onDropPhase={(taskID, phase) => void dropPhase(taskID, phase)}
+            onDropPhase={(itemID, vault, phase) => void dropPhase(kind, itemID, vault, phase)}
           />
         )}
       </div>

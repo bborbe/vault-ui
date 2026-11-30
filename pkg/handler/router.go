@@ -64,7 +64,11 @@ func CreateHTTPRouter(
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/assign-to-me").
 		Handler(NewAssignTaskHandler(m))
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/phase").
-		Handler(NewTaskPhaseHandler(m))
+		Handler(NewPhaseHandler(m, "task"))
+	router.Methods(http.MethodPatch).Path("/api/goals/{goal_id}/phase").
+		Handler(NewPhaseHandler(m, "goal"))
+	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/phase").
+		Handler(NewPhaseHandler(m, "topic"))
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/flag").
 		Handler(NewFlagHandler(m, "task"))
 	router.Methods(http.MethodPatch).Path("/api/goals/{goal_id}/flag").

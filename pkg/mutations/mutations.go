@@ -149,8 +149,8 @@ type Service interface {
 		ctx context.Context, vault, taskID string, req api.ExecuteCommandRequest,
 	) (api.SessionResponse, error)
 	AssignTaskToMe(ctx context.Context, vault, taskID string) (api.AssignResponse, error)
-	UpdateTaskPhase(
-		ctx context.Context, vault, taskID string, req api.UpdatePhaseRequest,
+	UpdatePhase(
+		ctx context.Context, kind, vault, itemID string, req api.UpdatePhaseRequest,
 	) (api.PhaseUpdateResponse, error)
 	UpdateFlag(
 		ctx context.Context, vault, itemID string, req api.UpdateFlagRequest,

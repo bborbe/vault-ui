@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { SessionResponse, TopicDetailResponse, TopicResponse } from "../types";
+import { kindLabel, type CardKind } from "../model";
 
 // Dialog is the one blocking question the board asks: end a running turn, name
 // a close-out reason, or answer a task's open questions before approving it.
 export type Dialog =
   | { type: "takeover" }
   | { type: "reason"; kind: "task" | "goal"; verb: "abort" }
-  | { type: "approve"; questions: { index: number; text: string }[] };
+  | { type: "approve"; kind: CardKind; questions: { index: number; text: string }[] };
 
 export interface ReasonResult {
   reason: string;
@@ -263,11 +264,11 @@ export function ApproveModal({
       }}
     >
       <div className="modal-content">
-        <h2 id="approve-title">Approve Task</h2>
+        <h2 id="approve-title">Approve {kindLabel(dialog.kind)}</h2>
         <p id="approve-prompt">
           {dialog.questions.length === 0
-            ? "Approving this task moves it to Planning. It has no open questions."
-            : "Approving this task moves it to Planning. Answer what it is waiting on, or leave a field blank."}
+            ? `Approving this ${dialog.kind} moves it to Planning. It has no open questions.`
+            : `Approving this ${dialog.kind} moves it to Planning. Answer what it is waiting on, or leave a field blank.`}
         </p>
         <div className="reason-form" id="approve-form">
           {dialog.questions.map((question, position) => (
