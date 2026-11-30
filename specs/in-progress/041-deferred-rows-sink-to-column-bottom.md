@@ -1,8 +1,9 @@
 ---
-status: prompted
+status: verifying
 approved: "2026-11-30T13:15:32Z"
 generating: "2026-11-30T13:18:53Z"
 prompted: "2026-11-30T13:36:24Z"
+verifying: "2026-11-30T13:55:45Z"
 branch: dark-factory/deferred-rows-sink-to-column-bottom
 ---
 
