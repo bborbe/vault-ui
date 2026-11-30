@@ -63,8 +63,12 @@ var _ = Describe("Mutation handlers", func() {
 				http.MethodPost, "/api/tasks/TaskOne/execute-command"),
 			Entry("assign task", handler.NewAssignTaskHandler(&fakeMutations{}),
 				http.MethodPatch, "/api/tasks/TaskOne/assign-to-me"),
-			Entry("task phase", handler.NewTaskPhaseHandler(&fakeMutations{}),
+			Entry("task phase", handler.NewPhaseHandler(&fakeMutations{}, "task"),
 				http.MethodPatch, "/api/tasks/TaskOne/phase"),
+			Entry("goal phase", handler.NewPhaseHandler(&fakeMutations{}, "goal"),
+				http.MethodPatch, "/api/goals/GoalOne/phase"),
+			Entry("topic phase", handler.NewPhaseHandler(&fakeMutations{}, "topic"),
+				http.MethodPatch, "/api/topics/TopicOne/phase"),
 			Entry("task flag", handler.NewFlagHandler(&fakeMutations{}, "task"),
 				http.MethodPatch, "/api/tasks/TaskOne/flag"),
 			Entry("goal flag", handler.NewFlagHandler(&fakeMutations{}, "goal"),
@@ -376,13 +380,29 @@ var _ = Describe("Mutation handler success paths", func() {
 			recorder := doRequest(handler, method, target, body)
 			Expect(recorder.Code).To(Equal(want))
 		},
-		Entry("task phase", handler.NewTaskPhaseHandler(&fakeMutations{
-			updateTaskPhase: func(
-				context.Context, string, string, api.UpdatePhaseRequest,
+		Entry("task phase", handler.NewPhaseHandler(&fakeMutations{
+			updatePhase: func(
+				context.Context, string, string, string, api.UpdatePhaseRequest,
 			) (api.PhaseUpdateResponse, error) {
 				return api.PhaseUpdateResponse{Status: "success"}, nil
 			},
-		}), http.MethodPatch, "/api/tasks/TaskOne/phase?vault=personal",
+		}, "task"), http.MethodPatch, "/api/tasks/TaskOne/phase?vault=personal",
+			`{"phase":"execution"}`, http.StatusAccepted),
+		Entry("goal phase", handler.NewPhaseHandler(&fakeMutations{
+			updatePhase: func(
+				context.Context, string, string, string, api.UpdatePhaseRequest,
+			) (api.PhaseUpdateResponse, error) {
+				return api.PhaseUpdateResponse{Status: "success"}, nil
+			},
+		}, "goal"), http.MethodPatch, "/api/goals/GoalOne/phase?vault=personal",
+			`{"phase":"execution"}`, http.StatusAccepted),
+		Entry("topic phase", handler.NewPhaseHandler(&fakeMutations{
+			updatePhase: func(
+				context.Context, string, string, string, api.UpdatePhaseRequest,
+			) (api.PhaseUpdateResponse, error) {
+				return api.PhaseUpdateResponse{Status: "success"}, nil
+			},
+		}, "topic"), http.MethodPatch, "/api/topics/TopicOne/phase?vault=personal",
 			`{"phase":"execution"}`, http.StatusAccepted),
 		Entry("goal status", handler.NewGoalStatusHandler(&fakeMutations{
 			updateGoalStatus: func(

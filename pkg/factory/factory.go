@@ -76,6 +76,8 @@ func CreateOpSet(
 		FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.GetTasksDir()),
 		WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory),
 		Approve:          ops.NewTaskApproveOperation(taskStore, currentDateTime),
+		GoalApprove:      ops.NewGoalApproveOperation(goalStore, currentDateTime),
+		TopicApprove:     ops.NewTopicApproveOperation(topicStore, currentDateTime),
 		Answer:           ops.NewTaskAnswerOperation(taskStore),
 		Defer:            ops.NewDeferOperation(taskStore, dailyStore, currentDateTime),
 		Complete:         ops.NewCompleteOperation(taskStore, dailyStore, currentDateTime, interactionCounter, goalComplete),

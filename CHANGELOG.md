@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **goal and topic cards drag between phase columns.** The board's drop gesture was task-only because the client hardcoded `/api/tasks/<id>/phase` and the server served no other phase route; a goal or topic card did not even start a drag. All three kinds now share one drag/drop path: `CARD_CONFIG.draggable` is `true` for every kind, `updatePhase` takes the kind the way `updateFlag` already does, and one `NewPhaseHandler(m, kind)` serves `PATCH /api/{tasks,goals,topics}/{id}/phase`. The todo → planning drop still runs the operator's approval rather than writing the phase by hand — now through `GoalApproveOperation` / `TopicApproveOperation`, which the pinned `vault-cli v0.200.7` already ships. A goal or topic request carrying `answers` is refused, since only a task has open questions
+
 ## v0.122.0
 
 - feat: **the board shows who a row is for, and filters on it.** A card carries a `role` badge — `👤 human`, `🤖 agent`, `🧭 manager` — rendered from the page's own `role:` value and silent when the page declares none. The filter bar becomes two quick chips (`● Live`, `👤 Human`) with `Upcoming` and `Sort` moved into a `More` popover; the Human chip filters to `role: human` and is carried in the URL as `?role=human`. Rows that declare no role are excluded while the chip is on, which its tooltip states. This is the split `assignee` could never make: a headless worker keeps the operator's name on the task it holds — measured 2026-11-30, 240 open rows carried `assignee: bborbe`, 113 of them held by a fleet session and only 23 declaring `role: human`.

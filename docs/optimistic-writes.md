@@ -1,8 +1,10 @@
 # Optimistic writes
 
-Nine frontmatter-writing routes answer before the vault file is touched:
+Eleven frontmatter-writing routes answer before the vault file is touched:
 
 - `PATCH /api/tasks/{id}/phase`
+- `PATCH /api/goals/{id}/phase`
+- `PATCH /api/topics/{id}/phase`
 - `PATCH /api/tasks/{id}/status`
 - `PATCH /api/tasks/{id}/flag`
 - `PATCH /api/tasks/{id}/assign-to-me`

@@ -439,7 +439,7 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
     holdTitle: "On hold — blocked, not actively worked",
   },
   goal: {
-    draggable: false,
+    draggable: true,
     menu: true,
     detail: false,
     assigneeClickable: true,
@@ -452,7 +452,7 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
     holdTitle: "On hold — paused, not actively worked",
   },
   topic: {
-    draggable: false,
+    draggable: true,
     menu: false,
     detail: true,
     assigneeClickable: false,

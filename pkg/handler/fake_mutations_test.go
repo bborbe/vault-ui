@@ -28,9 +28,9 @@ type fakeMutations struct {
 	executeTaskCommand func(
 		context.Context, string, string, api.ExecuteCommandRequest,
 	) (api.SessionResponse, error)
-	assignTaskToMe  func(context.Context, string, string) (api.AssignResponse, error)
-	updateTaskPhase func(
-		context.Context, string, string, api.UpdatePhaseRequest,
+	assignTaskToMe func(context.Context, string, string) (api.AssignResponse, error)
+	updatePhase    func(
+		context.Context, string, string, string, api.UpdatePhaseRequest,
 	) (api.PhaseUpdateResponse, error)
 	updateFlag func(
 		context.Context, string, string, api.UpdateFlagRequest,
@@ -128,10 +128,10 @@ func (f *fakeMutations) AssignTaskToMe(
 	return f.assignTaskToMe(ctx, vault, taskID)
 }
 
-func (f *fakeMutations) UpdateTaskPhase(
-	ctx context.Context, vault, taskID string, req api.UpdatePhaseRequest,
+func (f *fakeMutations) UpdatePhase(
+	ctx context.Context, kind, vault, itemID string, req api.UpdatePhaseRequest,
 ) (api.PhaseUpdateResponse, error) {
-	return f.updateTaskPhase(ctx, vault, taskID, req)
+	return f.updatePhase(ctx, kind, vault, itemID, req)
 }
 
 func (f *fakeMutations) UpdateFlag(

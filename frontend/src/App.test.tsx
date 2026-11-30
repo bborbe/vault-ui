@@ -229,3 +229,65 @@ describe("App", () => {
     });
   });
 });
+
+describe("dragging a goal card", () => {
+  it("PATCHes the goal's own phase route, and the card is draggable", async () => {
+    window.history.replaceState({}, "", "/?view=goals");
+    const goals = [
+      {
+        id: "g-1",
+        title: "Ship the goal",
+        status: "in_progress",
+        phase: "todo",
+        vault: "private-personal",
+        obsidian_url: "obsidian://open?vault=private-personal&file=24%20Goals%2FShip.md",
+        blocked_by: [],
+        blocked: false,
+        blockers: [],
+        upcoming: false,
+        recently_completed: false,
+        goals: [],
+        flag: false,
+        priority: 1,
+        open_questions: [],
+      },
+    ];
+    const calls: { url: string; method: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        calls.push({ url: String(url), method });
+        const body = (value: unknown) =>
+          Promise.resolve({ ok: true, status: 202, json: async () => value });
+        if (String(url).startsWith("/api/goals") && method === "PATCH") {
+          return body({ status: "success", phase: "execution" });
+        }
+        if (String(url).startsWith("/api/goals")) return body(goals);
+        if (String(url).startsWith("/api/tasks")) return body([]);
+        if (String(url).startsWith("/api/topics")) return body([]);
+        if (String(url).startsWith("/api/source-status")) return body({ unavailable: false });
+        if (String(url).startsWith("/api/vaults")) return body([{ name: "private-personal", source: true }]);
+        if (String(url).startsWith("/api/assignees")) return body({ named: [], has_unassigned: false });
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      }),
+    );
+
+    render(<App />);
+    const title = await screen.findByRole("link", { name: /Ship the goal/ });
+    const cardEl = title.closest(".task-card") as HTMLElement;
+    expect(cardEl).not.toBeNull();
+    expect(cardEl.getAttribute("draggable")).toBe("true");
+
+    const column = document.querySelector('.kanban-column[data-phase="execution"] .cards') as HTMLElement;
+    expect(column).not.toBeNull();
+    fireEvent.drop(column, { dataTransfer: { getData: () => "g-1" } });
+
+    await waitFor(() => {
+      expect(
+        calls.some((call) => call.method === "PATCH" && call.url.startsWith("/api/goals/g-1/phase")),
+      ).toBe(true);
+    });
+    expect(calls.some((call) => call.url.startsWith("/api/tasks/g-1/phase"))).toBe(false);
+  });
+});

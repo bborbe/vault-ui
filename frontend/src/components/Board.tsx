@@ -23,7 +23,7 @@ export default function Board({
   now: Date;
   starting: Set<string>;
   activeAssignees: string[];
-  onDropPhase: (taskID: string, phase: string) => void;
+  onDropPhase: (itemID: string, vault: string, phase: string) => void;
 }) {
   const [dragOver, setDragOver] = useState<string | null>(null);
   const { byColumn } = bucketCards(kind, cards, sort);
@@ -58,8 +58,12 @@ export default function Board({
                 // Only a card this board is showing may move: a stale or
                 // foreign drag must not PATCH an id the user cannot see.
                 if (!taskID) return;
-                if (!cards.some((card) => (card as { id: string }).id === taskID)) return;
-                onDropPhase(taskID, column);
+                const dropped = cards.find((card) => (card as { id: string }).id === taskID);
+                if (!dropped) return;
+                // The drag payload is the bare id for every kind; the card's
+                // vault rides along separately because a topic name is not
+                // unique across vaults.
+                onDropPhase(taskID, (dropped as { vault?: string }).vault ?? "", column);
               }}
             >
               {columnCards.map((card) => (
