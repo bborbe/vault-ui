@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.122.0
 
 - feat: **the board shows who a row is for, and filters on it.** A card carries a `role` badge — `👤 human`, `🤖 agent`, `🧭 manager` — rendered from the page's own `role:` value and silent when the page declares none. The filter bar becomes two quick chips (`● Live`, `👤 Human`) with `Upcoming` and `Sort` moved into a `More` popover; the Human chip filters to `role: human` and is carried in the URL as `?role=human`. Rows that declare no role are excluded while the chip is on, which its tooltip states. This is the split `assignee` could never make: a headless worker keeps the operator's name on the task it holds — measured 2026-11-30, 240 open rows carried `assignee: bborbe`, 113 of them held by a fleet session and only 23 declaring `role: human`.
 
