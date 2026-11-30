@@ -53,6 +53,7 @@ var _ = Describe("task-list payload parity", func() {
 			"claude_session_started",
 			"completed_date",
 			"defer_date",
+			"deferred",
 			"description",
 			"due_date",
 			"flag",
@@ -95,11 +96,12 @@ var _ = Describe("deferred-visibility parity", func() {
 		deferVal string
 		visible  bool
 		upcoming bool
+		deferred bool
 	}{
-		{"InsideWindow", now.Add(2 * time.Hour).Format(time.RFC3339), true, true},
-		{"Past", now.Add(-24 * time.Hour).Format(time.RFC3339), true, false},
-		{"FarFuture", now.Add(30 * 24 * time.Hour).Format(time.RFC3339), false, false},
-		{"Undated", "", true, false},
+		{"InsideWindow", now.Add(2 * time.Hour).Format(time.RFC3339), true, true, false},
+		{"Past", now.Add(-24 * time.Hour).Format(time.RFC3339), true, false, false},
+		{"FarFuture", now.Add(30 * 24 * time.Hour).Format(time.RFC3339), true, false, true},
+		{"Undated", "", true, false, false},
 	}
 
 	items := func() []ops.TaskListItem {
@@ -127,6 +129,7 @@ var _ = Describe("deferred-visibility parity", func() {
 		var taskRows []struct {
 			ID       string `json:"id"`
 			Upcoming bool   `json:"upcoming"`
+			Deferred bool   `json:"deferred"`
 		}
 		Expect(json.Unmarshal(body.Identity, &taskRows)).To(Succeed())
 
@@ -135,29 +138,31 @@ var _ = Describe("deferred-visibility parity", func() {
 		topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 
-		taskByID := map[string]bool{}
+		type flags struct{ upcoming, deferred bool }
+		taskByID := map[string]flags{}
 		for _, row := range taskRows {
-			taskByID[row.ID] = row.Upcoming
+			taskByID[row.ID] = flags{row.Upcoming, row.Deferred}
 		}
-		goalByID := map[string]bool{}
+		goalByID := map[string]flags{}
 		for _, goal := range goals {
-			goalByID[goal.ID] = goal.Upcoming
+			goalByID[goal.ID] = flags{goal.Upcoming, goal.Deferred}
 		}
-		topicByID := map[string]bool{}
+		topicByID := map[string]flags{}
 		for _, topic := range topics {
-			topicByID[topic.ID] = topic.Upcoming
+			topicByID[topic.ID] = flags{topic.Upcoming, topic.Deferred}
 		}
 
-		for label, byID := range map[string]map[string]bool{
+		for label, byID := range map[string]map[string]flags{
 			"tasks":  taskByID,
 			"goals":  goalByID,
 			"topics": topicByID,
 		} {
 			for _, f := range fixtures {
-				upcoming, present := byID[f.name]
+				got, present := byID[f.name]
 				if f.visible {
 					Expect(present).To(BeTrue(), "%s: %s should be visible", label, f.name)
-					Expect(upcoming).To(Equal(f.upcoming), "%s: %s upcoming flag", label, f.name)
+					Expect(got.upcoming).To(Equal(f.upcoming), "%s: %s upcoming flag", label, f.name)
+					Expect(got.deferred).To(Equal(f.deferred), "%s: %s deferred flag", label, f.name)
 					continue
 				}
 				Expect(present).To(BeFalse(), "%s: %s should be hidden", label, f.name)

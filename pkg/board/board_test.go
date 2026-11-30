@@ -617,7 +617,7 @@ var _ = Describe("ListTasks", func() {
 	})
 
 	DescribeTable("applies the defer/upcoming window",
-		func(deferDate string, hours int, visible bool, upcoming bool) {
+		func(deferDate string, hours int, visible, upcoming, deferred bool) {
 			h := newHarness(item("Task", func(i *ops.TaskListItem) { i.DeferDate = deferDate }))
 			responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{
 				UpcomingHours: hours,
@@ -629,12 +629,34 @@ var _ = Describe("ListTasks", func() {
 			}
 			Expect(responses).To(HaveLen(1))
 			Expect(responses[0].Upcoming).To(Equal(upcoming))
+			if deferred {
+				Expect(responses[0].Deferred).To(BeTrue())
+			} else {
+				Expect(responses[0].Deferred).To(BeFalse())
+			}
 		},
-		Entry("no defer date", "", 8, true, false),
-		Entry("deferred in the past", "2020-01-01", 8, true, false),
-		Entry("deferred far future", "2099-01-01", 8, false, false),
-		Entry("deferred inside the window", "2026-10-05", 168, true, true),
+		Entry("no defer date", "", 8, true, false, false),
+		Entry("deferred in the past", "2020-01-01", 8, true, false, false),
+		Entry("deferred far future", "2099-01-01", 8, true, false, true),
+		Entry("deferred inside the window", "2026-10-05", 168, true, true, false),
 	)
+
+	It("moves a row from deferred to upcoming as the window widens", func() {
+		deferDate := baseTime.Add(100 * time.Hour).Format(time.RFC3339)
+		h := newHarness(item("Task", func(i *ops.TaskListItem) { i.DeferDate = deferDate }))
+
+		narrow, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(narrow).To(HaveLen(1))
+		Expect(narrow[0].Deferred).To(BeTrue())
+		Expect(narrow[0].Upcoming).To(BeFalse())
+
+		wide, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 168})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wide).To(HaveLen(1))
+		Expect(wide[0].Deferred).To(BeFalse())
+		Expect(wide[0].Upcoming).To(BeTrue())
+	})
 
 	It("marks a recently completed task done and forces phase done", func() {
 		h := newHarness(item("Done", func(i *ops.TaskListItem) {
@@ -974,7 +996,7 @@ var _ = Describe("ListGoals", func() {
 		Entry("non-empty status passes through unchanged", "in_progress", "in_progress"),
 	)
 
-	It("keeps completed and undated goals visible and defers the rest", func() {
+	It("keeps completed and undated goals visible and marks far ones deferred", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{
 			{Name: "Done", Status: "completed"},
@@ -985,14 +1007,44 @@ var _ = Describe("ListGoals", func() {
 		}
 		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 168})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(responses).To(HaveLen(4))
+		Expect(responses).To(HaveLen(5))
 		upcoming := map[string]bool{}
+		deferred := map[string]bool{}
 		for _, response := range responses {
 			upcoming[response.ID] = response.Upcoming
+			deferred[response.ID] = response.Deferred
 		}
 		Expect(upcoming["Soon"]).To(BeTrue())
 		Expect(upcoming["Past"]).To(BeFalse())
+		Expect(deferred["Far"]).To(BeTrue())
+		Expect(deferred["Soon"]).To(BeFalse())
 	})
+
+	DescribeTable("applies the defer/upcoming window to goals",
+		func(deferDate string, hours int, visible, upcoming, deferred bool) {
+			h := newHarness()
+			h.list.items["23 Goals"] = []ops.TaskListItem{
+				{Name: "Goal", Status: "in_progress", DeferDate: deferDate},
+			}
+			responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: hours})
+			Expect(err).NotTo(HaveOccurred())
+			if !visible {
+				Expect(responses).To(BeEmpty())
+				return
+			}
+			Expect(responses).To(HaveLen(1))
+			Expect(responses[0].Upcoming).To(Equal(upcoming))
+			if deferred {
+				Expect(responses[0].Deferred).To(BeTrue())
+			} else {
+				Expect(responses[0].Deferred).To(BeFalse())
+			}
+		},
+		Entry("no defer date", "", 8, true, false, false),
+		Entry("deferred in the past", "2020-01-01", 8, true, false, false),
+		Entry("deferred far future", "2099-01-01", 8, true, false, true),
+		Entry("deferred inside the window", "2026-10-05", 168, true, true, false),
+	)
 
 	It("keeps only live goals when SessionLive is set", func() {
 		const (
@@ -1234,6 +1286,38 @@ var _ = Describe("ListTopics", func() {
 		Expect(*responses[0].Phase).To(Equal("execution"))
 	})
 
+	DescribeTable("applies the defer/upcoming window to topics",
+		func(deferDate string, hours int, visible, upcoming, deferred bool) {
+			h := newHarness()
+			h.list.items["23 Topics"] = []ops.TaskListItem{
+				{Name: "Topic", Status: "in_progress", DeferDate: deferDate},
+			}
+			responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{UpcomingHours: hours})
+			Expect(err).NotTo(HaveOccurred())
+			if !visible {
+				Expect(responses).To(BeEmpty())
+				return
+			}
+			Expect(responses).To(HaveLen(1))
+			Expect(responses[0].Upcoming).To(Equal(upcoming))
+			if deferred {
+				Expect(responses[0].Deferred).To(BeTrue())
+			} else {
+				Expect(responses[0].Deferred).To(BeFalse())
+			}
+			if deferDate == "" {
+				Expect(responses[0].DeferDate).To(BeNil())
+			} else {
+				Expect(responses[0].DeferDate).NotTo(BeNil())
+				Expect(*responses[0].DeferDate).To(Equal(deferDate))
+			}
+		},
+		Entry("no defer date", "", 8, true, false, false),
+		Entry("deferred in the past", "2020-01-01", 8, true, false, false),
+		Entry("deferred far future", "2099-01-01", 8, true, false, true),
+		Entry("deferred inside the window", "2026-10-05", 168, true, true, false),
+	)
+
 	It("carries the flag from the topic row onto the response", func() {
 		// The write path sets the frontmatter field; this is the read half that
 		// makes the card's flag control show it. Without it the two halves can
@@ -1366,6 +1450,8 @@ var _ = Describe("ListTopics", func() {
 			"blockers",
 			"claude_session_id",
 			"claude_session_started",
+			"defer_date",
+			"deferred",
 			"flag",
 			"hold_reason",
 			"id",

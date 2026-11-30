@@ -168,6 +168,37 @@ describe("bucketCards", () => {
     expect(byColumn.get("todo")!.map((c) => c.id)).toEqual(["active", "upcoming", "hold"]);
   });
 
+  it("orders active, upcoming, deferred then hold in one column", () => {
+    const { byColumn } = bucketCards(
+      "task",
+      [
+        { id: "hold", title: "h", phase: "todo", flag: false, priority: 1, status: "hold" } as never,
+        { id: "deferred", title: "d", phase: "todo", flag: false, priority: 1, deferred: true } as never,
+        { id: "upcoming", title: "u", phase: "todo", flag: false, priority: 1, upcoming: true } as never,
+        { id: "active", title: "a", phase: "todo", flag: false, priority: 9 } as never,
+      ],
+      "default",
+    );
+    expect(byColumn.get("todo")!.map((c) => c.id)).toEqual([
+      "active",
+      "upcoming",
+      "deferred",
+      "hold",
+    ]);
+  });
+
+  it("keeps a deferred card out of the done column", () => {
+    const { byColumn } = bucketCards(
+      "task",
+      [
+        { id: "deferred-done", title: "d", phase: "done", flag: false, priority: 1, deferred: true } as never,
+      ],
+      "default",
+    );
+    expect(byColumn.get("todo")!.map((c) => c.id)).toEqual(["deferred-done"]);
+    expect(byColumn.get("done")!.map((c) => c.id)).toEqual([]);
+  });
+
   it("keeps held cards out of the done column", () => {
     const { byColumn } = bucketCards(
       "task",

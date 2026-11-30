@@ -60,6 +60,8 @@ export default function Card({
   const activityDate = (card as { activity_date?: string }).activity_date;
   const blockers = ((card as { blockers?: string[] }).blockers ?? []) as string[];
   const upcoming = Boolean((card as { upcoming?: boolean }).upcoming);
+  const deferred = Boolean((card as { deferred?: boolean }).deferred);
+  const deferDate = (card as { defer_date?: string }).defer_date || "";
   const recentlyCompleted = Boolean((card as { recently_completed?: boolean }).recently_completed);
   const hold = status === "hold";
   const obsidianUrl = (card as { obsidian_url?: string }).obsidian_url || "";
@@ -77,6 +79,7 @@ export default function Card({
     config.extraClass,
     tier === 0 ? "urgency-overdue" : tier === 1 ? "urgency-today" : tier === 2 ? "urgency-scheduled" : "",
     upcoming ? "upcoming" : "",
+    deferred ? "deferred" : "",
     recentlyCompleted || (config.greyWhenTerminal && isTerminal(status)) ? "recently-completed" : "",
     hold ? "on-hold" : "",
     flag ? "flagged" : "",
@@ -174,6 +177,14 @@ export default function Card({
       )}
 
       <HoldReasonRow card={card} flag={flag} status={status} />
+
+      {deferred && deferDate && (
+        <div className="card-deferred">
+          <span className="deferred-badge" title={`Parked until ${deferDate}`}>
+            ⏰ {deferDate.slice(0, 10)}
+          </span>
+        </div>
+      )}
 
       {jira.issueKey && jira.issueUrl && (
         <div className="card-jira">

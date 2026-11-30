@@ -62,6 +62,14 @@ export interface TaskResponse {
   blocked: boolean;
   blockers: string[];
   upcoming: boolean;
+  /**
+   * Deferred is true when the row's `defer_date` falls beyond the upcoming
+   * window: the row is emitted rather than hidden and the card renders it
+   * parked. It is always emitted (no omitempty), false when the row is not
+   * deferred or its defer is inside the window. Upcoming and Deferred are
+   * never both true.
+   */
+  deferred: boolean;
   recently_completed: boolean;
   vault: string;
   goals: string[];
@@ -148,6 +156,13 @@ export interface GoalResponse {
   blocked: boolean;
   blockers: string[];
   upcoming: boolean;
+  /**
+   * Deferred is true when the goal's `defer_date` falls beyond the upcoming
+   * window, on the same terms as TaskResponse.Deferred: always emitted, false
+   * when the goal is not deferred or its defer is inside the window. Upcoming
+   * and Deferred are never both true.
+   */
+  deferred: boolean;
   activity_date?: string;
   session_state?: string;
   /**
@@ -280,12 +295,24 @@ export interface TopicResponse {
    */
   mode?: string;
   /**
+   * DeferDate is the topic page's own `defer_date` frontmatter value, on the
+   * same terms as TaskResponse.DeferDate: always emitted, null when the page
+   * carries none. It is the value a deferred card shows as its date.
+   */
+  defer_date?: string;
+  /**
    * Upcoming is true when the topic's `defer_date` falls inside the upcoming
    * window, on the same terms as TaskResponse.Upcoming: always emitted, false
    * when the topic is not deferred or its defer is in the past. A topic
-   * deferred beyond the window is omitted from the list entirely.
+   * deferred beyond the window is emitted with `deferred` true.
    */
   upcoming: boolean;
+  /**
+   * Deferred is true when the topic's `defer_date` falls beyond the upcoming
+   * window, on the same terms as TaskResponse.Deferred: always emitted, false
+   * when the topic is not deferred or its defer is inside the window.
+   */
+  deferred: boolean;
   /**
    * HoldReason is the wrapper's hold reason for the topic, on the same terms as
    * TaskResponse.HoldReason.

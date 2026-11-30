@@ -160,11 +160,11 @@ func (c *taskBodyCache) Get(
 	body := TaskListBody{Identity: identity, Gzipped: gzipped}
 
 	// The boundary is computed over the snapshot's pre-filter rows, not the
-	// projected responses: the row whose entry instant matters is precisely the
-	// one visibleRow drops, so it is absent from the responses. The `now` here
-	// is read slightly earlier than the one ListTasks reads internally, so the
-	// only possible effect is a conservative (early) rebuild, never a stale
-	// serve.
+	// projected responses: a row deferred beyond now+upcoming_hours is emitted
+	// as deferred and its deferred/upcoming flags flip at the boundary, so its
+	// entry instant still matters. The `now` here is read slightly earlier than
+	// the one ListTasks reads internally, so the only possible effect is a
+	// conservative (early) rebuild, never a stale serve.
 	rows, err := c.rows(ctx, query)
 	if err != nil {
 		glog.Errorf("read task-list rows for key %q query %+v: %v", key, query, err)
@@ -217,8 +217,9 @@ func (c *taskBodyCache) storeLocked(key string, e *taskBodyEntry) {
 //
 // It is computed over the snapshot's pre-filter rows — the rows the visibility
 // filter has not yet dropped — because a deferred row beyond now+upcoming_hours
-// is dropped by visibleRow and is precisely the row whose entry instant matters.
-// Each row's dates and status are read from its item.
+// is emitted as deferred and its deferred/upcoming flags flip at the boundary,
+// so its entry instant still matters. Each row's dates and status are read from
+// its item.
 //
 // The rows arrive one slice per selected vault, exactly as the store publishes
 // them, so the boundary walk allocates nothing: it iterates the shared slices

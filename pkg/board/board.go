@@ -244,7 +244,7 @@ type TopicQuery struct {
 	SessionLive bool
 	// UpcomingHours is the width of the upcoming window, on the same terms as
 	// GoalQuery.UpcomingHours: a topic deferred inside it is marked upcoming,
-	// one deferred beyond it is hidden.
+	// one deferred beyond it is marked deferred.
 	UpcomingHours int
 }
 

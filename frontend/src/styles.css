@@ -520,6 +520,26 @@ h1 {
     padding-top: 0.25rem;
 }
 
+/* The defer date on a parked card — its own full-width row, like .card-blocked. */
+.card-deferred {
+    display: flex;
+    padding-top: 0.25rem;
+}
+
+.deferred-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.7rem;
+    line-height: 1rem;
+    color: #cbd5e1;             /* slate-300 */
+    background: #334155;        /* slate-700 */
+    padding: 1px 7px;
+    border-radius: 999px;
+    max-width: fit-content;
+    white-space: nowrap;
+}
+
 /* Jira key on its own line above the badge row. It is by far the widest badge
    (~84px for "BRO-21953"), so leaving it in .card-footer-left was what pushed
    the action onto a second row on every Jira-backed card. On its own line the
@@ -1110,6 +1130,11 @@ a.obsidian-handoff:hover {
 
 .task-card.upcoming {
     border-left: 4px solid #9ca3af; /* gray-400 — upcoming/deferred */
+    opacity: 0.55;
+}
+
+.task-card.deferred {
+    border-left: 4px solid #9ca3af; /* gray-400 — parked beyond the upcoming window */
     opacity: 0.55;
 }
 
