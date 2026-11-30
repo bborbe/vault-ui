@@ -7,6 +7,8 @@
 package e2e
 
 import (
+	"path/filepath"
+
 	"github.com/mxschmitt/playwright-go"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,22 +17,23 @@ import (
 // The deferred-visibility rule must read the same in all three views. The live
 // vault carries no deferred topics, so the assertion runs against the seeded
 // fixtures: inside-window present and marked `upcoming`, past present and not,
-// far-future absent, undated present and not.
+// far-future present and marked `deferred` with its own date, undated present
+// and not.
 //
 // The fixtures are not torn down here: other specs assert against the same
 // vault, and Ginkgo orders specs across files arbitrarily. The teardown is
 // proved in TestDeferredFixturesAreRemovable (harness_test.go), which runs
 // without a browser and on its own temp vault.
 var _ = Describe("deferred visibility across the three views", func() {
-	views := []struct{ url, card string }{
-		{"/?view=tasks", ".task-card"},
-		{"/?view=goals", ".goal-card"},
-		{"/?view=topics", ".topic-card"},
+	views := []struct{ url, card, dir string }{
+		{"/?view=tasks", ".task-card", "25 Tasks"},
+		{"/?view=goals", ".goal-card", "24 Goals"},
+		{"/?view=topics", ".topic-card", "23 Topics"},
 	}
 
 	for _, view := range views {
 		view := view
-		It("applies the four cases in "+view.url, func() {
+		It("applies the cases in "+view.url, func() {
 			page := newPage(view.url)
 			defer func() { _ = page.Close() }()
 
@@ -61,7 +64,21 @@ var _ = Describe("deferred visibility across the three views", func() {
 			Expect(undated.Count()).To(Equal(1), "an undated row is visible")
 
 			far := card("Defer Fixture Far Future")
-			Expect(far.Count()).To(Equal(0), "a defer beyond the window is hidden")
+			Eventually(func() int {
+				count, err := far.Count()
+				Expect(err).NotTo(HaveOccurred())
+				return count
+			}, "10s", "200ms").Should(Equal(1), "a defer beyond the window is visible")
+			farClass, err := far.GetAttribute("class")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(farClass).To(ContainSubstring("deferred"), "a far-future defer is marked deferred")
+			farText, err := far.InnerText()
+			Expect(err).NotTo(HaveOccurred())
+			rawDefer := stubFrontmatter(
+				filepath.Join(vaultPath, view.dir, "Defer Fixture Far Future.md"),
+			)["defer_date"]
+			Expect(rawDefer).NotTo(BeEmpty(), "the far-future fixture carries a defer_date")
+			Expect(farText).To(ContainSubstring(rawDefer[:10]), "the card shows the defer date as its YYYY-MM-DD prefix")
 		})
 	}
 })

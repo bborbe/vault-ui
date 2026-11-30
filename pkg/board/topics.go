@@ -83,7 +83,9 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		pageFieldsByTopic := b.topicPageFieldsByTopic(vault)
 
 		for _, item := range items {
-			visible, upcoming, deferErr := deferVisibility(ctx, item.DeferDate, now, cutoff)
+			visible, upcoming, deferred, deferErr := deferVisibility(
+				ctx, item.DeferDate, now, cutoff,
+			)
 			if deferErr != nil {
 				return nil, deferErr
 			}
@@ -110,6 +112,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				ObsidianURL:          topicURL(vault, item.Name),
 				Assignee:             strPtr(item.Assignee),
 				Priority:             priorityValue(item.Priority),
+				DeferDate:            strPtr(item.DeferDate),
 				ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 					ctx,
 					b.transcriptProbe(),
@@ -123,6 +126,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Blockers:   blockers,
 				Blocked:    len(blockers) > 0,
 				Upcoming:   upcoming,
+				Deferred:   deferred,
 				HoldReason: b.holdFor(vault, holdKindTopic, item.Name),
 			})
 		}

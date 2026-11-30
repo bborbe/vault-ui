@@ -77,7 +77,7 @@ Lists tasks from one or more vaults.
 | `phase` | no | Comma-separated phases to keep (e.g. `planning,execution`). A task with no phase counts as `todo`. |
 | `assignee` | no | Comma-separated assignee names to keep. An empty value matches unassigned tasks. |
 | `goal` | no | Comma-separated goal names; keeps tasks declaring any of them. |
-| `upcoming_hours` | no | Width of the "upcoming" window for deferred tasks, 0–168 hours (default 8). `0` hides deferred tasks entirely. |
+| `upcoming_hours` | no | Width of the "upcoming" window for deferred tasks, 0–168 hours (default 8). A task deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
 | `session_live` | no | `true` keeps only tasks whose `session_state` is `live` — a Claude session the board can prove is running right now. Default `false`. |
 
 Each task carries `session_state`: `live` when the harness's session registry
@@ -109,7 +109,7 @@ Lists goals from one or more vaults.
 | `vault` | no | Vault name; repeatable, or comma-separated. Omit for every configured vault. |
 | `status` | no | Comma-separated statuses to keep. Omit to keep every status. |
 | `assignee` | no | Comma-separated assignee names to keep. An empty value matches unassigned goals. |
-| `upcoming_hours` | no | Width of the "upcoming" window for deferred goals, 0–168 hours (default 8). `0` hides deferred goals entirely. |
+| `upcoming_hours` | no | Width of the "upcoming" window for deferred goals, 0–168 hours (default 8). A goal deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
 | `session_live` | no | `true` keeps only goals whose `session_state` is `live` — a Claude session the board can prove is running right now. Default `false`. |
 
 Each goal carries `session_state`, derived from its `claude_session_id`: `live`
