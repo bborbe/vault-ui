@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **the board shows who a row is for, and filters on it.** A card carries a `role` badge — `👤 human`, `🤖 agent`, `🧭 manager` — rendered from the page's own `role:` value and silent when the page declares none. The filter bar becomes two quick chips (`● Live`, `👤 Human`) with `Upcoming` and `Sort` moved into a `More` popover; the Human chip filters to `role: human` and is carried in the URL as `?role=human`. Rows that declare no role are excluded while the chip is on, which its tooltip states. This is the split `assignee` could never make: a headless worker keeps the operator's name on the task it holds — measured 2026-11-30, 240 open rows carried `assignee: bborbe`, 113 of them held by a fleet session and only 23 declaring `role: human`.
+
 ## v0.121.0
 
 - feat: serve the React page view on the page route — `GET /v/{vault}/page/{path}` now returns the SPA shell and the client renders the page from the new `GET /api/pages/{vault}/{path}` (`{title, body, obsidian_url, backlinks, hold}`, the vault-markdown renderer's trusted HTML), replacing the server-rendered document that linked a 404ing `/style.css`. `pageview.Service` gains `RenderBody` and the document-wrapper path (`Render`, `buildDocument`, `NewPageHandler`) is removed; the hold badge is carried in the response, so the React page view keeps the server render's parity

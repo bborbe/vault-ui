@@ -7,6 +7,7 @@ export interface BoardState {
   vaults: string[];
   assignees: string[];
   statuses: string[];
+  roles: string[];
   goals: string[];
   liveOnly: boolean;
   view: View;
@@ -51,6 +52,7 @@ export function parseSearch(search: string, upcomingHours: number): BoardState {
   return {
     vaults: params.getAll("vault"),
     assignees: params.getAll("assignee"),
+    roles: params.getAll("role"),
     statuses: statusParams.length > 0 ? statusParams : defaultStatuses(view),
     goals: params.getAll("goal"),
     liveOnly: params.get("session_live") === "true",
@@ -67,6 +69,7 @@ export function buildSearch(state: BoardState): string {
   const params = new URLSearchParams();
   for (const vault of state.vaults) params.append("vault", vault);
   for (const assignee of state.assignees) params.append("assignee", assignee);
+  for (const role of state.roles) params.append("role", role);
   for (const status of state.statuses) params.append("status", status);
   for (const goal of state.goals) params.append("goal", goal);
   if (state.liveOnly) params.set("session_live", "true");
