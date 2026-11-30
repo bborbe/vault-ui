@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.123.0
 
 - feat: **goal and topic cards drag between phase columns.** The board's drop gesture was task-only because the client hardcoded `/api/tasks/<id>/phase` and the server served no other phase route; a goal or topic card did not even start a drag. All three kinds now share one drag/drop path: `CARD_CONFIG.draggable` is `true` for every kind, `updatePhase` takes the kind the way `updateFlag` already does, and one `NewPhaseHandler(m, kind)` serves `PATCH /api/{tasks,goals,topics}/{id}/phase`. The todo → planning drop still runs the operator's approval rather than writing the phase by hand — now through `GoalApproveOperation` / `TopicApproveOperation`, which the pinned `vault-cli v0.200.7` already ships. A goal or topic request carrying `answers` is refused, since only a task has open questions
 
