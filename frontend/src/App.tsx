@@ -187,16 +187,13 @@ export default function App() {
               ? await api.fetchTopics(query, signal)
               : await api.fetchTasks(query, signal);
         const filtered =
-          list
-            .filter(
-              (card) =>
-                state.view !== "topics" ||
-                (matchesStatus(state.statuses, card as TopicResponse) &&
-                  matchesAssignee(state.assignees, card as TopicResponse)),
-            )
-            // Role is filtered here rather than in the fetch: the endpoint has no
-            // role parameter, and the rows are already in hand.
-            .filter((card) => matchesRole(state.roles, card));
+          state.view !== "topics"
+            ? list
+            : list.filter(
+                (card) =>
+                  matchesStatus(state.statuses, card as TopicResponse) &&
+                  matchesAssignee(state.assignees, card as TopicResponse),
+              );
         if (seq !== loadSeq.current) return;
         setCards(mergePending(viewKind, filtered as CardModel[]));
         setError(null);
@@ -717,6 +714,15 @@ export default function App() {
     (card) => (card as { role?: string }).role === "human",
   ).length;
 
+  // The role filter is applied at render, not in the fetch: the endpoint carries
+  // no role parameter, and the rows are already in hand. Filtering inside the
+  // fetch would make the chip a no-op until the next reload — the fetch only
+  // re-runs when its own query inputs change.
+  const visibleCards = useMemo(
+    () => (cards ?? []).filter((card) => matchesRole(state.roles, card)),
+    [cards, state.roles],
+  );
+
   const closeTopic = useCallback(() => {
     openTopicID.current = null;
     setTopic(null);
@@ -753,7 +759,7 @@ export default function App() {
         {cards !== null && (
           <Board
             kind={kind}
-            cards={cards}
+            cards={visibleCards}
             sort={state.sort}
             actions={actions}
             now={now}
