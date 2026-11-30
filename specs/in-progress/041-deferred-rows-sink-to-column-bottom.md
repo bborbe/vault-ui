@@ -1,6 +1,7 @@
 ---
-status: draft
-created: "2026-11-30T14:30:00+01:00"
+status: approved
+approved: "2026-11-30T13:15:32Z"
+branch: dark-factory/deferred-rows-sink-to-column-bottom
 ---
 
 ## Summary
