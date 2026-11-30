@@ -56,12 +56,18 @@ type TaskResponse struct {
 	Blocked              bool     `json:"blocked"`
 	Blockers             []string `json:"blockers"`
 	Upcoming             bool     `json:"upcoming"`
-	RecentlyCompleted    bool     `json:"recently_completed"`
-	Vault                string   `json:"vault"`
-	Goals                []string `json:"goals"`
-	Flag                 bool     `json:"flag"`
-	ActivityDate         *string  `json:"activity_date"`
-	SessionState         *string  `json:"session_state"`
+	// Deferred is true when the row's `defer_date` falls beyond the upcoming
+	// window: the row is emitted rather than hidden and the card renders it
+	// parked. It is always emitted (no omitempty), false when the row is not
+	// deferred or its defer is inside the window. Upcoming and Deferred are
+	// never both true.
+	Deferred          bool     `json:"deferred"`
+	RecentlyCompleted bool     `json:"recently_completed"`
+	Vault             string   `json:"vault"`
+	Goals             []string `json:"goals"`
+	Flag              bool     `json:"flag"`
+	ActivityDate      *string  `json:"activity_date"`
+	SessionState      *string  `json:"session_state"`
 	// Location is the location the attention store reports for the card's live
 	// session (e.g. "local", "pod"), so the wall's live badge can say where the
 	// session runs. It is Go-only (see the package doc) — the superseded Python
@@ -125,8 +131,13 @@ type GoalResponse struct {
 	Blocked              bool     `json:"blocked"`
 	Blockers             []string `json:"blockers"`
 	Upcoming             bool     `json:"upcoming"`
-	ActivityDate         *string  `json:"activity_date"`
-	SessionState         *string  `json:"session_state"`
+	// Deferred is true when the goal's `defer_date` falls beyond the upcoming
+	// window, on the same terms as TaskResponse.Deferred: always emitted, false
+	// when the goal is not deferred or its defer is inside the window. Upcoming
+	// and Deferred are never both true.
+	Deferred     bool    `json:"deferred"`
+	ActivityDate *string `json:"activity_date"`
+	SessionState *string `json:"session_state"`
 	// Flag is the same picked-for-today marker a task carries. The key is always
 	// emitted (no omitempty), so a cleared flag reads back as "flag": false
 	// rather than vanishing from the payload.
@@ -215,11 +226,19 @@ type TopicResponse struct {
 	// and null when the page carries none, on the same terms as
 	// TaskResponse.Mode.
 	Mode *string `json:"mode"`
+	// DeferDate is the topic page's own `defer_date` frontmatter value, on the
+	// same terms as TaskResponse.DeferDate: always emitted, null when the page
+	// carries none. It is the value a deferred card shows as its date.
+	DeferDate *string `json:"defer_date"`
 	// Upcoming is true when the topic's `defer_date` falls inside the upcoming
 	// window, on the same terms as TaskResponse.Upcoming: always emitted, false
 	// when the topic is not deferred or its defer is in the past. A topic
-	// deferred beyond the window is omitted from the list entirely.
+	// deferred beyond the window is emitted with `deferred` true.
 	Upcoming bool `json:"upcoming"`
+	// Deferred is true when the topic's `defer_date` falls beyond the upcoming
+	// window, on the same terms as TaskResponse.Deferred: always emitted, false
+	// when the topic is not deferred or its defer is inside the window.
+	Deferred bool `json:"deferred"`
 	// HoldReason is the wrapper's hold reason for the topic, on the same terms as
 	// TaskResponse.HoldReason.
 	HoldReason *HoldResponse `json:"hold_reason"`

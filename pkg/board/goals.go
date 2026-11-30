@@ -70,6 +70,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 type goalRow struct {
 	item     ops.TaskListItem
 	upcoming bool
+	deferred bool
 }
 
 func (b *board) goalsForVault(
@@ -100,12 +101,13 @@ func (b *board) goalsForVault(
 			rows = append(rows, row)
 			continue
 		}
-		visible, upcoming, err := deferVisibility(ctx, item.DeferDate, now, cutoff)
+		visible, upcoming, deferred, err := deferVisibility(ctx, item.DeferDate, now, cutoff)
 		if err != nil {
 			return nil, err
 		}
 		if visible {
 			row.upcoming = upcoming
+			row.deferred = deferred
 			rows = append(rows, row)
 		}
 	}
@@ -263,6 +265,7 @@ func (b *board) goalResponse(
 		Blocked:              len(blockers) > 0,
 		Blockers:             blockers,
 		Upcoming:             row.upcoming,
+		Deferred:             row.deferred,
 		Flag:                 item.Flag,
 		ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 			ctx,

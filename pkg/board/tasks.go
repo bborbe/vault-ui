@@ -33,6 +33,7 @@ var validPhases = []string{
 type taskRow struct {
 	item              ops.TaskListItem
 	upcoming          bool
+	deferred          bool
 	recentlyCompleted bool
 	phaseOverride     *string
 	blockers          []string
@@ -646,28 +647,29 @@ func pageClaudeSessionStarted(page *domain.Page) *string {
 }
 
 // deferVisibility is the one deferred-visibility rule shared by the Tasks,
-// Goals and Topics list paths: a row with no defer date is visible and not
-// upcoming; a defer in the past is visible; a defer inside the upcoming window
-// is visible and marked upcoming; a defer beyond the window is hidden.
+// Goals and Topics list paths: a row with no defer date is visible and neither
+// upcoming nor deferred; a defer in the past is visible and neither; a defer
+// inside the upcoming window is visible and marked upcoming; a defer beyond the
+// window is visible and marked deferred.
 func deferVisibility(
 	ctx context.Context,
 	deferDate string,
 	now, cutoff time.Time,
-) (visible, upcoming bool, err error) {
+) (visible, upcoming, deferred bool, err error) {
 	if deferDate == "" {
-		return true, false, nil
+		return true, false, false, nil
 	}
 	deferAt, ok := parseDeferDate(deferDate)
 	if !ok {
-		return false, false, errors.Errorf(ctx, "invalid defer_date %q", deferDate)
+		return false, false, false, errors.Errorf(ctx, "invalid defer_date %q", deferDate)
 	}
 	if !deferAt.After(now) {
-		return true, false, nil
+		return true, false, false, nil
 	}
 	if !deferAt.After(cutoff) {
-		return true, true, nil
+		return true, true, false, nil
 	}
-	return false, false, nil
+	return true, false, true, nil
 }
 
 // visibleRow applies the completed/deferred visibility rules, returning the row
@@ -694,11 +696,12 @@ func (b *board) visibleRow(
 		}
 		return row, false, nil
 	}
-	visible, upcoming, err := deferVisibility(ctx, item.DeferDate, now, cutoff)
+	visible, upcoming, deferred, err := deferVisibility(ctx, item.DeferDate, now, cutoff)
 	if err != nil {
 		return row, false, err
 	}
 	row.upcoming = upcoming
+	row.deferred = deferred
 	return row, visible, nil
 }
 
@@ -786,6 +789,7 @@ func (b *board) taskResponse(
 		Blocked:              row.blocked,
 		Blockers:             blockers,
 		Upcoming:             row.upcoming,
+		Deferred:             row.deferred,
 		RecentlyCompleted:    row.recentlyCompleted,
 		Vault:                vault.Name,
 		Goals:                goalsValue(item.Goals),

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: A row deferred beyond the upcoming window is no longer dropped — the Tasks, Goals and Topics list paths share one `deferVisibility` rule that now emits such a row with a new always-emitted `deferred` boolean (`upcoming` and `deferred` are never both true), so the board can park it at the bottom of its column instead of hiding it; `TopicResponse` also gains the `defer_date` the task and goal responses already carry
+
 ## v0.123.0
 
 - feat: **goal and topic cards drag between phase columns.** The board's drop gesture was task-only because the client hardcoded `/api/tasks/<id>/phase` and the server served no other phase route; a goal or topic card did not even start a drag. All three kinds now share one drag/drop path: `CARD_CONFIG.draggable` is `true` for every kind, `updatePhase` takes the kind the way `updateFlag` already does, and one `NewPhaseHandler(m, kind)` serves `PATCH /api/{tasks,goals,topics}/{id}/phase`. The todo → planning drop still runs the operator's approval rather than writing the phase by hand — now through `GoalApproveOperation` / `TopicApproveOperation`, which the pinned `vault-cli v0.200.7` already ships. A goal or topic request carrying `answers` is refused, since only a task has open questions
