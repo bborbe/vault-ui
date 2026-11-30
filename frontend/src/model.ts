@@ -217,10 +217,10 @@ export interface BucketedCards {
 }
 
 // bucketCards places every card in its column. Order within a column is
-// active → upcoming → recently completed → hold: a parked item sinks below
-// everything else. A held card is never placed in Done at all — a parked task
-// is work awaiting a start, not finished work — so a held card whose phase is
-// `done` falls back to Todo.
+// active → upcoming → deferred → recently completed → hold: a parked item sinks
+// below everything else. A held or deferred card is never placed in Done at all
+// — parked work is not finished work — so a held or deferred card whose phase
+// is `done` falls back to Todo.
 export function bucketCards(kind: CardKind, cards: Card[], sort: SortKey): BucketedCards {
   const byColumn = new Map<string, Card[]>();
   for (const column of columnsFor(kind)) byColumn.set(column, []);
@@ -228,6 +228,7 @@ export function bucketCards(kind: CardKind, cards: Card[], sort: SortKey): Bucke
   const pinned: Card[] = [];
   const active: Card[] = [];
   const upcoming: Card[] = [];
+  const deferred: Card[] = [];
   const hold: Card[] = [];
 
   for (const card of cards) {
@@ -238,6 +239,8 @@ export function bucketCards(kind: CardKind, cards: Card[], sort: SortKey): Bucke
     const status = (card as { status?: string }).status;
     if (status === "hold") {
       hold.push(card);
+    } else if (Boolean((card as { deferred?: boolean }).deferred)) {
+      deferred.push(card);
     } else if (Boolean((card as { upcoming?: boolean }).upcoming)) {
       upcoming.push(card);
     } else {
@@ -261,6 +264,14 @@ export function bucketCards(kind: CardKind, cards: Card[], sort: SortKey): Bucke
   // Recently completed go to Done above anything held: a card that just
   // finished outranks a parked one.
   byColumn.set("done", [...byColumn.get("done")!, ...sortCards(pinned, sort, kind)]);
+
+  // Deferred cards sink below upcoming and above held. A deferred card whose
+  // phase is `done` falls back to Todo, the same way a held card does: parked
+  // work is not finished work.
+  for (const card of sortCards(deferred, sort, kind)) {
+    const column = columnFor(kind, (card as { phase?: string }).phase);
+    place(card, column === "done" ? "todo" : column);
+  }
 
   // Held cards are the last group in every column, and never land in Done: a
   // held card whose phase is `done` falls back to Todo. Flag-first ordering

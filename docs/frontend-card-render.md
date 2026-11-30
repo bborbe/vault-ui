@@ -37,6 +37,7 @@ three mappers; the single-template rule it established still holds.
 | Title | `.card-content > h3.task-title`; the anchor links to the in-app page view when the Obsidian deep link resolves (`pageUrlFromObsidianUrl`), else to `obsidian://`; the Obsidian hand-off is the sibling `.obsidian-handoff` anchor (`↗`). |
 | Blocked | `.card-blocked` with the `.blocked-badge` naming every still-open blocker; clicking jumps to that card on the board. |
 | Hold reason | `.card-hold-reason` when claude-wrapper holds a flagged, open row; a reason the card already says is suppressed. |
+| Deferred | `.card-deferred` with a `.deferred-badge` showing `⏰ YYYY-MM-DD` when the row's `deferred` flag is set and it carries a `defer_date`; the card is greyed like an upcoming card. |
 | Jira | `.card-jira` from the page's own `jira:` value, falling back to a key in the title. |
 | Footer left | Flag button, hold badge, assignee badge (or `+ Assign to me`), priority chip, mode pill, and — for topics — the detail button. |
 | Footer right | Activity age, then the session control. |

@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - feat: A row deferred beyond the upcoming window is no longer dropped — the Tasks, Goals and Topics list paths share one `deferVisibility` rule that now emits such a row with a new always-emitted `deferred` boolean (`upcoming` and `deferred` are never both true), so the board can park it at the bottom of its column instead of hiding it; `TopicResponse` also gains the `defer_date` the task and goal responses already carry
+- feat: The board parks a deferred card at the bottom of its column — `bucketCards` groups it between `upcoming` and held (never in Done: a deferred Done-phase card falls back to Todo), the card renders greyed like an upcoming card with its own `defer_date` as a `⏰ YYYY-MM-DD` row, and the e2e far-future fixture now asserts the card is present, marked `deferred` and shows its date instead of asserting it absent
 
 ## v0.123.0
 
