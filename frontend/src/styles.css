@@ -1667,10 +1667,25 @@ a.obsidian-handoff:hover {
     text-decoration: underline;
 }
 
+/* The page variant is a callout, not a badge. It composes with .hold-reason,
+   whose pill shape (999px radius, nowrap, hidden overflow, ellipsised summary)
+   is right for a one-line card row and wrong for a paragraph: a long hold
+   reason inherited the pill and rendered as a rounded blob clipped mid-word.
+   Reset every shape property the card rule sets, rather than only white-space. */
 .page-hold {
+    display: block;
     margin: -1rem 0 1.5rem;
     font-size: 0.85rem;
-    padding: 2px 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border-left: 3px solid #7aa2f7;
+    overflow: visible;
+    white-space: normal;
+}
+
+.page-hold .hold-reason-summary {
+    overflow: visible;
+    text-overflow: clip;
     white-space: normal;
 }
 

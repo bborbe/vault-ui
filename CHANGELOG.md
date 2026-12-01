@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the page view's hold banner renders as a callout instead of a giant pill. `.page-hold` overrode only `white-space: normal` on top of the card-oriented `.hold-reason`, so a long hold reason inherited `border-radius: 999px` and `overflow: hidden` and its flex child kept `text-overflow: ellipsis` — a paragraph-shaped reason rendered as a rounded blob clipped mid-word. The page variant now resets every shape property it inherited (block display, 8px radius, left accent border, visible overflow) and un-ellipsises the summary; the card pill is unchanged.
+
 ## v0.125.0
 
 - feat: Serve the cleanup sweep's task, goal and topic lists from the process-wide page index instead of re-parsing every vault file on each five-minute pass — `factory.CreatePageIndex` builds one `index.PageIndex` in `main.go`'s composition, `CreateOpSet` takes an explicit `listStore` (the mutation path keeps a disk-backed `storage.NewPageStorage`, the cleanup path passes the index), `index.PageIndex.Rescan` joins the run group, and `factory.PageIndexMetrics` counts file reads so each pass logs `[Cleanup] files read=N`. List semantics are unchanged: the index serves metadata-only pages and neither `ops.TaskListItem` nor `cleanup.Item` carries content
