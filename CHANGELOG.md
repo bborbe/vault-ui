@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- chore: bump `github.com/bborbe/vault-cli` to `v0.203.1`, which raises the page-index rebuild cap from 2 to 10 minutes so a 31,003-file folder can finish building. Approve and resume behaviour are unchanged — both new optional dependencies take the flag-off `nil` path
+
 ## v0.125.0
 
 - feat: Serve the cleanup sweep's task, goal and topic lists from the process-wide page index instead of re-parsing every vault file on each five-minute pass — `factory.CreatePageIndex` builds one `index.PageIndex` in `main.go`'s composition, `CreateOpSet` takes an explicit `listStore` (the mutation path keeps a disk-backed `storage.NewPageStorage`, the cleanup path passes the index), `index.PageIndex.Rescan` joins the run group, and `factory.PageIndexMetrics` counts file reads so each pass logs `[Cleanup] files read=N`. List semantics are unchanged: the index serves metadata-only pages and neither `ops.TaskListItem` nor `cleanup.Item` carries content
