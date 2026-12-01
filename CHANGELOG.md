@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.0
 
 - feat: Serve the cleanup sweep's task, goal and topic lists from the process-wide page index instead of re-parsing every vault file on each five-minute pass — `factory.CreatePageIndex` builds one `index.PageIndex` in `main.go`'s composition, `CreateOpSet` takes an explicit `listStore` (the mutation path keeps a disk-backed `storage.NewPageStorage`, the cleanup path passes the index), `index.PageIndex.Rescan` joins the run group, and `factory.PageIndexMetrics` counts file reads so each pass logs `[Cleanup] files read=N`. List semantics are unchanged: the index serves metadata-only pages and neither `ops.TaskListItem` nor `cleanup.Item` carries content
 
