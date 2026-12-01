@@ -90,6 +90,15 @@ func parseDeferDate(value string) (time.Time, bool) {
 	if parsed, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", value); err == nil {
 		return parsed.UTC(), true
 	}
+	// An unquoted YAML timestamp that carries an offset decodes to a nameless
+	// fixed zone, and Go renders a nameless zone by printing the offset in both
+	// the numeric and the zone-name position ("2026-12-31 00:00:00 +0100
+	// +0100"). The branch above requires a real zone name and rejects that
+	// shape, so one such page fails to parse and 500s the whole list instead of
+	// hiding a row.
+	if parsed, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 -0700", value); err == nil {
+		return parsed.UTC(), true
+	}
 	return time.Time{}, false
 }
 
