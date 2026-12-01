@@ -35,6 +35,8 @@ Full system map: [recurring-task-creator/docs/system-map.md](https://github.com/
 make build     # writes ~/Documents/workspaces/go/bin/vault-ui
 ```
 
+⚠️ **That path is the live service's binary.** `make build` runs the frontend build first and embeds the result; a bare `go build -o ~/Documents/workspaces/go/bin/vault-ui .` from a worktree embeds an empty `frontend/dist` and produces a binary that returns `{"detail":"Not Found"}` on every page while `/api/*` still answers 200. See `docs/launchd-service.md` § Upgrade flow.
+
 ## Usage
 
 Start server:

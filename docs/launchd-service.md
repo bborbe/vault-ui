@@ -121,6 +121,8 @@ The `lsof` line is the check that catches a bind-address regression: a `*:8000` 
 
 The plist runs the **built binary** at `~/Documents/workspaces/go/bin/vault-ui`, not the repo checkout — the frontend is embedded in the binary at build time. A `git pull` alone leaves the live board on the old code.
 
+⚠️ **Never write that path with a bare `go build`, and never build into it from a feature worktree.** `frontend/dist` is git-ignored except `.gitkeep`, so a fresh worktree's dist is empty by design. `go build -o ~/Documents/workspaces/go/bin/vault-ui .` there embeds nothing, and the board then returns `{"detail":"Not Found"}` for `/` and every HTML route while `/api/*` keeps answering 200 — the API probes look healthy and the outage reads as a routing bug. `make build` is the only writer of the live path (it runs `types`, then `npm ci && npm run build`, then the Go build); dev builds go to a temp path, and the `assets/index-` probe under "Verify before you swap" is what catches a frontend-less build.
+
 Unlike the other `bborbe` Go tools (`vault-cli`, `dark-factory`, …), which are `make install` → `go install` CLIs with no service attached, vault-ui is a long-running launchd service: there is a process to replace, so an upgrade has two steps, not one.
 
 **Build from the released tag, not from whatever the checkout is on.** `make build` builds the working tree, so on a dirty or stale checkout it ships something that was never released:
@@ -196,6 +198,16 @@ Check `~/Library/Logs/vault-ui.log`. Common causes:
 - `vault-cli` not in the `PATH` env var → `exec: "vault-cli": executable file not found`
 - Port 8000 already in use → `lsof -i :8000`
 - `config.yaml` missing or malformed
+
+### Every page returns `{"detail":"Not Found"}` while `/api/*` works
+
+The embedded frontend is missing: the binary was built without the frontend build — a bare `go build`, or a build from a worktree whose `frontend/dist` held only `.gitkeep`. Confirm:
+
+```bash
+strings -a ~/Documents/workspaces/go/bin/vault-ui | grep -c 'assets/index-'   # 0 = frontend not embedded
+```
+
+Fix: run `make build` from the main checkout, then restart the service. Rebuilding alone is not enough — the running process keeps the binary image it started with until it is restarted.
 
 ### `too many open files`
 
