@@ -372,11 +372,11 @@ func (r *lineRecorder) dataAfter(event string) string {
 }
 
 var _ = Describe("vault-cli pin", func() {
-	It("requires v0.200.7 and never replaces it", func() {
+	It("requires v0.203.1 and never replaces it", func() {
 		content, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 		Expect(err).NotTo(HaveOccurred())
 		text := string(content)
-		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.200.7"))
+		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.203.1"))
 		for _, line := range strings.Split(text, "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "replace") {
