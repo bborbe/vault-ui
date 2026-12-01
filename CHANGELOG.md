@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: Serve the cleanup sweep's task, goal and topic lists from the process-wide page index instead of re-parsing every vault file on each five-minute pass — `factory.CreatePageIndex` builds one `index.PageIndex` in `main.go`'s composition, `CreateOpSet` takes an explicit `listStore` (the mutation path keeps a disk-backed `storage.NewPageStorage`, the cleanup path passes the index), `index.PageIndex.Rescan` joins the run group, and `factory.PageIndexMetrics` counts file reads so each pass logs `[Cleanup] files read=N`. List semantics are unchanged: the index serves metadata-only pages and neither `ops.TaskListItem` nor `cleanup.Item` carries content
+
 ## v0.124.1
 
 - fix: a `defer_date` projected in Go's nameless-zone time form (`2026-12-31 00:00:00 +0100 +0100` — what an unquoted YAML timestamp carrying an offset decodes to) no longer fails the whole list. `parseDeferDate` gained a layout for it beside the existing unquoted-YAML form, so one such page is served instead of answering 500 for every row in its view

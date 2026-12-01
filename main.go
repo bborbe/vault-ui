@@ -11,6 +11,8 @@ import (
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
+	libtime "github.com/bborbe/time"
+	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/events"
@@ -74,6 +76,17 @@ func execute(ctx context.Context) error {
 		hub, sessionSnapshot, writeQueue, vaultSource, holds, dist,
 	)
 
+	// One page index for the process: the cleanup sweep's task, goal and topic
+	// lists are served from it, so a warm pass opens no vault file. It is built
+	// here, not in CreateOpSet, which runs per vault per pass and per mutation.
+	pageIndexMetrics := factory.NewPageIndexMetrics()
+	pageIndex := factory.CreatePageIndex(
+		storage.NewPageStorage(storage.DefaultConfig()),
+		libtime.NewCurrentDateTime(),
+		libtime.NewWaiterDuration(),
+		pageIndexMetrics,
+	)
+
 	limit, err := fdlimit.Raise(ctx)
 	switch {
 	case err == nil:
@@ -102,8 +115,10 @@ func execute(ctx context.Context) error {
 		),
 		sessionSnapshot.Run,
 		holds.Run,
+		pageIndex.Rescan,
 		factory.CreateCleanupSweep(
 			loader, configPath, launches, locks, homeDir,
+			pageIndex, pageIndexMetrics.FileReads,
 		),
 		writeQueue.Consume,
 		factory.CreateHTTPServer(factory.CreateAdminListen(), readiness),

@@ -49,8 +49,14 @@ func CreateConfigLoader(configPath string) config.Loader {
 // CreateOpSet builds the full vault-cli op set for a single vault. The
 // injectable dependencies are parameters so callers and tests can substitute
 // fakes for the session-spawning and publishing behaviour.
+//
+// listStore backs the list operation. The mutation path passes a fresh
+// disk-backed page storage; the cleanup path passes the process-wide page index
+// so its list reads are served from memory. Every other operation keeps its own
+// storage.
 func CreateOpSet(
 	vault *config.Vault,
+	listStore storage.PageStorage,
 	currentDateTime libtime.CurrentDateTime,
 	publisher ops.EscalationPublisher,
 	starter ops.ClaudeSessionStarter,
@@ -66,11 +72,10 @@ func CreateOpSet(
 	dailyStore := storage.NewDailyNoteStorage(storageConfig)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
-	pageStore := storage.NewPageStorage(storageConfig)
 	return vaultui.OpSet{
 		TaskStorage:      taskStore,
 		GoalStorage:      goalStore,
-		List:             ops.NewListOperation(pageStore),
+		List:             ops.NewListOperation(listStore),
 		Show:             ops.NewShowOperation(taskStore),
 		FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, currentDateTime, publisher, vault.Name, vault.GetTasksDir()),
 		FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.GetTasksDir()),

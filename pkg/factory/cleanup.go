@@ -11,7 +11,9 @@ import (
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
+	"github.com/bborbe/vault-cli/pkg/index"
 	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault-cli/pkg/storage"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/cleanup"
@@ -34,19 +36,27 @@ import (
 // cache, launches and locks must be the API's own instances. The race the sweep
 // closes is observed through the same launch registry the launch path writes,
 // and the re-bind write joins the API's per-item critical section.
+//
+// pageIndex serves the sweep's task, goal and topic lists. filesRead reports the
+// page index's running file-read count so each pass can log its delta; a nil
+// filesRead disables that line.
 func CreateCleanupSweep(
 	loader config.Loader,
 	configPath string,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
 	homeDir string,
+	pageIndex index.PageIndex,
+	filesRead func() int64,
 ) run.Func {
 	return func(ctx context.Context) error {
 		cfg, err := vaultconfig.Load(ctx, loader, configPath)
 		if err != nil {
 			return errors.Wrap(ctx, err, "load vault config for cleanup sweep")
 		}
-		sweep := cleanup.NewSweep(cleanupSweepParams(cfg, launches, locks, homeDir))
+		sweep := cleanup.NewSweep(
+			cleanupSweepParams(cfg, launches, locks, homeDir, pageIndex, filesRead),
+		)
 
 		return sweep.RunLoop(ctx)
 	}
@@ -60,6 +70,8 @@ func cleanupSweepParams(
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
 	homeDir string,
+	pageIndex index.PageIndex,
+	filesRead func() int64,
 ) cleanup.SweepParams {
 	byName := make(map[string]vaultconfig.Vault, len(cfg.Vaults))
 	vaults := make([]cleanup.Vault, 0, len(cfg.Vaults))
@@ -83,7 +95,7 @@ func cleanupSweepParams(
 	return cleanup.SweepParams{
 		Vaults: vaults,
 		OpsFor: func(vault cleanup.Vault) cleanup.VaultOps {
-			return cleanupOpsFor(byName[vault.Name])
+			return cleanupOpsFor(byName[vault.Name], pageIndex)
 		},
 		HomeDir:        homeDir,
 		CurrentUser:    cfg.CurrentUser,
@@ -100,12 +112,15 @@ func cleanupSweepParams(
 		SetFieldTimeout:    cleanup.DefaultSetFieldTimeout,
 		LockAcquireTimeout: cleanup.DefaultLockAcquireTimeout,
 		CleanupInterval:    cleanup.DefaultCleanupInterval,
+		FilesRead:          filesRead,
 	}
 }
 
 // cleanupOpsFor builds the vault-cli ops the cleanup sweep needs for one vault.
-func cleanupOpsFor(vault vaultconfig.Vault) cleanup.VaultOps {
-	return newCleanupVaultOps(vaultCLIConfig(vault), mutationOpsFactory(vault))
+// Its list operation reads through listStore — the process-wide page index — so
+// a warm pass opens no vault file; every other operation keeps its own storage.
+func cleanupOpsFor(vault vaultconfig.Vault, listStore storage.PageStorage) cleanup.VaultOps {
+	return newCleanupVaultOps(vaultCLIConfig(vault), vaultOpsFactory(vault, listStore))
 }
 
 // cleanupVaultOps adapts a vault's vault-cli OpSet to the cleanup sweep's

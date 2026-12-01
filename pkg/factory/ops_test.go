@@ -14,6 +14,7 @@ import (
 	"github.com/bborbe/vault-cli/mocks"
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -89,8 +90,19 @@ func snapshotVault(dir string) map[string]string {
 }
 
 // createOpSet builds the real op set from the fixture vault, with fakes for the
-// session-spawning and publishing dependencies.
+// session-spawning and publishing dependencies. Its list operation reads disk
+// directly, the mutation path's behaviour.
 func createOpSet(vaultDir string) vaultui.OpSet {
+	vault := mustVault(vaultDir)
+	return createOpSetWithListStore(
+		vaultDir,
+		storage.NewPageStorage(storage.NewConfigFromVault(vault)),
+	)
+}
+
+// createOpSetWithListStore builds the real op set with the given list store, so
+// a test can route the list operation through the page index.
+func createOpSetWithListStore(vaultDir string, listStore storage.PageStorage) vaultui.OpSet {
 	vault := mustVault(vaultDir)
 
 	starter := &mocks.ClaudeSessionStarter{}
@@ -102,6 +114,7 @@ func createOpSet(vaultDir string) vaultui.OpSet {
 	publisher := ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory())
 	return factory.CreateOpSet(
 		vault,
+		listStore,
 		libtime.NewCurrentDateTime(),
 		publisher,
 		starter,
@@ -241,6 +254,7 @@ var _ = Describe("CreateOpSet", func() {
 			gotScript := ""
 			set := factory.CreateOpSet(
 				vault,
+				storage.NewPageStorage(storage.NewConfigFromVault(vault)),
 				libtime.NewCurrentDateTime(),
 				ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
 				starter,

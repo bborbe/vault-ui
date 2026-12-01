@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/bborbe/vault-cli/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -25,7 +26,8 @@ func cleanupAdapterFixture() (cleanupVaultOps, string) {
 	resolved := vaultconfig.Vault{
 		Name: "test", Path: dir, TasksFolder: "24 Tasks", GoalsFolder: "23 Goals",
 	}
-	ops, ok := cleanupOpsFor(resolved).(*cleanupVaultOps)
+	listStore := storage.NewPageStorage(storage.NewConfigFromVault(vaultCLIConfig(resolved)))
+	ops, ok := cleanupOpsFor(resolved, listStore).(*cleanupVaultOps)
 	Expect(ok).To(BeTrue())
 	return *ops, dir
 }
