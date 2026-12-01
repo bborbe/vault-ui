@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.1
 
 - chore: bump `github.com/bborbe/vault-cli` to `v0.203.1`, which raises the page-index rebuild cap from 2 to 10 minutes so a 31,003-file folder can finish building. Approve and resume behaviour are unchanged — both new optional dependencies take the flag-off `nil` path
 
