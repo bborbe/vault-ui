@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.3
 
 - perf: build the task-status map once per request in the Goals and Topics views instead of once per row — `goalsForVault` and the per-vault Topics loop hoist `taskStatuses(vault.VaultName)` out of their row loops and pass it into `goalResponse`, so a 428-goal view no longer scans the whole cached task list 428 times
 
