@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.7
 
 - fix: The assignee dropdown now reads vault-api's vault-scoped `GET /api/v1/assignees` instead of walking the shrinking task snapshot, so an assignee who appears only on a completed or aborted row is no longer silently dropped; a 4xx vault-filter rejection retries unfiltered, and the pending-write overlay is merged in so an optimistic assignee write still shows before the poll catches up
 
