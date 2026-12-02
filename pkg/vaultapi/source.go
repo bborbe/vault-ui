@@ -276,11 +276,10 @@ func (s *Source) IndexedVaults() []string {
 // pending board writes on top. The index it reads includes completed and aborted
 // rows, so an assignee who appears only on one of those is not dropped.
 //
-// A 4xx StatusError means the endpoint rejected the vault parameter; it is then
-// retried once without a filter and the unfiltered set is returned. The pending
-// union still uses the vaults passed in, so a write to a selected vault is never
-// widened by the fallback. A nil client (the data-only test seam) serves only the
-// pending values.
+// A 4xx StatusError means the endpoint rejected the request; retrying without the
+// filter would widen a vault-scoped dropdown to every vault, so it fails closed.
+// The pending union still uses the vaults passed in. A nil client (the data-only
+// test seam) serves only the pending values.
 func (s *Source) Assignees(ctx context.Context, vaults []string) ([]string, bool, error) {
 	if s.client == nil {
 		named, hasUnassigned := s.pending.PendingAssignees(vaults)
@@ -289,15 +288,13 @@ func (s *Source) Assignees(ctx context.Context, vaults []string) ([]string, bool
 	list, err := s.client.ListAssignees(ctx, vaults)
 	if err != nil {
 		var statusErr StatusError
-		if !stderrors.As(err, &statusErr) || statusErr.Code < 400 || statusErr.Code >= 500 {
-			return nil, false, errors.Wrap(ctx, err, "list assignees")
+		if stderrors.As(err, &statusErr) {
+			// A 4xx means the endpoint rejected the request; retrying unfiltered
+			// would widen a vault-scoped dropdown to every vault, so fail closed.
+			glog.Warningf("vault-api assignees rejected the request (status %d): %v",
+				statusErr.Code, err)
 		}
-		glog.Warningf("vault-api assignees rejected vault filter %v, retrying unfiltered: %v",
-			vaults, err)
-		list, err = s.client.ListAssignees(ctx, nil)
-		if err != nil {
-			return nil, false, errors.Wrap(ctx, err, "list assignees unfiltered")
-		}
+		return nil, false, errors.Wrap(ctx, err, "list assignees")
 	}
 
 	named := make([]string, 0, len(list.Named))

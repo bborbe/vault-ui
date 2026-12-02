@@ -279,29 +279,20 @@ var _ = Describe("Source.TasksForStatus", func() {
 })
 
 var _ = Describe("Source.Assignees", func() {
-	It("retries unfiltered when the vault filter is rejected", func() {
+	It("fails closed when the vault filter is rejected, without widening", func() {
 		var calls int
-		var secondVaults []string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls++
-			if calls == 1 {
-				Expect(r.URL.Query()["vault"]).To(Equal([]string{"personal"}))
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			secondVaults = r.URL.Query()["vault"]
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"named":["alice","bob"],"has_unassigned":true}`))
+			Expect(r.URL.Query()["vault"]).To(Equal([]string{"personal"}))
+			w.WriteHeader(http.StatusBadRequest)
 		}))
 		DeferCleanup(server.Close)
 
 		source := newTestSource(New(Config{BaseURL: server.URL}))
-		named, hasUnassigned, err := source.Assignees(context.Background(), []string{"personal"})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(calls).To(Equal(2))
-		Expect(secondVaults).To(BeEmpty())
-		Expect(named).To(Equal([]string{"alice", "bob"}))
-		Expect(hasUnassigned).To(BeTrue())
+		_, _, err := source.Assignees(context.Background(), []string{"personal"})
+		Expect(err).To(HaveOccurred())
+		// No unfiltered retry: that would widen the dropdown to every vault.
+		Expect(calls).To(Equal(1))
 	})
 
 	It("merges a pending assignee write before any poll", func() {

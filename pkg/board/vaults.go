@@ -70,6 +70,13 @@ func (b *board) ListAssignees(ctx context.Context, vaults []string) (api.Assigne
 	}
 	selected := b.selectVaults(all, vaults)
 
+	// A non-empty filter that matches no configured vault must return nothing, not
+	// every vault: an empty names slice sends no vault parameter, and the endpoint
+	// then answers for the whole index.
+	if len(vaults) > 0 && len(selected) == 0 {
+		return api.AssigneesResponse{}, nil
+	}
+
 	// The test harness has no vault-api source; serve an empty set rather than
 	// dereferencing it.
 	if b.source == nil {

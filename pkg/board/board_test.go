@@ -1858,6 +1858,53 @@ var _ = Describe("ListAssignees", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.Named).To(Equal([]string{"alice", "bob"}))
 	})
+
+	It("returns nothing when a non-empty filter matches no configured vault", func() {
+		called := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			_, _ = w.Write([]byte(`{"named":["everyone"],"has_unassigned":false}`))
+		}))
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.useAssigneesAPI(server)
+		response, err := h.board.ListAssignees(context.Background(), []string{"no-such-vault"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Named).To(BeEmpty())
+		Expect(response.HasUnassigned).To(BeFalse())
+		// The endpoint must not be asked at all: an empty vault slice sends no
+		// filter, which would return every vault's assignees.
+		Expect(called).To(BeFalse())
+	})
+
+	It("returns an error when the endpoint answers 5xx", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.useAssigneesAPI(server)
+		_, err := h.board.ListAssignees(context.Background(), nil)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("returns an error when the endpoint rejects the vault filter, without widening", func() {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.useAssigneesAPI(server)
+		_, err := h.board.ListAssignees(context.Background(), []string{"personal"})
+		Expect(err).To(HaveOccurred())
+		// No unfiltered retry: that would widen the dropdown to every vault.
+		Expect(calls).To(Equal(1))
+	})
 })
 
 var _ = Describe("ListTasks open_questions", func() {
