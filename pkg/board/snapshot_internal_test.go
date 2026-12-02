@@ -22,6 +22,9 @@ import (
 type fakeRevisions struct {
 	mu    sync.Mutex
 	value uint64
+	// asked records the vault name of each Revision call, so a spec can prove
+	// the store asks for the vault it is about to build.
+	asked []string
 	// changed is the set ChangedPagesSince reports and changedOK whether it can
 	// bound it. A test sets them to simulate a per-file mark or a folder-level
 	// one.
@@ -32,10 +35,21 @@ type fakeRevisions struct {
 	pageReads int
 }
 
-func (f *fakeRevisions) Revision(vaultapi.SnapshotKey) uint64 {
+func (f *fakeRevisions) Revision(vaultName string) uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked = append(f.asked, vaultName)
 	return f.value
+}
+
+// lastAsked returns the vault name of the most recent Revision call.
+func (f *fakeRevisions) lastAsked() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.asked) == 0 {
+		return ""
+	}
+	return f.asked[len(f.asked)-1]
 }
 
 func (f *fakeRevisions) bump() {
@@ -73,12 +87,52 @@ func (f *fakeRevisions) PageReads() int {
 type fakeGenerations struct {
 	mu    sync.Mutex
 	value uint64
+	// asked records the vault name of each Generation call.
+	asked []string
 }
 
-func (f *fakeGenerations) Generation() uint64 {
+func (f *fakeGenerations) Generation(vaultName string) uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked = append(f.asked, vaultName)
 	return f.value
+}
+
+// lastAsked returns the vault name of the most recent Generation call.
+func (f *fakeGenerations) lastAsked() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.asked) == 0 {
+		return ""
+	}
+	return f.asked[len(f.asked)-1]
+}
+
+// fakeSessionSnapshot is a sessionGenerationSource — the session snapshot's
+// vault-agnostic refresh count.
+type fakeSessionSnapshot struct {
+	value uint64
+}
+
+func (f fakeSessionSnapshot) Generation() uint64 { return f.value }
+
+// namedGenerations is a generationSource whose value is per vault name, so a
+// spec can move one vault's generation and leave another's alone.
+type namedGenerations struct {
+	mu     sync.Mutex
+	values map[string]uint64
+}
+
+func (n *namedGenerations) Generation(vaultName string) uint64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.values[vaultName]
+}
+
+func (n *namedGenerations) bump(vaultName string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.values[vaultName]++
 }
 
 func (f *fakeGenerations) bump() {
@@ -188,8 +242,8 @@ func numberedRows(marker string, count int) []taskSnapshotRow {
 	return rows
 }
 
-var snapshotVaultA = Vault{Name: "vault-a", Path: "/vault-a", TasksFolder: "24 Tasks"}
-var snapshotVaultB = Vault{Name: "vault-b", Path: "/vault-b", TasksFolder: "24 Tasks"}
+var snapshotVaultA = Vault{Name: "vault-a", VaultName: "vault-a", Path: "/vault-a", TasksFolder: "24 Tasks"}
+var snapshotVaultB = Vault{Name: "vault-b", VaultName: "vault-b", Path: "/vault-b", TasksFolder: "24 Tasks"}
 
 var _ = Describe("taskSnapshotStore", func() {
 	var ctx context.Context
@@ -322,7 +376,9 @@ var _ = Describe("taskSnapshotStore", func() {
 	})
 
 	It("advances the published-rows signal only when a rebuild changes the rows", func() {
-		key := vaultapi.NewSnapshotKey(snapshotVaultA.Path, snapshotVaultA.TasksFolder)
+		key := vaultapi.NewSnapshotKey(
+			snapshotVaultA.VaultName, snapshotVaultA.Path, snapshotVaultA.TasksFolder,
+		)
 		h := newSnapshotHarness(
 			func(_ context.Context, _ Vault, n int) ([]taskSnapshotRow, error) {
 				switch n {
@@ -539,6 +595,112 @@ var _ = Describe("taskSnapshotStore", func() {
 
 		close(release)
 		Eventually(blocked, "5s").Should(BeClosed())
+	})
+
+	It("keys entries by vault name so two vaults sharing a path do not share rows", func() {
+		h := newSnapshotHarness(
+			func(_ context.Context, vault Vault, _ int) ([]taskSnapshotRow, error) {
+				return numberedRows(vault.Name, 1), nil
+			},
+			0,
+		)
+		// Same path and folder, different vault identity: the entry key and the
+		// revision/generation lookups must agree, or the second vault is served
+		// the first's rows.
+		sharedA := Vault{
+			Name: "vault-a", VaultName: "vault-a", Path: "/shared", TasksFolder: "24 Tasks",
+		}
+		sharedB := Vault{
+			Name: "vault-b", VaultName: "vault-b", Path: "/shared", TasksFolder: "24 Tasks",
+		}
+
+		rowsA, err := h.store.List(ctx, sharedA)
+		Expect(err).To(BeNil())
+		Expect(rowsA[0].item.Name).To(Equal("vault-a"))
+
+		rowsB, err := h.store.List(ctx, sharedB)
+		Expect(err).To(BeNil())
+		Expect(rowsB[0].item.Name).To(Equal("vault-b"))
+		Expect(h.Builds()).To(Equal(2))
+	})
+
+	It("asks the revision and generation sources for the vault it builds", func() {
+		h := newSnapshotHarness(rowsBuilder("row"), 0)
+
+		_, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(h.revisions.lastAsked()).To(Equal("vault-a"))
+		Expect(h.generations.lastAsked()).To(Equal("vault-a"))
+	})
+
+	It("takes the refresh path when only the session generation moves", func() {
+		h := newSnapshotHarnessWithHooks(
+			rowsBuilder("row"),
+			snapshotHooks{refresh: allStatusRefresh("refreshed")},
+			0,
+		)
+
+		_, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(h.Builds()).To(Equal(1))
+
+		h.generations.bump()
+		rows, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(h.Builds()).To(Equal(1))
+		Expect(h.Refreshes()).To(Equal(1))
+		Expect(rows[0].item.Status).To(Equal("refreshed"))
+	})
+
+	It("refreshes only the vault whose session generation moved", func() {
+		var builds, refreshes int
+		gens := &namedGenerations{values: map[string]uint64{}}
+		store := newTaskSnapshotStore(taskSnapshotParams{
+			Build: func(_ context.Context, vault Vault) ([]taskSnapshotRow, error) {
+				builds++
+				return namedRows(vault.Name), nil
+			},
+			Refresh: func(
+				_ context.Context, _ Vault, rows []taskSnapshotRow,
+			) ([]taskSnapshotRow, error) {
+				refreshes++
+				return rows, nil
+			},
+			Revisions:   &fakeRevisions{},
+			Generations: gens,
+		})
+
+		_, err := store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		_, err = store.List(ctx, snapshotVaultB)
+		Expect(err).To(BeNil())
+		Expect(builds).To(Equal(2))
+
+		// A move in vault-b's generation leaves vault-a's rows alone.
+		gens.bump("vault-b")
+		_, err = store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(builds).To(Equal(2))
+		Expect(refreshes).To(Equal(0))
+
+		// vault-b takes the cheap refresh rather than a rebuild.
+		_, err = store.List(ctx, snapshotVaultB)
+		Expect(err).To(BeNil())
+		Expect(builds).To(Equal(2))
+		Expect(refreshes).To(Equal(1))
+	})
+
+	It("combines the session snapshot generation with the vault's session revision", func() {
+		sessions := fakeSessionSnapshot{value: 5}
+		source := vaultapi.NewSourceFromData(
+			[]vaultapi.Task{{Title: "T", Vault: "vault-a"}}, nil, nil, nil,
+		)
+		gens := taskGenerations{sessions: sessions, source: source}
+
+		// vault-a carries one session revision on top of the snapshot's five.
+		Expect(gens.Generation("vault-a")).To(Equal(uint64(6)))
+		// A vault the source has not seen contributes only the snapshot's count.
+		Expect(gens.Generation("vault-zzz")).To(Equal(uint64(5)))
 	})
 })
 

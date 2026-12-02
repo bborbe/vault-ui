@@ -22,15 +22,19 @@ import (
 const DefaultPollInterval = 10 * time.Second
 
 // Source polls vault-api, caches the fetched lists per vault, and advances a
-// global revision whenever any list's content changes. It is both the board's
-// task/goal/topic read source and its board.IndexRevisions: vault-api has no
-// push revision signal, so this poll is the freshness model.
+// per-vault revision whenever that vault's list content changes. It is both the
+// board's task/goal/topic read source and its board.IndexRevisions: vault-api
+// has no push revision signal, so this poll is the freshness model.
 //
-// The revision is deliberately global, not per vault: the board's snapshot store
-// keys on a (path, folder) page-index key, which does not carry vault-api's vault
-// name, so mapping the key to a vault would need a path→name table for a
-// per-vault signal that buys little. A change in any vault rebuilds every vault's
-// snapshot — correct, only coarser than the page index was.
+// Each vault carries two monotonic counters. The page revision covers every
+// field of the vault's tasks, goals and topics except the two session-volatile
+// task fields (`updated_at` and `claude_session_id`), so a page change moves it
+// and the board rebuilds that vault's task snapshot. The session revision covers
+// exactly those two fields, so a session-only change — a task file's mtime bump,
+// which is what a live session writes — takes the board's cheap session refresh
+// instead of a full rebuild. A change in one vault never moves another vault's
+// counters, and the counters are keyed by the vault-api vault name the list
+// reads already take.
 type Source struct {
 	client   Client
 	interval time.Duration
@@ -41,11 +45,13 @@ type Source struct {
 	// Refresh callers.
 	refreshMu sync.Mutex
 
-	mu       sync.RWMutex
-	revision uint64
-	tasks    []Task
-	goals    []Goal
-	topics   []Topic
+	mu sync.RWMutex
+	// revisions holds one entry per vault the source has seen, keyed by the
+	// normalised vault name.
+	revisions map[string]*vaultRevision
+	tasks     []Task
+	goals     []Goal
+	topics    []Topic
 	// vaults is the coverage set from the last successful tasks poll: the
 	// vaults vault-api reported serving. Nil means no coverage claim (no poll
 	// yet, or a server that predates the field); an empty non-nil slice means
@@ -53,7 +59,6 @@ type Source struct {
 	vaults      []string
 	loaded      bool
 	unavailable bool
-	lastHash    [32]byte
 
 	// pending lays board writes vault-api has not reflected yet over the
 	// cached rows the list path serves.
@@ -63,9 +68,10 @@ type Source struct {
 // NewSource returns a Source polling client every DefaultPollInterval.
 func NewSource(client Client) *Source {
 	return &Source{
-		client:   client,
-		interval: DefaultPollInterval,
-		pending:  NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
+		client:    client,
+		interval:  DefaultPollInterval,
+		revisions: map[string]*vaultRevision{},
+		pending:   NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
 	}
 }
 
@@ -74,17 +80,26 @@ func NewSource(client Client) *Source {
 // NewSource + Run. vaults is the coverage set: nil means unknown, an empty
 // non-nil slice means the source serves nothing.
 func NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source {
-	return &Source{
-		interval: DefaultPollInterval,
-		tasks:    tasks,
-		goals:    goals,
-		topics:   topics,
-		vaults:   vaults,
-		loaded:   true,
-		revision: 1,
-		lastHash: hashLists(tasks, goals, topics),
-		pending:  NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
+	s := &Source{
+		interval:  DefaultPollInterval,
+		tasks:     tasks,
+		goals:     goals,
+		topics:    topics,
+		vaults:    vaults,
+		loaded:    true,
+		revisions: map[string]*vaultRevision{},
+		pending:   NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
 	}
+	for name, hashes := range hashVaults(tasks, goals, topics) {
+		s.revisions[name] = &vaultRevision{
+			pageHash:    hashes.page,
+			sessionHash: hashes.session,
+			page:        1,
+			session:     1,
+			present:     true,
+		}
+	}
+	return s
 }
 
 // RecordPending records the fields a successful board write set on (vault,
@@ -174,17 +189,16 @@ func (s *Source) poll(ctx context.Context) error {
 		s.setUnavailable(true)
 		return errors.Wrap(ctx, err, "poll topics")
 	}
-	hash := hashLists(tasks, goals, topics)
+	hashes := hashVaults(tasks, goals, topics)
 
 	s.mu.Lock()
-	changed := !s.loaded || hash != s.lastHash
+	changed := !s.loaded
 	s.tasks, s.goals, s.topics = tasks, goals, topics
 	s.vaults = vaults
-	s.lastHash = hash
 	s.loaded = true
 	s.unavailable = false
-	if changed {
-		s.revision++
+	if s.advanceRevisionsLocked(hashes) {
+		changed = true
 	}
 	onChange := s.onChange
 	s.mu.Unlock()
@@ -240,29 +254,223 @@ func (s *Source) Topics(vaultName string) []Topic {
 	return filterTopics(s.topics, vaultName)
 }
 
-// Revision implements board.IndexRevisions. The global revision advances when
-// any vault's list content changes, and also when the pending-write overlay
-// changes: the board caches its task snapshot by this revision, so a write
-// recorded on the overlay must move it or the cached pre-write rows are served.
-func (s *Source) Revision(_ SnapshotKey) uint64 {
-	s.mu.RLock()
-	revision := s.revision
-	s.mu.RUnlock()
-	return revision + s.pending.Version()
+// TaskVolatileFields is a task's session-volatile projection: the two fields a
+// session-only source move can change, with the pending-write overlay applied.
+type TaskVolatileFields struct {
+	Title           string
+	UpdatedAt       string
+	ClaudeSessionID string
 }
 
-// hashLists hashes the three lists so a change in any item advances the
-// revision.
-func hashLists(tasks []Task, goals []Goal, topics []Topic) [32]byte {
-	payload, err := json.Marshal(struct {
+// TaskVolatile returns each task's current `updated_at` and
+// `claude_session_id` for the named vault, with the pending-write overlay
+// applied the same way the list path applies it (NewListOperation).
+//
+// The board's session refresh reads these instead of the raw cached rows: a
+// write records its `claude_session_id` on the overlay and deliberately does not
+// refresh the source, so the overlay is the only carrier of the new value until
+// the next poll. A refresh that read the raw rows would revert a card the full
+// build had just shown with the written session id.
+func (s *Source) TaskVolatile(vaultName string) []TaskVolatileFields {
+	tasks := s.Tasks(vaultName)
+	out := make([]TaskVolatileFields, 0, len(tasks))
+	for _, t := range tasks {
+		values := s.pending.Apply(vaultName, KindTask, t.Title, OverlayValues{
+			Flag: t.Flag, Assignee: t.Assignee, Phase: t.Phase, Status: t.Status,
+			ClaudeSessionID: deref(t.ClaudeSessionID),
+		})
+		out = append(out, TaskVolatileFields{
+			Title:           t.Title,
+			UpdatedAt:       t.UpdatedAt,
+			ClaudeSessionID: values.ClaudeSessionID,
+		})
+	}
+	return out
+}
+
+// Revision implements board.IndexRevisions: the named vault's page revision,
+// the counter that advances when any page-derived field of that vault's tasks,
+// goals or topics changes. The pending-write overlay is folded in because the
+// board caches its task snapshot by this revision, so a write recorded on the
+// overlay must move it or the cached pre-write rows are served. The overlay's
+// contribution is read per vault, so a write to one vault moves only that
+// vault's revision and does not rebuild the others' snapshots.
+func (s *Source) Revision(vaultName string) uint64 {
+	s.mu.RLock()
+	var page uint64
+	if rv, ok := s.revisions[vaultKey(vaultName)]; ok {
+		page = rv.page
+	}
+	s.mu.RUnlock()
+	return page + s.pending.Version(vaultName)
+}
+
+// SessionRevision returns the named vault's session revision, the counter that
+// advances when only a task's session-derived fields (`updated_at` and
+// `claude_session_id`) changed. The board feeds it into the task-list store's
+// session generation, so such a change takes the cheap refresh path instead of
+// a full rebuild. The pending-write overlay is not folded in here: a pending
+// write already moves Revision, so it always takes the page path.
+func (s *Source) SessionRevision(vaultName string) uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if rv, ok := s.revisions[vaultKey(vaultName)]; ok {
+		return rv.session
+	}
+	return 0
+}
+
+// advanceRevisionsLocked applies one poll's per-vault hashes. It creates an
+// entry for a vault seen for the first time, advances a counter when that
+// vault's hash moved, and advances a vault's counters once when its items
+// disappear so a reader rebuilds to empty rather than serving them forever. It
+// reports whether anything advanced. The caller holds the mutex.
+func (s *Source) advanceRevisionsLocked(hashes map[string]vaultHashes) bool {
+	changed := false
+	for name, h := range hashes {
+		rv, ok := s.revisions[name]
+		if !ok {
+			rv = &vaultRevision{}
+			s.revisions[name] = rv
+		}
+		if !rv.present || rv.pageHash != h.page {
+			rv.pageHash = h.page
+			rv.page++
+			changed = true
+		}
+		if !rv.present || rv.sessionHash != h.session {
+			rv.sessionHash = h.session
+			rv.session++
+			changed = true
+		}
+		rv.present = true
+	}
+	for name, rv := range s.revisions {
+		if !rv.present {
+			continue
+		}
+		if _, ok := hashes[name]; ok {
+			continue
+		}
+		rv.present = false
+		rv.page++
+		rv.session++
+		changed = true
+	}
+	return changed
+}
+
+// vaultRevision is one vault's two monotonic counters and the hashes they were
+// last advanced for. present records whether the last poll still carried the
+// vault, so a vault that disappears advances once rather than every poll.
+type vaultRevision struct {
+	pageHash    [32]byte
+	sessionHash [32]byte
+	page        uint64
+	session     uint64
+	present     bool
+}
+
+// vaultHashes is one vault's page and session content hashes.
+type vaultHashes struct {
+	page    [32]byte
+	session [32]byte
+}
+
+// vaultLists is one vault's slice of the three lists, grouped so each vault is
+// hashed on its own.
+type vaultLists struct {
+	tasks  []Task
+	goals  []Goal
+	topics []Topic
+}
+
+// hashVaults groups the three lists by vault and hashes each vault's content.
+// The page hash covers every task field except the two session-volatile ones,
+// plus every goal and topic field; the session hash covers only the volatile
+// fields, with the task's title so a change in the task set moves it too.
+func hashVaults(tasks []Task, goals []Goal, topics []Topic) map[string]vaultHashes {
+	lists := map[string]*vaultLists{}
+	group := func(name string) *vaultLists {
+		key := vaultKey(name)
+		l, ok := lists[key]
+		if !ok {
+			l = &vaultLists{}
+			lists[key] = l
+		}
+		return l
+	}
+	for _, t := range tasks {
+		l := group(t.Vault)
+		l.tasks = append(l.tasks, t)
+	}
+	for _, g := range goals {
+		l := group(g.Vault)
+		l.goals = append(l.goals, g)
+	}
+	for _, t := range topics {
+		l := group(t.Vault)
+		l.topics = append(l.topics, t)
+	}
+	out := make(map[string]vaultHashes, len(lists))
+	for name, l := range lists {
+		out[name] = l.hashes()
+	}
+	return out
+}
+
+// hashes returns the vault's page and session hashes.
+func (l *vaultLists) hashes() vaultHashes {
+	pageTasks := make([]Task, len(l.tasks))
+	for i, t := range l.tasks {
+		t.UpdatedAt = ""
+		t.ClaudeSessionID = nil
+		pageTasks[i] = t
+	}
+	page := hashJSON(struct {
 		Tasks  []Task  `json:"tasks"`
 		Goals  []Goal  `json:"goals"`
 		Topics []Topic `json:"topics"`
-	}{tasks, goals, topics})
+	}{pageTasks, l.goals, l.topics})
+
+	sessionTasks := make([]sessionTask, len(l.tasks))
+	for i, t := range l.tasks {
+		sessionTasks[i] = sessionTask{
+			Title:           t.Title,
+			UpdatedAt:       t.UpdatedAt,
+			ClaudeSessionID: t.ClaudeSessionID,
+		}
+	}
+	session := hashJSON(struct {
+		Tasks []sessionTask `json:"tasks"`
+	}{sessionTasks})
+
+	return vaultHashes{page: page, session: session}
+}
+
+// sessionTask is the session-volatile projection of a task: the two fields a
+// live session writes, plus the title so a change in the task set moves the
+// session hash as well.
+type sessionTask struct {
+	Title           string  `json:"title"`
+	UpdatedAt       string  `json:"updated_at"`
+	ClaudeSessionID *string `json:"claude_session_id"`
+}
+
+// vaultKey normalises a vault name for the per-vault revision maps. vault-ui's
+// display name title-cases the vault-cli key while vault-api reports it raw, so
+// the two differ only by case — the same comparison filterTasks makes.
+func vaultKey(vaultName string) string {
+	return strings.ToLower(vaultName)
+}
+
+// hashJSON hashes the JSON of v so a change in any field it carries advances
+// the revision. The types hashed here marshal unconditionally; an error would
+// be a programming fault, so return a zero hash and let the caller's change
+// detection compare it (it differs from any prior non-zero hash).
+func hashJSON(v any) [32]byte {
+	payload, err := json.Marshal(v)
 	if err != nil {
-		// The three types marshal unconditionally; an error here would be a
-		// programming fault, so return a zero hash and let the caller's change
-		// detection compare it (it differs from any prior non-zero hash).
 		return [32]byte{}
 	}
 	return sha256.Sum256(payload)

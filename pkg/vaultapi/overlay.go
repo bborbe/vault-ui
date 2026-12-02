@@ -91,14 +91,22 @@ type Overlay struct {
 
 	mu      sync.Mutex
 	entries map[pendingKey]pendingEntry
-	// version advances whenever the overlaid values change, so a cached
-	// snapshot built from them is rebuilt.
-	version uint64
+	// versions advances per vault whenever that vault's overlaid values change,
+	// so a cached snapshot built from them is rebuilt. It is per vault because a
+	// write to one vault must not dirty another vault's cached rows: the board
+	// folds this into each vault's page revision, and a global counter would
+	// force a full rebuild of every selected vault for every write.
+	versions map[string]uint64
 }
 
 // NewOverlay returns an empty Overlay with the given clock and TTL.
 func NewOverlay(clock libtime.CurrentDateTimeGetter, ttl time.Duration) *Overlay {
-	return &Overlay{clock: clock, ttl: ttl, entries: map[pendingKey]pendingEntry{}}
+	return &Overlay{
+		clock:    clock,
+		ttl:      ttl,
+		entries:  map[pendingKey]pendingEntry{},
+		versions: map[string]uint64{},
+	}
 }
 
 // Record stores the fields one write set for (vault, kind, id), merged over
@@ -115,7 +123,7 @@ func (o *Overlay) Record(vault, kind, id string, fields PendingFields) {
 		fields = existing.fields.merge(fields)
 	}
 	o.entries[key] = pendingEntry{fields: fields, writtenAt: now}
-	o.version++
+	o.bumpLocked(vault)
 }
 
 // Apply returns values with the item's pending fields laid over them. Fields
@@ -131,7 +139,7 @@ func (o *Overlay) Apply(vault, kind, id string, values OverlayValues) OverlayVal
 	}
 	if now.Sub(entry.writtenAt) >= o.ttl {
 		delete(o.entries, key)
-		o.version++
+		o.bumpLocked(vault)
 		return values
 	}
 	before := entry.fields
@@ -153,25 +161,36 @@ func (o *Overlay) Apply(vault, kind, id string, values OverlayValues) OverlayVal
 		o.entries[key] = entry
 	}
 	if before != entry.fields {
-		o.version++
+		o.bumpLocked(vault)
 	}
 	return values
 }
 
-// Version advances whenever the overlaid values change — a record, a field
-// vault-api caught up on, or an expiry. It purges expired entries first, so a
-// cached snapshot holding an expired value is rebuilt without it.
-func (o *Overlay) Version() uint64 {
+// Version returns the named vault's overlay version, which advances whenever
+// that vault's overlaid values change — a record, a field vault-api caught up
+// on, or an expiry. It purges every expired entry first, so a cached snapshot
+// holding an expired value is rebuilt without it. Purging advances each affected
+// vault's own counter, so the expiry is seen by that vault's next read and not
+// by an unrelated vault's.
+func (o *Overlay) Version(vaultName string) uint64 {
 	now := o.clock.Now().Time()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for key, entry := range o.entries {
 		if now.Sub(entry.writtenAt) >= o.ttl {
 			delete(o.entries, key)
-			o.version++
+			o.bumpLocked(key.vault)
 		}
 	}
-	return o.version
+	return o.versions[vaultKey(vaultName)]
+}
+
+// bumpLocked advances the named vault's overlay version. The caller holds the
+// mutex. The name is normalised the same way the source's per-vault revisions
+// are, so a caller that spells the vault differently still reads the same
+// counter.
+func (o *Overlay) bumpLocked(vault string) {
+	o.versions[vaultKey(vault)]++
 }
 
 // Len is the number of items with pending fields.

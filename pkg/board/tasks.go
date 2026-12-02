@@ -187,8 +187,10 @@ func (b *board) taskSnapshotSignals(selected []Vault) []VaultSignal {
 	signals := make([]VaultSignal, 0, len(selected)+1)
 	for _, vault := range selected {
 		signals = append(signals, VaultSignal{
-			Name:   vault.Name,
-			Signal: b.snapshot.Signal(vaultapi.NewSnapshotKey(vault.Path, vault.TasksFolder)),
+			Name: vault.Name,
+			Signal: b.snapshot.Signal(
+				vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder),
+			),
 		})
 	}
 	// The wrapper's held set is not part of any vault's rows, so a change in it
@@ -379,6 +381,35 @@ func isLiveRow(row taskSnapshotRow) bool {
 	return row.sessionState != nil && *row.sessionState == string(session.SessionStateLive)
 }
 
+// sessionVolatileFields is a task's session-volatile values: the two fields a
+// live session writes, which a session-only source move can change.
+type sessionVolatileFields struct {
+	updatedAt       string
+	claudeSessionID string
+}
+
+// sessionVolatileByTask returns each task's current `updated_at` and
+// `claude_session_id` for the vault, keyed by page name. It reads the source's
+// overlay-applied projection rather than the raw cached rows, so a
+// `claude_session_id` a write recorded on the overlay — which vault-api has not
+// reflected yet — survives the refresh instead of being reverted to the
+// pre-write value. A nil source (tests) yields a nil map, so the refresh leaves
+// the held items untouched.
+func (b *board) sessionVolatileByTask(vault Vault) map[string]sessionVolatileFields {
+	if b.source == nil {
+		return nil
+	}
+	tasks := b.source.TaskVolatile(vault.VaultName)
+	out := make(map[string]sessionVolatileFields, len(tasks))
+	for _, t := range tasks {
+		out[t.Title] = sessionVolatileFields{
+			updatedAt:       t.UpdatedAt,
+			claudeSessionID: t.ClaudeSessionID,
+		}
+	}
+	return out
+}
+
 // refreshTaskRows re-derives the session-dependent fields of rows that were
 // already built, so a session-snapshot move does not pay for the page-derived
 // work a second time.
@@ -390,6 +421,13 @@ func isLiveRow(row taskSnapshotRow) bool {
 // blockers and the Open Questions sections are page-derived and are carried
 // over untouched — re-deriving those is what made a session move cost as much
 // as a page move.
+//
+// A session-only move of the vault-api source (only `updated_at` and
+// `claude_session_id` changed) lands on this same path, so each row's item is
+// first brought up to the source's current values for those two fields: the
+// held item was captured at the last full build, and the classification below
+// reads both. Every other item field is page-derived and unchanged by such a
+// move.
 //
 // It returns a new slice: the rows it is given are shared with every reader, so
 // each is copied before a field is written.
@@ -406,12 +444,19 @@ func (b *board) refreshTaskRows(
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
+	volatile := b.sessionVolatileByTask(vault)
+
 	refreshed := make([]taskSnapshotRow, len(rows))
 	copy(refreshed, rows)
 	seen := make(map[string]bool, len(rows))
 	sessionIDs := make([]string, 0, len(rows))
 	for i := range refreshed {
 		item := refreshed[i].item
+		if fields, ok := volatile[item.Name]; ok {
+			item.ModifiedDate = fields.updatedAt
+			item.ClaudeSessionID = fields.claudeSessionID
+			refreshed[i].item = item
+		}
 		refreshed[i].started = b.sessionStarted(vault.Name, item.Name)
 		state := session.ClassifySessionState(
 			ctx,

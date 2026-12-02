@@ -114,10 +114,8 @@ type Deps struct {
 	// Sessions supplies the session-derived fields the board renders. A nil
 	// value means the board probes directly (tests only).
 	Sessions SessionProbe
-	// Index reports the page-index revision the task-list store rebuilds on, the
-	// pages that moved since a revision, and the key's current pages. It is the
-	// store's rebuild input and the row patch's page source.
-	// The vault-api Source satisfies it.
+	// Index reports the page revision the task-list store rebuilds on, per
+	// vault. It is the store's rebuild input. The vault-api Source satisfies it.
 	Index IndexRevisions
 	// Panes resolves the pane of each live session so a card can offer a jump
 	// only when one exists. A nil value means no panes: every card carries a null
@@ -193,7 +191,7 @@ func New(deps Deps) Board {
 		Build:       b.buildTaskRows,
 		Refresh:     b.refreshTaskRows,
 		Revisions:   deps.Index,
-		Generations: deps.Sessions,
+		Generations: taskGenerations{sessions: deps.Sessions, source: deps.Source},
 	})
 	b.bodies = newTaskBodyCache(taskBodyParams{
 		Project: b.ListTasks,

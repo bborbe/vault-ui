@@ -621,8 +621,10 @@ func newContentGateHarnessWith(
 			signals := make([]VaultSignal, 0, len(selected))
 			for _, vault := range selected {
 				signals = append(signals, VaultSignal{
-					Name:   vault.Name,
-					Signal: h.store.Signal(vaultapi.NewSnapshotKey(vault.Path, vault.TasksFolder)),
+					Name: vault.Name,
+					Signal: h.store.Signal(
+						vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder),
+					),
 				})
 			}
 			return signals
@@ -944,12 +946,12 @@ func (v bodyRowsVaults) Vaults(_ context.Context) ([]Vault, error) {
 // the store takes its full-build path.
 type bodyRowsRevisions struct{}
 
-func (bodyRowsRevisions) Revision(_ vaultapi.SnapshotKey) uint64 { return 1 }
+func (bodyRowsRevisions) Revision(_ string) uint64 { return 1 }
 
 // bodyRowsGenerations is a fixed generationSource.
 type bodyRowsGenerations uint64
 
-func (g bodyRowsGenerations) Generation() uint64 { return uint64(g) }
+func (g bodyRowsGenerations) Generation(string) uint64 { return uint64(g) }
 
 var _ = Describe("taskSnapshotRows", func() {
 	var ctx context.Context

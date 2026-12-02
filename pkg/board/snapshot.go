@@ -44,18 +44,60 @@ type taskSnapshotRow struct {
 }
 
 // IndexRevisions is the board's freshness seam for the task-list store: the
-// per-key revision. The vault-api Source satisfies it — its revision advances
-// when any vault's fetched list content changes. The page index used to satisfy
-// it with a per-page patch; the store now rebuilds in full on a revision move,
-// so this is the only method it needs.
+// per-vault page revision. The vault-api Source satisfies it — its page
+// revision for a vault advances when any page-derived field of that vault's
+// tasks, goals or topics changes. It is keyed by the vault-api vault name, the
+// same name Source.Tasks takes, so the store asks for the vault it is about to
+// build rather than a path-derived key.
 type IndexRevisions interface {
-	Revision(key vaultapi.SnapshotKey) uint64
+	Revision(vaultName string) uint64
 }
 
-// generationSource reports a value that advances when a new session snapshot is
-// available. sessionsnapshot.Snapshot satisfies it.
-type generationSource interface {
+// sessionGenerationSource reports a value that advances when a new session
+// snapshot is available. sessionsnapshot.Snapshot satisfies it.
+type sessionGenerationSource interface {
 	Generation() uint64
+}
+
+// generationSource reports the session generation for one vault. The store
+// compares it per key.
+//
+// Only part of that value is genuinely per vault. The vault-api source's session
+// revision is per vault, so a session-only source change in one vault refreshes
+// that vault's rows and leaves the others' alone. The session snapshot's own
+// generation is global — one snapshot serves every vault — so its refresh moves
+// every vault's value and refreshes every selected vault. That is the snapshot's
+// real granularity; the interface's vault argument does not make it per vault.
+type generationSource interface {
+	Generation(vaultName string) uint64
+}
+
+// taskGenerations is the store's session generation: the session snapshot's
+// refresh count combined with the vault-api source's per-vault session
+// revision. Both counters only ever advance, so their sum advances whenever
+// either does, which is all the store's equality check needs. A nil source
+// leaves the session snapshot's generation alone (tests); a nil sessions
+// leaves the source's revision alone.
+//
+// The sum is per vault only through the source's half. The session snapshot's
+// refresh count is one number for every vault, so a snapshot refresh moves every
+// vault's generation and refreshes every selected vault; only a session-only
+// source change is confined to the vault it happened in.
+type taskGenerations struct {
+	sessions sessionGenerationSource
+	source   *vaultapi.Source
+}
+
+// Generation implements generationSource.
+func (g taskGenerations) Generation(vaultName string) uint64 {
+	var total uint64
+	if g.sessions != nil {
+		total += g.sessions.Generation()
+	}
+	if g.source != nil {
+		total += g.source.SessionRevision(vaultName)
+	}
+	return total
 }
 
 // taskSnapshotBuildFunc builds one key's rows from scratch. It runs off the
@@ -162,25 +204,25 @@ func newTaskSnapshotStore(params taskSnapshotParams) *taskSnapshotStore {
 
 // List returns the key's published rows.
 //
-// A page-index revision move rebuilds them from the vault, or — when the move
-// can be attributed to a bounded set of single files — re-derives only those
-// rows from the pages the index already holds. A session-generation move
+// A page revision move rebuilds them from the vault. A session-generation move
 // re-derives only the session-dependent fields against the rows already held,
 // because those are the whole of what a session snapshot can change: the vault
 // list, the blockers and the Open Questions sections are page-derived and do not
-// move with it. A move of both at once takes the bounded patch and then the
-// session refresh, so neither the page-derived nor the session-derived fields
-// are published from before their move. Either
+// move with it. A session-only change in the vault-api source is per vault, so
+// it refreshes that vault's rows and leaves every other vault's alone; the
+// session snapshot's own refresh is global, so it refreshes every selected
+// vault. A move of both at once rebuilds in full, so neither the page-derived
+// nor the session-derived fields are published from before their move. Either
 // way a caller that arrives while work is in flight waits on that same work
 // rather than starting a second one, and the returned slice is shared with every
 // other reader and must be treated as read-only.
 func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapshotRow, error) {
-	key := vaultapi.NewSnapshotKey(vault.Path, vault.TasksFolder)
+	key := vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder)
 	for {
 		s.mu.Lock()
 		e := s.entryLocked(key)
-		revision := s.revisions.Revision(key)
-		generation := s.generations.Generation()
+		revision := s.revisions.Revision(vault.VaultName)
+		generation := s.generations.Generation(vault.VaultName)
 		pageMoved := !e.hasSnapshot || revision != e.pageRevision
 		sessionMoved := !e.hasSnapshot || generation != e.sessionGeneration
 		if !pageMoved && !sessionMoved {
@@ -208,14 +250,12 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 			// The build may have been invalidated while it ran: re-evaluate.
 			continue
 		}
-		// The cheaper kinds are chosen top-down and each carries the qualifier
-		// that keeps it honest. A page move that can be attributed to a bounded
-		// set of single files is a row patch; a session-only move is a refresh;
-		// both moved at once is a patch followed by a refresh — the patch
-		// re-derives the page-derived fields and the refresh re-derives the
-		// session fields, so neither publishes state from before the other moved.
-		// A both-moved key whose changed set is unbounded has no bounded patch to
-		// run, so it rebuilds in full.
+		// The cheaper kind is chosen top-down and carries the qualifier that
+		// keeps it honest. A session-only move is a refresh: it re-derives the
+		// session-derived fields and leaves the page-derived ones, which did not
+		// move, alone. A page move — alone or together with a session move —
+		// rebuilds from the vault in full, so no page-derived field is published
+		// from before its move.
 		//
 		// A cold key has pageMoved and sessionMoved both set, so it never
 		// reaches either cheaper kind: e.pageRevision is meaningless until a
