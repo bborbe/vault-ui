@@ -60,8 +60,14 @@ type sessionGenerationSource interface {
 }
 
 // generationSource reports the session generation for one vault. The store
-// compares it per key, so a move in one vault must not dirty another vault's
-// rows.
+// compares it per key.
+//
+// Only part of that value is genuinely per vault. The vault-api source's session
+// revision is per vault, so a session-only source change in one vault refreshes
+// that vault's rows and leaves the others' alone. The session snapshot's own
+// generation is global — one snapshot serves every vault — so its refresh moves
+// every vault's value and refreshes every selected vault. That is the snapshot's
+// real granularity; the interface's vault argument does not make it per vault.
 type generationSource interface {
 	Generation(vaultName string) uint64
 }
@@ -72,6 +78,11 @@ type generationSource interface {
 // either does, which is all the store's equality check needs. A nil source
 // leaves the session snapshot's generation alone (tests); a nil sessions
 // leaves the source's revision alone.
+//
+// The sum is per vault only through the source's half. The session snapshot's
+// refresh count is one number for every vault, so a snapshot refresh moves every
+// vault's generation and refreshes every selected vault; only a session-only
+// source change is confined to the vault it happened in.
 type taskGenerations struct {
 	sessions sessionGenerationSource
 	source   *vaultapi.Source
@@ -197,15 +208,16 @@ func newTaskSnapshotStore(params taskSnapshotParams) *taskSnapshotStore {
 // re-derives only the session-dependent fields against the rows already held,
 // because those are the whole of what a session snapshot can change: the vault
 // list, the blockers and the Open Questions sections are page-derived and do not
-// move with it. The generation is per vault, so a session-only change in one
-// vault refreshes that vault's rows and leaves every other vault's alone. A move
-// of both at once rebuilds in full, so neither the page-derived nor the
-// session-derived fields are published from before their move. Either
+// move with it. A session-only change in the vault-api source is per vault, so
+// it refreshes that vault's rows and leaves every other vault's alone; the
+// session snapshot's own refresh is global, so it refreshes every selected
+// vault. A move of both at once rebuilds in full, so neither the page-derived
+// nor the session-derived fields are published from before their move. Either
 // way a caller that arrives while work is in flight waits on that same work
 // rather than starting a second one, and the returned slice is shared with every
 // other reader and must be treated as read-only.
 func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapshotRow, error) {
-	key := vaultapi.NewSnapshotKey(vault.Path, vault.TasksFolder)
+	key := vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder)
 	for {
 		s.mu.Lock()
 		e := s.entryLocked(key)

@@ -187,8 +187,10 @@ func (b *board) taskSnapshotSignals(selected []Vault) []VaultSignal {
 	signals := make([]VaultSignal, 0, len(selected)+1)
 	for _, vault := range selected {
 		signals = append(signals, VaultSignal{
-			Name:   vault.Name,
-			Signal: b.snapshot.Signal(vaultapi.NewSnapshotKey(vault.Path, vault.TasksFolder)),
+			Name: vault.Name,
+			Signal: b.snapshot.Signal(
+				vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder),
+			),
 		})
 	}
 	// The wrapper's held set is not part of any vault's rows, so a change in it
@@ -387,20 +389,23 @@ type sessionVolatileFields struct {
 }
 
 // sessionVolatileByTask returns each task's current `updated_at` and
-// `claude_session_id` for the vault, keyed by page name. A nil source (tests)
-// yields a nil map, so the refresh leaves the held items untouched.
+// `claude_session_id` for the vault, keyed by page name. It reads the source's
+// overlay-applied projection rather than the raw cached rows, so a
+// `claude_session_id` a write recorded on the overlay — which vault-api has not
+// reflected yet — survives the refresh instead of being reverted to the
+// pre-write value. A nil source (tests) yields a nil map, so the refresh leaves
+// the held items untouched.
 func (b *board) sessionVolatileByTask(vault Vault) map[string]sessionVolatileFields {
 	if b.source == nil {
 		return nil
 	}
-	tasks := b.source.Tasks(vault.VaultName)
+	tasks := b.source.TaskVolatile(vault.VaultName)
 	out := make(map[string]sessionVolatileFields, len(tasks))
 	for _, t := range tasks {
-		fields := sessionVolatileFields{updatedAt: t.UpdatedAt}
-		if t.ClaudeSessionID != nil {
-			fields.claudeSessionID = *t.ClaudeSessionID
+		out[t.Title] = sessionVolatileFields{
+			updatedAt:       t.UpdatedAt,
+			claudeSessionID: t.ClaudeSessionID,
 		}
-		out[t.Title] = fields
 	}
 	return out
 }

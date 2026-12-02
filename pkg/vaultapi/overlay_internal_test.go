@@ -85,17 +85,29 @@ var _ = Describe("Overlay", func() {
 	})
 
 	It("advances its version on record, catch-up and expiry", func() {
-		v0 := overlay.Version()
+		v0 := overlay.Version("v")
 		overlay.Record("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
-		v1 := overlay.Version()
+		v1 := overlay.Version("v")
 		Expect(v1).To(BeNumerically(">", v0))
 		overlay.Record("v", KindTask, "U", PendingFields{Flag: boolPtr(true)})
 		_ = overlay.Apply("v", KindTask, "T", OverlayValues{Flag: true})
-		v2 := overlay.Version()
+		v2 := overlay.Version("v")
 		Expect(v2).To(BeNumerically(">", v1+1))
 		clock.SetNow(libtime.DateTime(start.Add(DefaultPendingTTL)))
-		Expect(overlay.Version()).To(BeNumerically(">", v2))
+		Expect(overlay.Version("v")).To(BeNumerically(">", v2))
 		Expect(overlay.Len()).To(Equal(0))
+	})
+
+	It("keeps each vault's version independent", func() {
+		overlay.Record("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		other := overlay.Version("w")
+		Expect(overlay.Version("v")).To(BeNumerically(">", other))
+		Expect(overlay.Version("w")).To(Equal(other))
+
+		// An expiry purges v's entry and advances v's counter only.
+		clock.SetNow(libtime.DateTime(start.Add(DefaultPendingTTL)))
+		Expect(overlay.Version("v")).To(BeNumerically(">", other))
+		Expect(overlay.Version("w")).To(Equal(other))
 	})
 
 	It("is safe for concurrent use", func() {

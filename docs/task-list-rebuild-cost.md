@@ -398,12 +398,17 @@ vaults on the next read.
 - `board.IndexRevisions` is widened to `Revision(vaultName string)`, and the
   store's session-generation input is now `taskGenerations`: the session
   snapshot's refresh count plus the source's per-vault session revision. Both
-  counters only advance, so their sum advances whenever either does.
+  counters only advance, so their sum advances whenever either does. Only the
+  source's half is per vault: the session snapshot's refresh count is one number
+  for every vault, so a session-snapshot refresh still moves every vault's
+  generation and refreshes every selected vault.
 - A session-only move therefore takes the store's existing `refreshOnly` path
   instead of a full rebuild. `refreshTaskRows` re-reads each row's
-  `updated_at` and `claude_session_id` from the source before classifying, so
-  the refreshed rows carry the revision that moved — the read path still serves
-  current rows, and the full-rebuild fallback for a page move is unchanged.
+  `updated_at` and `claude_session_id` from the source before classifying, with
+  the pending-write overlay applied (`Source.TaskVolatile`, the same overlay the
+  full build's list path applies), so the refreshed rows carry the revision that
+  moved and a just-written `claude_session_id` the poll has not reflected yet is
+  not reverted. The full-rebuild fallback for a page move is unchanged.
 - No row patch was implemented; `changedPages` stays dead. The frontend is
   untouched.
 

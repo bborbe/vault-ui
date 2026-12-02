@@ -621,8 +621,10 @@ func newContentGateHarnessWith(
 			signals := make([]VaultSignal, 0, len(selected))
 			for _, vault := range selected {
 				signals = append(signals, VaultSignal{
-					Name:   vault.Name,
-					Signal: h.store.Signal(vaultapi.NewSnapshotKey(vault.Path, vault.TasksFolder)),
+					Name: vault.Name,
+					Signal: h.store.Signal(
+						vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder),
+					),
 				})
 			}
 			return signals

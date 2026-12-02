@@ -376,7 +376,9 @@ var _ = Describe("taskSnapshotStore", func() {
 	})
 
 	It("advances the published-rows signal only when a rebuild changes the rows", func() {
-		key := vaultapi.NewSnapshotKey(snapshotVaultA.Path, snapshotVaultA.TasksFolder)
+		key := vaultapi.NewSnapshotKey(
+			snapshotVaultA.VaultName, snapshotVaultA.Path, snapshotVaultA.TasksFolder,
+		)
 		h := newSnapshotHarness(
 			func(_ context.Context, _ Vault, n int) ([]taskSnapshotRow, error) {
 				switch n {
@@ -593,6 +595,33 @@ var _ = Describe("taskSnapshotStore", func() {
 
 		close(release)
 		Eventually(blocked, "5s").Should(BeClosed())
+	})
+
+	It("keys entries by vault name so two vaults sharing a path do not share rows", func() {
+		h := newSnapshotHarness(
+			func(_ context.Context, vault Vault, _ int) ([]taskSnapshotRow, error) {
+				return numberedRows(vault.Name, 1), nil
+			},
+			0,
+		)
+		// Same path and folder, different vault identity: the entry key and the
+		// revision/generation lookups must agree, or the second vault is served
+		// the first's rows.
+		sharedA := Vault{
+			Name: "vault-a", VaultName: "vault-a", Path: "/shared", TasksFolder: "24 Tasks",
+		}
+		sharedB := Vault{
+			Name: "vault-b", VaultName: "vault-b", Path: "/shared", TasksFolder: "24 Tasks",
+		}
+
+		rowsA, err := h.store.List(ctx, sharedA)
+		Expect(err).To(BeNil())
+		Expect(rowsA[0].item.Name).To(Equal("vault-a"))
+
+		rowsB, err := h.store.List(ctx, sharedB)
+		Expect(err).To(BeNil())
+		Expect(rowsB[0].item.Name).To(Equal("vault-b"))
+		Expect(h.Builds()).To(Equal(2))
 	})
 
 	It("asks the revision and generation sources for the vault it builds", func() {

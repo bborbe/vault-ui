@@ -222,6 +222,39 @@ var _ = Describe("Source per-vault revisions", func() {
 		Expect(source.SessionRevision("personal")).To(Equal(session))
 	})
 
+	It("moves only the written vault's revision when a write is recorded", func() {
+		source := polledSource([]Task{
+			{Title: "A", Vault: "personal", Status: "todo"},
+			{Title: "B", Vault: "work", Status: "todo"},
+		})
+		personal := source.Revision("personal")
+		work := source.Revision("work")
+
+		source.RecordPending("personal", KindTask, "A", PendingFields{Flag: boolPtr(true)})
+
+		// The written vault must rebuild so the overlay value is published; the
+		// other vault must not, or every write would rebuild every selected vault.
+		Expect(source.Revision("personal")).To(BeNumerically(">", personal))
+		Expect(source.Revision("work")).To(Equal(work))
+	})
+
+	It("returns the volatile fields with the pending write applied", func() {
+		source := NewSourceFromData([]Task{{
+			Title:     "A",
+			Vault:     "personal",
+			UpdatedAt: "2026-12-01T10:00:00Z",
+		}}, nil, nil, nil)
+		source.RecordPending("personal", KindTask, "A", PendingFields{
+			ClaudeSessionID: strptr("session-written"),
+		})
+
+		fields := source.TaskVolatile("personal")
+		Expect(fields).To(HaveLen(1))
+		Expect(fields[0].Title).To(Equal("A"))
+		Expect(fields[0].UpdatedAt).To(Equal("2026-12-01T10:00:00Z"))
+		Expect(fields[0].ClaudeSessionID).To(Equal("session-written"))
+	})
+
 	It("matches the vault name case-insensitively", func() {
 		source := polledSource([]Task{{Title: "A", Vault: "personal"}})
 		Expect(source.Revision("Personal")).To(Equal(source.Revision("personal")))

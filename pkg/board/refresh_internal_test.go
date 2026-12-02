@@ -85,6 +85,45 @@ var _ = Describe("refreshTaskRows", func() {
 			To(Equal("2026-11-30T10:00:00Z"))
 	})
 
+	It("keeps a claude_session_id that only the pending write carries", func() {
+		// The write recorded its session id on the overlay and the post-write
+		// hook did not refresh the source, so the raw cached row is still the
+		// pre-write value. A refresh that read the raw rows would revert the card
+		// the full build had just published with the written id.
+		source := vaultapi.NewSourceFromData(
+			[]vaultapi.Task{{
+				Title:     "Task",
+				Vault:     refreshVault.VaultName,
+				Status:    "in_progress",
+				UpdatedAt: "2026-11-30T10:00:00Z",
+			}},
+			nil, nil, nil,
+		)
+		source.RecordPending(refreshVault.VaultName, vaultapi.KindTask, "Task", vaultapi.PendingFields{
+			ClaudeSessionID: strptr("session-written"),
+		})
+		b := &board{
+			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			signals:  stubSignals{},
+			sessions: stubProbe{},
+			source:   source,
+			homeDir:  "/nonexistent-home",
+		}
+		held := []taskSnapshotRow{{
+			item: ops.TaskListItem{
+				Name:            "Task",
+				Status:          "in_progress",
+				ModifiedDate:    "2026-11-30T10:00:00Z",
+				ClaudeSessionID: "session-old",
+			},
+			vault: refreshVault,
+		}}
+
+		rows, err := b.refreshTaskRows(context.Background(), refreshVault, held)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows[0].item.ClaudeSessionID).To(Equal("session-written"))
+	})
+
 	It("leaves the held items untouched when the board has no source", func() {
 		b := &board{
 			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),

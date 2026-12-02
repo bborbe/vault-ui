@@ -254,13 +254,47 @@ func (s *Source) Topics(vaultName string) []Topic {
 	return filterTopics(s.topics, vaultName)
 }
 
+// TaskVolatileFields is a task's session-volatile projection: the two fields a
+// session-only source move can change, with the pending-write overlay applied.
+type TaskVolatileFields struct {
+	Title           string
+	UpdatedAt       string
+	ClaudeSessionID string
+}
+
+// TaskVolatile returns each task's current `updated_at` and
+// `claude_session_id` for the named vault, with the pending-write overlay
+// applied the same way the list path applies it (NewListOperation).
+//
+// The board's session refresh reads these instead of the raw cached rows: a
+// write records its `claude_session_id` on the overlay and deliberately does not
+// refresh the source, so the overlay is the only carrier of the new value until
+// the next poll. A refresh that read the raw rows would revert a card the full
+// build had just shown with the written session id.
+func (s *Source) TaskVolatile(vaultName string) []TaskVolatileFields {
+	tasks := s.Tasks(vaultName)
+	out := make([]TaskVolatileFields, 0, len(tasks))
+	for _, t := range tasks {
+		values := s.pending.Apply(vaultName, KindTask, t.Title, OverlayValues{
+			Flag: t.Flag, Assignee: t.Assignee, Phase: t.Phase, Status: t.Status,
+			ClaudeSessionID: deref(t.ClaudeSessionID),
+		})
+		out = append(out, TaskVolatileFields{
+			Title:           t.Title,
+			UpdatedAt:       t.UpdatedAt,
+			ClaudeSessionID: values.ClaudeSessionID,
+		})
+	}
+	return out
+}
+
 // Revision implements board.IndexRevisions: the named vault's page revision,
 // the counter that advances when any page-derived field of that vault's tasks,
 // goals or topics changes. The pending-write overlay is folded in because the
 // board caches its task snapshot by this revision, so a write recorded on the
-// overlay must move it or the cached pre-write rows are served. The overlay is
-// process-wide, so a write to one vault also moves the others' revisions — that
-// costs a rebuild and never serves a stale row.
+// overlay must move it or the cached pre-write rows are served. The overlay's
+// contribution is read per vault, so a write to one vault moves only that
+// vault's revision and does not rebuild the others' snapshots.
 func (s *Source) Revision(vaultName string) uint64 {
 	s.mu.RLock()
 	var page uint64
@@ -268,7 +302,7 @@ func (s *Source) Revision(vaultName string) uint64 {
 		page = rv.page
 	}
 	s.mu.RUnlock()
-	return page + s.pending.Version()
+	return page + s.pending.Version(vaultName)
 }
 
 // SessionRevision returns the named vault's session revision, the counter that
