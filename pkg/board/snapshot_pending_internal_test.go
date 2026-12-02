@@ -15,7 +15,7 @@ import (
 
 type pendingTestGeneration struct{}
 
-func (pendingTestGeneration) Generation() uint64 { return 1 }
+func (pendingTestGeneration) Generation(string) uint64 { return 1 }
 
 var _ = Describe("taskSnapshotStore with a pending write", func() {
 	It("rebuilds the cached snapshot so a recorded write shows before vault-api catches up", func() {

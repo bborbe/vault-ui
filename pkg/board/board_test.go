@@ -233,7 +233,7 @@ type fakeIndex struct {
 	pageReads int
 }
 
-func (f *fakeIndex) Revision(vaultapi.SnapshotKey) uint64 {
+func (f *fakeIndex) Revision(string) uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.value

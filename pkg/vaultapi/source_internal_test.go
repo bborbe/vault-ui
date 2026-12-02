@@ -24,7 +24,9 @@ func TestVaultAPI(t *testing.T) {
 
 // fakeClient serves one mutable task list; the poll reads all three lists.
 type fakeClient struct {
-	tasks []Task
+	tasks  []Task
+	goals  []Goal
+	topics []Topic
 }
 
 func (f *fakeClient) BaseURL() string { return "http://127.0.0.1:1" }
@@ -35,9 +37,9 @@ func (f *fakeClient) ListTaskEnvelope(_ context.Context) (taskList, error) {
 
 func (f *fakeClient) ListTasks(_ context.Context) ([]Task, error) { return f.tasks, nil }
 
-func (f *fakeClient) ListGoals(_ context.Context) ([]Goal, error) { return nil, nil }
+func (f *fakeClient) ListGoals(_ context.Context) ([]Goal, error) { return f.goals, nil }
 
-func (f *fakeClient) ListTopics(_ context.Context) ([]Topic, error) { return nil, nil }
+func (f *fakeClient) ListTopics(_ context.Context) ([]Topic, error) { return f.topics, nil }
 
 func (f *fakeClient) Page(_ context.Context, _ string, _ string) (*Page, error) {
 	return nil, nil
@@ -86,18 +88,18 @@ var _ = Describe("Source", func() {
 		// The first poll publishes content, so it counts as a change.
 		source.poll(context.Background())
 		Expect(changes).To(Equal(1))
-		revision := source.Revision(SnapshotKey{})
+		revision := source.Revision("personal")
 
 		// An identical poll changes nothing: no callback, no revision move.
 		source.poll(context.Background())
 		Expect(changes).To(Equal(1))
-		Expect(source.Revision(SnapshotKey{})).To(Equal(revision))
+		Expect(source.Revision("personal")).To(Equal(revision))
 
 		// New content moves the revision and fires once.
 		client.tasks = append(client.tasks, Task{Title: "Second", Vault: "personal"})
 		source.poll(context.Background())
 		Expect(changes).To(Equal(2))
-		Expect(source.Revision(SnapshotKey{})).To(BeNumerically(">", revision))
+		Expect(source.Revision("personal")).To(BeNumerically(">", revision))
 	})
 
 	It("Refresh polls synchronously so a read after it sees the new rows", func() {
@@ -129,6 +131,116 @@ var _ = Describe("Source", func() {
 		source.poll(context.Background())
 		Expect(source.Unavailable()).To(BeTrue())
 		Expect(source.Tasks("personal")).To(BeEmpty())
+	})
+})
+
+// strptr returns a pointer to s, for the nullable task fields.
+func strptr(s string) *string { return &s }
+
+var _ = Describe("Source per-vault revisions", func() {
+	// polledSource polls once and returns the source, so each spec starts from
+	// a published set of rows.
+	polledSource := func(tasks []Task) *Source {
+		source := NewSource(&fakeClient{tasks: tasks})
+		Expect(source.poll(context.Background())).To(Succeed())
+		return source
+	}
+
+	It("advances only the session revision when updated_at and claude_session_id move", func() {
+		client := &fakeClient{tasks: []Task{{
+			Title:           "A",
+			Vault:           "personal",
+			Status:          "todo",
+			UpdatedAt:       "2026-12-01T10:00:00Z",
+			ClaudeSessionID: strptr("session-1"),
+		}}}
+		source := NewSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+		page := source.Revision("personal")
+		session := source.SessionRevision("personal")
+
+		client.tasks[0].UpdatedAt = "2026-12-02T10:00:00Z"
+		client.tasks[0].ClaudeSessionID = strptr("session-2")
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		Expect(source.Revision("personal")).To(Equal(page))
+		Expect(source.SessionRevision("personal")).To(BeNumerically(">", session))
+	})
+
+	It("advances the page revision and not the session revision when a page field moves", func() {
+		client := &fakeClient{tasks: []Task{{
+			Title:           "A",
+			Vault:           "personal",
+			Status:          "todo",
+			UpdatedAt:       "2026-12-01T10:00:00Z",
+			ClaudeSessionID: strptr("session-1"),
+		}}}
+		source := NewSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+		page := source.Revision("personal")
+		session := source.SessionRevision("personal")
+
+		client.tasks[0].Status = "in_progress"
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		Expect(source.Revision("personal")).To(BeNumerically(">", page))
+		Expect(source.SessionRevision("personal")).To(Equal(session))
+	})
+
+	It("keeps another vault's revisions put when one vault changes", func() {
+		client := &fakeClient{tasks: []Task{
+			{Title: "A", Vault: "personal", Status: "todo"},
+			{Title: "B", Vault: "work", Status: "todo"},
+		}}
+		source := NewSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+		page := source.Revision("personal")
+		session := source.SessionRevision("personal")
+
+		client.tasks[1].Status = "in_progress"
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		Expect(source.Revision("personal")).To(Equal(page))
+		Expect(source.SessionRevision("personal")).To(Equal(session))
+		Expect(source.Revision("work")).To(BeNumerically(">", uint64(0)))
+	})
+
+	It("folds a goal change into the page revision", func() {
+		client := &fakeClient{
+			tasks: []Task{{Title: "A", Vault: "personal", Status: "todo"}},
+			goals: []Goal{{Title: "G", Vault: "personal", Status: "in_progress"}},
+		}
+		source := NewSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+		page := source.Revision("personal")
+		session := source.SessionRevision("personal")
+
+		client.goals[0].Status = "completed"
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		Expect(source.Revision("personal")).To(BeNumerically(">", page))
+		Expect(source.SessionRevision("personal")).To(Equal(session))
+	})
+
+	It("matches the vault name case-insensitively", func() {
+		source := polledSource([]Task{{Title: "A", Vault: "personal"}})
+		Expect(source.Revision("Personal")).To(Equal(source.Revision("personal")))
+		Expect(source.SessionRevision("PERSONAL")).To(Equal(source.SessionRevision("personal")))
+	})
+
+	It("advances a vault's revision once when its items disappear", func() {
+		client := &fakeClient{tasks: []Task{{Title: "A", Vault: "personal", Status: "todo"}}}
+		source := NewSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+		page := source.Revision("personal")
+
+		client.tasks = nil
+		Expect(source.poll(context.Background())).To(Succeed())
+		Expect(source.Revision("personal")).To(BeNumerically(">", page))
+
+		gone := source.Revision("personal")
+		Expect(source.poll(context.Background())).To(Succeed())
+		Expect(source.Revision("personal")).To(Equal(gone))
 	})
 })
 

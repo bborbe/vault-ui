@@ -22,7 +22,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/session"
-	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // benchItemCount is the fixture size. It is well above the two thousand items
@@ -235,7 +234,7 @@ func (benchProbe) Generation() uint64 { return 1 }
 // it.
 type benchIndex struct{}
 
-func (benchIndex) Revision(vaultapi.SnapshotKey) uint64 { return 1 }
+func (benchIndex) Revision(string) uint64 { return 1 }
 
 // benchBoard builds the board the benchmark measures, on an in-memory fixture
 // of benchItemCount task items. It needs no real vault and touches no

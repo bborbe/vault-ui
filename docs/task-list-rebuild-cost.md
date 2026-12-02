@@ -368,3 +368,47 @@ Consequently `vault_ui_board_task_snapshot_full_rebuilds_total{reason="new_page_
 is retired and will stay at zero; `reason="both_moved"` now fires only when a
 seam is unwired (a test-only configuration) or the changed set is unbounded.
 Both labels are kept so existing dashboards keep their series.
+
+## Follow-up — 2026-12-02, the revision is split per vault
+
+The live counters on the deployed board showed the opposite of the 2026-10-14
+reading: `vault_ui_board_task_snapshot_rebuilds_total{kind="full"}` at **626 in
+80 minutes**, with `full_rebuilds_total{reason="patch_not_wired"}` at **450**
+and `both_moved` at **169**. Readers arriving mid-rebuild blocked in
+`awaitSnapshotBuild` and the board showed "Loading…" for **3.6 s** and **8.6 s**
+stalls.
+
+**The measurement that motivated this change.** A 12-second diff of
+`http://127.0.0.1:9091/api/v1/tasks` over **56,455 tasks** showed exactly **1
+task changed, in exactly two fields: `updated_at` and `claude_session_id`**. But
+`hashLists` sha256'd the full JSON of every task, goal and topic across all
+vaults and `Revision` was deliberately global, so that single mtime bump
+advanced the global revision and forced a full rebuild of all five selected
+vaults on the next read.
+
+**What shipped.**
+
+- `pkg/vaultapi/source.go` keeps **two counters per vault**, keyed by the
+  vault-api vault name. The **page revision** hashes the vault's tasks with
+  `updated_at` and `claude_session_id` excluded, plus its goals and topics
+  (goals and topics are not session-volatile and stay in the page hash). The
+  **session revision** hashes only those two task fields. A vault's counters
+  never move when another vault changes, and a vault whose items disappear
+  advances once.
+- `board.IndexRevisions` is widened to `Revision(vaultName string)`, and the
+  store's session-generation input is now `taskGenerations`: the session
+  snapshot's refresh count plus the source's per-vault session revision. Both
+  counters only advance, so their sum advances whenever either does.
+- A session-only move therefore takes the store's existing `refreshOnly` path
+  instead of a full rebuild. `refreshTaskRows` re-reads each row's
+  `updated_at` and `claude_session_id` from the source before classifying, so
+  the refreshed rows carry the revision that moved — the read path still serves
+  current rows, and the full-rebuild fallback for a page move is unchanged.
+- No row patch was implemented; `changedPages` stays dead. The frontend is
+  untouched.
+
+Expected effect on the counters: `kind="full"` driven by `patch_not_wired`
+should collapse to the genuine page changes, with the remainder moving to
+`kind="refresh"`. Read semantics are unchanged — a move of both counters still
+rebuilds in full, and a cold key still builds.
+

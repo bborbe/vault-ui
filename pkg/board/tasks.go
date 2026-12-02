@@ -379,6 +379,32 @@ func isLiveRow(row taskSnapshotRow) bool {
 	return row.sessionState != nil && *row.sessionState == string(session.SessionStateLive)
 }
 
+// sessionVolatileFields is a task's session-volatile values: the two fields a
+// live session writes, which a session-only source move can change.
+type sessionVolatileFields struct {
+	updatedAt       string
+	claudeSessionID string
+}
+
+// sessionVolatileByTask returns each task's current `updated_at` and
+// `claude_session_id` for the vault, keyed by page name. A nil source (tests)
+// yields a nil map, so the refresh leaves the held items untouched.
+func (b *board) sessionVolatileByTask(vault Vault) map[string]sessionVolatileFields {
+	if b.source == nil {
+		return nil
+	}
+	tasks := b.source.Tasks(vault.VaultName)
+	out := make(map[string]sessionVolatileFields, len(tasks))
+	for _, t := range tasks {
+		fields := sessionVolatileFields{updatedAt: t.UpdatedAt}
+		if t.ClaudeSessionID != nil {
+			fields.claudeSessionID = *t.ClaudeSessionID
+		}
+		out[t.Title] = fields
+	}
+	return out
+}
+
 // refreshTaskRows re-derives the session-dependent fields of rows that were
 // already built, so a session-snapshot move does not pay for the page-derived
 // work a second time.
@@ -390,6 +416,13 @@ func isLiveRow(row taskSnapshotRow) bool {
 // blockers and the Open Questions sections are page-derived and are carried
 // over untouched — re-deriving those is what made a session move cost as much
 // as a page move.
+//
+// A session-only move of the vault-api source (only `updated_at` and
+// `claude_session_id` changed) lands on this same path, so each row's item is
+// first brought up to the source's current values for those two fields: the
+// held item was captured at the last full build, and the classification below
+// reads both. Every other item field is page-derived and unchanged by such a
+// move.
 //
 // It returns a new slice: the rows it is given are shared with every reader, so
 // each is copied before a field is written.
@@ -406,12 +439,19 @@ func (b *board) refreshTaskRows(
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
+	volatile := b.sessionVolatileByTask(vault)
+
 	refreshed := make([]taskSnapshotRow, len(rows))
 	copy(refreshed, rows)
 	seen := make(map[string]bool, len(rows))
 	sessionIDs := make([]string, 0, len(rows))
 	for i := range refreshed {
 		item := refreshed[i].item
+		if fields, ok := volatile[item.Name]; ok {
+			item.ModifiedDate = fields.updatedAt
+			item.ClaudeSessionID = fields.claudeSessionID
+			refreshed[i].item = item
+		}
 		refreshed[i].started = b.sessionStarted(vault.Name, item.Name)
 		state := session.ClassifySessionState(
 			ctx,

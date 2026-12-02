@@ -24,7 +24,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot/mocks"
-	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // The generated fake must keep satisfying the interface it was generated from.
@@ -565,13 +564,12 @@ func newSnapshotBoard(snapshot sessionsnapshot.Snapshot) board.Board {
 	})
 }
 
-// staticIndex is a page-index revision source that never moves: this board is
-// built fresh per spec, so the store's first read always builds and no read
-// rebuilds behind the spec's back. It cannot bound a changed set and holds no
-// pages, so every read takes the full build.
+// staticIndex is a page-revision source that never moves: this board is built
+// fresh per spec, so the store's first read always builds and no read rebuilds
+// behind the spec's back. Every read takes the full build.
 type staticIndex struct{}
 
-func (staticIndex) Revision(vaultapi.SnapshotKey) uint64 { return 0 }
+func (staticIndex) Revision(string) uint64 { return 0 }
 
 // classifyFirstTask lists the single fixture task and returns its rendered
 // session state.
