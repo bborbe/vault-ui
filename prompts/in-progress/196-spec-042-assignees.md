@@ -1,5 +1,5 @@
 ---
-status: failed
+status: approved
 spec: [042-filtered-task-fetch]
 created: "2026-12-02T15:07:20Z"
 queued: "2026-12-02T16:40:33Z"
