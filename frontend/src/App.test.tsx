@@ -90,6 +90,32 @@ describe("App", () => {
     });
   });
 
+  describe("with a failing vaults endpoint", () => {
+    beforeEach(() => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string) => {
+          if (String(url).startsWith("/api/vaults")) {
+            return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
+          }
+          if (String(url).startsWith("/api/tasks")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => tasks });
+          }
+          return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+        }),
+      );
+    });
+
+    it("still loads the board when /api/vaults fails", async () => {
+      render(<App />);
+      // The load gate opens on the failure path, so a broken vault list cannot
+      // leave the view permanently blank.
+      expect(
+        await screen.findByRole("link", { name: /Migrate the board/ }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe("when the server refuses a queued write", () => {
     // FakeEventSource stands in for the stream jsdom lacks; the test emits
     // events by name, exactly as the server's `event:` line names them.

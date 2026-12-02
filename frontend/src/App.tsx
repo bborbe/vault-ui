@@ -226,22 +226,29 @@ export default function App() {
   }, [loadView]);
 
   const refreshVaults = useCallback(async () => {
-    const list = await api.fetchVaults();
-    setVaults(list);
-    if (!restored.current && initialSearch.current === "") {
-      restored.current = true;
-      const restoredVaults = restoreVaults(
-        storage(),
-        list.map((vault) => vault.name),
-      );
-      if (restoredVaults.length > 0) {
-        setState((current) =>
-          current.vaults.length === 0 ? { ...current, vaults: restoredVaults } : current,
+    try {
+      const list = await api.fetchVaults();
+      setVaults(list);
+      if (!restored.current && initialSearch.current === "") {
+        restored.current = true;
+        const restoredVaults = restoreVaults(
+          storage(),
+          list.map((vault) => vault.name),
         );
+        if (restoredVaults.length > 0) {
+          setState((current) =>
+            current.vaults.length === 0 ? { ...current, vaults: restoredVaults } : current,
+          );
+        }
       }
+      hydrated.current = true;
+    } finally {
+      // Open the load gate on the failure path too: a failing or hung
+      // /api/vaults must not leave the board permanently unloaded. The persist
+      // guard stays closed on failure, so an empty selection cannot overwrite
+      // the stored one before a successful vault fetch restores it.
+      setReady(true);
     }
-    hydrated.current = true;
-    setReady(true);
   }, []);
 
   // Bootstrap: vaults and the source-status banner. Vaults gate the persisted
