@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the board no longer rebuilds every selected vault whenever a single task file is touched. The task-snapshot revision was global and `hashLists` hashed every task, goal and topic of every vault, so one file's `updated_at` bump forced a full rebuild of all five selected vaults (626 full rebuilds in 80 minutes, `patch_not_wired` 450 of them, stalling readers for 3–8 s). The revision is now per vault and split: a page counter over every field except `updated_at` and `claude_session_id`, and a session counter over exactly those two, which feeds the store's existing `refreshOnly` path. Measured on the live board: `patch_not_wired` 450 → 0, `kind="refresh"` 0 → 6, full rebuilds ~18 per 2 min → 5. The session snapshot's own refresh count stays global, so a snapshot refresh still refreshes every selected vault
+- fix: a warm task snapshot now serves its held rows while a rebuild runs instead of blocking the reader. A full rebuild takes 5–8 s and `/api/tasks` samples hit 4.74 s and 7.88 s, which is the board's "Loading…" stall. A key that already has a published snapshot returns it immediately and the rebuild completes in the background; a cold key still blocks and returns the rows it built. A warm read may therefore be up to one rebuild stale, a cold read never is. Builds are still serialised one per key, every `fullReason` label is unchanged, and a failed background rebuild keeps the previous rows and leaves the key dirty for the next read to retry
+
 ## v0.125.2
 
 - fix: a checkout without a built frontend now fails to compile instead of installing a binary that answers `/api/*` and 404s every page — `assets.go` embeds `frontend/dist` without the `all:` prefix, so the `.gitkeep` placeholder alone no longer satisfies the directive, and a new `dist` Makefile target (prerequisite of `vet` and `test`) runs `make frontend` only when `frontend/dist/index.html` is absent
