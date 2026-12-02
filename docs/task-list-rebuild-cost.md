@@ -461,7 +461,22 @@ takes an `OnPublish` callback, called only when a build publishes rows that
 advance the content signal — never for a rebuild that reproduced the held rows.
 `pkg/factory` wires it to the same broadcast the vault-api source-change callback
 uses, so a content-changing publication reaches the SSE stream as a `board`
-event and the client re-reads.
+event and the client re-reads. The publish runs before the build's `done` closes,
+so a caller that returns from `WaitForBuilds` has also observed it.
+
+**A dirty key is never stranded.** A build publishes the revision and generation
+it started from, so a write that lands while it runs is not in its rows. If that
+build then publishes rows identical to the held ones, the content gate fires no
+wake-up and — with a client that only refetches on a wake-up — no read arrives to
+start the rebuild that would pick the write up. The key would stay dirty and the
+board stale indefinitely. `runBuild` therefore schedules its own follow-up build
+when the entry is still behind the current revision or generation at publication,
+without waiting for a reader. The chain is bounded three ways: a key never has
+two builds in flight, the follow-up runs on its own goroutine rather than
+recursing inside the build that scheduled it, and a key chains at most
+`maxSnapshotFollowUps` rebuilds without a reader asking for one. At that bound
+the key is left dirty, and the next read — or the wake-up of an earlier publish —
+restarts the chain.
 
 A failing rebuild is otherwise invisible: it keeps serving the previous rows and
 only logs. `vault_ui_board_task_snapshot_rebuild_failures_total{kind}` counts

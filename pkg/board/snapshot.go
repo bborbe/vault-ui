@@ -23,6 +23,14 @@ import (
 // key's readers past it. It mirrors the page-index rebuild timeout.
 const snapshotBuildTimeout = 2 * time.Minute
 
+// maxSnapshotFollowUps bounds the consecutive rebuilds one key may chain without
+// a reader asking for one. A build that finishes behind the current revision
+// schedules its own follow-up, so a write that lands while it runs is never
+// stranded; the bound keeps a key that is invalidated on every rebuild from
+// rebuilding forever. At the bound the key is left dirty, and the next read (or
+// the wake-up of an earlier publish) starts a fresh chain.
+const maxSnapshotFollowUps = 4
+
 // taskSnapshotRow is one precomputed task row: the vault-cli list item plus
 // every derived field that needs I/O. Fields that depend on the request's
 // `now` (upcoming, recently_completed, the recently-completed phase override)
@@ -165,7 +173,9 @@ type taskSnapshotStore struct {
 // are the inputs the published rows were built from; the entry is dirty while
 // either has moved since. signal is the key's published-rows signal: the value
 // of the store's content-gated counter at the key's last content-changing
-// publication, and the input the held bodies are gated on.
+// publication, and the input the held bodies are gated on. followUps counts the
+// consecutive rebuilds the key started for itself, without a reader asking, so a
+// build that keeps finding itself invalidated stays bounded.
 type taskSnapshotEntry struct {
 	rows              []taskSnapshotRow
 	hasSnapshot       bool
@@ -173,6 +183,7 @@ type taskSnapshotEntry struct {
 	sessionGeneration uint64
 	signal            uint64
 	inflight          *taskSnapshotBuild
+	followUps         int
 }
 
 // taskSnapshotBuild is one in-flight build. Its result fields are written under
@@ -259,8 +270,7 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 		if e.hasSnapshot {
 			rows := e.rows
 			if e.inflight == nil {
-				b := s.newBuildLocked(e, pageMoved, sessionMoved, revision, generation)
-				e.inflight = b
+				b := s.startBuildLocked(e, pageMoved, sessionMoved, revision, generation)
 				s.mu.Unlock()
 				// The caller's context ends with its request, so the build runs on
 				// one that carries the caller's values but not its cancellation.
@@ -292,8 +302,7 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 			// The build may have been invalidated while it ran: re-evaluate.
 			continue
 		}
-		b := s.newBuildLocked(e, pageMoved, sessionMoved, revision, generation)
-		e.inflight = b
+		b := s.startBuildLocked(e, pageMoved, sessionMoved, revision, generation)
 		s.mu.Unlock()
 		return s.runBuild(ctx, key, vault, b)
 	}
@@ -340,6 +349,66 @@ func (s *taskSnapshotStore) newBuildLocked(
 		fullReason:      fullReason,
 		done:            make(chan struct{}),
 	}
+}
+
+// startBuildLocked creates a reader-initiated build and registers it on the key.
+// The caller must hold the mutex and launch the returned build. A reader is
+// fresh demand for rows, so it restarts the key's follow-up chain.
+func (s *taskSnapshotStore) startBuildLocked(
+	e *taskSnapshotEntry,
+	pageMoved, sessionMoved bool,
+	revision, generation uint64,
+) *taskSnapshotBuild {
+	b := s.newBuildLocked(e, pageMoved, sessionMoved, revision, generation)
+	e.inflight = b
+	e.followUps = 0
+	return b
+}
+
+// scheduleFollowUpLocked registers the rebuild for a key whose finished build
+// left it behind the current revision or generation. The caller must hold the
+// mutex and launch the returned build when it is non-nil.
+//
+// A build records the revision and generation it started from, so a write that
+// lands while it runs is not in the rows it publishes. If those rows are
+// identical to the ones the key already published, the content gate fires no
+// wake-up, and a client that only refetches on a wake-up never sends the read
+// that would trigger the rebuild: the key stays dirty and the board stays stale
+// indefinitely. Starting the follow-up here closes that gap without waiting for
+// a reader to arrive.
+//
+// It is bounded three ways: a key never has two builds in flight, the follow-up
+// runs on its own goroutine rather than recursing inside the build that started
+// it, and a key chains at most maxSnapshotFollowUps rebuilds without a reader
+// asking for one. At that bound the key is left dirty for the next read (or the
+// wake-up of an earlier publish) to restart the chain.
+func (s *taskSnapshotStore) scheduleFollowUpLocked(
+	e *taskSnapshotEntry,
+	key vaultapi.SnapshotKey,
+) *taskSnapshotBuild {
+	revision := s.revisions.Revision(key.VaultName)
+	generation := s.generations.Generation(key.VaultName)
+	pageMoved := revision != e.pageRevision
+	sessionMoved := generation != e.sessionGeneration
+	if !pageMoved && !sessionMoved {
+		return nil
+	}
+	if e.inflight != nil {
+		return nil
+	}
+	if e.followUps >= maxSnapshotFollowUps {
+		glog.Warningf(
+			"task-list snapshot for vault %q pages dir %q still stale after %d follow-up rebuilds, leaving it dirty for the next read",
+			key.VaultPath,
+			key.PagesDir,
+			e.followUps,
+		)
+		return nil
+	}
+	e.followUps++
+	b := s.newBuildLocked(e, pageMoved, sessionMoved, revision, generation)
+	e.inflight = b
+	return b
 }
 
 // awaitSnapshotBuild waits for the build or for the caller to give up.
@@ -410,21 +479,47 @@ func (s *taskSnapshotStore) runBuild(
 	e.pageRevision = b.startRevision
 	e.sessionGeneration = b.startGeneration
 	b.rows = rows
-	close(b.done)
+	// A build that finished behind the current revision or generation has been
+	// invalidated while it ran: its rows cannot include that write, and if they
+	// are identical to the held ones nothing wakes a client to read again.
+	// Starting the follow-up here keeps a dirty key from being stranded.
+	followUp := s.scheduleFollowUpLocked(e, key)
 	s.mu.Unlock()
 
-	// A content-changing publication wakes the clients. It runs outside the
-	// mutex because it fans out to the stream, and only for rows that advanced
-	// the signal: a rebuild that reproduced the held rows changes nothing a
-	// client would render, so it must not cause a refetch.
-	if changed && s.onPublish != nil {
-		s.onPublish()
+	// The publication runs before done closes, so a caller that returns from
+	// WaitForBuilds has also observed the publish rather than reading the
+	// counter from before it.
+	s.publish(changed)
+	close(b.done)
+
+	if followUp != nil {
+		go s.runBuild(context.WithoutCancel(ctx), key, vault, followUp)
 	}
 
 	if err := ctx.Err(); err != nil {
 		return nil, errors.Wrap(ctx, err, "task snapshot build")
 	}
 	return rows, nil
+}
+
+// publish wakes the clients for a content-changing publication. It runs outside
+// the mutex because it fans out to the stream, and only for rows that advanced
+// the signal: a rebuild that reproduced the held rows changes nothing a client
+// would render, so it must not cause a refetch.
+//
+// A panic in the callback is recovered. A warm key's build runs on a bare
+// goroutine, so an unrecovered panic here would exit the process — the same
+// hazard runBuildWork covers for the build itself.
+func (s *taskSnapshotStore) publish(changed bool) {
+	if !changed || s.onPublish == nil {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			glog.Errorf("task-list snapshot publish callback panicked: %v", recovered)
+		}
+	}()
+	s.onPublish()
 }
 
 // runBuildWork runs the build or refresh function, converting a panic into an
