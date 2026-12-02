@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	stderrors "errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -269,6 +270,54 @@ func (s *Source) IndexedVaults() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return slices.Clone(s.vaults)
+}
+
+// Assignees reads the vault-scoped assignee list from vault-api and merges the
+// pending board writes on top. The index it reads includes completed and aborted
+// rows, so an assignee who appears only on one of those is not dropped.
+//
+// A 4xx StatusError means the endpoint rejected the vault parameter; it is then
+// retried once without a filter and the unfiltered set is returned. The pending
+// union still uses the vaults passed in, so a write to a selected vault is never
+// widened by the fallback. A nil client (the data-only test seam) serves only the
+// pending values.
+func (s *Source) Assignees(ctx context.Context, vaults []string) ([]string, bool, error) {
+	if s.client == nil {
+		named, hasUnassigned := s.pending.PendingAssignees(vaults)
+		return named, hasUnassigned, nil
+	}
+	list, err := s.client.ListAssignees(ctx, vaults)
+	if err != nil {
+		var statusErr StatusError
+		if !stderrors.As(err, &statusErr) || statusErr.Code < 400 || statusErr.Code >= 500 {
+			return nil, false, errors.Wrap(ctx, err, "list assignees")
+		}
+		glog.Warningf("vault-api assignees rejected vault filter %v, retrying unfiltered: %v",
+			vaults, err)
+		list, err = s.client.ListAssignees(ctx, nil)
+		if err != nil {
+			return nil, false, errors.Wrap(ctx, err, "list assignees unfiltered")
+		}
+	}
+
+	named := make([]string, 0, len(list.Named))
+	seen := make(map[string]bool, len(list.Named))
+	for _, name := range list.Named {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		named = append(named, name)
+	}
+	pendingNamed, pendingUnassigned := s.pending.PendingAssignees(vaults)
+	for _, name := range pendingNamed {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		named = append(named, name)
+	}
+	return named, list.HasUnassigned || pendingUnassigned, nil
 }
 
 // Tasks returns the cached tasks for the named vault.

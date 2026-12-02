@@ -5,6 +5,7 @@
 package vaultapi
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -198,6 +199,43 @@ func (o *Overlay) Version(vaultName string) uint64 {
 		}
 	}
 	return o.versions[vaultKey(vaultName)]
+}
+
+// PendingAssignees returns the assignee values pending board writes set for the
+// given vaults, plus whether any pending write cleared the assignee (a blank
+// value). It purges expired entries first, exactly as Version does, so an
+// expired write is not reported. A nil or empty vaults slice covers every vault.
+func (o *Overlay) PendingAssignees(vaults []string) ([]string, bool) {
+	now := o.clock.Now().Time()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for key, entry := range o.entries {
+		if now.Sub(entry.writtenAt) >= o.ttl {
+			delete(o.entries, key)
+			o.bumpLocked(key.vault)
+		}
+	}
+	wanted := make(map[string]bool, len(vaults))
+	for _, vault := range vaults {
+		wanted[vaultKey(vault)] = true
+	}
+	named := make([]string, 0, len(o.entries))
+	hasUnassigned := false
+	for key, entry := range o.entries {
+		if entry.fields.Assignee == nil {
+			continue
+		}
+		if len(wanted) > 0 && !wanted[vaultKey(key.vault)] {
+			continue
+		}
+		value := *entry.fields.Assignee
+		if strings.TrimSpace(value) == "" {
+			hasUnassigned = true
+			continue
+		}
+		named = append(named, value)
+	}
+	return named, hasUnassigned
 }
 
 // bumpLocked advances the named vault's overlay version. The caller holds the
