@@ -854,14 +854,20 @@ var _ = Describe("ListTasks snapshot", func() {
 
 		// The write path marks the page index dirty before publishing its frame;
 		// the mark advances the revision the store rebuilds on, and the rebuild's
-		// list walk resolves the mark before reading.
+		// list walk resolves the mark before reading. A warm read serves the held
+		// rows and rebuilds behind the caller, so the write shows on a read that
+		// follows the rebuild rather than on the one that started it.
 		h.list.items["24 Tasks"] = []ops.TaskListItem{item("After")}
 		h.index.bump()
 
-		second, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(second).To(HaveLen(1))
-		Expect(second[0].ID).To(Equal("After"))
+		Eventually(func() string {
+			responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+			Expect(err).NotTo(HaveOccurred())
+			if len(responses) != 1 {
+				return ""
+			}
+			return responses[0].ID
+		}).Should(Equal("After"))
 		Expect(h.counter.get()).To(Equal(2))
 	})
 
@@ -877,11 +883,11 @@ var _ = Describe("ListTasks snapshot", func() {
 		Expect(h.counter.get()).To(Equal(1))
 
 		// A watcher's RefreshFile publishes a page snapshot, which moves the
-		// revision; the next read rebuilds.
+		// revision; the next read rebuilds, behind the caller.
 		h.index.bump()
 		_, err = h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.counter.get()).To(Equal(2))
+		Eventually(h.counter.get).Should(Equal(2))
 	})
 
 	It("rebuilds when the session snapshot refreshes and renders the new state", func() {
@@ -896,15 +902,20 @@ var _ = Describe("ListTasks snapshot", func() {
 		Expect(*first[0].SessionState).To(Equal("indeterminate"))
 		Expect(h.counter.get()).To(Equal(1))
 
-		// The session snapshot refreshes: a transcript now exists.
+		// The session snapshot refreshes: a transcript now exists. The read that
+		// moves the generation serves the held rows and refreshes behind it.
 		h.sessions.setMtime(libtime.DateTime(baseTime).UTC().Ptr())
 		h.sessions.bumpGeneration()
 
-		second, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(second).To(HaveLen(1))
-		Expect(second[0].SessionState).NotTo(BeNil())
-		Expect(*second[0].SessionState).To(Equal("live"))
+		Eventually(func() string {
+			responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(responses).To(HaveLen(1))
+			if responses[0].SessionState == nil {
+				return ""
+			}
+			return *responses[0].SessionState
+		}).Should(Equal("live"))
 
 		// The session-derived field moved, but the vault was NOT listed again.
 		// A session refresh re-derives only the session-dependent fields
@@ -923,17 +934,24 @@ var _ = Describe("ListTasks snapshot", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.counter.get()).To(Equal(1))
 
-		// Session-only move: re-derived, not re-listed.
+		// Session-only move: re-derived, not re-listed. The read starts the
+		// refresh behind the caller, so the counter is read consistently across
+		// it.
 		h.sessions.bumpGeneration()
 		_, err = h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.counter.get()).To(Equal(1))
+		Consistently(h.counter.get, "100ms").Should(Equal(1))
 
-		// Page move: a full rebuild, which does re-list.
+		// Page move: a full rebuild, which does re-list. The read is part of the
+		// poll: one that lands while the earlier refresh is still in flight is
+		// served the held rows and starts nothing, so the poll repeats until a
+		// read starts the full build.
 		h.index.bump()
-		_, err = h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(h.counter.get()).To(Equal(2))
+		Eventually(func() int {
+			_, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+			Expect(err).NotTo(HaveOccurred())
+			return h.counter.get()
+		}).Should(Equal(2))
 	})
 })
 
@@ -1765,15 +1783,19 @@ var _ = Describe("ListAssignees", func() {
 		Expect(first.Named).To(Equal([]string{"alice"}))
 		Expect(h.counter.get()).To(Equal(1))
 
-		// A write's MarkFileDirty advances the revision the store rebuilds on.
+		// A write's MarkFileDirty advances the revision the store rebuilds on. The
+		// read that moves it serves the held rows and rebuilds behind the caller,
+		// so the write shows on a read that follows the rebuild.
 		h.list.items["24 Tasks"] = []ops.TaskListItem{
 			item("After", func(i *ops.TaskListItem) { i.Assignee = "bob" }),
 		}
 		h.index.bump()
 
-		second, err := h.board.ListAssignees(context.Background(), nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(second.Named).To(Equal([]string{"bob"}))
+		Eventually(func() []string {
+			response, err := h.board.ListAssignees(context.Background(), nil)
+			Expect(err).NotTo(HaveOccurred())
+			return response.Named
+		}).Should(Equal([]string{"bob"}))
 		Expect(h.counter.get()).To(Equal(2))
 	})
 

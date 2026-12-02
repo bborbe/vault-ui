@@ -659,6 +659,14 @@ func (h *contentGateHarness) read(ctx context.Context, query TaskQuery) (TaskLis
 	return h.cache.Get(ctx, query, h.selection(query))
 }
 
+// settle awaits any rebuild the preceding read started. A warm key serves the
+// rows it holds and rebuilds behind the reader, so the first read after a
+// revision move is served stale; a spec asserts on the settled state by settling
+// and reading again.
+func (h *contentGateHarness) settle() {
+	h.store.WaitForBuilds()
+}
+
 // configuredVaults returns a copy of the configured vault list.
 func (h *contentGateHarness) configuredVaults() []Vault {
 	h.mu.Lock()
@@ -732,8 +740,12 @@ var _ = Describe("task-list body cache content gate", func() {
 		Expect(h.Encodes()).To(Equal(1))
 
 		// The fixture is unchanged, so the store publishes identical rows and the
-		// signal does not move: the held body is served.
+		// signal does not move: the held body is served, before and after the
+		// rebuild behind the read settles.
 		h.revisions.bump()
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
+		h.settle()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(1))
@@ -753,6 +765,7 @@ var _ = Describe("task-list body cache content gate", func() {
 		h.revisions.bump()
 		served, err := h.read(ctx, query)
 		Expect(err).To(BeNil())
+		h.settle()
 		Expect(h.Encodes()).To(Equal(1))
 
 		// The served body is byte-identical to what the uncached path produces for
@@ -775,6 +788,14 @@ var _ = Describe("task-list body cache content gate", func() {
 
 		h.mutateRow(func(row *taskSnapshotRow) { row.item.Status = "done" })
 		h.revisions.bump()
+		// The read that moves the revision is served the held rows, so the held
+		// body survives that one read.
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
+		Expect(h.Encodes()).To(Equal(1))
+
+		// Once the rebuild behind it publishes, the next read discards the body.
+		h.settle()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(2))
@@ -791,6 +812,9 @@ var _ = Describe("task-list body cache content gate", func() {
 
 			h.mutateRow(mutate)
 			h.revisions.bump()
+			_, err = h.read(ctx, query)
+			Expect(err).To(BeNil())
+			h.settle()
 			_, err = h.read(ctx, query)
 			Expect(err).To(BeNil())
 			Expect(h.Encodes()).To(Equal(2))
@@ -841,11 +865,17 @@ var _ = Describe("task-list body cache content gate", func() {
 		h.revisions.bump()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
+		h.settle()
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(1))
 
 		// The identical change in the selected vault discards it.
 		h.mutateVault("vault-a", func(row *taskSnapshotRow) { row.item.Status = "done" })
 		h.revisions.bump()
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
+		h.settle()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(2))
@@ -871,6 +901,9 @@ var _ = Describe("task-list body cache content gate", func() {
 		for i, name := range []string{"vault-a", "vault-b", "vault-c"} {
 			h.mutateVault(name, func(row *taskSnapshotRow) { row.item.Status = "done" })
 			h.revisions.bump()
+			_, err = h.read(ctx, query)
+			Expect(err).To(BeNil())
+			h.settle()
 			_, err = h.read(ctx, query)
 			Expect(err).To(BeNil())
 			Expect(h.Encodes()).To(Equal(i + 2))

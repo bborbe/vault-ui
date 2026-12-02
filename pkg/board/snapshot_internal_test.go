@@ -212,6 +212,13 @@ func (h *snapshotHarness) Builds() int {
 	return h.builds
 }
 
+// WaitForBuilds awaits every in-flight build. A warm read serves the held rows
+// and rebuilds behind the caller, so a spec that asserts on what a rebuild
+// published has to await it first.
+func (h *snapshotHarness) WaitForBuilds() {
+	h.store.WaitForBuilds()
+}
+
 // Patches reports how many row patches ran, and the changed set the last one was
 // given.
 func (h *snapshotHarness) Patches() (int, []string) {
@@ -323,10 +330,16 @@ var _ = Describe("taskSnapshotStore", func() {
 		Expect(first[0].item.Name).To(Equal("row-1"))
 
 		h.revisions.bump()
-		second, err := h.store.List(ctx, snapshotVaultA)
+		// The warm read serves the held rows and rebuilds behind it.
+		held, err := h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
-		Expect(second[0].item.Name).To(Equal("row-2"))
+		Expect(&held[0]).To(BeIdenticalTo(&first[0]))
+		h.WaitForBuilds()
 		Expect(h.Builds()).To(Equal(2))
+
+		rebuilt, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(rebuilt[0].item.Name).To(Equal("row-2"))
 	})
 
 	It("rebuilds when the session generation moves", func() {
@@ -342,13 +355,17 @@ var _ = Describe("taskSnapshotStore", func() {
 		Expect(h.Builds()).To(Equal(1))
 
 		h.generations.bump()
+		_, err = h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		h.WaitForBuilds()
+		Expect(h.Builds()).To(Equal(2))
+
 		second, err := h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
 		Expect(second[0].item.Name).To(Equal("row-2"))
-		Expect(h.Builds()).To(Equal(2))
 	})
 
-	It("keeps the previous rows when a rebuild fails and retries on the next read", func() {
+	It("keeps the previous rows when a background rebuild fails and retries on the next read", func() {
 		h := newSnapshotHarness(
 			func(_ context.Context, _ Vault, n int) ([]taskSnapshotRow, error) {
 				if n == 2 {
@@ -364,15 +381,24 @@ var _ = Describe("taskSnapshotStore", func() {
 		Expect(first[0].item.Name).To(Equal("row-1"))
 
 		h.revisions.bump()
+		// The warm read is served the held rows and starts the failing rebuild
+		// behind it; the failure is not the reader's.
 		retained, err := h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
-		Expect(retained[0].item.Name).To(Equal("row-1"))
+		Expect(&retained[0]).To(BeIdenticalTo(&first[0]))
+		h.WaitForBuilds()
 		Expect(h.Builds()).To(Equal(2))
+
+		// The failed build left the key dirty, so the next read retries, and the
+		// previous rows keep serving until the retry publishes.
+		_, err = h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		h.WaitForBuilds()
+		Expect(h.Builds()).To(Equal(3))
 
 		retried, err := h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
 		Expect(retried[0].item.Name).To(Equal("row-3"))
-		Expect(h.Builds()).To(Equal(3))
 	})
 
 	It("advances the published-rows signal only when a rebuild changes the rows", func() {
@@ -407,18 +433,21 @@ var _ = Describe("taskSnapshotStore", func() {
 		h.revisions.bump()
 		_, err = h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
+		h.WaitForBuilds()
 		Expect(h.store.Signal(key)).To(Equal(uint64(1)))
 
 		// 3. A revision move whose build returns different rows advances it.
 		h.revisions.bump()
 		_, err = h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
+		h.WaitForBuilds()
 		Expect(h.store.Signal(key)).To(Equal(uint64(2)))
 
 		// 4. A failed build advances nothing and keeps the previous rows serving.
 		h.revisions.bump()
 		_, err = h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
+		h.WaitForBuilds()
 		Expect(h.store.Signal(key)).To(Equal(uint64(2)))
 	})
 
@@ -439,6 +468,76 @@ var _ = Describe("taskSnapshotStore", func() {
 		Expect(h.Builds()).To(Equal(2))
 	})
 
+	It("blocks a cold read until its build publishes the rows", func() {
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		h := newSnapshotHarness(
+			func(_ context.Context, _ Vault, _ int) ([]taskSnapshotRow, error) {
+				entered <- struct{}{}
+				<-release
+				return numberedRows("cold", 1), nil
+			},
+			0,
+		)
+
+		returned := make(chan []taskSnapshotRow, 1)
+		go func() {
+			defer GinkgoRecover()
+			rows, err := h.store.List(ctx, snapshotVaultA)
+			Expect(err).To(BeNil())
+			returned <- rows
+		}()
+
+		// A cold key has nothing to serve, so the read waits for the build.
+		Eventually(entered).Should(Receive())
+		Consistently(returned, "100ms").ShouldNot(Receive())
+
+		close(release)
+		Eventually(returned, "5s").Should(Receive(HaveLen(1)))
+	})
+
+	It("serves a reader that arrives mid-build the held rows without a second build", func() {
+		entered := make(chan struct{}, 2)
+		release := make(chan struct{})
+		h := newSnapshotHarness(
+			func(_ context.Context, _ Vault, n int) ([]taskSnapshotRow, error) {
+				if n > 1 {
+					entered <- struct{}{}
+					<-release
+				}
+				return numberedRows(fmt.Sprintf("row-%d", n), 1), nil
+			},
+			0,
+		)
+
+		first, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(first[0].item.Name).To(Equal("row-1"))
+
+		h.revisions.bump()
+		// The first read of the dirty key serves the held rows and starts the
+		// rebuild behind them.
+		held, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(&held[0]).To(BeIdenticalTo(&first[0]))
+		Eventually(entered).Should(Receive())
+
+		// The reader that arrives while that build runs is served the same held
+		// rows at once, and starts nothing of its own.
+		second, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(&second[0]).To(BeIdenticalTo(&first[0]))
+		Consistently(h.Builds, "100ms").Should(Equal(2))
+
+		close(release)
+		h.WaitForBuilds()
+		Expect(h.Builds()).To(Equal(2))
+
+		rebuilt, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(rebuilt[0].item.Name).To(Equal("row-2"))
+	})
+
 	It("does not clear an invalidation recorded while a build was in flight", func() {
 		var h *snapshotHarness
 		h = newSnapshotHarness(
@@ -455,10 +554,17 @@ var _ = Describe("taskSnapshotStore", func() {
 		Expect(err).To(BeNil())
 		Expect(first[0].item.Name).To(Equal("row-1"))
 
+		// The bump inside build 1 left the key dirty: the next read serves the
+		// held rows and rebuilds behind it.
 		second, err := h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
-		Expect(second[0].item.Name).To(Equal("row-2"))
+		Expect(second[0].item.Name).To(Equal("row-1"))
+		h.WaitForBuilds()
 		Expect(h.Builds()).To(Equal(2))
+
+		third, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
+		Expect(third[0].item.Name).To(Equal("row-2"))
 	})
 
 	It("never mixes two published row sets under a concurrent reader", func() {
@@ -503,6 +609,9 @@ var _ = Describe("taskSnapshotStore", func() {
 			close(stop)
 		}()
 		wg.Wait()
+		// Drain the rebuild the last read started, so no background build outlives
+		// the spec.
+		h.WaitForBuilds()
 
 		mu.Lock()
 		defer mu.Unlock()
@@ -645,10 +754,16 @@ var _ = Describe("taskSnapshotStore", func() {
 		Expect(h.Builds()).To(Equal(1))
 
 		h.generations.bump()
-		rows, err := h.store.List(ctx, snapshotVaultA)
+		held, err := h.store.List(ctx, snapshotVaultA)
 		Expect(err).To(BeNil())
+		// The warm read serves the held rows and refreshes behind it.
+		Expect(held[0].item.Status).To(Equal(""))
+		h.WaitForBuilds()
 		Expect(h.Builds()).To(Equal(1))
 		Expect(h.Refreshes()).To(Equal(1))
+
+		rows, err := h.store.List(ctx, snapshotVaultA)
+		Expect(err).To(BeNil())
 		Expect(rows[0].item.Status).To(Equal("refreshed"))
 	})
 
@@ -686,6 +801,7 @@ var _ = Describe("taskSnapshotStore", func() {
 		// vault-b takes the cheap refresh rather than a rebuild.
 		_, err = store.List(ctx, snapshotVaultB)
 		Expect(err).To(BeNil())
+		store.WaitForBuilds()
 		Expect(builds).To(Equal(2))
 		Expect(refreshes).To(Equal(1))
 	})

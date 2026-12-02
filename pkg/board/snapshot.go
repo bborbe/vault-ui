@@ -212,10 +212,22 @@ func newTaskSnapshotStore(params taskSnapshotParams) *taskSnapshotStore {
 // it refreshes that vault's rows and leaves every other vault's alone; the
 // session snapshot's own refresh is global, so it refreshes every selected
 // vault. A move of both at once rebuilds in full, so neither the page-derived
-// nor the session-derived fields are published from before their move. Either
-// way a caller that arrives while work is in flight waits on that same work
-// rather than starting a second one, and the returned slice is shared with every
-// other reader and must be treated as read-only.
+// nor the session-derived fields are published from before their move.
+//
+// A warm key never waits on its rebuild. Once the key has published rows, a read
+// that finds it dirty serves those rows and starts the rebuild behind the
+// caller, so a request never pays the seconds a rebuild costs; the rows a warm
+// read serves are at most one rebuild stale. A caller that arrives while a
+// rebuild is already in flight is served the same held rows and starts nothing,
+// so a key never runs two builds at once. Only a cold key blocks: it has no rows
+// to serve, so its first reader builds synchronously and a concurrent reader
+// waits on that same build.
+//
+// A failed rebuild keeps the rows the key last published and leaves the key
+// dirty, so a warm key never reports an error for a rebuild that failed behind
+// it; only a cold key reports the build error, because it has nothing to serve.
+// The returned slice is shared with every other reader and must be treated as
+// read-only.
 func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapshotRow, error) {
 	key := vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder)
 	for {
@@ -230,6 +242,26 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 			s.mu.Unlock()
 			return rows, nil
 		}
+
+		// A warm key serves what it holds and rebuilds behind the reader. The
+		// published slice is never mutated, so it stays whole for the length of
+		// the rebuild, and the reader never pays for one.
+		if e.hasSnapshot {
+			rows := e.rows
+			if e.inflight == nil {
+				b := s.newBuildLocked(false, pageMoved, sessionMoved, revision, generation)
+				e.inflight = b
+				s.mu.Unlock()
+				// The caller's context ends with its request, so the build runs on
+				// one that carries the caller's values but not its cancellation.
+				// runBuild bounds it by the store timeout.
+				go s.runBuild(context.WithoutCancel(ctx), key, vault, b)
+				return rows, nil
+			}
+			s.mu.Unlock()
+			return rows, nil
+		}
+
 		if e.inflight != nil {
 			b := e.inflight
 			s.mu.Unlock()
@@ -250,40 +282,48 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 			// The build may have been invalidated while it ran: re-evaluate.
 			continue
 		}
-		// The cheaper kind is chosen top-down and carries the qualifier that
-		// keeps it honest. A session-only move is a refresh: it re-derives the
-		// session-derived fields and leaves the page-derived ones, which did not
-		// move, alone. A page move — alone or together with a session move —
-		// rebuilds from the vault in full, so no page-derived field is published
-		// from before its move.
-		//
-		// A cold key has pageMoved and sessionMoved both set, so it never
-		// reaches either cheaper kind: e.pageRevision is meaningless until a
-		// snapshot has been built.
-		refreshOnly := !pageMoved && sessionMoved && s.refresh != nil
-		fullReason := ""
-		switch {
-		case !e.hasSnapshot:
-			fullReason = fullReasonColdKey
-		case pageMoved && sessionMoved:
-			fullReason = fullReasonBothMoved
-		case pageMoved:
-			fullReason = fullReasonPatchNotWired
-		case sessionMoved:
-			// Only the session generation moved and the refresh seam is unwired, so
-			// the key rebuilds in full. The spec's cause enum has no label for this
-			// (test-only) configuration, so the kind is counted with no cause.
-		}
-		b := &taskSnapshotBuild{
-			startRevision:   revision,
-			startGeneration: generation,
-			refreshOnly:     refreshOnly,
-			fullReason:      fullReason,
-			done:            make(chan struct{}),
-		}
+		b := s.newBuildLocked(true, pageMoved, sessionMoved, revision, generation)
 		e.inflight = b
 		s.mu.Unlock()
 		return s.runBuild(ctx, key, vault, b)
+	}
+}
+
+// newBuildLocked creates the build for a key that has just been found dirty. The
+// caller must hold the mutex.
+func (s *taskSnapshotStore) newBuildLocked(
+	cold, pageMoved, sessionMoved bool,
+	revision, generation uint64,
+) *taskSnapshotBuild {
+	// The cheaper kind is chosen top-down and carries the qualifier that keeps it
+	// honest. A session-only move is a refresh: it re-derives the session-derived
+	// fields and leaves the page-derived ones, which did not move, alone. A page
+	// move — alone or together with a session move — rebuilds from the vault in
+	// full, so no page-derived field is published from before its move.
+	//
+	// A cold key has pageMoved and sessionMoved both set, so it never reaches
+	// either cheaper kind: e.pageRevision is meaningless until a snapshot has
+	// been built.
+	refreshOnly := !pageMoved && sessionMoved && s.refresh != nil
+	fullReason := ""
+	switch {
+	case cold:
+		fullReason = fullReasonColdKey
+	case pageMoved && sessionMoved:
+		fullReason = fullReasonBothMoved
+	case pageMoved:
+		fullReason = fullReasonPatchNotWired
+	case sessionMoved:
+		// Only the session generation moved and the refresh seam is unwired, so
+		// the key rebuilds in full. The spec's cause enum has no label for this
+		// (test-only) configuration, so the kind is counted with no cause.
+	}
+	return &taskSnapshotBuild{
+		startRevision:   revision,
+		startGeneration: generation,
+		refreshOnly:     refreshOnly,
+		fullReason:      fullReason,
+		done:            make(chan struct{}),
 	}
 }
 
@@ -297,10 +337,10 @@ func awaitSnapshotBuild(ctx context.Context, b *taskSnapshotBuild) error {
 	}
 }
 
-// runBuild runs one build and publishes its result. It runs on the goroutine of
-// the caller that owns the build, never under the store mutex, and finishes
-// even when that caller's ctx is cancelled, so no waiter is left with a build
-// nobody completes.
+// runBuild runs one build and publishes its result. It runs off the store
+// mutex — on the caller's goroutine for a cold key, on its own for the rebuild a
+// warm read leaves behind — and finishes even when the context it was handed is
+// cancelled, so no waiter is left with a build nobody completes.
 func (s *taskSnapshotStore) runBuild(
 	ctx context.Context,
 	key vaultapi.SnapshotKey,
@@ -369,6 +409,30 @@ func (s *taskSnapshotStore) runBuild(
 		return nil, errors.Wrap(ctx, err, "task snapshot build")
 	}
 	return rows, nil
+}
+
+// WaitForBuilds blocks until no key has a build in flight. A build is
+// registered on its entry before List returns, so a caller that has just
+// triggered a background rebuild can await it here. It is a test seam: the read
+// path never waits on a warm key's rebuild, so a spec that asserts on the rows a
+// rebuild publishes has to await it explicitly.
+func (s *taskSnapshotStore) WaitForBuilds() {
+	for {
+		s.mu.Lock()
+		pending := make([]<-chan struct{}, 0, len(s.entries))
+		for _, e := range s.entries {
+			if e.inflight != nil {
+				pending = append(pending, e.inflight.done)
+			}
+		}
+		s.mu.Unlock()
+		if len(pending) == 0 {
+			return
+		}
+		for _, done := range pending {
+			<-done
+		}
+	}
 }
 
 // Signal returns the key's published-rows signal: the value of the store's

@@ -417,3 +417,52 @@ should collapse to the genuine page changes, with the remainder moving to
 `kind="refresh"`. Read semantics are unchanged — a move of both counters still
 rebuilds in full, and a cold key still builds.
 
+## Follow-up — 2026-12-02, a warm key serves its held rows while it rebuilds
+
+The per-vault revision split removed most of the rebuild *frequency*, not the
+cost of a rebuild that does happen. Measured on the live board after #287: a
+full rebuild takes **5–8 s**, and `/api/tasks` samples taken while one ran hit
+**4.74 s** and **7.88 s**. Rebuilds are now infrequent — roughly **2 per
+2 minutes** across the board — but each one still blocked every reader for its
+whole length, so the board showed "Loading…" for those seconds. The remaining
+cost was the blocking, not the frequency.
+
+**What changed.** `taskSnapshotStore.List` no longer waits on a rebuild when the
+key already has a published snapshot. A warm key that is found dirty serves the
+rows it holds immediately and starts the rebuild on a background goroutine, on a
+context that carries the caller's values but not its cancellation, so a request
+ending does not cancel it. `runBuild` still bounds that build by the store
+timeout. A reader that arrives while a rebuild is already in flight is served the
+same held rows and starts nothing, so `inflight` still serialises builds to at
+most one per key. Only a cold key blocks, as before: it has nothing to serve, so
+its first reader builds synchronously and a concurrent reader waits on that same
+build.
+
+Everything the rebuild published before is unchanged: the published slice is
+never mutated in place (the reader's held slice stays whole for the whole
+rebuild), `pageRevision`/`sessionGeneration` are still recorded from the values
+the build started with, `refreshOnly` and the `fullReason` labels are untouched,
+and a failed rebuild still keeps the previous rows, leaves the key dirty for the
+next read to retry, and — for a warm key — never surfaces as an error to the
+reader that triggered it.
+
+**Read semantics, now stated explicitly.**
+
+- A **warm read may be up to one rebuild stale**: it serves the rows published
+  before the move that triggered the rebuild behind it. The next read after that
+  rebuild publishes serves the new rows.
+- A **cold read never is**: a key with no published snapshot blocks until its
+  build finishes and returns exactly what that build produced, or the build's
+  error.
+- Because the body cache is keyed on each vault's published-rows signal, and the
+  signal only advances when the background rebuild publishes rows that differ,
+  the board converges on the new rows within one request cycle of the rebuild
+  finishing. Nothing is lost; it is served one read later instead of holding the
+  request for the rebuild's duration.
+
+**Test seam.** The background build is not observable from a read, so
+`taskSnapshotStore.WaitForBuilds` blocks until no key has a build in flight. The
+store's own specs use it after triggering a rebuild and then assert on what the
+rebuild published; the external `board_test` specs poll the served state with
+`Eventually` instead, which is the same contract seen through the public API.
+
