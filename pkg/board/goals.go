@@ -121,11 +121,17 @@ func (b *board) goalsForVault(
 	// is on the list item's own projection in a form the card can badge.
 	pageFieldsByGoal := b.goalPageFieldsByGoal(vault)
 
+	// One task-status read for the whole vault: blocker resolution consults it
+	// per row, so building it inside the loop would scan the cached task list
+	// once per goal.
+	statuses := b.taskStatuses(vault.VaultName)
+
 	responses := make([]api.GoalResponse, 0, len(rows))
 	for _, row := range rows {
 		response := b.goalResponse(
 			ctx, vault, row, goalsFolder, projectDir, projectsRoot,
 			registryIDs, seenIDs, resumeIDs, liveIDsUnknown,
+			statuses,
 			pageFieldsByGoal[row.item.Name],
 		)
 		response.HoldReason = b.holdFor(vault, holdKindGoal, row.item.Name)
@@ -215,11 +221,12 @@ func (b *board) goalResponse(
 	goalsFolder, projectDir, projectsRoot string,
 	registryIDs, seenIDs, resumeIDs []string,
 	liveIDsUnknown bool,
+	statuses map[string]string,
 	fields pageKeyFields,
 ) api.GoalResponse {
 	item := row.item
 
-	blockers := b.uncompletedBlockers(b.taskStatuses(vault.VaultName), item.BlockedBy)
+	blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
 	if blockers == nil {
 		blockers = []string{}
 	}
