@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.125.6
+
+- perf: The board's vault-api poll now downloads only the default-status tasks plus tasks completed in the last 8 hours, in two filtered queries, instead of the 35 MB full corpus; `aborted` is fetched on demand when that status is selected. The poll logs each request URL, the last-good cache survives a failed query, and the done column, blocked-by badge and per-status counts are unchanged
+- fix: A blocker absent from the polled task set is treated as resolved, so a task completed before the 8 h window no longer renders a blocked-by badge
+
 ## v0.125.5
 
 - fix: a warm task snapshot now serves its held rows while a rebuild runs instead of blocking the reader. A full rebuild takes 5–8 s and `/api/tasks` samples hit 4.74 s and 7.88 s, which is the board's "Loading…" stall. A key that already has a published snapshot returns it immediately and the rebuild completes in the background; a cold key still blocks and returns the rows it built. A warm read may therefore be up to one rebuild stale, a cold read never is. Builds are still serialised one per key, every `fullReason` label is unchanged, and a failed background rebuild keeps the previous rows and leaves the key dirty for the next read to retry

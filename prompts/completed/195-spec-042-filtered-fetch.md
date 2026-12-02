@@ -1,9 +1,14 @@
 ---
 status: completed
 spec: [042-filtered-task-fetch]
+summary: Replaced the 35 MB full-corpus poll with a default-status query plus a recent-completed query, added on-demand aborted fetching, shared task-item mapping, and treated absent blockers as resolved; make precommit exits 0
+execution_id: vault-ui-exec-195-spec-042-filtered-fetch
+dark-factory-version: v0.199.11
 created: "2026-12-02T15:07:20Z"
 queued: "2026-12-02T15:32:58Z"
-completed: "2026-12-02T17:10:57Z"
+started: "2026-12-02T16:04:23Z"
+completed: "2026-12-02T16:11:17Z"
+branch: dark-factory/195-spec-042-filtered-fetch
 ---
 
 # Fetch only the rows the board's default view shows

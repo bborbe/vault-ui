@@ -7,6 +7,7 @@ package board
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -77,6 +78,17 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 		rows, snapshotErr := b.snapshot.List(ctx, vault)
 		if snapshotErr != nil {
 			return nil, snapshotErr
+		}
+		if b.source != nil && hasString(effectiveStatus, "aborted") {
+			abortedRows, abortedErr := b.abortedTaskRows(ctx, vault)
+			if abortedErr != nil {
+				return nil, abortedErr
+			}
+			// The snapshot slice is shared with every reader, so clone it before
+			// appending; appending in place would leak aborted rows into other
+			// views and race a concurrent reader.
+			rows = slices.Clone(rows)
+			rows = append(rows, abortedRows...)
 		}
 		for _, row := range rows {
 			if !hasString(effectiveStatus, row.item.Status) {
@@ -264,6 +276,32 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 		)
 	}
 	b.attachJumpPanes(ctx, rows)
+	return rows, nil
+}
+
+// abortedTaskRows fetches the vault's aborted tasks on demand and derives their
+// snapshot rows. `aborted` is not in the polled set — it is 4.4 MB — so the
+// filtered cache does not carry it and the request path fetches it only when the
+// effective status set asks for it. The page fields come from the fetched task
+// itself because the filtered cache's page-field map has no aborted rows.
+func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotRow, error) {
+	tasks, err := b.source.TasksForStatus(ctx, vault.VaultName, "aborted")
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list aborted tasks for vault %s", vault.Name)
+	}
+	statuses := b.taskStatuses(vault.VaultName)
+	sig := b.taskRowSignals(ctx, vault)
+	rows := make([]taskSnapshotRow, 0, len(tasks))
+	for _, t := range tasks {
+		item := vaultapi.TaskListItem(b.source, vault.VaultName, t)
+		fields := taskPageFields{
+			openQuestions: convertOpenQuestions(t.OpenQuestions),
+			jira:          t.Jira,
+			mode:          t.Mode,
+			role:          t.Role,
+		}
+		rows = append(rows, b.deriveTaskRow(ctx, vault, item, fields, statuses, sig))
+	}
 	return rows, nil
 }
 
@@ -752,12 +790,16 @@ func (b *board) visibleRow(
 
 // uncompletedBlockers returns the blockers whose status is not completed, using
 // the statuses the board already holds from the vault-api source — no status
-// cache.
+// cache. A blocker absent from the map is treated as resolved: every open status
+// is in the poll and completed rows are fetched for the Done window, so an
+// absent blocker is terminal — it completed before the window, or no longer
+// exists.
 func (b *board) uncompletedBlockers(statuses map[string]string, blockedBy []string) []string {
 	uncompleted := make([]string, 0, len(blockedBy))
 	for _, wikilink := range blockedBy {
 		name := stripBrackets(wikilink)
-		if statuses[name] != "completed" {
+		status, ok := statuses[name]
+		if ok && status != "completed" {
 			uncompleted = append(uncompleted, name)
 		}
 	}

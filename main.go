@@ -62,7 +62,9 @@ func execute(ctx context.Context) error {
 	sessionSnapshot := factory.CreateSessionSnapshot(sessionState)
 	heartbeatStore := factory.CreateHeartbeatStore()
 	writeQueue := factory.CreateWriteQueue()
-	vaultSource := vaultapi.NewSource(vaultapi.New(vaultapi.ConfigFromEnv()))
+	vaultSource := vaultapi.NewSource(
+		vaultapi.New(vaultapi.ConfigFromEnv()), libtime.NewCurrentDateTime(),
+	)
 	vaultSource.SetOnChange(factory.CreateSourceChangeBroadcaster(manager))
 	holds := factory.CreateHolds(manager)
 	// The embedded React build is the served page; `make build` refreshes it

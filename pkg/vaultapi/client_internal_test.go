@@ -9,10 +9,53 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+var _ = Describe("Client task list reads", func() {
+	It("sends repeated status params and an RFC3339 updated_since", func() {
+		var got url.Values
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.URL.Query()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}))
+		defer server.Close()
+
+		_, err := New(Config{BaseURL: server.URL}).ListTaskEnvelope(
+			context.Background(),
+			url.Values{
+				"status":        {"todo", "next", "in_progress"},
+				"updated_since": {"2026-12-02T04:00:00Z"},
+			},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got["status"]).To(Equal([]string{"todo", "next", "in_progress"}))
+		parsed, err := time.Parse(time.RFC3339, got.Get("updated_since"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(parsed).To(Equal(time.Date(2026, time.December, 2, 4, 0, 0, 0, time.UTC)))
+	})
+
+	It("refuses a redirect to a different host", func() {
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}))
+		defer target.Close()
+		origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL, http.StatusFound)
+		}))
+		defer origin.Close()
+
+		_, err := New(Config{BaseURL: origin.URL}).ListTasks(
+			context.Background(), url.Values{"status": {"todo"}},
+		)
+		Expect(err).To(HaveOccurred())
+	})
+})
 
 var _ = Describe("Client page reads", func() {
 	It("decodes a page and sends the vault name", func() {
