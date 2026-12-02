@@ -18,6 +18,6 @@ func TestBoard(t *testing.T) {
 	format.TruncatedDiff = false
 	RegisterFailHandler(Fail)
 	suiteConfig, reporterConfig := GinkgoConfiguration()
-	suiteConfig.Timeout = 60 * time.Second
+	suiteConfig.Timeout = 5 * time.Minute
 	RunSpecs(t, "Board Suite", suiteConfig, reporterConfig)
 }

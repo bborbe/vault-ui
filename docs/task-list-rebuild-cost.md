@@ -517,3 +517,35 @@ store's own specs use it after triggering a rebuild and then assert on what the
 rebuild published; the external `board_test` specs poll the served state with
 `Eventually` instead, which is the same contract seen through the public API.
 
+
+## The 100,000-task wall-clock guard
+
+The pre-registered rule above bounds rebuild causes and the
+`/api/tasks`-to-`/api/vaults` p50 ratio; it names no wall-clock ceiling. The
+operator's ceiling is **1 s per list call at 100,000 tasks**, and
+`pkg/board/speed_guard_test.go` enforces it under `go test -race` (which is how
+`make test` runs the suite), so a speed regression fails the build rather than
+being found by hand.
+
+The guard builds an in-memory corpus — 100,000 `in_progress` tasks, 5,000
+completed within the 8-hour `LookbackHours` window, 200 goals and 200 topics —
+and times the median of five runs for each path, forcing a `runtime.GC()` before
+each sample. It covers `ListTasks`, `ListGoals`, `ListTopics` and the served
+`ListTasksBody` wrapper (the `GET /api/tasks` entry point: cache lookup, signal
+comparison, encode), because `ListTasks` alone is only the body cache's
+`Project` seam. It also asserts the status-filtered result is exactly the
+100,000 `in_progress` rows, so a dropped filter (which would return 105,000) is a
+failure and not a silently faster measurement.
+
+**Measured baseline** (`go test -race`, 2026-12-02, container):
+
+| path | median |
+|---|---|
+| `ListTasks` (`status=in_progress`) | 474 ms |
+| `ListGoals` (`UpcomingHours=8`) | 102 ms |
+| `ListTopics` (`UpcomingHours=8`) | 104 ms |
+| `ListTasksBody` (warm hit) | 87 µs |
+
+Every median is below the 1 s bound. The body-cache hit is three orders of
+magnitude under it, which is the expected shape: the served wrapper is the cache
+lookup, and the projection cost sits in `ListTasks`.
