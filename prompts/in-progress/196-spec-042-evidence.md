@@ -1,7 +1,8 @@
 ---
-spec: ["042-filtered-task-fetch"]
-status: draft
+status: approved
+spec: [042-filtered-task-fetch]
 created: "2026-12-02T15:07:20Z"
+queued: "2026-12-02T19:59:59Z"
 ---
 
 # Prove the filtered poll and record its baselines
