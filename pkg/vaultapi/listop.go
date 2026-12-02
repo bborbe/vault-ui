@@ -74,6 +74,33 @@ func (l *listOperation) Execute(
 	}
 }
 
+// TaskListItem maps one task onto vault-cli's list item, applying the
+// pending-write overlay exactly as the cached list path does. The poll's list
+// path and the on-demand aborted path share it so a row derives identically
+// whichever way it arrived.
+func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
+	v := source.pending.Apply(vaultName, KindTask, t.Title, OverlayValues{
+		Flag: t.Flag, Assignee: t.Assignee, Phase: t.Phase, Status: t.Status,
+		ClaudeSessionID: deref(t.ClaudeSessionID),
+	})
+	return ops.TaskListItem{
+		Name:            t.Title,
+		Status:          v.Status,
+		Assignee:        v.Assignee,
+		Priority:        t.Priority,
+		Vault:           t.Vault,
+		DeferDate:       deref(t.DeferDate),
+		PlannedDate:     deref(t.PlannedDate),
+		DueDate:         deref(t.DueDate),
+		ClaudeSessionID: v.ClaudeSessionID,
+		Phase:           v.Phase,
+		ModifiedDate:    t.UpdatedAt,
+		Goals:           t.Goals,
+		Flag:            v.Flag,
+		BlockedBy:       t.BlockedBy,
+	}
+}
+
 // tasks maps the vault's cached tasks onto list items.
 func (l *listOperation) tasks(
 	name string,
@@ -83,31 +110,11 @@ func (l *listOperation) tasks(
 ) []ops.TaskListItem {
 	items := make([]ops.TaskListItem, 0)
 	for _, t := range l.source.Tasks(name) {
-		v := l.source.pending.Apply(name, KindTask, t.Title, OverlayValues{
-			Flag: t.Flag, Assignee: t.Assignee, Phase: t.Phase, Status: t.Status,
-			ClaudeSessionID: deref(t.ClaudeSessionID),
-		})
-		t.Flag, t.Assignee, t.Phase, t.Status = v.Flag, v.Assignee, v.Phase, v.Status
-		t.ClaudeSessionID = &v.ClaudeSessionID
-		if !matchesFilters(t.Status, t.Assignee, t.Goals, statusFilters, assigneeFilter, goalFilter) {
+		item := TaskListItem(l.source, name, t)
+		if !matchesFilters(item.Status, item.Assignee, item.Goals, statusFilters, assigneeFilter, goalFilter) {
 			continue
 		}
-		items = append(items, ops.TaskListItem{
-			Name:            t.Title,
-			Status:          t.Status,
-			Assignee:        t.Assignee,
-			Priority:        t.Priority,
-			Vault:           t.Vault,
-			DeferDate:       deref(t.DeferDate),
-			PlannedDate:     deref(t.PlannedDate),
-			DueDate:         deref(t.DueDate),
-			ClaudeSessionID: deref(t.ClaudeSessionID),
-			Phase:           t.Phase,
-			ModifiedDate:    t.UpdatedAt,
-			Goals:           t.Goals,
-			Flag:            t.Flag,
-			BlockedBy:       t.BlockedBy,
-		})
+		items = append(items, item)
 	}
 	return items
 }
