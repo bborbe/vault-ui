@@ -9,13 +9,28 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
+	"time"
 
+	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/bborbe/vault-cli/pkg/ops"
 )
+
+// testClock is a fixed clock for the poll's completed-status lookback.
+func testClock() libtime.CurrentDateTimeGetter {
+	return libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+		return libtime.DateTime(time.Date(2026, time.December, 2, 12, 0, 0, 0, time.UTC))
+	})
+}
+
+// newTestSource builds a polling Source with the fixed test clock.
+func newTestSource(client Client) *Source {
+	return NewSource(client, testClock())
+}
 
 func TestVaultAPI(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -31,11 +46,13 @@ type fakeClient struct {
 
 func (f *fakeClient) BaseURL() string { return "http://127.0.0.1:1" }
 
-func (f *fakeClient) ListTaskEnvelope(_ context.Context) (taskList, error) {
+func (f *fakeClient) ListTaskEnvelope(_ context.Context, _ url.Values) (taskList, error) {
 	return taskList{Items: f.tasks}, nil
 }
 
-func (f *fakeClient) ListTasks(_ context.Context) ([]Task, error) { return f.tasks, nil }
+func (f *fakeClient) ListTasks(_ context.Context, _ url.Values) ([]Task, error) {
+	return f.tasks, nil
+}
 
 func (f *fakeClient) ListGoals(_ context.Context) ([]Goal, error) { return f.goals, nil }
 
@@ -54,11 +71,11 @@ type failingClient struct{}
 
 func (f *failingClient) BaseURL() string { return "http://127.0.0.1:1" }
 
-func (f *failingClient) ListTaskEnvelope(_ context.Context) (taskList, error) {
+func (f *failingClient) ListTaskEnvelope(_ context.Context, _ url.Values) (taskList, error) {
 	return taskList{}, stderrors.New("vault-api unreachable")
 }
 
-func (f *failingClient) ListTasks(_ context.Context) ([]Task, error) {
+func (f *failingClient) ListTasks(_ context.Context, _ url.Values) ([]Task, error) {
 	return nil, stderrors.New("vault-api unreachable")
 }
 
@@ -78,10 +95,185 @@ func (f *failingClient) Backlinks(_ context.Context, _ string, _ string) ([]Back
 	return nil, stderrors.New("vault-api unreachable")
 }
 
+// recordingClient records the query of every task fetch, so a spec can prove
+// the poll issues only filtered queries.
+type recordingClient struct {
+	fakeClient
+	queries []url.Values
+}
+
+func (r *recordingClient) ListTaskEnvelope(
+	_ context.Context,
+	query url.Values,
+) (taskList, error) {
+	r.queries = append(r.queries, query)
+	return taskList{Items: r.tasks}, nil
+}
+
+// queryClient answers the default-status and completed-status queries with
+// distinct slices, so a spec can exercise the merge.
+type queryClient struct {
+	fakeClient
+	open      []Task
+	completed []Task
+}
+
+func (q *queryClient) ListTaskEnvelope(
+	_ context.Context,
+	query url.Values,
+) (taskList, error) {
+	statuses := query["status"]
+	if len(statuses) == 1 && statuses[0] == "completed" {
+		return taskList{Items: q.completed}, nil
+	}
+	return taskList{Items: q.open}, nil
+}
+
+// completedFailingClient fails only the completed-status query.
+type completedFailingClient struct {
+	fakeClient
+}
+
+func (c *completedFailingClient) ListTaskEnvelope(
+	_ context.Context,
+	query url.Values,
+) (taskList, error) {
+	statuses := query["status"]
+	if len(statuses) == 1 && statuses[0] == "completed" {
+		return taskList{}, stderrors.New("completed query failed")
+	}
+	return taskList{Items: c.tasks}, nil
+}
+
+var _ = Describe("Source filtered poll", func() {
+	It("issues exactly two filtered task queries and no unfiltered call", func() {
+		client := &recordingClient{fakeClient: fakeClient{
+			tasks: []Task{{Title: "A", Vault: "personal", Status: "todo"}},
+		}}
+		source := newTestSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		Expect(client.queries).To(HaveLen(2))
+		Expect(client.queries[0]["status"]).To(Equal(
+			[]string{"todo", "next", "in_progress", "hold", "backlog"},
+		))
+		Expect(client.queries[1]["status"]).To(Equal([]string{"completed"}))
+		Expect(client.queries[1].Get("updated_since")).NotTo(BeEmpty())
+		_, err := time.Parse(time.RFC3339, client.queries[1].Get("updated_since"))
+		Expect(err).NotTo(HaveOccurred())
+		for _, query := range client.queries {
+			Expect(query).NotTo(BeEmpty(), "no unfiltered task query")
+		}
+	})
+
+	It("merges the two slices, letting the newer updated_at win", func() {
+		client := &queryClient{
+			open: []Task{{
+				ID: "same", Title: "Same", Vault: "personal",
+				Status: "in_progress", UpdatedAt: "2026-12-02T09:00:00Z",
+			}},
+			completed: []Task{{
+				ID: "same", Title: "Same", Vault: "personal",
+				Status: "completed", UpdatedAt: "2026-12-02T10:00:00Z",
+			}},
+		}
+		source := newTestSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		tasks := source.Tasks("personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].Status).To(Equal("completed"))
+	})
+
+	It("keeps the reopened default row when it is newer than the completed one", func() {
+		client := &queryClient{
+			open: []Task{{
+				ID: "same", Title: "Same", Vault: "personal",
+				Status: "in_progress", UpdatedAt: "2026-12-02T11:00:00Z",
+			}},
+			completed: []Task{{
+				ID: "same", Title: "Same", Vault: "personal",
+				Status: "completed", UpdatedAt: "2026-12-02T10:00:00Z",
+			}},
+		}
+		source := newTestSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		tasks := source.Tasks("personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].Status).To(Equal("in_progress"))
+	})
+
+	It("dedupes by title when the id is empty", func() {
+		client := &queryClient{
+			open: []Task{{
+				Title: "ByTitle", Vault: "personal",
+				Status: "todo", UpdatedAt: "2026-12-02T09:00:00Z",
+			}},
+			completed: []Task{{
+				Title: "ByTitle", Vault: "personal",
+				Status: "completed", UpdatedAt: "2026-12-02T10:00:00Z",
+			}},
+		}
+		source := newTestSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		tasks := source.Tasks("personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].Status).To(Equal("completed"))
+	})
+
+	It("keeps the last-good rows when the completed query fails", func() {
+		source := NewSourceFromData(
+			[]Task{{Title: "Kept", Vault: "personal"}}, nil, nil, nil,
+		)
+		source.client = &completedFailingClient{}
+		Expect(source.Refresh(context.Background())).To(HaveOccurred())
+		Expect(source.Unavailable()).To(BeTrue())
+		Expect(source.Tasks("personal")).To(HaveLen(1))
+	})
+})
+
+var _ = Describe("Source.TasksForStatus", func() {
+	It("fetches aborted on demand and filters to the vault", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			Expect(r.URL.Query()["status"]).To(Equal([]string{"aborted"}))
+			Expect(r.URL.Query().Get("vault")).To(Equal("personal"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[
+				{"id":"A","title":"A","vault":"Personal","status":"aborted"},
+				{"id":"B","title":"B","vault":"work","status":"aborted"}
+			]}`))
+		}))
+		DeferCleanup(server.Close)
+
+		source := newTestSource(New(Config{BaseURL: server.URL}))
+		tasks, err := source.TasksForStatus(context.Background(), "personal", "aborted")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].Title).To(Equal("A"))
+	})
+
+	It("returns the cached rows for a status the poll already carries", func() {
+		source := NewSourceFromData(
+			[]Task{{Title: "A", Vault: "personal", Status: "todo"}}, nil, nil, nil,
+		)
+		tasks, err := source.TasksForStatus(context.Background(), "personal", "todo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tasks).To(HaveLen(1))
+	})
+
+	It("returns the fetch error", func() {
+		source := newTestSource(&failingClient{})
+		_, err := source.TasksForStatus(context.Background(), "personal", "aborted")
+		Expect(err).To(HaveOccurred())
+	})
+})
+
 var _ = Describe("Source", func() {
 	It("runs the change callback only when a poll's content differs", func() {
 		client := &fakeClient{tasks: []Task{{Title: "First", Vault: "personal"}}}
-		source := NewSource(client)
+		source := newTestSource(client)
 		changes := 0
 		source.SetOnChange(func() { changes++ })
 
@@ -104,7 +296,7 @@ var _ = Describe("Source", func() {
 
 	It("Refresh polls synchronously so a read after it sees the new rows", func() {
 		client := &fakeClient{tasks: []Task{{Title: "First", Vault: "personal"}}}
-		source := NewSource(client)
+		source := newTestSource(client)
 		Expect(source.Refresh(context.Background())).To(Succeed())
 		Expect(source.Tasks("personal")).To(HaveLen(1))
 
@@ -127,7 +319,7 @@ var _ = Describe("Source", func() {
 	})
 
 	It("records unavailability on a failed poll", func() {
-		source := NewSource(&failingClient{})
+		source := newTestSource(&failingClient{})
 		source.poll(context.Background())
 		Expect(source.Unavailable()).To(BeTrue())
 		Expect(source.Tasks("personal")).To(BeEmpty())
@@ -141,7 +333,7 @@ var _ = Describe("Source per-vault revisions", func() {
 	// polledSource polls once and returns the source, so each spec starts from
 	// a published set of rows.
 	polledSource := func(tasks []Task) *Source {
-		source := NewSource(&fakeClient{tasks: tasks})
+		source := newTestSource(&fakeClient{tasks: tasks})
 		Expect(source.poll(context.Background())).To(Succeed())
 		return source
 	}
@@ -154,7 +346,7 @@ var _ = Describe("Source per-vault revisions", func() {
 			UpdatedAt:       "2026-12-01T10:00:00Z",
 			ClaudeSessionID: strptr("session-1"),
 		}}}
-		source := NewSource(client)
+		source := newTestSource(client)
 		Expect(source.poll(context.Background())).To(Succeed())
 		page := source.Revision("personal")
 		session := source.SessionRevision("personal")
@@ -175,7 +367,7 @@ var _ = Describe("Source per-vault revisions", func() {
 			UpdatedAt:       "2026-12-01T10:00:00Z",
 			ClaudeSessionID: strptr("session-1"),
 		}}}
-		source := NewSource(client)
+		source := newTestSource(client)
 		Expect(source.poll(context.Background())).To(Succeed())
 		page := source.Revision("personal")
 		session := source.SessionRevision("personal")
@@ -192,7 +384,7 @@ var _ = Describe("Source per-vault revisions", func() {
 			{Title: "A", Vault: "personal", Status: "todo"},
 			{Title: "B", Vault: "work", Status: "todo"},
 		}}
-		source := NewSource(client)
+		source := newTestSource(client)
 		Expect(source.poll(context.Background())).To(Succeed())
 		page := source.Revision("personal")
 		session := source.SessionRevision("personal")
@@ -210,7 +402,7 @@ var _ = Describe("Source per-vault revisions", func() {
 			tasks: []Task{{Title: "A", Vault: "personal", Status: "todo"}},
 			goals: []Goal{{Title: "G", Vault: "personal", Status: "in_progress"}},
 		}
-		source := NewSource(client)
+		source := newTestSource(client)
 		Expect(source.poll(context.Background())).To(Succeed())
 		page := source.Revision("personal")
 		session := source.SessionRevision("personal")
@@ -263,7 +455,7 @@ var _ = Describe("Source per-vault revisions", func() {
 
 	It("advances a vault's revision once when its items disappear", func() {
 		client := &fakeClient{tasks: []Task{{Title: "A", Vault: "personal", Status: "todo"}}}
-		source := NewSource(client)
+		source := newTestSource(client)
 		Expect(source.poll(context.Background())).To(Succeed())
 		page := source.Revision("personal")
 
@@ -291,7 +483,7 @@ var _ = Describe("Source coverage set", func() {
 			_, _ = w.Write([]byte(`{"items":[]}`))
 		}))
 		DeferCleanup(server.Close)
-		return NewSource(New(Config{BaseURL: server.URL}))
+		return newTestSource(New(Config{BaseURL: server.URL}))
 	}
 
 	It("populates IndexedVaults from a body carrying vaults", func() {

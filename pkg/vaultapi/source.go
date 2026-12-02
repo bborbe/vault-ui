@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,13 @@ const DefaultPollInterval = 10 * time.Second
 type Source struct {
 	client   Client
 	interval time.Duration
+	clock    libtime.CurrentDateTimeGetter
+
+	// completedLookback is the completed-status window the poll requests. It
+	// mirrors board.LookbackHours: the board only renders a completed task that
+	// closed inside this window, so fetching older completions only wastes
+	// bytes.
+	completedLookback time.Duration
 
 	onChange func()
 
@@ -65,13 +73,16 @@ type Source struct {
 	pending *Overlay
 }
 
-// NewSource returns a Source polling client every DefaultPollInterval.
-func NewSource(client Client) *Source {
+// NewSource returns a Source polling client every DefaultPollInterval. clock
+// supplies the `now` the completed-status lookback is measured from.
+func NewSource(client Client, clock libtime.CurrentDateTimeGetter) *Source {
 	return &Source{
-		client:    client,
-		interval:  DefaultPollInterval,
-		revisions: map[string]*vaultRevision{},
-		pending:   NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
+		client:            client,
+		interval:          DefaultPollInterval,
+		clock:             clock,
+		completedLookback: 8 * time.Hour,
+		revisions:         map[string]*vaultRevision{},
+		pending:           NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
 	}
 }
 
@@ -81,14 +92,16 @@ func NewSource(client Client) *Source {
 // non-nil slice means the source serves nothing.
 func NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source {
 	s := &Source{
-		interval:  DefaultPollInterval,
-		tasks:     tasks,
-		goals:     goals,
-		topics:    topics,
-		vaults:    vaults,
-		loaded:    true,
-		revisions: map[string]*vaultRevision{},
-		pending:   NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
+		interval:          DefaultPollInterval,
+		clock:             libtime.NewCurrentDateTime(),
+		completedLookback: 8 * time.Hour,
+		tasks:             tasks,
+		goals:             goals,
+		topics:            topics,
+		vaults:            vaults,
+		loaded:            true,
+		revisions:         map[string]*vaultRevision{},
+		pending:           NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
 	}
 	for name, hashes := range hashVaults(tasks, goals, topics) {
 		s.revisions[name] = &vaultRevision{
@@ -169,13 +182,38 @@ func (s *Source) Refresh(ctx context.Context) error {
 func (s *Source) poll(ctx context.Context) error {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
-	envelope, err := s.client.ListTaskEnvelope(ctx)
+
+	now := s.clock.Now().UTC().Time()
+	lookback := s.completedLookback
+	if lookback == 0 {
+		lookback = 8 * time.Hour
+	}
+
+	// The board shows the open statuses plus recently completed tasks. Two
+	// filtered queries fetch exactly those; the unfiltered corpus is 35 MB and
+	// `aborted` alone is 4.4 MB, so it is fetched on demand instead.
+	reqURL := url.Values{"status": {"todo", "next", "in_progress", "hold", "backlog"}}
+	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", reqURL.Encode())
+	envelope, err := s.client.ListTaskEnvelope(ctx, reqURL)
 	if err != nil {
 		glog.Warningf("vault-api poll tasks: %v", err)
 		s.setUnavailable(true)
 		return errors.Wrap(ctx, err, "poll tasks")
 	}
-	tasks := envelope.Items
+
+	completedURL := url.Values{
+		"status":        {"completed"},
+		"updated_since": {now.Add(-lookback).UTC().Format(time.RFC3339)},
+	}
+	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", completedURL.Encode())
+	completed, err := s.client.ListTaskEnvelope(ctx, completedURL)
+	if err != nil {
+		glog.Warningf("vault-api poll completed tasks: %v", err)
+		s.setUnavailable(true)
+		return errors.Wrap(ctx, err, "poll completed tasks")
+	}
+
+	tasks := mergeTasks(envelope.Items, completed.Items)
 	vaults := envelope.Vaults
 	goals, err := s.client.ListGoals(ctx)
 	if err != nil {
@@ -238,6 +276,78 @@ func (s *Source) Tasks(vaultName string) []Task {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return filterTasks(s.tasks, vaultName)
+}
+
+// TasksForStatus returns the tasks for the named vault at the given status.
+// `aborted` is not in the polled set — fetching it costs 4.4 MB — so it is
+// fetched on demand, filtered to the vault. Every other status is already in
+// the cache. A nil client (the data-only test seam) falls back to the cache.
+func (s *Source) TasksForStatus(
+	ctx context.Context,
+	vaultName string,
+	status string,
+) ([]Task, error) {
+	if status != "aborted" || s.client == nil {
+		return s.Tasks(vaultName), nil
+	}
+	envelope, err := s.client.ListTaskEnvelope(ctx, url.Values{
+		"status": {status},
+		"vault":  {vaultName},
+	})
+	if err != nil {
+		glog.Warningf("vault-api tasks for status %s: %v", status, err)
+		return nil, errors.Wrapf(ctx, err, "list tasks for status %s", status)
+	}
+	return filterTasks(envelope.Items, vaultName), nil
+}
+
+// mergeTasks merges the default-status and completed-status item slices,
+// deduping by vault and id (falling back to the title when id is empty). The
+// default slice comes first; when both slices carry the same key the row with
+// the newer `updated_at` wins, so a task reopened between the two queries is not
+// rendered as completed.
+func mergeTasks(defaultStatus, completed []Task) []Task {
+	merged := make([]Task, 0, len(defaultStatus)+len(completed))
+	index := make(map[string]int, len(defaultStatus)+len(completed))
+	add := func(t Task) {
+		key := taskMergeKey(t)
+		if at, ok := index[key]; ok {
+			if taskUpdatedAfter(t, merged[at]) {
+				merged[at] = t
+			}
+			return
+		}
+		index[key] = len(merged)
+		merged = append(merged, t)
+	}
+	for _, t := range defaultStatus {
+		add(t)
+	}
+	for _, t := range completed {
+		add(t)
+	}
+	return merged
+}
+
+// taskMergeKey is the dedup key for mergeTasks: the item id, falling back to
+// the title when the server reports no id.
+func taskMergeKey(t Task) string {
+	id := t.ID
+	if id == "" {
+		id = t.Title
+	}
+	return t.Vault + "\x00" + id
+}
+
+// taskUpdatedAfter reports whether a is strictly newer than b by `updated_at`.
+// An unparseable timestamp never wins, so the default-status row is kept.
+func taskUpdatedAfter(a, b Task) bool {
+	at, aerr := time.Parse(time.RFC3339, a.UpdatedAt)
+	bt, berr := time.Parse(time.RFC3339, b.UpdatedAt)
+	if aerr != nil || berr != nil {
+		return false
+	}
+	return at.After(bt)
 }
 
 // Goals returns the cached goals for the named vault.

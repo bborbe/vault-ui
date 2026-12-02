@@ -11,6 +11,7 @@ package vaultapi
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -45,11 +46,12 @@ func ConfigFromEnv() Config {
 type Client interface {
 	// BaseURL is the origin this client reads from, for the startup log line.
 	BaseURL() string
-	// ListTaskEnvelope reads GET /api/v1/tasks and returns the whole envelope,
-	// including the coverage set vault-api reports in `vaults`. ListTasks drops
-	// the envelope; the poll needs it.
-	ListTaskEnvelope(ctx context.Context) (taskList, error)
-	ListTasks(ctx context.Context) ([]Task, error)
+	// ListTaskEnvelope reads GET /api/v1/tasks with the given query and returns
+	// the whole envelope, including the coverage set vault-api reports in
+	// `vaults`. The poll passes a status union so it downloads only the rows the
+	// board shows; ListTasks drops the envelope.
+	ListTaskEnvelope(ctx context.Context, query url.Values) (taskList, error)
+	ListTasks(ctx context.Context, query url.Values) ([]Task, error)
 	ListGoals(ctx context.Context) ([]Goal, error)
 	ListTopics(ctx context.Context) ([]Topic, error)
 	// Page reads one page's body together with the link and embed maps the
@@ -218,29 +220,41 @@ type client struct {
 }
 
 // New returns a Client reading from cfg.BaseURL. One shared http.Client carries
-// the deadline for every call; no call builds its own.
+// the deadline for every call; no call builds its own. Its redirect policy
+// refuses a target on a different host, so a redirect cannot carry the query to
+// a host other than the configured vault-api origin.
 func New(cfg Config) Client {
+	base, parseErr := url.Parse(cfg.BaseURL)
 	return &client{
 		baseURL: cfg.BaseURL,
-		http:    &http.Client{Timeout: requestTimeout},
+		http: &http.Client{
+			Timeout: requestTimeout,
+			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+				if parseErr != nil || base == nil || req.URL.Host != base.Host {
+					return stderrors.New("refusing cross-host redirect to " + req.URL.String())
+				}
+				return nil
+			},
+		},
 	}
 }
 
 // BaseURL is the configured origin.
 func (c *client) BaseURL() string { return c.baseURL }
 
-// ListTaskEnvelope reads GET /api/v1/tasks and returns the decoded envelope.
-func (c *client) ListTaskEnvelope(ctx context.Context) (taskList, error) {
+// ListTaskEnvelope reads GET /api/v1/tasks with the given query and returns the
+// decoded envelope.
+func (c *client) ListTaskEnvelope(ctx context.Context, query url.Values) (taskList, error) {
 	var body taskList
-	if err := c.get(ctx, "/api/v1/tasks", &body); err != nil {
+	if err := c.get(ctx, "/api/v1/tasks?"+query.Encode(), &body); err != nil {
 		return taskList{}, err
 	}
 	return body, nil
 }
 
-// ListTasks reads GET /api/v1/tasks.
-func (c *client) ListTasks(ctx context.Context) ([]Task, error) {
-	body, err := c.ListTaskEnvelope(ctx)
+// ListTasks reads GET /api/v1/tasks with the given query.
+func (c *client) ListTasks(ctx context.Context, query url.Values) ([]Task, error) {
+	body, err := c.ListTaskEnvelope(ctx, query)
 	if err != nil {
 		return nil, err
 	}

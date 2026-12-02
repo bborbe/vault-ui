@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"sync"
 	"time"
@@ -700,6 +702,44 @@ var _ = Describe("ListTasks", func() {
 		}
 		Expect(blocked.blocked).To(BeTrue())
 		Expect(blocked.blockers).To(Equal([]string{"Open"}))
+	})
+
+	It("treats a blocker absent from the polled set as resolved", func() {
+		h := newHarness(item("Blocked", func(i *ops.TaskListItem) {
+			i.BlockedBy = []string{"[[CompletedBeforeWindow]]"}
+		}))
+		// A task completed before the 8 h window is not in the poll, so its
+		// status is absent from the map — the badge must not render.
+		h.setStatuses(map[string]string{})
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].Blockers).To(BeEmpty())
+		Expect(responses[0].Blocked).To(BeFalse())
+	})
+
+	It("reports a backlog blocker as uncompleted", func() {
+		h := newHarness(item("Blocked", func(i *ops.TaskListItem) {
+			i.BlockedBy = []string{"[[Gate]]"}
+		}))
+		h.setStatuses(map[string]string{"Gate": "backlog"})
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].Blockers).To(Equal([]string{"Gate"}))
+		Expect(responses[0].Blocked).To(BeTrue())
+	})
+
+	It("reports an in_progress blocker as uncompleted", func() {
+		h := newHarness(item("Blocked", func(i *ops.TaskListItem) {
+			i.BlockedBy = []string{"[[Gate]]"}
+		}))
+		h.setStatuses(map[string]string{"Gate": "in_progress"})
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].Blockers).To(Equal([]string{"Gate"}))
+		Expect(responses[0].Blocked).To(BeTrue())
 	})
 
 	It("classifies a session from the registry", func() {
@@ -1490,6 +1530,7 @@ var _ = Describe("ListTopics", func() {
 
 	It("round-trips assignee, priority and the open blockers", func() {
 		h := newHarness()
+		h.setStatuses(map[string]string{"OpenTask": "in_progress"})
 		h.list.items["23 Topics"] = []ops.TaskListItem{{
 			Name:      "TopicOne",
 			Status:    "in_progress",
@@ -1512,7 +1553,9 @@ var _ = Describe("ListTopics", func() {
 
 	It("excludes a completed blocker and reports only the open ones", func() {
 		h := newHarness()
-		h.setStatuses(map[string]string{"Done": "completed"})
+		h.setStatuses(map[string]string{
+			"Done": "completed", "First": "in_progress", "Second": "todo",
+		})
 		h.list.items["23 Topics"] = []ops.TaskListItem{{
 			Name:      "TopicOne",
 			Status:    "in_progress",
@@ -2128,5 +2171,93 @@ var _ = Describe("mode payload", func() {
 
 		Expect(string(byID["WithMode"]["mode"])).To(Equal(`"interactive"`))
 		Expect(string(byID["NoMode"]["mode"])).To(Equal("null"))
+	})
+})
+
+var _ = Describe("ListTasks aborted", func() {
+	// abortedServer serves one canned body and counts the task fetches, so a
+	// spec can prove the aborted status is fetched only on demand.
+	abortedServer := func(body string, status int) (*httptest.Server, func() int) {
+		var mu sync.Mutex
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+		return server, func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return calls
+		}
+	}
+
+	It("fetches aborted on demand and derives its rows", func() {
+		server, _ := abortedServer(`{"items":[{
+			"id":"Aborted",
+			"title":"Aborted",
+			"vault":"Personal",
+			"status":"aborted",
+			"jira":"JIRA-1",
+			"mode":"interactive",
+			"role":"owner",
+			"open_questions":[{"index":1,"text":"Why?"}]
+		}]}`, http.StatusOK)
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.source = vaultapi.NewSource(
+			vaultapi.New(vaultapi.Config{BaseURL: server.URL}),
+			libtime.NewCurrentDateTime(),
+		)
+		h.build()
+
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{
+			Statuses: []string{"aborted"}, UpcomingHours: 8,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].ID).To(Equal("Aborted"))
+		Expect(responses[0].Status).To(Equal("aborted"))
+		Expect(responses[0].Jira).NotTo(BeNil())
+		Expect(*responses[0].Jira).To(Equal("JIRA-1"))
+		Expect(responses[0].Mode).NotTo(BeNil())
+		Expect(*responses[0].Mode).To(Equal("interactive"))
+		Expect(responses[0].OpenQuestions).To(HaveLen(1))
+	})
+
+	It("does not fetch aborted for the default view", func() {
+		server, calls := abortedServer(`{"items":[]}`, http.StatusOK)
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.source = vaultapi.NewSource(
+			vaultapi.New(vaultapi.Config{BaseURL: server.URL}),
+			libtime.NewCurrentDateTime(),
+		)
+		h.build()
+
+		_, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls()).To(Equal(0))
+	})
+
+	It("returns the fetch error when the aborted fetch fails", func() {
+		server, _ := abortedServer(`{"error":"boom"}`, http.StatusInternalServerError)
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.source = vaultapi.NewSource(
+			vaultapi.New(vaultapi.Config{BaseURL: server.URL}),
+			libtime.NewCurrentDateTime(),
+		)
+		h.build()
+
+		_, err := h.board.ListTasks(context.Background(), board.TaskQuery{
+			Statuses: []string{"aborted"}, UpcomingHours: 8,
+		})
+		Expect(err).To(HaveOccurred())
 	})
 })
