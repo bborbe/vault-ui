@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.8
 
 - test: Add a board list speed guard at 100,000 tasks — `pkg/board/speed_guard_test.go` builds an in-memory corpus of 100,000 `in_progress` tasks, 5,000 recently completed tasks, 200 goals and 200 topics, times the median of five `-race` runs for `ListTasks`, `ListGoals`, `ListTopics` and the served `ListTasksBody` wrapper, and fails `make test` when any median exceeds 1 s; it also asserts the status-filtered list returns exactly the 100,000 `in_progress` rows. Measured baseline recorded in `docs/task-list-rebuild-cost.md`
 
