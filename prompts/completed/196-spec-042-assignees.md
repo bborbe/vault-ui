@@ -1,13 +1,13 @@
 ---
 status: completed
 spec: [042-filtered-task-fetch]
-summary: Assignee dropdown now reads vault-api's vault-scoped GET /api/v1/assignees with pending-write overlay and 4xx unfiltered fallback; tests, docs, and changelog updated
+summary: Assignee dropdown now reads vault-api's vault-scoped GET /api/v1/assignees, merging pending writes and retrying unfiltered on 4xx
 execution_id: vault-ui-exec-196-spec-042-assignees
 dark-factory-version: v0.199.11
 created: "2026-12-02T15:07:20Z"
 queued: "2026-12-02T16:40:33Z"
-started: "2026-12-02T17:53:54Z"
-completed: "2026-12-02T17:56:49Z"
+started: "2026-12-02T17:56:59Z"
+completed: "2026-12-02T17:59:50Z"
 branch: dark-factory/196-spec-042-assignees
 ---
 
