@@ -32,6 +32,7 @@ Validates that the board's Tasks / Goals / Topics views render the right cards, 
 - [ ] The **vault**, **status**, **assignee** and **live-session** filters apply to all three views — tasks and goals filter server-side, topics client-side (`matchesAssigneeSelection`, `app.js:1029-1032`), so the assignee filter **does** narrow the Topics view and its absence there would be a rendering fault
 - [ ] A reload with a non-default view and filters active restores exactly that state — same view, same filter values, same card set
 - [ ] `?view=goals` lands directly in the Goals view with **no flash through Tasks** first
+- [ ] The filtered poll renders the default-status rows — the fixture's `in_progress` and `hold` cards are visible on the default load — and selecting the **Aborted** status renders the aborted row, which is fetched on demand rather than polled
 - [ ] A vault change reaches the open board without a manual reload, and the card's column moves with it
 - [ ] The browser console is clean: no uncaught exception, and no failed `/api/` request logged as a 5xx
 

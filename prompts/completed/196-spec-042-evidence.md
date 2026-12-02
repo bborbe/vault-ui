@@ -1,7 +1,14 @@
 ---
-spec: ["042-filtered-task-fetch"]
-status: draft
+status: completed
+spec: [042-filtered-task-fetch]
+summary: Added a recording-client proof of the poll's two filtered queries, per-status/backlog/aborted and done-window board tests, a stronger partial-fetch failure test, made the e2e stub honour status and serve assignees with an aborted fixture, and recorded the baselines in docs/filtered-task-fetch.md
+execution_id: vault-ui-exec-196-spec-042-evidence
+dark-factory-version: v0.199.11
 created: "2026-12-02T15:07:20Z"
+queued: "2026-12-02T19:59:59Z"
+started: "2026-12-02T20:21:10Z"
+completed: "2026-12-02T20:29:17Z"
+branch: dark-factory/196-spec-042-evidence
 ---
 
 # Prove the filtered poll and record its baselines
