@@ -2310,3 +2310,195 @@ var _ = Describe("ListTasks aborted", func() {
 		Expect(err).To(HaveOccurred())
 	})
 })
+
+// sourceOpsProvider builds the vault-cli list operation the board reads through
+// from the vault-api source, so a spec exercises the real poll cache instead of
+// a hand-written item list.
+type sourceOpsProvider struct {
+	source *vaultapi.Source
+}
+
+func (s sourceOpsProvider) List(v board.Vault) ops.ListOperation {
+	return vaultapi.NewListOperation(
+		s.source, v.VaultName, v.TasksFolder, v.GoalsFolder, v.TopicsFolder,
+	)
+}
+
+func (s sourceOpsProvider) TopicShow(_ board.Vault) ops.EntityShowOperation {
+	return fakeShow{}
+}
+
+// filteredTaskServer serves GET /api/v1/tasks honouring the status union and the
+// updated_since window, so a spec sees what vault-api would return rather than a
+// fake that ignores the query.
+func filteredTaskServer(tasks []vaultapi.Task) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/tasks":
+			statuses := r.URL.Query()["status"]
+			var since time.Time
+			if value := r.URL.Query().Get("updated_since"); value != "" {
+				since, _ = time.Parse(time.RFC3339, value)
+			}
+			items := make([]vaultapi.Task, 0, len(tasks))
+			for _, task := range tasks {
+				if len(statuses) > 0 && !containsString(statuses, task.Status) {
+					continue
+				}
+				if !since.IsZero() {
+					updated, err := time.Parse(time.RFC3339, task.UpdatedAt)
+					if err != nil || updated.Before(since) {
+						continue
+					}
+				}
+				items = append(items, task)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items":  items,
+				"vaults": []string{vault.VaultName},
+			})
+		case "/api/v1/goals", "/api/v1/topics":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+// sourceBackedBoard builds a board whose list operation reads the vault-api
+// source's poll cache, with the source also supplying the revision signal.
+func sourceBackedBoard(source *vaultapi.Source) board.Board {
+	return board.New(board.Deps{
+		Vaults:   fakeVaults{vaults: []board.Vault{vault}},
+		Ops:      sourceOpsProvider{source: source},
+		Launch:   launchregistry.NewRegistry(),
+		Clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+		Signals:  fakeSignals{},
+		Sessions: &fakeProbe{},
+		Index:    source,
+		Source:   source,
+	})
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+var _ = Describe("ListTasks per-status counts", func() {
+	statuses := []string{"todo", "next", "in_progress", "hold", "backlog", "aborted"}
+
+	seed := func() []vaultapi.Task {
+		tasks := make([]vaultapi.Task, 0, len(statuses))
+		for _, status := range statuses {
+			tasks = append(tasks, vaultapi.Task{
+				ID: status, Title: status, Vault: vault.VaultName, Status: status,
+			})
+		}
+		return tasks
+	}
+
+	countByStatus := func(responses []api.TaskResponse) map[string]int {
+		counts := map[string]int{}
+		for _, response := range responses {
+			counts[response.Status]++
+		}
+		return counts
+	}
+
+	It("returns one row per seeded default status including backlog", func() {
+		server := filteredTaskServer(seed())
+		DeferCleanup(server.Close)
+
+		source := vaultapi.NewSource(
+			vaultapi.New(vaultapi.Config{BaseURL: server.URL}),
+			libtime.NewCurrentDateTime(),
+		)
+		Expect(source.Refresh(context.Background())).To(Succeed())
+
+		responses, err := sourceBackedBoard(source).ListTasks(
+			context.Background(),
+			board.TaskQuery{
+				Statuses:      []string{"todo", "next", "in_progress", "hold", "backlog"},
+				UpcomingHours: 8,
+			},
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		counts := countByStatus(responses)
+		Expect(counts).To(Equal(map[string]int{
+			"todo": 1, "next": 1, "in_progress": 1, "hold": 1, "backlog": 1,
+		}))
+	})
+
+	It("still renders the aborted rows after two polls", func() {
+		server := filteredTaskServer(seed())
+		DeferCleanup(server.Close)
+
+		source := vaultapi.NewSource(
+			vaultapi.New(vaultapi.Config{BaseURL: server.URL}),
+			libtime.NewCurrentDateTime(),
+		)
+		Expect(source.Refresh(context.Background())).To(Succeed())
+		service := sourceBackedBoard(source)
+
+		responses, err := service.ListTasks(context.Background(), board.TaskQuery{
+			Statuses: []string{"aborted"}, UpcomingHours: 8,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(countByStatus(responses)).To(Equal(map[string]int{"aborted": 1}))
+
+		Expect(source.Refresh(context.Background())).To(Succeed())
+		Expect(source.Refresh(context.Background())).To(Succeed())
+
+		responses, err = service.ListTasks(context.Background(), board.TaskQuery{
+			Statuses: []string{"aborted"}, UpcomingHours: 8,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(countByStatus(responses)).To(Equal(map[string]int{"aborted": 1}))
+	})
+})
+
+var _ = Describe("ListTasks absent blocker", func() {
+	It("treats a blocker completed before the window as resolved", func() {
+		old := time.Now().Add(-9 * time.Hour).UTC().Format(time.RFC3339)
+		server := filteredTaskServer([]vaultapi.Task{
+			{ID: "Blocker", Title: "Blocker", Vault: vault.VaultName, Status: "completed", UpdatedAt: old},
+			{
+				ID: "Blocked", Title: "Blocked", Vault: vault.VaultName, Status: "todo",
+				BlockedBy: []string{"[[Blocker]]"},
+			},
+		})
+		DeferCleanup(server.Close)
+
+		source := vaultapi.NewSource(
+			vaultapi.New(vaultapi.Config{BaseURL: server.URL}),
+			libtime.NewCurrentDateTime(),
+		)
+		Expect(source.Refresh(context.Background())).To(Succeed())
+
+		responses, err := sourceBackedBoard(source).ListTasks(
+			context.Background(),
+			board.TaskQuery{
+				Statuses:      []string{"todo", "next", "in_progress", "hold", "backlog"},
+				UpcomingHours: 8,
+			},
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		var blocked *api.TaskResponse
+		for i := range responses {
+			if responses[i].ID == "Blocked" {
+				blocked = &responses[i]
+			}
+		}
+		Expect(blocked).NotTo(BeNil())
+		Expect(blocked.Blockers).To(BeEmpty())
+		Expect(blocked.Blocked).To(BeFalse())
+	})
+})

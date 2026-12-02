@@ -22,6 +22,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,14 +85,19 @@ func listenStub(ctx context.Context) error {
 // exists.
 func stubHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/tasks", func(w http.ResponseWriter, _ *http.Request) {
-		writeStubJSON(w, stubList("25 Tasks"))
+	mux.HandleFunc("/api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
+		// Honour the status union the filtered poll sends; an absent `status`
+		// returns the whole list, so waitStub's unfiltered probe still passes.
+		writeStubJSON(w, stubList("25 Tasks", r.URL.Query()["status"]))
 	})
 	mux.HandleFunc("/api/v1/goals", func(w http.ResponseWriter, _ *http.Request) {
-		writeStubJSON(w, stubList("24 Goals"))
+		writeStubJSON(w, stubList("24 Goals", nil))
 	})
 	mux.HandleFunc("/api/v1/topics", func(w http.ResponseWriter, _ *http.Request) {
-		writeStubJSON(w, stubList("23 Topics"))
+		writeStubJSON(w, stubList("23 Topics", nil))
+	})
+	mux.HandleFunc("/api/v1/assignees", func(w http.ResponseWriter, _ *http.Request) {
+		writeStubJSON(w, stubAssignees())
 	})
 	// One prefix handler dispatches the page routes. The /backlinks suffix is
 	// checked first because a single greedy page pattern would swallow it.
@@ -244,8 +250,10 @@ type stubItem struct {
 	DeferDate string `json:"defer_date,omitempty"`
 }
 
-// stubList renders every page in the fixture's dir as a list item.
-func stubList(dir string) string {
+// stubList renders the pages in the fixture's dir as list items, narrowed to the
+// requested statuses when any are given. An empty status list returns every
+// page, matching the real endpoint's unfiltered read.
+func stubList(dir string, statuses []string) string {
 	items := make([]stubItem, 0, 4)
 	entries, err := os.ReadDir(filepath.Join(stubRoot, dir))
 	if err != nil {
@@ -257,6 +265,9 @@ func stubList(dir string) string {
 		}
 		path := filepath.Join(stubRoot, dir, entry.Name())
 		front := stubFrontmatter(path)
+		if len(statuses) > 0 && !slices.Contains(statuses, front["status"]) {
+			continue
+		}
 		title := strings.TrimSuffix(entry.Name(), ".md")
 		items = append(items, stubItem{
 			ID:        title,
@@ -287,6 +298,49 @@ func stubList(dir string) string {
 	if err != nil {
 		glog.Warningf("stub list %s marshal: %v", dir, err)
 		return `{"items":[]}`
+	}
+	return string(body)
+}
+
+// stubAssignees renders GET /api/v1/assignees from the fixture's `assignee`
+// frontmatter. The real endpoint unions the named assignees across the three
+// list kinds and reports whether any task is unassigned; the stub does the same
+// so the board's dropdown reads a real shape rather than an empty body.
+func stubAssignees() string {
+	named := map[string]bool{}
+	hasUnassigned := false
+	for _, dir := range []string{"25 Tasks", "24 Goals", "23 Topics"} {
+		entries, err := os.ReadDir(filepath.Join(stubRoot, dir))
+		if err != nil {
+			glog.Warningf("stub assignees %s: %v", dir, err)
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+				continue
+			}
+			assignee := stubFrontmatter(filepath.Join(stubRoot, dir, entry.Name()))["assignee"]
+			if assignee == "" {
+				if dir == "25 Tasks" {
+					hasUnassigned = true
+				}
+				continue
+			}
+			named[assignee] = true
+		}
+	}
+	names := make([]string, 0, len(named))
+	for name := range named {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	body, err := json.Marshal(map[string]any{
+		"named":          names,
+		"has_unassigned": hasUnassigned,
+	})
+	if err != nil {
+		glog.Warningf("stub assignees marshal: %v", err)
+		return `{"named":[],"has_unassigned":false}`
 	}
 	return string(body)
 }
@@ -382,8 +436,8 @@ func freePort(ctx context.Context) (int, error) {
 	return addr.Port, nil
 }
 
-// seedFixture writes a throwaway vault holding what the scenarios need: two
-// tasks in different statuses (one sessionless), one goal and one topic.
+// seedFixture writes a throwaway vault holding what the scenarios need: tasks in
+// several statuses (one sessionless, one aborted), one goal and one topic.
 func seedFixture(ctx context.Context, root string) error {
 	for _, dir := range []string{"25 Tasks", "24 Goals", "23 Topics", "50 Knowledge Base"} {
 		select {
@@ -400,6 +454,7 @@ func seedFixture(ctx context.Context, root string) error {
 		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):         roleTaskBody("Human Role Fixture Task", "human"),
 		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):         roleTaskBody("Agent Role Fixture Task", "agent"),
 		filepath.Join("25 Tasks", "Held Fixture Task.md"):               taskBody("Held Fixture Task", "hold", "todo", ""),
+		filepath.Join("25 Tasks", "Aborted Fixture Task.md"):            taskBody("Aborted Fixture Task", "aborted", "todo", ""),
 		filepath.Join("25 Tasks", "Card Page Fixture.md"):               cardPageBody(),
 		filepath.Join("25 Tasks", "Link Target Fixture.md"):             linkTargetBody(),
 		filepath.Join("24 Goals", "Cross Folder Fixture.md"):            crossFolderGoalBody(),

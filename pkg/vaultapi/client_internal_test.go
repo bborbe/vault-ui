@@ -17,10 +17,12 @@ import (
 )
 
 var _ = Describe("Client task list reads", func() {
-	It("sends repeated status params and an RFC3339 updated_since", func() {
+	It("sends the tasks path, repeated status params and an RFC3339 updated_since", func() {
 		var got url.Values
+		var gotPath string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			got = r.URL.Query()
+			gotPath = r.URL.Path
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"items":[]}`))
 		}))
@@ -34,6 +36,7 @@ var _ = Describe("Client task list reads", func() {
 			},
 		)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(gotPath).To(Equal("/api/v1/tasks"))
 		Expect(got["status"]).To(Equal([]string{"todo", "next", "in_progress"}))
 		parsed, err := time.Parse(time.RFC3339, got.Get("updated_since"))
 		Expect(err).NotTo(HaveOccurred())

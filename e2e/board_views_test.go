@@ -35,6 +35,27 @@ var _ = Describe("Scenario 001: the three views, their filters, and the URL", fu
 		}
 	})
 
+	It("renders the filtered poll's default-status rows and the aborted row", func() {
+		// The poll fetches the default statuses; the fixture's in_progress and
+		// hold rows prove those statuses survived the filter. The aborted row is
+		// fetched on demand when its status is selected.
+		page := newPage("/")
+		defer func() { _ = page.Close() }()
+
+		Eventually(func() int {
+			return countOf(page, ".task-card:has-text('Sessionless Fixture Task')")
+		}, "15s", "500ms").Should(Equal(1), "the in_progress row renders")
+		Eventually(func() int {
+			return countOf(page, ".task-card:has-text('Held Fixture Task')")
+		}, "15s", "500ms").Should(Equal(1), "the hold row renders")
+
+		aborted := newPage("/?status=aborted")
+		defer func() { _ = aborted.Close() }()
+		Eventually(func() int {
+			return countOf(aborted, ".task-card:has-text('Aborted Fixture Task')")
+		}, "15s", "500ms").Should(Equal(1), "the on-demand aborted row renders")
+	})
+
 	It("offers a mutating menu on goal cards", func() {
 		page := newPage("/?view=goals")
 		defer func() { _ = page.Close() }()

@@ -549,3 +549,13 @@ failure and not a silently faster measurement.
 Every median is below the 1 s bound. The body-cache hit is three orders of
 magnitude under it, which is the expected shape: the served wrapper is the cache
 lookup, and the projection cost sits in `ListTasks`.
+
+## Follow-up — 2026-12-02, the poll fetches only the rows the board shows
+
+The rebuild cost above assumes the source cache holds every task. It no longer
+does: the vault-api poll now requests the default-status union plus recent
+completions in two filtered queries, and fetches `aborted` on demand. The
+request set, the measured baselines, the lazy `aborted` rule, the absent-blocker
+rule and the assignee endpoint are recorded in
+[`docs/filtered-task-fetch.md`](filtered-task-fetch.md). The board-side rebuild
+path and the 100,000-task guard above are unchanged by it.
