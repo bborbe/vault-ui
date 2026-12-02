@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: a checkout without a built frontend now fails to compile instead of installing a binary that answers `/api/*` and 404s every page — `assets.go` embeds `frontend/dist` without the `all:` prefix, so the `.gitkeep` placeholder alone no longer satisfies the directive, and a new `dist` Makefile target (prerequisite of `vet` and `test`) runs `make frontend` only when `frontend/dist/index.html` is absent
+
 ## v0.125.1
 
 - chore: bump `github.com/bborbe/vault-cli` to `v0.203.1`, which raises the page-index rebuild cap from 2 to 10 minutes so a 31,003-file folder can finish building. Approve and resume behaviour are unchanged — both new optional dependencies take the flag-off `nil` path
