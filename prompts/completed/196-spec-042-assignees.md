@@ -1,13 +1,13 @@
 ---
 status: completed
 spec: [042-filtered-task-fetch]
-summary: Verified the assignee dropdown reads vault-api's vault-scoped GET /api/v1/assignees with pending-write overlay merge, 4xx unfiltered fallback, VaultName keying, and case-insensitive ordering; tests and make precommit pass
+summary: Assignee dropdown now reads vault-api's vault-scoped GET /api/v1/assignees with pending-write overlay and 4xx unfiltered fallback; tests, docs, and changelog updated
 execution_id: vault-ui-exec-196-spec-042-assignees
 dark-factory-version: v0.199.11
 created: "2026-12-02T15:07:20Z"
 queued: "2026-12-02T16:40:33Z"
-started: "2026-12-02T17:50:58Z"
-completed: "2026-12-02T17:53:46Z"
+started: "2026-12-02T17:53:54Z"
+completed: "2026-12-02T17:56:49Z"
 branch: dark-factory/196-spec-042-assignees
 ---
 
