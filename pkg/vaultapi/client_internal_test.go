@@ -57,6 +57,32 @@ var _ = Describe("Client task list reads", func() {
 	})
 })
 
+var _ = Describe("Client assignee reads", func() {
+	It("sends repeated vault params and decodes the list", func() {
+		var gotPath string
+		var gotVaults []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			gotVaults = r.URL.Query()["vault"]
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"named":["alice","bob"],"has_unassigned":true}`))
+		}))
+		defer server.Close()
+
+		list, err := New(Config{BaseURL: server.URL}).ListAssignees(
+			context.Background(), []string{"personal", "work"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gotPath).To(Equal("/api/v1/assignees"))
+		// Repeated `vault` parameters, never one comma-joined value.
+		Expect(gotVaults).To(Equal([]string{"personal", "work"}))
+		Expect(list).To(Equal(AssigneeList{
+			Named:         []string{"alice", "bob"},
+			HasUnassigned: true,
+		}))
+	})
+})
+
 var _ = Describe("Client page reads", func() {
 	It("decodes a page and sends the vault name", func() {
 		var gotVault, gotPath string

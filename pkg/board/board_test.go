@@ -409,6 +409,18 @@ func (h *harness) usePages(pages ...*domain.Page) {
 	h.build()
 }
 
+// useAssigneesAPI points the board at a real vault-api client backed by srv, so
+// ListAssignees reads the assignee endpoint rather than the task snapshot.
+func (h *harness) useAssigneesAPI(srv *httptest.Server) {
+	h.source = vaultapi.NewSource(
+		vaultapi.New(vaultapi.Config{BaseURL: srv.URL}),
+		libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			return libtime.DateTime(baseTime)
+		}),
+	)
+	h.build()
+}
+
 // setStatuses primes the board's source with page-name → status, so blocker
 // resolution (which reads statuses from the source) sees them.
 func (h *harness) setStatuses(statuses map[string]string) {
@@ -1771,90 +1783,127 @@ var _ = Describe("date-time rendering", func() {
 })
 
 var _ = Describe("ListAssignees", func() {
-	It("collects distinct assignees and flags unassigned work", func() {
-		h := newHarness(
-			item("A", func(i *ops.TaskListItem) { i.Assignee = "bob" }),
-			item("B", func(i *ops.TaskListItem) { i.Assignee = "Alice" }),
-			item("C"),
-			item("D", func(i *ops.TaskListItem) { i.Assignee = "bob" }),
-		)
+	// assigneesServer serves GET /api/v1/assignees with the given body.
+	assigneesServer := func(body string) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			Expect(r.URL.Path).To(Equal("/api/v1/assignees"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		}))
+		DeferCleanup(server.Close)
+		return server
+	}
+
+	It("sorts the endpoint's names case-insensitively and flags unassigned work", func() {
+		h := newHarness()
+		h.useAssigneesAPI(assigneesServer(
+			`{"named":["bob","Alice"],"has_unassigned":true}`,
+		))
 		response, err := h.board.ListAssignees(context.Background(), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.Named).To(Equal([]string{"Alice", "bob"}))
 		Expect(response.HasUnassigned).To(BeTrue())
 	})
 
-	It("serves a warm assignees read without a second vault list walk", func() {
-		h := newHarness(item("A", func(i *ops.TaskListItem) { i.Assignee = "alice" }))
-
-		first, err := h.board.ListAssignees(context.Background(), nil)
+	It("includes a name only the endpoint returns, not the snapshot", func() {
+		// No snapshot row carries api-only, so a snapshot walk would miss it.
+		h := newHarness(item("A", func(i *ops.TaskListItem) { i.Assignee = "snapshot-only" }))
+		h.useAssigneesAPI(assigneesServer(
+			`{"named":["api-only"],"has_unassigned":false}`,
+		))
+		response, err := h.board.ListAssignees(context.Background(), nil)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(first.Named).To(Equal([]string{"alice"}))
-		// The first request pays for exactly one build, and that build is the
-		// only vault-cli list walk.
-		Expect(h.counter.get()).To(Equal(1))
-
-		second, err := h.board.ListAssignees(context.Background(), nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(second).To(Equal(first))
-		// The warm read adds no list walk.
-		Expect(h.counter.get()).To(Equal(1))
-	})
-
-	It("shares one row build between ListTasks and ListAssignees", func() {
-		// Whichever endpoint is asked first pays for the build; the other reuses
-		// the published snapshot. Asserted on the counter in both orders.
-		tasksFirst := newHarness(item("A", func(i *ops.TaskListItem) { i.Assignee = "alice" }))
-		_, err := tasksFirst.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		_, err = tasksFirst.board.ListAssignees(context.Background(), nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(tasksFirst.counter.get()).To(Equal(1))
-
-		assigneesFirst := newHarness(item("A", func(i *ops.TaskListItem) { i.Assignee = "alice" }))
-		_, err = assigneesFirst.board.ListAssignees(context.Background(), nil)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = assigneesFirst.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(assigneesFirst.counter.get()).To(Equal(1))
-	})
-
-	It("sees a write through the next assignees read once the revision moves", func() {
-		h := newHarness(item("Before", func(i *ops.TaskListItem) { i.Assignee = "alice" }))
-		first, err := h.board.ListAssignees(context.Background(), nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(first.Named).To(Equal([]string{"alice"}))
-		Expect(h.counter.get()).To(Equal(1))
-
-		// A write's MarkFileDirty advances the revision the store rebuilds on. The
-		// read that moves it serves the held rows and rebuilds behind the caller,
-		// so the write shows on a read that follows the rebuild.
-		h.list.items["24 Tasks"] = []ops.TaskListItem{
-			item("After", func(i *ops.TaskListItem) { i.Assignee = "bob" }),
-		}
-		h.index.bump()
-
-		Eventually(func() []string {
-			response, err := h.board.ListAssignees(context.Background(), nil)
-			Expect(err).NotTo(HaveOccurred())
-			return response.Named
-		}).Should(Equal([]string{"bob"}))
-		Expect(h.counter.get()).To(Equal(2))
-	})
-
-	It("derives the unassigned flag from the rows in both directions", func() {
-		assigned := newHarness(item("A", func(i *ops.TaskListItem) { i.Assignee = "alice" }))
-		response, err := assigned.board.ListAssignees(context.Background(), nil)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Named).To(Equal([]string{"api-only"}))
 		Expect(response.HasUnassigned).To(BeFalse())
+	})
 
-		unassigned := newHarness(
-			item("A", func(i *ops.TaskListItem) { i.Assignee = "alice" }),
-			item("B"),
-		)
-		response, err = unassigned.board.ListAssignees(context.Background(), nil)
+	It("includes names present only on completed and aborted rows", func() {
+		// The filtered poll no longer holds completed/aborted rows; the endpoint's
+		// index does.
+		h := newHarness()
+		h.useAssigneesAPI(assigneesServer(
+			`{"named":["completed-person","aborted-person"],"has_unassigned":false}`,
+		))
+		response, err := h.board.ListAssignees(context.Background(), nil)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(response.HasUnassigned).To(BeTrue())
+		Expect(response.Named).To(Equal([]string{"aborted-person", "completed-person"}))
+	})
+
+	It("sends the selected vault's VaultName, not its display name", func() {
+		var gotVaults []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotVaults = r.URL.Query()["vault"]
+			_, _ = w.Write([]byte(`{"named":[],"has_unassigned":false}`))
+		}))
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.useAssigneesAPI(server)
+		_, err := h.board.ListAssignees(context.Background(), []string{"personal"})
+		Expect(err).NotTo(HaveOccurred())
+		// vault.Name is "personal"; vault-api keys on "Personal" (VaultName).
+		Expect(gotVaults).To(Equal([]string{"Personal"}))
+	})
+
+	It("shows an optimistic assignee write before any poll", func() {
+		h := newHarness()
+		h.useAssigneesAPI(assigneesServer(
+			`{"named":["alice"],"has_unassigned":false}`,
+		))
+		name := "bob"
+		h.source.RecordPending(
+			vault.VaultName, vaultapi.KindTask, "A", vaultapi.PendingFields{Assignee: &name},
+		)
+		response, err := h.board.ListAssignees(context.Background(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Named).To(Equal([]string{"alice", "bob"}))
+	})
+
+	It("returns nothing when a non-empty filter matches no configured vault", func() {
+		called := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			_, _ = w.Write([]byte(`{"named":["everyone"],"has_unassigned":false}`))
+		}))
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.useAssigneesAPI(server)
+		response, err := h.board.ListAssignees(context.Background(), []string{"no-such-vault"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.Named).To(BeEmpty())
+		Expect(response.HasUnassigned).To(BeFalse())
+		// The endpoint must not be asked at all: an empty vault slice sends no
+		// filter, which would return every vault's assignees.
+		Expect(called).To(BeFalse())
+	})
+
+	It("returns an error when the endpoint answers 5xx", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.useAssigneesAPI(server)
+		_, err := h.board.ListAssignees(context.Background(), nil)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("returns an error when the endpoint rejects the vault filter, without widening", func() {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		DeferCleanup(server.Close)
+
+		h := newHarness()
+		h.useAssigneesAPI(server)
+		_, err := h.board.ListAssignees(context.Background(), []string{"personal"})
+		Expect(err).To(HaveOccurred())
+		// No unfiltered retry: that would widen the dropdown to every vault.
+		Expect(calls).To(Equal(1))
 	})
 })
 

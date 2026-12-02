@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +53,10 @@ type Client interface {
 	// board shows; ListTasks drops the envelope.
 	ListTaskEnvelope(ctx context.Context, query url.Values) (taskList, error)
 	ListTasks(ctx context.Context, query url.Values) ([]Task, error)
+	// ListAssignees reads GET /api/v1/assignees, narrowed to the given vaults.
+	// The index it reads includes completed and aborted rows, which the filtered
+	// task poll does not hold, so this is the assignee dropdown's source.
+	ListAssignees(ctx context.Context, vaults []string) (AssigneeList, error)
 	ListGoals(ctx context.Context) ([]Goal, error)
 	ListTopics(ctx context.Context) ([]Topic, error)
 	// Page reads one page's body together with the link and embed maps the
@@ -87,6 +92,21 @@ type NotFoundError struct{ Message string }
 
 // Error implements error.
 func (e NotFoundError) Error() string { return e.Message }
+
+// StatusError reports a non-200, non-404 response. It is returned as a value so
+// a caller can tell a 4xx rejection (an endpoint refusing a parameter) from a
+// timeout or 5xx by classifying it with stderrors.As.
+type StatusError struct{ Code int }
+
+// Error implements error.
+func (e StatusError) Error() string { return "status " + strconv.Itoa(e.Code) }
+
+// AssigneeList is the GET /api/v1/assignees envelope: the distinct assignee
+// names across the selected vaults plus whether any task is unassigned.
+type AssigneeList struct {
+	Named         []string `json:"named"`
+	HasUnassigned bool     `json:"has_unassigned"`
+}
 
 // backlinkList is the GET /api/v1/pages/{path}/backlinks envelope.
 type backlinkList struct {
@@ -261,6 +281,17 @@ func (c *client) ListTasks(ctx context.Context, query url.Values) ([]Task, error
 	return body.Items, nil
 }
 
+// ListAssignees reads GET /api/v1/assignees with one repeated `vault` parameter
+// per name.
+func (c *client) ListAssignees(ctx context.Context, vaults []string) (AssigneeList, error) {
+	var body AssigneeList
+	path := "/api/v1/assignees?" + url.Values{"vault": vaults}.Encode()
+	if err := c.get(ctx, path, &body); err != nil {
+		return AssigneeList{}, err
+	}
+	return body, nil
+}
+
 // ListGoals reads GET /api/v1/goals.
 func (c *client) ListGoals(ctx context.Context) ([]Goal, error) {
 	var body goalList
@@ -349,7 +380,7 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 		return NotFoundError{Message: "get " + path + ": not found"}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return errors.Errorf(ctx, "get %s: status %d", path, resp.StatusCode)
+		return StatusError{Code: resp.StatusCode}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return errors.Wrapf(ctx, err, "decode %s", path)
