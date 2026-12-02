@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.6
 
 - perf: The board's vault-api poll now downloads only the default-status tasks plus tasks completed in the last 8 hours, in two filtered queries, instead of the 35 MB full corpus; `aborted` is fetched on demand when that status is selected. The poll logs each request URL, the last-good cache survives a failed query, and the done column, blocked-by badge and per-status counts are unchanged
 - fix: A blocker absent from the polled task set is treated as resolved, so a task completed before the 8 h window no longer renders a blocked-by badge
