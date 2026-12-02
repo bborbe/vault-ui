@@ -1,7 +1,8 @@
 ---
-spec: ["042-filtered-task-fetch"]
-status: draft
+status: approved
+spec: [042-filtered-task-fetch]
 created: "2026-12-02T15:07:20Z"
+queued: "2026-12-02T16:40:33Z"
 ---
 
 # Build the assignee dropdown from the vault-api endpoint
