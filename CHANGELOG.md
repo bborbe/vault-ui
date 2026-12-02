@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - fix: a checkout without a built frontend now fails to compile instead of installing a binary that answers `/api/*` and 404s every page — `assets.go` embeds `frontend/dist` without the `all:` prefix, so the `.gitkeep` placeholder alone no longer satisfies the directive, and a new `dist` Makefile target (prerequisite of `vet` and `test`) runs `make frontend` only when `frontend/dist/index.html` is absent
+- fix: the page view's hold banner renders as a callout instead of a giant pill. `.page-hold` overrode only `white-space: normal` on top of the card-oriented `.hold-reason`, so a long hold reason inherited `border-radius: 999px` and `overflow: hidden` and its flex child kept `text-overflow: ellipsis` — a paragraph-shaped reason rendered as a rounded blob clipped mid-word. The page variant now resets every shape property it inherited (block display, 8px radius, left accent border, visible overflow) and un-ellipsises the summary; the card pill is unchanged.
 
 ## v0.125.1
 
