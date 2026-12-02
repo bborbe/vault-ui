@@ -664,7 +664,7 @@ func (h *contentGateHarness) read(ctx context.Context, query TaskQuery) (TaskLis
 // revision move is served stale; a spec asserts on the settled state by settling
 // and reading again.
 func (h *contentGateHarness) settle() {
-	h.store.WaitForBuilds()
+	Expect(h.store.WaitForBuilds(waitForBuildsTimeout)).To(Succeed())
 }
 
 // configuredVaults returns a copy of the configured vault list.

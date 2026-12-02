@@ -209,6 +209,12 @@ func CreateAPIHandler(
 		Source:  vaultSource,
 		HomeDir: homeDir,
 		Holds:   holds,
+		// A warm read no longer blocks on its rebuild, so a background rebuild
+		// that publishes new rows must wake the open board itself. It goes
+		// through the same broadcast as the vault-api source-change callback, so
+		// the publish reaches the SSE stream as a `board` event and the client
+		// re-reads the rows the rebuild just published.
+		OnPublish: CreateSourceChangeBroadcaster(manager),
 	})
 	mutationsService := CreateMutationService(
 		loader, configPath, launches, locks, homeDir,

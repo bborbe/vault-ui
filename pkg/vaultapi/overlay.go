@@ -81,10 +81,25 @@ type pendingEntry struct {
 }
 
 // Overlay holds board writes that landed on disk but that vault-api's cache
-// has not reflected yet. The list path applies it so the UI's refetch after an
-// update frame does not revert the card to the stale pre-write row. A field is
-// dropped once vault-api reports the written value; an entry is dropped after
-// its TTL. It is safe for concurrent use.
+// has not reflected yet. The list path applies it so a refetch does not revert
+// the card to the stale pre-write row. A field is dropped once vault-api reports
+// the written value; an entry is dropped after its TTL. It is safe for concurrent
+// use.
+//
+// Read-your-writes contract: a pending write is reflected on the refetch that
+// follows the task-list rebuild's publication, not on the refetch its own write
+// triggers. Recording a write bumps this vault's overlay version, which the board
+// folds into its page revision, so the triggering refetch finds the key dirty —
+// and a dirty warm key now serves the rows it already holds and rebuilds behind
+// the reader. Those held rows are pre-write, so the triggering refetch still
+// shows the old value. The rebuild publishes the overlaid value moments later
+// and, because a content-changing publication wakes the clients, the refetch it
+// triggers renders the write. The writer's own tab is also covered by its 30 s
+// optimistic entry, but that is a client-side bridge, not this guarantee: another
+// tab (and a writer whose rebuild outlives 30 s) depends on the publish wake-up.
+// No synchronous path exists because the store cannot tell a pending-write
+// revision from any other, and forcing one synchronously would reintroduce the
+// blocking read this design removes.
 type Overlay struct {
 	clock libtime.CurrentDateTimeGetter
 	ttl   time.Duration

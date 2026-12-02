@@ -444,7 +444,28 @@ rebuild), `pageRevision`/`sessionGeneration` are still recorded from the values
 the build started with, `refreshOnly` and the `fullReason` labels are untouched,
 and a failed rebuild still keeps the previous rows, leaves the key dirty for the
 next read to retry, and — for a warm key — never surfaces as an error to the
-reader that triggered it.
+reader that triggered it. A panic in a build or refresh function is recovered
+inside `runBuild` and takes that same failure path, because a background rebuild
+no longer runs on the request goroutine where `net/http` would recover it: an
+unrecovered panic there would unwind a bare goroutine and exit the process.
+
+**The publish wakes the clients.** Serving the held rows moved the moment a
+client learns about the new rows from the request to the publication. A warm read
+starts the rebuild behind the reader, so the read that discovers the change
+returns the pre-rebuild rows; the only other wake sources are the vault-api
+poll's `source_changed` frame (which finds the same hash next poll and stays
+silent), mutation broadcasts and the session watcher. Without a wake-up on
+publication an external change (an agent editing a task file) would leave the
+board on the stale row until an unrelated event. `taskSnapshotStore` therefore
+takes an `OnPublish` callback, called only when a build publishes rows that
+advance the content signal — never for a rebuild that reproduced the held rows.
+`pkg/factory` wires it to the same broadcast the vault-api source-change callback
+uses, so a content-changing publication reaches the SSE stream as a `board`
+event and the client re-reads.
+
+A failing rebuild is otherwise invisible: it keeps serving the previous rows and
+only logs. `vault_ui_board_task_snapshot_rebuild_failures_total{kind}` counts
+those failures so a permanently failing key is observable.
 
 **Read semantics, now stated explicitly.**
 
@@ -459,6 +480,21 @@ reader that triggered it.
   the board converges on the new rows within one request cycle of the rebuild
   finishing. Nothing is lost; it is served one read later instead of holding the
   request for the rebuild's duration.
+
+**Pending writes and the held rows.** The pending-write overlay's
+read-your-writes guarantee is weaker than it was, and the contract is now
+explicit: a pending write is reflected on the **refetch that follows the
+publish**, not on the refetch its own write triggers. Recording a write bumps the
+vault's overlay version, which the board folds into its page revision, so the
+triggering refetch finds the key dirty — and a dirty warm key serves its held,
+pre-write rows while it rebuilds behind the reader. The rebuild applies the
+overlay and publishes the written value; the publish wake-up then re-reads every
+client. The writer's own tab is additionally covered by its 30 s optimistic
+entry, but that is a client-side bridge, not the guarantee: another tab, and a
+writer whose rebuild outlives the 30 s, depend on the publish wake-up. No
+synchronous path was added: the store cannot tell a pending-write revision from
+any other, and forcing one synchronously would reintroduce the blocking read this
+design removes.
 
 **Test seam.** The background build is not observable from a read, so
 `taskSnapshotStore.WaitForBuilds` blocks until no key has a build in flight. The

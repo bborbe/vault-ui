@@ -130,6 +130,14 @@ type Deps struct {
 	// Holds supplies claude-wrapper's hold reason for each flagged row. A nil
 	// value means every card carries a null hold (tests, or the feature off).
 	Holds openable.Lookup
+	// OnPublish is called when a background task-list rebuild publishes rows
+	// that differ from the ones the key last served. A warm read no longer blocks
+	// on its rebuild, so this is the only thing that tells an open client the new
+	// rows exist: without it the board stays on the pre-rebuild rows until an
+	// unrelated event. Production wires it to the same broadcast the vault-api
+	// source-change callback uses, so a publish emits a `board` SSE event; a nil
+	// value means no notification (tests).
+	OnPublish func()
 }
 
 // Board is the read-only board service.
@@ -192,6 +200,7 @@ func New(deps Deps) Board {
 		Refresh:     b.refreshTaskRows,
 		Revisions:   deps.Index,
 		Generations: taskGenerations{sessions: deps.Sessions, source: deps.Source},
+		OnPublish:   deps.OnPublish,
 	})
 	b.bodies = newTaskBodyCache(taskBodyParams{
 		Project: b.ListTasks,

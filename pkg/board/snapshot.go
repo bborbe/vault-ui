@@ -129,6 +129,14 @@ type taskSnapshotParams struct {
 	Refresh     taskSnapshotRefreshFunc
 	Revisions   IndexRevisions
 	Generations generationSource
+	// OnPublish is called after a build publishes rows that advance the store's
+	// content signal — the rows differ from the ones the key last published. A
+	// warm read starts its rebuild behind the reader, so without this callback
+	// nothing would tell an open client that the rebuild published: the next
+	// vault-api poll finds the same hash and broadcasts nothing, and the board
+	// stays on the pre-rebuild rows until an unrelated event. A nil value means
+	// no notification (tests, or a caller with no stream).
+	OnPublish func()
 	// Timeout bounds one build; a non-positive value falls back to
 	// snapshotBuildTimeout. It is an internal test seam, not a config knob.
 	Timeout time.Duration
@@ -144,6 +152,7 @@ type taskSnapshotStore struct {
 	refresh     taskSnapshotRefreshFunc
 	revisions   IndexRevisions
 	generations generationSource
+	onPublish   func()
 	timeout     time.Duration
 	// signalSeq counts content-changing publications across every key. It is
 	// advanced under the mutex on the success path only, and only when the
@@ -198,6 +207,7 @@ func newTaskSnapshotStore(params taskSnapshotParams) *taskSnapshotStore {
 		refresh:     params.Refresh,
 		revisions:   params.Revisions,
 		generations: params.Generations,
+		onPublish:   params.OnPublish,
 		timeout:     timeout,
 	}
 }
@@ -249,7 +259,7 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 		if e.hasSnapshot {
 			rows := e.rows
 			if e.inflight == nil {
-				b := s.newBuildLocked(false, pageMoved, sessionMoved, revision, generation)
+				b := s.newBuildLocked(e, pageMoved, sessionMoved, revision, generation)
 				e.inflight = b
 				s.mu.Unlock()
 				// The caller's context ends with its request, so the build runs on
@@ -282,7 +292,7 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 			// The build may have been invalidated while it ran: re-evaluate.
 			continue
 		}
-		b := s.newBuildLocked(true, pageMoved, sessionMoved, revision, generation)
+		b := s.newBuildLocked(e, pageMoved, sessionMoved, revision, generation)
 		e.inflight = b
 		s.mu.Unlock()
 		return s.runBuild(ctx, key, vault, b)
@@ -290,11 +300,16 @@ func (s *taskSnapshotStore) List(ctx context.Context, vault Vault) ([]taskSnapsh
 }
 
 // newBuildLocked creates the build for a key that has just been found dirty. The
-// caller must hold the mutex.
+// caller must hold the mutex. The cold/warm split is derived from the entry's own
+// snapshot state rather than passed in, so it can never disagree with the
+// pageMoved/sessionMoved flags computed from the same entry: a key is cold
+// exactly while it has published no rows.
 func (s *taskSnapshotStore) newBuildLocked(
-	cold, pageMoved, sessionMoved bool,
+	e *taskSnapshotEntry,
+	pageMoved, sessionMoved bool,
 	revision, generation uint64,
 ) *taskSnapshotBuild {
+	cold := !e.hasSnapshot
 	// The cheaper kind is chosen top-down and carries the qualifier that keeps it
 	// honest. A session-only move is a refresh: it re-derives the session-derived
 	// fields and leaves the page-derived ones, which did not move, alone. A page
@@ -350,31 +365,24 @@ func (s *taskSnapshotStore) runBuild(
 	buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
 	defer cancel()
 
-	var rows []taskSnapshotRow
-	var buildErr error
-	switch {
-	case b.refreshOnly:
+	kind := rebuildKindFull
+	if b.refreshOnly {
+		kind = rebuildKindRefresh
 		recordRebuild(rebuildKindRefresh)
-		// The held rows are read under the mutex and never mutated: Refresh
-		// returns a new slice and copies each row before touching a field, so
-		// the slice a concurrent reader is holding stays intact.
-		s.mu.Lock()
-		held := s.entryLocked(key).rows
-		s.mu.Unlock()
-		rows, buildErr = s.refresh(buildCtx, vault, held)
-	default:
+	} else {
 		recordRebuild(rebuildKindFull)
 		if b.fullReason != "" {
 			recordFullRebuild(b.fullReason)
 		}
-		rows, buildErr = s.build(buildCtx, vault)
 	}
+	rows, buildErr := s.runBuildWork(buildCtx, key, vault, b)
 
 	s.mu.Lock()
 	e := s.entryLocked(key)
 	e.inflight = nil
 	if buildErr != nil {
 		b.err = buildErr
+		recordRebuildFailure(kind)
 		glog.Errorf(
 			"task-list snapshot rebuild failed for vault %q pages dir %q: %v",
 			key.VaultPath,
@@ -405,34 +413,109 @@ func (s *taskSnapshotStore) runBuild(
 	close(b.done)
 	s.mu.Unlock()
 
+	// A content-changing publication wakes the clients. It runs outside the
+	// mutex because it fans out to the stream, and only for rows that advanced
+	// the signal: a rebuild that reproduced the held rows changes nothing a
+	// client would render, so it must not cause a refetch.
+	if changed && s.onPublish != nil {
+		s.onPublish()
+	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, errors.Wrap(ctx, err, "task snapshot build")
 	}
 	return rows, nil
 }
 
-// WaitForBuilds blocks until no key has a build in flight. A build is
-// registered on its entry before List returns, so a caller that has just
-// triggered a background rebuild can await it here. It is a test seam: the read
-// path never waits on a warm key's rebuild, so a spec that asserts on the rows a
-// rebuild publishes has to await it explicitly.
-func (s *taskSnapshotStore) WaitForBuilds() {
+// runBuildWork runs the build or refresh function, converting a panic into an
+// error. A rebuild on a warm key runs on a background goroutine, where nothing
+// else recovers — an unrecovered panic would unwind a bare goroutine and kill
+// the process. Recovering here and returning the panic as the build's error
+// takes the ordinary failure path: the entry keeps its previous rows, stays
+// dirty for the next read to retry, and every waiter sees the error.
+func (s *taskSnapshotStore) runBuildWork(
+	ctx context.Context,
+	key vaultapi.SnapshotKey,
+	vault Vault,
+	b *taskSnapshotBuild,
+) (rows []taskSnapshotRow, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			rows = nil
+			err = errors.Errorf(ctx, "panic in task snapshot build: %v", recovered)
+		}
+	}()
+	if b.refreshOnly {
+		// The held rows are read under the mutex and never mutated: Refresh
+		// returns a new slice and copies each row before touching a field, so
+		// the slice a concurrent reader is holding stays intact.
+		s.mu.Lock()
+		held := s.entryLocked(key).rows
+		s.mu.Unlock()
+		return s.refresh(ctx, vault, held)
+	}
+	return s.build(ctx, vault)
+}
+
+// WaitForBuilds blocks until no key has a build in flight, or until timeout
+// elapses. A non-positive timeout waits with no bound. When the bound elapses it
+// returns an error naming the keys still building, so a hung build fails the
+// spec that awaited it instead of hanging CI.
+//
+// It is a test seam: the read path never waits on a warm key's rebuild, so a
+// spec that asserts on the rows a rebuild publishes has to await it explicitly.
+// A build is registered on its entry before List returns, so a caller that has
+// just triggered a background rebuild can await it here.
+func (s *taskSnapshotStore) WaitForBuilds(timeout time.Duration) error {
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
 	for {
 		s.mu.Lock()
 		pending := make([]<-chan struct{}, 0, len(s.entries))
-		for _, e := range s.entries {
+		keys := make([]vaultapi.SnapshotKey, 0, len(s.entries))
+		for key, e := range s.entries {
 			if e.inflight != nil {
 				pending = append(pending, e.inflight.done)
+				keys = append(keys, key)
 			}
 		}
 		s.mu.Unlock()
 		if len(pending) == 0 {
-			return
+			return nil
 		}
-		for _, done := range pending {
-			<-done
+		for i, done := range pending {
+			if deadline.IsZero() {
+				<-done
+				continue
+			}
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return snapshotWaitTimeoutError(timeout, keys[i])
+			}
+			timer := time.NewTimer(remaining)
+			select {
+			case <-done:
+				timer.Stop()
+			case <-timer.C:
+				return snapshotWaitTimeoutError(timeout, keys[i])
+			}
 		}
 	}
+}
+
+// snapshotWaitTimeoutError reports a build that outlived the wait's bound. The
+// context is a background one because the wait has none of its own: it is a
+// test seam, and the error exists only to fail the spec rather than hang it.
+func snapshotWaitTimeoutError(timeout time.Duration, key vaultapi.SnapshotKey) error {
+	return errors.Errorf(
+		context.Background(),
+		"task snapshot build still in flight for vault %q pages dir %q after %s",
+		key.VaultPath,
+		key.PagesDir,
+		timeout,
+	)
 }
 
 // Signal returns the key's published-rows signal: the value of the store's
