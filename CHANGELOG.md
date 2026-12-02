@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- perf: build the task-status map once per request in the Goals and Topics views instead of once per row — `goalsForVault` and the per-vault Topics loop hoist `taskStatuses(vault.VaultName)` out of their row loops and pass it into `goalResponse`, so a 428-goal view no longer scans the whole cached task list 428 times
+
 ## v0.125.2
 
 - fix: a checkout without a built frontend now fails to compile instead of installing a binary that answers `/api/*` and 404s every page — `assets.go` embeds `frontend/dist` without the `all:` prefix, so the `.gitkeep` placeholder alone no longer satisfies the directive, and a new `dist` Makefile target (prerequisite of `vet` and `test`) runs `make frontend` only when `frontend/dist/index.html` is absent

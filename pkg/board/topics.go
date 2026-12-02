@@ -82,6 +82,12 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		// page-derived fields: the topic's `jira:` value is not on the list item.
 		pageFieldsByTopic := b.topicPageFieldsByTopic(vault)
 
+		// One task-status read for the whole vault: blocker resolution consults it
+		// per row, so building it inside the loop would scan the cached task list
+		// once per topic. The map is keyed by vault name, so it is read per vault,
+		// not hoisted above the vault loop.
+		statuses := b.taskStatuses(vault.VaultName)
+
 		for _, item := range items {
 			visible, upcoming, deferred, deferErr := deferVisibility(
 				ctx, item.DeferDate, now, cutoff,
@@ -92,7 +98,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			if !visible {
 				continue
 			}
-			blockers := b.uncompletedBlockers(b.taskStatuses(vault.VaultName), item.BlockedBy)
+			blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
 			state := classifySessionID(ctx, item.ClaudeSessionID, params)
 			var location *string
 			if state == session.SessionStateLive {
