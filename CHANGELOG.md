@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.5
 
 - fix: a warm task snapshot now serves its held rows while a rebuild runs instead of blocking the reader. A full rebuild takes 5–8 s and `/api/tasks` samples hit 4.74 s and 7.88 s, which is the board's "Loading…" stall. A key that already has a published snapshot returns it immediately and the rebuild completes in the background; a cold key still blocks and returns the rows it built. A warm read may therefore be up to one rebuild stale, a cold read never is. Builds are still serialised one per key, every `fullReason` label is unchanged, and a failed background rebuild keeps the previous rows and leaves the key dirty for the next read to retry
 - fix: a background task-snapshot rebuild now wakes the board when it publishes different rows. The warm read moved the moment a client learns about new rows from the request to the publication, and nothing told the SSE hub a rebuild had finished, so an external task-file change left the board stale until an unrelated event. The store takes an `OnPublish` callback, fired only for a publication that advances the content signal, wired through the same broadcast as the vault-api source-change callback
