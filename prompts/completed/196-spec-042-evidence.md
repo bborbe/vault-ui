@@ -1,10 +1,9 @@
 ---
-status: failed
+status: completed
 spec: [042-filtered-task-fetch]
 created: "2026-12-02T15:07:20Z"
 queued: "2026-12-02T19:59:59Z"
-completed: "2026-12-02T20:00:26Z"
-lastFailReason: 'setup workflow: sync with remote: git merge origin default branch: merge origin/master: : git merge origin/master failed: exit status 1'
+completed: "2026-12-02T20:40:05Z"
 ---
 
 # Prove the filtered poll and record its baselines
