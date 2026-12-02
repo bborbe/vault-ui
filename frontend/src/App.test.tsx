@@ -230,6 +230,22 @@ describe("App", () => {
       FakeEventSource.current!.emit("board");
       await waitFor(() => expect(taskReads()).toBeGreaterThan(before));
     });
+
+    it("waits for the persisted selection before the first load", async () => {
+      window.localStorage.setItem("selectedVaults", JSON.stringify(["private-personal"]));
+      render(<App />);
+      await screen.findByTitle(/^Flag/);
+      const reads = vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+        )
+        .map(([url]) => String(url));
+      // One load, and it already carries the restored selection rather than
+      // fetching once empty and again after the restore.
+      expect(reads).toHaveLength(1);
+      expect(reads[0]).toContain("vault=private-personal");
+    });
   });
 
   describe("with vault-api down", () => {

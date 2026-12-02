@@ -121,10 +121,13 @@ export default function App() {
   // Set once the first vault fetch has had its chance to restore the persisted
   // selection. Until then the persist effect must stay quiet: it runs on mount
   // with an empty selection and would otherwise write [] over the stored one
-  // before the async restore can read it. It is state, not a ref, because the
-  // load effect waits on it: a bare load otherwise fetches once with the empty
-  // selection and again once the restore lands.
-  const [hydrated, setHydrated] = useState(false);
+  // before the async restore can read it.
+  const hydrated = useRef(false);
+  // The load gate: a separate state so the load effect re-runs once hydration
+  // completes. It is not the persist guard — making that guard state would
+  // re-run the persist effect on the flip, which on a deep link with no vault
+  // param writes persistVaults(storage(), []) and erases the stored selection.
+  const [ready, setReady] = useState(false);
 
   const kind = VIEW_KIND[state.view];
 
@@ -237,7 +240,8 @@ export default function App() {
         );
       }
     }
-    setHydrated(true);
+    hydrated.current = true;
+    setReady(true);
   }, []);
 
   // Bootstrap: vaults and the source-status banner. Vaults gate the persisted
@@ -266,11 +270,11 @@ export default function App() {
   // selection is restored only after the vault fetch, so loading before then
   // would fetch once with an empty selection and again once the restore lands.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!ready) return;
     const controller = new AbortController();
     void loadView(controller.signal);
     return () => controller.abort();
-  }, [loadView, hydrated]);
+  }, [loadView, ready]);
 
   // Live updates: a board event is a wake-up, so one code path builds the
   // model. A write_failed event drops the refused write's pending overlay
@@ -294,10 +298,10 @@ export default function App() {
   useEffect(() => {
     const search = buildSearch(state);
     window.history.replaceState({}, "", search === "" ? window.location.pathname : search);
-    if (hydrated) persistVaults(storage(), state.vaults);
+    if (hydrated.current) persistVaults(storage(), state.vaults);
     const store = storage();
     if (store) store.setItem("upcomingHours", String(state.upcomingHours));
-  }, [state, hydrated]);
+  }, [state]);
 
   const onChange = useCallback((patch: Partial<BoardState>) => {
     setState((current) => ({ ...current, ...patch }));
