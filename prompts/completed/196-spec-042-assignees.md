@@ -1,11 +1,14 @@
 ---
-status: cancelled
+status: completed
 spec: [042-filtered-task-fetch]
+summary: Assignee dropdown reads vault-api's vault-scoped GET /api/v1/assignees with pending-write overlay and 4xx unfiltered fallback, verified by make precommit (exit 0)
+execution_id: vault-ui-exec-196-spec-042-assignees
+dark-factory-version: v0.199.11
 created: "2026-12-02T15:07:20Z"
 queued: "2026-12-02T16:40:33Z"
-completed: "2026-12-02T17:11:32Z"
-lastFailReason: 'setup workflow: sync with remote: git merge origin default branch: merge origin/master: : git merge origin/master failed: exit status 1'
-cancelled: "2026-12-02T18:38:16Z"
+started: "2026-12-02T18:02:59Z"
+completed: "2026-12-02T18:06:11Z"
+branch: dark-factory/196-spec-042-assignees
 ---
 
 # Build the assignee dropdown from the vault-api endpoint

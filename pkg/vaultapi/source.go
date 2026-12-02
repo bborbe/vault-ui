@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	stderrors "errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -269,6 +270,51 @@ func (s *Source) IndexedVaults() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return slices.Clone(s.vaults)
+}
+
+// Assignees reads the vault-scoped assignee list from vault-api and merges the
+// pending board writes on top. The index it reads includes completed and aborted
+// rows, so an assignee who appears only on one of those is not dropped.
+//
+// A 4xx StatusError means the endpoint rejected the request; retrying without the
+// filter would widen a vault-scoped dropdown to every vault, so it fails closed.
+// The pending union still uses the vaults passed in. A nil client (the data-only
+// test seam) serves only the pending values.
+func (s *Source) Assignees(ctx context.Context, vaults []string) ([]string, bool, error) {
+	if s.client == nil {
+		named, hasUnassigned := s.pending.PendingAssignees(vaults)
+		return named, hasUnassigned, nil
+	}
+	list, err := s.client.ListAssignees(ctx, vaults)
+	if err != nil {
+		var statusErr StatusError
+		if stderrors.As(err, &statusErr) {
+			// A 4xx means the endpoint rejected the request; retrying unfiltered
+			// would widen a vault-scoped dropdown to every vault, so fail closed.
+			glog.Warningf("vault-api assignees rejected the request (status %d): %v",
+				statusErr.Code, err)
+		}
+		return nil, false, errors.Wrap(ctx, err, "list assignees")
+	}
+
+	named := make([]string, 0, len(list.Named))
+	seen := make(map[string]bool, len(list.Named))
+	for _, name := range list.Named {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		named = append(named, name)
+	}
+	pendingNamed, pendingUnassigned := s.pending.PendingAssignees(vaults)
+	for _, name := range pendingNamed {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		named = append(named, name)
+	}
+	return named, list.HasUnassigned || pendingUnassigned, nil
 }
 
 // Tasks returns the cached tasks for the named vault.

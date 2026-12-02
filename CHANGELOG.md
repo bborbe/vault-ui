@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.125.8
+
+- test: Add a board list speed guard at 100,000 tasks — `pkg/board/speed_guard_test.go` builds an in-memory corpus of 100,000 `in_progress` tasks, 5,000 recently completed tasks, 200 goals and 200 topics, times the median of five `-race` runs for `ListTasks`, `ListGoals`, `ListTopics` and the served `ListTasksBody` wrapper, and fails `make test` when any median exceeds 1 s; it also asserts the status-filtered list returns exactly the 100,000 `in_progress` rows. Measured baseline recorded in `docs/task-list-rebuild-cost.md`
+
+## v0.125.7
+
+- fix: The assignee dropdown now reads vault-api's vault-scoped `GET /api/v1/assignees` instead of walking the shrinking task snapshot, so an assignee who appears only on a completed or aborted row is no longer silently dropped; a 4xx vault-filter rejection retries unfiltered, and the pending-write overlay is merged in so an optimistic assignee write still shows before the poll catches up
+
 ## v0.125.6
 
 - perf: The board's vault-api poll now downloads only the default-status tasks plus tasks completed in the last 8 hours, in two filtered queries, instead of the 35 MB full corpus; `aborted` is fetched on demand when that status is selected. The poll logs each request URL, the last-good cache survives a failed query, and the done column, blocked-by badge and per-status counts are unchanged

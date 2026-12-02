@@ -54,6 +54,10 @@ func (f *fakeClient) ListTasks(_ context.Context, _ url.Values) ([]Task, error) 
 	return f.tasks, nil
 }
 
+func (f *fakeClient) ListAssignees(_ context.Context, _ []string) (AssigneeList, error) {
+	return AssigneeList{}, nil
+}
+
 func (f *fakeClient) ListGoals(_ context.Context) ([]Goal, error) { return f.goals, nil }
 
 func (f *fakeClient) ListTopics(_ context.Context) ([]Topic, error) { return f.topics, nil }
@@ -77,6 +81,10 @@ func (f *failingClient) ListTaskEnvelope(_ context.Context, _ url.Values) (taskL
 
 func (f *failingClient) ListTasks(_ context.Context, _ url.Values) ([]Task, error) {
 	return nil, stderrors.New("vault-api unreachable")
+}
+
+func (f *failingClient) ListAssignees(_ context.Context, _ []string) (AssigneeList, error) {
+	return AssigneeList{}, stderrors.New("vault-api unreachable")
 }
 
 func (f *failingClient) ListGoals(_ context.Context) ([]Goal, error) {
@@ -267,6 +275,50 @@ var _ = Describe("Source.TasksForStatus", func() {
 		source := newTestSource(&failingClient{})
 		_, err := source.TasksForStatus(context.Background(), "personal", "aborted")
 		Expect(err).To(HaveOccurred())
+	})
+})
+
+var _ = Describe("Source.Assignees", func() {
+	It("fails closed when the vault filter is rejected, without widening", func() {
+		var calls int
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			Expect(r.URL.Query()["vault"]).To(Equal([]string{"personal"}))
+			w.WriteHeader(http.StatusBadRequest)
+		}))
+		DeferCleanup(server.Close)
+
+		source := newTestSource(New(Config{BaseURL: server.URL}))
+		_, _, err := source.Assignees(context.Background(), []string{"personal"})
+		Expect(err).To(HaveOccurred())
+		// No unfiltered retry: that would widen the dropdown to every vault.
+		Expect(calls).To(Equal(1))
+	})
+
+	It("merges a pending assignee write before any poll", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"named":["alice"],"has_unassigned":false}`))
+		}))
+		DeferCleanup(server.Close)
+
+		source := newTestSource(New(Config{BaseURL: server.URL}))
+		source.RecordPending("personal", KindTask, "A", PendingFields{Assignee: strptr("bob")})
+
+		named, hasUnassigned, err := source.Assignees(context.Background(), []string{"personal"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(named).To(ConsistOf("alice", "bob"))
+		Expect(hasUnassigned).To(BeFalse())
+	})
+
+	It("reports a pending clear as unassigned", func() {
+		source := NewSourceFromData(nil, nil, nil, nil)
+		source.RecordPending("personal", KindTask, "A", PendingFields{Assignee: strptr("")})
+
+		named, hasUnassigned, err := source.Assignees(context.Background(), []string{"personal"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(named).To(BeEmpty())
+		Expect(hasUnassigned).To(BeTrue())
 	})
 })
 

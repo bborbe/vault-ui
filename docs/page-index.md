@@ -29,8 +29,10 @@ same `*domain.Page` pointers read-only.
 The board holds one immutable **task-list snapshot** per page-index key — the
 same key, a vault root plus its tasks folder. It is a second published snapshot,
 derived from the page snapshot and the session snapshot; it is never a field on
-`domain.Page` and is never mutated after publication. `GET /api/tasks` and
-`GET /api/assignees` serve it.
+`domain.Page` and is never mutated after publication. `GET /api/tasks` serves it.
+`GET /api/assignees` no longer does: it reads vault-api's vault-scoped
+`GET /api/v1/assignees`, whose index includes completed and aborted rows the
+filtered task poll does not hold, and merges the pending-write overlay.
 
 - **Rebuild triggers.** A key's task-list snapshot is rebuilt when the page
   index's revision for that key moves (a publication or a mark) or when a new
@@ -124,8 +126,9 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
   instant is derived from the request's clock reading and its upcoming-hours
   window, not from a timer. A discarded body is never served again.
 - **What it does not change.** The decoded JSON is identical to what the board
-  produced before; only how it is served changes. `GET /api/assignees` keeps
-  reading the published rows and never touches the body cache.
+  produced before; only how it is served changes. `GET /api/assignees` reads
+  vault-api's assignee endpoint (plus the pending-write overlay) rather than the
+  published rows, and never touches the body cache.
 - **The wire shape.** The gzip form is served with `Content-Encoding: gzip` when
   the request negotiates gzip, and the identity form otherwise. The header
   `Vary: Accept-Encoding` is set on every task-list response, so a shared cache
@@ -134,9 +137,10 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
 ## Staleness bounds
 
 - A warm read never touches disk. `ListPages` returns the published snapshot
-  without any filesystem access. A warm `/api/tasks` or `/api/assignees` read
-  likewise returns the published task-list rows and performs no page-storage
-  call, no transcript probe and no process spawn.
+  without any filesystem access. A warm `/api/tasks` read likewise returns the
+  published task-list rows and performs no page-storage call, no transcript probe
+  and no process spawn; `/api/assignees` performs no page-storage call either,
+  reading vault-api's assignee endpoint instead of the snapshot.
 - An external edit becomes visible after the watcher's ~100 ms debounce plus one
   re-read of that file. An event whose path is not a single plain filename
   directly inside its folder costs one stat-diff of that folder instead.
