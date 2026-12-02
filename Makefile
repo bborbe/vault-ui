@@ -22,6 +22,14 @@ frontend:
 types:
 	go run github.com/gzuidhof/tygo@$(TYGO_VERSION) generate
 
+# assets.go embeds frontend/dist without `all:`, so the Go toolchain refuses to
+# compile a checkout with no frontend build. Every Go target that compiles the
+# module therefore depends on this: it builds the frontend only when
+# frontend/dist/index.html is absent, so the fast path stays fast.
+.PHONY: dist
+dist:
+	@test -f $(FRONTEND_DIR)/dist/index.html || $(MAKE) frontend
+
 .PHONY: test-frontend
 test-frontend:
 	cd $(FRONTEND_DIR) && npm ci && npm test
@@ -42,11 +50,11 @@ format:
 	go fmt ./...
 
 .PHONY: vet
-vet:
+vet: dist
 	go vet ./...
 
 .PHONY: test
-test:
+test: dist
 	go test -race ./...
 
 .PHONY: precommit
