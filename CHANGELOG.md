@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the page view's hold banner renders as a callout instead of a giant pill. `.page-hold` overrode only `white-space: normal` on top of the card-oriented `.hold-reason`, so a long hold reason inherited `border-radius: 999px` and `overflow: hidden` and its flex child kept `text-overflow: ellipsis` — a paragraph-shaped reason rendered as a rounded blob clipped mid-word. The page variant now resets every shape property it inherited (block display, 8px radius, left accent border, visible overflow) and un-ellipsises the summary; the card pill is unchanged.
+
 ## v0.125.1
 
 - chore: bump `github.com/bborbe/vault-cli` to `v0.203.1`, which raises the page-index rebuild cap from 2 to 10 minutes so a 31,003-file folder can finish building. Approve and resume behaviour are unchanged — both new optional dependencies take the flag-off `nil` path
