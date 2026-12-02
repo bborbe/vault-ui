@@ -58,7 +58,11 @@ func (b *board) ListVaults(ctx context.Context) ([]api.VaultResponse, error) {
 	return responses, nil
 }
 
-// ListAssignees reproduces GET /api/assignees.
+// ListAssignees reproduces GET /api/assignees. The base set comes from
+// vault-api's vault-scoped assignee list — whose index includes completed and
+// aborted rows — rather than the shrinking task snapshot, so an assignee who
+// appears only on a closed row is not dropped. The source also merges the
+// pending board writes over the endpoint's set.
 func (b *board) ListAssignees(ctx context.Context, vaults []string) (api.AssigneesResponse, error) {
 	all, err := b.vaults.Vaults(ctx)
 	if err != nil {
@@ -66,19 +70,34 @@ func (b *board) ListAssignees(ctx context.Context, vaults []string) (api.Assigne
 	}
 	selected := b.selectVaults(all, vaults)
 
-	namedSet := map[string]bool{}
-	hasUnassigned := false
-	for _, vault := range selected {
-		rows, snapshotErr := b.snapshot.List(ctx, vault)
-		if snapshotErr != nil {
-			return api.AssigneesResponse{}, snapshotErr
-		}
-		for _, row := range rows {
-			if strings.TrimSpace(row.item.Assignee) != "" {
-				namedSet[row.item.Assignee] = true
-			} else {
-				hasUnassigned = true
-			}
+	// A non-empty filter that matches no configured vault must return nothing, not
+	// every vault: an empty names slice sends no vault parameter, and the endpoint
+	// then answers for the whole index.
+	if len(vaults) > 0 && len(selected) == 0 {
+		return api.AssigneesResponse{}, nil
+	}
+
+	// The test harness has no vault-api source; serve an empty set rather than
+	// dereferencing it.
+	if b.source == nil {
+		return api.AssigneesResponse{}, nil
+	}
+
+	names := make([]string, len(selected))
+	for i, vault := range selected {
+		// vault-api keys on the vault-cli name, not the display label; sending
+		// Vault.Name would return an empty list.
+		names[i] = vault.VaultName
+	}
+	raw, hasUnassigned, err := b.source.Assignees(ctx, names)
+	if err != nil {
+		return api.AssigneesResponse{}, errors.Wrap(ctx, err, "list assignees")
+	}
+
+	namedSet := make(map[string]bool, len(raw))
+	for _, name := range raw {
+		if strings.TrimSpace(name) != "" {
+			namedSet[name] = true
 		}
 	}
 

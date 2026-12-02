@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: The assignee dropdown now reads vault-api's vault-scoped `GET /api/v1/assignees` instead of walking the shrinking task snapshot, so an assignee who appears only on a completed or aborted row is no longer silently dropped; a 4xx vault-filter rejection retries unfiltered, and the pending-write overlay is merged in so an optimistic assignee write still shows before the poll catches up
+
 ## v0.125.6
 
 - perf: The board's vault-api poll now downloads only the default-status tasks plus tasks completed in the last 8 hours, in two filtered queries, instead of the 35 MB full corpus; `aborted` is fetched on demand when that status is selected. The poll logs each request URL, the last-good cache survives a failed query, and the done column, blocked-by badge and per-status counts are unchanged
