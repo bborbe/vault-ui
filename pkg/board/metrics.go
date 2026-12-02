@@ -34,6 +34,18 @@ var taskSnapshotFullRebuildsTotal = prometheus.NewCounterVec(prometheus.CounterO
 	Help:      "Total task-list snapshot full rebuilds, by cause.",
 }, []string{"reason"})
 
+// taskSnapshotRebuildFailuresTotal counts task-list snapshot rebuilds that
+// failed, by the kind of work the rebuild performed. A warm key's rebuild runs
+// behind the reader, so a permanently failing rebuild is invisible to the board
+// — it keeps serving the previous rows — and would otherwise surface only in the
+// log. This counter makes a stuck key observable.
+var taskSnapshotRebuildFailuresTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Namespace: "vault_ui",
+	Subsystem: "board",
+	Name:      "task_snapshot_rebuild_failures_total",
+	Help:      "Total failed task-list snapshot rebuilds, by kind.",
+}, []string{"kind"})
+
 // The causes a full task-list rebuild is attributed to.
 const (
 	fullReasonColdKey             = "cold_key"
@@ -63,10 +75,15 @@ var fullRebuildReasons = []string{
 }
 
 func init() {
-	prometheus.MustRegister(taskSnapshotRebuildsTotal, taskSnapshotFullRebuildsTotal)
+	prometheus.MustRegister(
+		taskSnapshotRebuildsTotal,
+		taskSnapshotFullRebuildsTotal,
+		taskSnapshotRebuildFailuresTotal,
+	)
 	// Pre-initialize the series so alerting rules see them from boot.
 	for _, kind := range rebuildKinds {
 		taskSnapshotRebuildsTotal.WithLabelValues(kind).Add(0)
+		taskSnapshotRebuildFailuresTotal.WithLabelValues(kind).Add(0)
 	}
 	for _, reason := range fullRebuildReasons {
 		taskSnapshotFullRebuildsTotal.WithLabelValues(reason).Add(0)
@@ -75,6 +92,12 @@ func init() {
 
 // recordRebuild counts one task-list rebuild by the kind of work it performed.
 func recordRebuild(kind string) { taskSnapshotRebuildsTotal.WithLabelValues(kind).Inc() }
+
+// recordRebuildFailure counts one failed task-list rebuild by the kind of work
+// it attempted.
+func recordRebuildFailure(kind string) {
+	taskSnapshotRebuildFailuresTotal.WithLabelValues(kind).Inc()
+}
 
 // recordFullRebuild counts one full task-list rebuild by its cause.
 func recordFullRebuild(reason string) { taskSnapshotFullRebuildsTotal.WithLabelValues(reason).Inc() }

@@ -545,7 +545,12 @@ var _ = Describe("SessionSnapshot", func() {
 			Expect(snapshot.RegistrySessionIDs(ctx)).To(BeEmpty())
 			Expect(snapshot.ResumeSessionIDs(ctx)).To(BeEmpty())
 			Expect(snapshot.Generation()).To(Equal(uint64(2)))
-			Expect(classifyFirstTask(ctx, service)).To(Equal("quiet"))
+			// A warm board read serves the rows it holds and refreshes behind the
+			// caller, so the flip lands on a read that follows the refresh rather
+			// than on the one that started it.
+			Eventually(func() string {
+				return classifyFirstTask(ctx, service)
+			}).Should(Equal("quiet"))
 		})
 	})
 })

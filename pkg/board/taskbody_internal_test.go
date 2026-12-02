@@ -570,6 +570,16 @@ type contentGateHarness struct {
 	vaults   []Vault
 	fixtures map[string][]taskSnapshotRow
 	encodes  int
+	// warm marks the vaults whose key has already published a snapshot, so a
+	// rebuild for one of them runs in the background.
+	warm map[string]bool
+	// buildGate holds a background rebuild until the read that started it has
+	// finished its body pass. Without it a spec that asserts "the read that moved
+	// the revision is served the held body" races the rebuild: the rebuild can
+	// publish between the read's store.List and its cache.Get, which is legal in
+	// production (a warm read is at most one rebuild stale) but makes the encode
+	// count depend on goroutine scheduling.
+	buildGate chan struct{}
 }
 
 // newContentGateHarness wires the single vault-a over the given fixture.
@@ -591,9 +601,11 @@ func newContentGateHarnessWith(
 		clock:     newFakeBodyClock(bodyBaseTime),
 		vaults:    append([]Vault(nil), vaults...),
 		fixtures:  fixtures,
+		warm:      map[string]bool{},
 	}
 	h.store = newTaskSnapshotStore(taskSnapshotParams{
 		Build: func(_ context.Context, vault Vault) ([]taskSnapshotRow, error) {
+			h.waitBuildGate(vault.Name)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			held := h.fixtures[vault.Name]
@@ -651,12 +663,54 @@ func newContentGateHarnessWith(
 // does not select still has a live, current signal — and only then consults the
 // cache with the same selection the cache's Signals closure reads.
 func (h *contentGateHarness) read(ctx context.Context, query TaskQuery) (TaskListBody, error) {
+	// A rebuild started by this read must not publish before the read has
+	// consulted the cache, or the read would be served the rows it just
+	// triggered a rebuild for and the encode count would depend on scheduling.
+	gate := h.openBuildGate()
+	defer close(gate)
 	for _, vault := range h.configuredVaults() {
 		if _, err := h.store.List(ctx, vault); err != nil {
 			return TaskListBody{}, err
 		}
+		// The key has published now, so a later rebuild for it runs in the
+		// background and must respect the gate.
+		h.mu.Lock()
+		h.warm[vault.Name] = true
+		h.mu.Unlock()
 	}
 	return h.cache.Get(ctx, query, h.selection(query))
+}
+
+// openBuildGate arms a gate the harness's background rebuilds wait on, so one
+// started while it is open blocks until it is closed. The caller closes it when
+// the read's body pass is done. A cold build runs synchronously inside the read,
+// so it is never gated: it would wait on a gate the read can only close after
+// List returns.
+func (h *contentGateHarness) openBuildGate() chan struct{} {
+	gate := make(chan struct{})
+	h.mu.Lock()
+	h.buildGate = gate
+	h.mu.Unlock()
+	return gate
+}
+
+// waitBuildGate blocks a background rebuild while a read has a gate open.
+func (h *contentGateHarness) waitBuildGate(vaultName string) {
+	h.mu.Lock()
+	warm := h.warm[vaultName]
+	gate := h.buildGate
+	h.mu.Unlock()
+	if warm && gate != nil {
+		<-gate
+	}
+}
+
+// settle awaits any rebuild the preceding read started. A warm key serves the
+// rows it holds and rebuilds behind the reader, so the first read after a
+// revision move is served stale; a spec asserts on the settled state by settling
+// and reading again.
+func (h *contentGateHarness) settle() {
+	Expect(h.store.WaitForBuilds(waitForBuildsTimeout)).To(Succeed())
 }
 
 // configuredVaults returns a copy of the configured vault list.
@@ -732,8 +786,12 @@ var _ = Describe("task-list body cache content gate", func() {
 		Expect(h.Encodes()).To(Equal(1))
 
 		// The fixture is unchanged, so the store publishes identical rows and the
-		// signal does not move: the held body is served.
+		// signal does not move: the held body is served, before and after the
+		// rebuild behind the read settles.
 		h.revisions.bump()
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
+		h.settle()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(1))
@@ -753,6 +811,7 @@ var _ = Describe("task-list body cache content gate", func() {
 		h.revisions.bump()
 		served, err := h.read(ctx, query)
 		Expect(err).To(BeNil())
+		h.settle()
 		Expect(h.Encodes()).To(Equal(1))
 
 		// The served body is byte-identical to what the uncached path produces for
@@ -775,6 +834,14 @@ var _ = Describe("task-list body cache content gate", func() {
 
 		h.mutateRow(func(row *taskSnapshotRow) { row.item.Status = "done" })
 		h.revisions.bump()
+		// The read that moves the revision is served the held rows, so the held
+		// body survives that one read.
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
+		Expect(h.Encodes()).To(Equal(1))
+
+		// Once the rebuild behind it publishes, the next read discards the body.
+		h.settle()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(2))
@@ -791,6 +858,9 @@ var _ = Describe("task-list body cache content gate", func() {
 
 			h.mutateRow(mutate)
 			h.revisions.bump()
+			_, err = h.read(ctx, query)
+			Expect(err).To(BeNil())
+			h.settle()
 			_, err = h.read(ctx, query)
 			Expect(err).To(BeNil())
 			Expect(h.Encodes()).To(Equal(2))
@@ -841,11 +911,17 @@ var _ = Describe("task-list body cache content gate", func() {
 		h.revisions.bump()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
+		h.settle()
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(1))
 
 		// The identical change in the selected vault discards it.
 		h.mutateVault("vault-a", func(row *taskSnapshotRow) { row.item.Status = "done" })
 		h.revisions.bump()
+		_, err = h.read(ctx, query)
+		Expect(err).To(BeNil())
+		h.settle()
 		_, err = h.read(ctx, query)
 		Expect(err).To(BeNil())
 		Expect(h.Encodes()).To(Equal(2))
@@ -871,6 +947,9 @@ var _ = Describe("task-list body cache content gate", func() {
 		for i, name := range []string{"vault-a", "vault-b", "vault-c"} {
 			h.mutateVault(name, func(row *taskSnapshotRow) { row.item.Status = "done" })
 			h.revisions.bump()
+			_, err = h.read(ctx, query)
+			Expect(err).To(BeNil())
+			h.settle()
 			_, err = h.read(ctx, query)
 			Expect(err).To(BeNil())
 			Expect(h.Encodes()).To(Equal(i + 2))

@@ -417,3 +417,103 @@ should collapse to the genuine page changes, with the remainder moving to
 `kind="refresh"`. Read semantics are unchanged — a move of both counters still
 rebuilds in full, and a cold key still builds.
 
+## Follow-up — 2026-12-02, a warm key serves its held rows while it rebuilds
+
+The per-vault revision split removed most of the rebuild *frequency*, not the
+cost of a rebuild that does happen. Measured on the live board after #287: a
+full rebuild takes **5–8 s**, and `/api/tasks` samples taken while one ran hit
+**4.74 s** and **7.88 s**. Rebuilds are now infrequent — roughly **2 per
+2 minutes** across the board — but each one still blocked every reader for its
+whole length, so the board showed "Loading…" for those seconds. The remaining
+cost was the blocking, not the frequency.
+
+**What changed.** `taskSnapshotStore.List` no longer waits on a rebuild when the
+key already has a published snapshot. A warm key that is found dirty serves the
+rows it holds immediately and starts the rebuild on a background goroutine, on a
+context that carries the caller's values but not its cancellation, so a request
+ending does not cancel it. `runBuild` still bounds that build by the store
+timeout. A reader that arrives while a rebuild is already in flight is served the
+same held rows and starts nothing, so `inflight` still serialises builds to at
+most one per key. Only a cold key blocks, as before: it has nothing to serve, so
+its first reader builds synchronously and a concurrent reader waits on that same
+build.
+
+Everything the rebuild published before is unchanged: the published slice is
+never mutated in place (the reader's held slice stays whole for the whole
+rebuild), `pageRevision`/`sessionGeneration` are still recorded from the values
+the build started with, `refreshOnly` and the `fullReason` labels are untouched,
+and a failed rebuild still keeps the previous rows, leaves the key dirty for the
+next read to retry, and — for a warm key — never surfaces as an error to the
+reader that triggered it. A panic in a build or refresh function is recovered
+inside `runBuild` and takes that same failure path, because a background rebuild
+no longer runs on the request goroutine where `net/http` would recover it: an
+unrecovered panic there would unwind a bare goroutine and exit the process.
+
+**The publish wakes the clients.** Serving the held rows moved the moment a
+client learns about the new rows from the request to the publication. A warm read
+starts the rebuild behind the reader, so the read that discovers the change
+returns the pre-rebuild rows; the only other wake sources are the vault-api
+poll's `source_changed` frame (which finds the same hash next poll and stays
+silent), mutation broadcasts and the session watcher. Without a wake-up on
+publication an external change (an agent editing a task file) would leave the
+board on the stale row until an unrelated event. `taskSnapshotStore` therefore
+takes an `OnPublish` callback, called only when a build publishes rows that
+advance the content signal — never for a rebuild that reproduced the held rows.
+`pkg/factory` wires it to the same broadcast the vault-api source-change callback
+uses, so a content-changing publication reaches the SSE stream as a `board`
+event and the client re-reads. The publish runs before the build's `done` closes,
+so a caller that returns from `WaitForBuilds` has also observed it.
+
+**A dirty key is never stranded.** A build publishes the revision and generation
+it started from, so a write that lands while it runs is not in its rows. If that
+build then publishes rows identical to the held ones, the content gate fires no
+wake-up and — with a client that only refetches on a wake-up — no read arrives to
+start the rebuild that would pick the write up. The key would stay dirty and the
+board stale indefinitely. `runBuild` therefore schedules its own follow-up build
+when the entry is still behind the current revision or generation at publication,
+without waiting for a reader. The chain is bounded three ways: a key never has
+two builds in flight, the follow-up runs on its own goroutine rather than
+recursing inside the build that scheduled it, and a key chains at most
+`maxSnapshotFollowUps` rebuilds without a reader asking for one. At that bound
+the key is left dirty, and the next read — or the wake-up of an earlier publish —
+restarts the chain.
+
+A failing rebuild is otherwise invisible: it keeps serving the previous rows and
+only logs. `vault_ui_board_task_snapshot_rebuild_failures_total{kind}` counts
+those failures so a permanently failing key is observable.
+
+**Read semantics, now stated explicitly.**
+
+- A **warm read may be up to one rebuild stale**: it serves the rows published
+  before the move that triggered the rebuild behind it. The next read after that
+  rebuild publishes serves the new rows.
+- A **cold read never is**: a key with no published snapshot blocks until its
+  build finishes and returns exactly what that build produced, or the build's
+  error.
+- Because the body cache is keyed on each vault's published-rows signal, and the
+  signal only advances when the background rebuild publishes rows that differ,
+  the board converges on the new rows within one request cycle of the rebuild
+  finishing. Nothing is lost; it is served one read later instead of holding the
+  request for the rebuild's duration.
+
+**Pending writes and the held rows.** The pending-write overlay's
+read-your-writes guarantee is weaker than it was, and the contract is now
+explicit: a pending write is reflected on the **refetch that follows the
+publish**, not on the refetch its own write triggers. Recording a write bumps the
+vault's overlay version, which the board folds into its page revision, so the
+triggering refetch finds the key dirty — and a dirty warm key serves its held,
+pre-write rows while it rebuilds behind the reader. The rebuild applies the
+overlay and publishes the written value; the publish wake-up then re-reads every
+client. The writer's own tab is additionally covered by its 30 s optimistic
+entry, but that is a client-side bridge, not the guarantee: another tab, and a
+writer whose rebuild outlives the 30 s, depend on the publish wake-up. No
+synchronous path was added: the store cannot tell a pending-write revision from
+any other, and forcing one synchronously would reintroduce the blocking read this
+design removes.
+
+**Test seam.** The background build is not observable from a read, so
+`taskSnapshotStore.WaitForBuilds` blocks until no key has a build in flight. The
+store's own specs use it after triggering a rebuild and then assert on what the
+rebuild published; the external `board_test` specs poll the served state with
+`Eventually` instead, which is the same contract seen through the public API.
+
