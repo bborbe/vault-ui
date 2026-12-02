@@ -207,6 +207,29 @@ describe("App", () => {
       expect(screen.getByTitle(/^Flag/)).toBeInTheDocument();
       expect(screen.queryByTitle(/^Unflag/)).not.toBeInTheDocument();
     });
+
+    it("skips the connect-time board wake-up", async () => {
+      render(<App />);
+      await screen.findByTitle(/^Flag/);
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      // The server emits `open` then a `board` wake-up on every connect; the
+      // initial load already fetched, so that first board must not re-read.
+      FakeEventSource.current!.emit("open");
+      FakeEventSource.current!.emit("board");
+      await act(async () => undefined);
+      expect(taskReads()).toBe(before);
+
+      // A later wake-up on the same connection still re-reads.
+      FakeEventSource.current!.emit("board");
+      await waitFor(() => expect(taskReads()).toBeGreaterThan(before));
+    });
   });
 
   describe("with vault-api down", () => {

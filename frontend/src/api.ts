@@ -256,7 +256,18 @@ export function subscribeBoard(
   }
   const source = new EventSource(EVENTS_URL);
   let hasOpened = false;
-  source.addEventListener("board", onChange);
+  // The server emits a `board` wake-up immediately on every connect. The
+  // initial load already fetched, and a reconnect re-reads in the `open`
+  // handler, so the connect-time `board` is always redundant: consume it once
+  // rather than paying a second full reload per connect.
+  let skipConnectBoard = false;
+  source.addEventListener("board", () => {
+    if (skipConnectBoard) {
+      skipConnectBoard = false;
+      return;
+    }
+    onChange();
+  });
   source.addEventListener("write_failed", (event) => {
     let failure: WriteFailure;
     try {
@@ -273,6 +284,7 @@ export function subscribeBoard(
     // load has just fetched the same data.
     if (hasOpened) onChange();
     hasOpened = true;
+    skipConnectBoard = true;
   });
   source.addEventListener("error", () => onStatus?.(false));
   return () => source.close();

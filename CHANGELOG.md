@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the Goals and Topics views no longer fetch twice on open — the client skips the server's connect-time `board` wake-up (the initial load already fetched, and a reconnect still re-reads in the `open` handler) and waits for the persisted vault selection to hydrate before the first load, instead of fetching once with an empty selection and again once the restore lands
+
 ## v0.125.3
 
 - perf: build the task-status map once per request in the Goals and Topics views instead of once per row — `goalsForVault` and the per-vault Topics loop hoist `taskStatuses(vault.VaultName)` out of their row loops and pass it into `goalResponse`, so a 428-goal view no longer scans the whole cached task list 428 times
