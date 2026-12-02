@@ -1,10 +1,9 @@
 ---
-status: failed
+status: completed
 spec: [042-filtered-task-fetch]
 created: "2026-12-02T15:07:20Z"
 queued: "2026-12-02T15:32:58Z"
-completed: "2026-12-02T15:33:21Z"
-lastFailReason: 'setup workflow: working tree is not clean; cannot switch to branch "dark-factory/195-spec-042-filtered-fetch"; uncommitted changes: .playwright-cli/, specs/in-progress/042-filtered-task-fetch.md'
+completed: "2026-12-02T17:10:57Z"
 ---
 
 # Fetch only the rows the board's default view shows
