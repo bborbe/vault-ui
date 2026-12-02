@@ -25,7 +25,7 @@ var _ = Describe("Scenario: no-source marker", func() {
 
 		// A served vault whose status filter matches no fixture renders the
 		// ordinary empty board — and must not be mistaken for an unserved one.
-		served := newPage("/?vault=fixture&status=aborted")
+		served := newPage("/?vault=fixture&status=next")
 		defer func() { _ = served.Close() }()
 		Eventually(func() int {
 			return countOf(served, "#vault-selector-dropdown input[value='fixture']")
