@@ -123,6 +123,11 @@ export default function App() {
   // with an empty selection and would otherwise write [] over the stored one
   // before the async restore can read it.
   const hydrated = useRef(false);
+  // The load gate: a separate state so the load effect re-runs once hydration
+  // completes. It is not the persist guard — making that guard state would
+  // re-run the persist effect on the flip, which on a deep link with no vault
+  // param writes persistVaults(storage(), []) and erases the stored selection.
+  const [ready, setReady] = useState(false);
 
   const kind = VIEW_KIND[state.view];
 
@@ -221,21 +226,29 @@ export default function App() {
   }, [loadView]);
 
   const refreshVaults = useCallback(async () => {
-    const list = await api.fetchVaults();
-    setVaults(list);
-    if (!restored.current && initialSearch.current === "") {
-      restored.current = true;
-      const restoredVaults = restoreVaults(
-        storage(),
-        list.map((vault) => vault.name),
-      );
-      if (restoredVaults.length > 0) {
-        setState((current) =>
-          current.vaults.length === 0 ? { ...current, vaults: restoredVaults } : current,
+    try {
+      const list = await api.fetchVaults();
+      setVaults(list);
+      if (!restored.current && initialSearch.current === "") {
+        restored.current = true;
+        const restoredVaults = restoreVaults(
+          storage(),
+          list.map((vault) => vault.name),
         );
+        if (restoredVaults.length > 0) {
+          setState((current) =>
+            current.vaults.length === 0 ? { ...current, vaults: restoredVaults } : current,
+          );
+        }
       }
+      hydrated.current = true;
+    } finally {
+      // Open the load gate on the failure path too: a failing or hung
+      // /api/vaults must not leave the board permanently unloaded. The persist
+      // guard stays closed on failure, so an empty selection cannot overwrite
+      // the stored one before a successful vault fetch restores it.
+      setReady(true);
     }
-    hydrated.current = true;
   }, []);
 
   // Bootstrap: vaults and the source-status banner. Vaults gate the persisted
@@ -260,12 +273,15 @@ export default function App() {
   }, [state.vaults]);
 
   // The active view is re-read whenever a filter that reaches the server
-  // changes.
+  // changes. It waits for hydration: on a bare load the persisted vault
+  // selection is restored only after the vault fetch, so loading before then
+  // would fetch once with an empty selection and again once the restore lands.
   useEffect(() => {
+    if (!ready) return;
     const controller = new AbortController();
     void loadView(controller.signal);
     return () => controller.abort();
-  }, [loadView]);
+  }, [loadView, ready]);
 
   // Live updates: a board event is a wake-up, so one code path builds the
   // model. A write_failed event drops the refused write's pending overlay

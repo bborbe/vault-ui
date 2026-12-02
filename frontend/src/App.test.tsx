@@ -90,6 +90,32 @@ describe("App", () => {
     });
   });
 
+  describe("with a failing vaults endpoint", () => {
+    beforeEach(() => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string) => {
+          if (String(url).startsWith("/api/vaults")) {
+            return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
+          }
+          if (String(url).startsWith("/api/tasks")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => tasks });
+          }
+          return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+        }),
+      );
+    });
+
+    it("still loads the board when /api/vaults fails", async () => {
+      render(<App />);
+      // The load gate opens on the failure path, so a broken vault list cannot
+      // leave the view permanently blank.
+      expect(
+        await screen.findByRole("link", { name: /Migrate the board/ }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe("when the server refuses a queued write", () => {
     // FakeEventSource stands in for the stream jsdom lacks; the test emits
     // events by name, exactly as the server's `event:` line names them.
@@ -206,6 +232,45 @@ describe("App", () => {
 
       expect(screen.getByTitle(/^Flag/)).toBeInTheDocument();
       expect(screen.queryByTitle(/^Unflag/)).not.toBeInTheDocument();
+    });
+
+    it("skips the connect-time board wake-up", async () => {
+      render(<App />);
+      await screen.findByTitle(/^Flag/);
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      // The server emits `open` then a `board` wake-up on every connect; the
+      // initial load already fetched, so that first board must not re-read.
+      FakeEventSource.current!.emit("open");
+      FakeEventSource.current!.emit("board");
+      await act(async () => undefined);
+      expect(taskReads()).toBe(before);
+
+      // A later wake-up on the same connection still re-reads.
+      FakeEventSource.current!.emit("board");
+      await waitFor(() => expect(taskReads()).toBeGreaterThan(before));
+    });
+
+    it("waits for the persisted selection before the first load", async () => {
+      window.localStorage.setItem("selectedVaults", JSON.stringify(["private-personal"]));
+      render(<App />);
+      await screen.findByTitle(/^Flag/);
+      const reads = vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+        )
+        .map(([url]) => String(url));
+      // One load, and it already carries the restored selection rather than
+      // fetching once empty and again after the restore.
+      expect(reads).toHaveLength(1);
+      expect(reads[0]).toContain("vault=private-personal");
     });
   });
 
