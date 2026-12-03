@@ -5,7 +5,6 @@
 package board
 
 import (
-	"context"
 	"strings"
 	"time"
 
@@ -84,14 +83,16 @@ func parseDateTime(value string) *libtime.DateTime {
 //
 // The standard shapes are delegated to github.com/bborbe/time. Its ParseTime
 // covers date-only, RFC3339, "2006-01-02T15:04Z07:00" and time.DateTime
-// ("2006-01-02 15:04:05", space-separated). The context it takes is used only
-// to wrap errors, which this parser discards, so a background one is honest
-// here: there is no I/O and nothing to cancel.
+// ("2006-01-02 15:04:05", space-separated). DateTime's text-unmarshal contract
+// is the context-free way in — it is what a YAML or JSON decode uses, and it
+// wraps that same layout list. A pure value parse has nothing to cancel, so
+// there is no context to thread through six call sites.
 func parseVaultDate(value string) (time.Time, bool) {
 	if value == "" {
 		return time.Time{}, false
 	}
-	if parsed, err := libtime.ParseDateTime(context.Background(), value); err == nil {
+	var parsed libtime.DateTime
+	if err := parsed.UnmarshalText([]byte(value)); err == nil {
 		return parsed.Time().UTC(), true
 	}
 	// Obsidian's date-time property writes the ISO form with a "T" separator
