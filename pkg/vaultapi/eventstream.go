@@ -122,10 +122,23 @@ func (e *EventStream) Run(ctx context.Context) error {
 		}
 	}
 
+	// The initial load replaces the poll. A board opened before it finished, or a
+	// browser reconnecting across a deploy, has an empty view until a row is
+	// pushed; the wake-up makes it read the now-loaded cache. The removed
+	// SetOnChange wiring used to cover exactly this window.
+	e.publish("board", []byte("{}"))
+
 	backoff = initialBackoff
 	for {
 		if ctx.Err() != nil {
 			return nil
+		}
+		// Retry a failed full load before reopening: a resync whose Refresh failed
+		// leaves the cache stale and unavailable, and nothing else retries it.
+		if e.source.Unavailable() {
+			if err := e.source.Refresh(ctx); err != nil {
+				glog.Warningf("vault-api events: retry load: %v", err)
+			}
 		}
 		connected, err := e.stream(ctx)
 		if ctx.Err() != nil {
@@ -220,7 +233,9 @@ func (e *EventStream) readStream(ctx context.Context, body io.Reader) (int, erro
 		line := scanner.Text()
 		if line == "" {
 			if eventName != "" || hasData {
-				e.dispatch(ctx, eventName, []byte(data.String()))
+				if err := e.dispatch(ctx, eventName, []byte(data.String())); err != nil {
+					return frames, err
+				}
 				frames++
 			}
 			eventName = ""
@@ -253,7 +268,9 @@ func (e *EventStream) readStream(ctx context.Context, body io.Reader) (int, erro
 			// rows this frame carried and advances the cursor only if the reload
 			// succeeds, so nothing is skipped silently.
 			glog.Warningf("vault-api events: oversized frame, resyncing")
-			e.resync(ctx, "oversized frame", nil)
+			if err := e.resync(ctx, "oversized frame", nil); err != nil {
+				return frames, err
+			}
 			return frames, errors.Errorf(ctx, "oversized frame skipped")
 		}
 		return frames, errors.Wrapf(ctx, err, "read events stream")
@@ -264,44 +281,43 @@ func (e *EventStream) readStream(ctx context.Context, body io.Reader) (int, erro
 // dispatch routes one complete frame. A `resync` frame reloads the cache; any
 // other frame with data is a row frame, whatever its event name (the server
 // may send `row_changed` or leave the name empty).
-func (e *EventStream) dispatch(ctx context.Context, name string, data []byte) {
+func (e *EventStream) dispatch(ctx context.Context, name string, data []byte) error {
 	if name == resyncEvent {
-		e.resync(ctx, "resync frame", data)
-		return
+		return e.resync(ctx, "resync frame", data)
 	}
 	if len(data) == 0 {
-		return
+		return nil
 	}
 	var change RowChange
 	if err := json.Unmarshal(data, &change); err != nil {
 		glog.Warningf("vault-api events: malformed frame: %v", err)
-		return
+		return nil
 	}
-	e.applyFrame(ctx, change, data)
+	return e.applyFrame(ctx, change, data)
 }
 
 // applyFrame applies one row change, then forwards the original frame bytes.
 // A sequence at or below the cursor is a duplicate; a gap forces a resync.
-func (e *EventStream) applyFrame(ctx context.Context, change RowChange, raw []byte) {
+func (e *EventStream) applyFrame(ctx context.Context, change RowChange, raw []byte) error {
 	if change.Seq <= e.lastSeq {
-		return
+		return nil
 	}
 	if change.Seq > e.lastSeq+1 {
 		glog.Warningf("vault-api events: sequence gap at %d (last %d)", change.Seq, e.lastSeq)
-		e.resync(ctx, "gap", nil)
-		return
+		return e.resync(ctx, "gap", nil)
 	}
 	if err := e.source.ApplyRowChange(ctx, change); err != nil {
 		glog.Warningf("vault-api events: apply seq %d: %v", change.Seq, err)
-		return
+		return nil
 	}
 	e.lastSeq = change.Seq
 	e.publish(RowChangedEvent, raw)
+	return nil
 }
 
 // resync reloads the whole cache and wakes the board. The cursor comes from the
 // frame's `{seq}` when it carries one, else from a fresh cursor read.
-func (e *EventStream) resync(ctx context.Context, reason string, data []byte) {
+func (e *EventStream) resync(ctx context.Context, reason string, data []byte) error {
 	var payload struct {
 		Seq int64 `json:"seq"`
 	}
@@ -320,25 +336,28 @@ func (e *EventStream) resync(ctx context.Context, reason string, data []byte) {
 	}
 	if err := e.source.Refresh(ctx); err != nil {
 		// Do not advance the cursor: the rows this resync was to reconcile are not
-		// loaded, so the next reconnect must replay from the old cursor.
+		// loaded, so the next reconnect must replay from the old cursor. Return the
+		// error so the connection closes and reconnects with backoff; otherwise
+		// every later frame on this connection re-triggers the same full poll.
 		glog.Warningf(
 			"vault-api events: resync refresh failed, keeping cursor %d: %v",
 			e.lastSeq,
 			err,
 		)
-		return
+		return errors.Wrapf(ctx, err, "resync refresh")
 	}
 	e.publish("board", []byte("{}"))
 	if hasSeq {
 		e.lastSeq = payload.Seq
-		return
+		return nil
 	}
 	seq, err := e.fetchSeq(ctx)
 	if err != nil {
 		glog.Warningf("vault-api events: resync seq: %v", err)
-		return
+		return err
 	}
 	e.lastSeq = seq
+	return nil
 }
 
 // sleepContext waits for d or until ctx is done, reporting whether the wait

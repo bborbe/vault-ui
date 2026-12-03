@@ -323,29 +323,6 @@ var _ = Describe("Source.Assignees", func() {
 })
 
 var _ = Describe("Source", func() {
-	It("runs the change callback only when a poll's content differs", func() {
-		client := &fakeClient{tasks: []Task{{Title: "First", Vault: "personal"}}}
-		source := newTestSource(client)
-		changes := 0
-		source.SetOnChange(func() { changes++ })
-
-		// The first poll publishes content, so it counts as a change.
-		source.poll(context.Background())
-		Expect(changes).To(Equal(1))
-		revision := source.Revision("personal")
-
-		// An identical poll changes nothing: no callback, no revision move.
-		source.poll(context.Background())
-		Expect(changes).To(Equal(1))
-		Expect(source.Revision("personal")).To(Equal(revision))
-
-		// New content moves the revision and fires once.
-		client.tasks = append(client.tasks, Task{Title: "Second", Vault: "personal"})
-		source.poll(context.Background())
-		Expect(changes).To(Equal(2))
-		Expect(source.Revision("personal")).To(BeNumerically(">", revision))
-	})
-
 	It("Refresh polls synchronously so a read after it sees the new rows", func() {
 		client := &fakeClient{tasks: []Task{{Title: "First", Vault: "personal"}}}
 		source := newTestSource(client)
