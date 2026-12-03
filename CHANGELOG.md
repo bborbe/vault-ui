@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.126.0
 
 - feat: vault-ui now consumes vault-api's sequence-numbered `GET /api/v1/events` stream, applies each row to its cache and forwards it as a typed `row_changed` event with a `since` cursor, gap detection and `resync` handling
 
