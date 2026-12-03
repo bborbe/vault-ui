@@ -20,7 +20,7 @@ import Toolbar from "./components/Toolbar";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
 import { cardKey, itemKey, matchesAssignee, matchesRole, matchesStatus, routeFor } from "./model";
 import type { BoardState } from "./state";
-import { applyRowChange, kindOfView, storeKey } from "./store";
+import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
   buildSearch,
   parseSearch,
@@ -306,6 +306,12 @@ export default function App() {
   useEffect(() => {
     return api.subscribeBoard(
       () => {
+        // Prune expired pending entries before gating: a write whose row_changed
+        // never arrived must not hold the gate shut forever.
+        const now = Date.now();
+        for (const [key, entry] of pending.current) {
+          if (entry.until <= now) pending.current.delete(key);
+        }
         if (pending.current.size > 0) return;
         void loadRef.current();
       },
@@ -319,6 +325,43 @@ export default function App() {
       (change) => {
         const filters = filtersRef.current;
         if (change.kind !== kindOfView(filters.view)) return;
+
+        // Resolve the row the change names by id + path, which is stable across
+        // a vault_name override (the event's vault is raw, the row's is display).
+        const held = cardsRef.current;
+        const row = held?.find((candidate) => rowMatchesChange(candidate, change));
+
+        if (change.deleted) {
+          if (row) {
+            setCards((current) => (current ? applyRowChange(current, change) : current));
+          }
+          return;
+        }
+
+        const status = String(change.item?.status);
+        const statusExcluded =
+          filters.statuses.length > 0 && !filters.statuses.includes(status);
+
+        if (row) {
+          // A row that no longer matches the open filter must leave the store,
+          // not stay on screen stale.
+          if (statusExcluded) {
+            setCards((current) =>
+              current
+                ? applyRowChange(current, { ...change, deleted: true })
+                : current,
+            );
+            return;
+          }
+          // The server's row is the truth now: drop the pending overlay and
+          // apply the frame.
+          pending.current.delete(cardKey(change.kind, row));
+          setCards((current) => (current ? applyRowChange(current, change) : current));
+          return;
+        }
+
+        // Insert only a row the open view selects.
+        if (statusExcluded) return;
         if (
           filters.vaults.length > 0 &&
           !filters.vaults.some(
@@ -327,35 +370,6 @@ export default function App() {
         ) {
           return;
         }
-        // A delete is always applied: the row must leave the board even when
-        // its status would not pass the filter.
-        if (
-          !change.deleted &&
-          filters.statuses.length > 0 &&
-          !filters.statuses.includes(String(change.item?.status))
-        ) {
-          return;
-        }
-
-        // Resolve the row the change names. A topic's pending key is
-        // vault-qualified with the row's display vault, and the event's raw
-        // vault may differ by case, so a bare itemKey would not match the
-        // entry optimistic stored.
-        const held = cardsRef.current;
-        const row = held?.find(
-          (candidate) =>
-            storeKey(
-              change.kind,
-              (candidate as { vault: string }).vault,
-              (candidate as { id: string }).id,
-            ) === storeKey(change.kind, change.vault, change.id),
-        );
-        const key = row
-          ? cardKey(change.kind, row)
-          : itemKey(change.kind, change.vault, change.id);
-        // The server's row is the truth now: drop the pending overlay and
-        // apply the frame.
-        pending.current.delete(key);
         setCards((current) => (current ? applyRowChange(current, change) : current));
       },
     );
