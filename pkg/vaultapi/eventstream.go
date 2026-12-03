@@ -195,12 +195,15 @@ func (e *EventStream) stream(ctx context.Context) (bool, error) {
 	// The stream is live again: clear the disconnected banner. A failed load's
 	// flag is tracked separately and is not cleared here.
 	e.source.setStreamDown(false)
-	return true, e.readStream(ctx, resp.Body)
+	frames, err := e.readStream(ctx, resp.Body)
+	// A 200 that closes without a frame is not a healthy connection: the backoff
+	// must keep growing until a frame actually arrives.
+	return frames > 0, err
 }
 
 // readStream parses SSE frames and dispatches each complete one. A blank line
 // closes the accumulated frame; comment lines and unknown fields are ignored.
-func (e *EventStream) readStream(ctx context.Context, body io.Reader) error {
+func (e *EventStream) readStream(ctx context.Context, body io.Reader) (int, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), scannerBufferSize)
 
@@ -208,15 +211,17 @@ func (e *EventStream) readStream(ctx context.Context, body io.Reader) error {
 		eventName string
 		data      strings.Builder
 		hasData   bool
+		frames    int
 	)
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			return nil
+			return frames, nil
 		}
 		line := scanner.Text()
 		if line == "" {
 			if eventName != "" || hasData {
 				e.dispatch(ctx, eventName, []byte(data.String()))
+				frames++
 			}
 			eventName = ""
 			data.Reset()
@@ -244,17 +249,16 @@ func (e *EventStream) readStream(ctx context.Context, body io.Reader) error {
 	}
 	if err := scanner.Err(); err != nil {
 		if stderrors.Is(err, bufio.ErrTooLong) {
-			// One oversized frame must not wedge the stream: advance the cursor past
-			// it so the reconnect does not hit the same line again.
-			glog.Warningf("vault-api events: oversized frame skipped")
-			if seq, seqErr := e.fetchSeq(ctx); seqErr == nil {
-				e.lastSeq = seq
-			}
-			return errors.Errorf(ctx, "oversized frame skipped")
+			// One oversized frame must not wedge the stream. A resync reloads the
+			// rows this frame carried and advances the cursor only if the reload
+			// succeeds, so nothing is skipped silently.
+			glog.Warningf("vault-api events: oversized frame, resyncing")
+			e.resync(ctx, "oversized frame", nil)
+			return frames, errors.Errorf(ctx, "oversized frame skipped")
 		}
-		return errors.Wrapf(ctx, err, "read events stream")
+		return frames, errors.Wrapf(ctx, err, "read events stream")
 	}
-	return io.EOF
+	return frames, io.EOF
 }
 
 // dispatch routes one complete frame. A `resync` frame reloads the cache; any
@@ -315,7 +319,14 @@ func (e *EventStream) resync(ctx context.Context, reason string, data []byte) {
 		glog.Warningf("vault-api events: resync (reason=%s) at seq %d", reason, e.lastSeq)
 	}
 	if err := e.source.Refresh(ctx); err != nil {
-		glog.Warningf("vault-api events: resync refresh: %v", err)
+		// Do not advance the cursor: the rows this resync was to reconcile are not
+		// loaded, so the next reconnect must replay from the old cursor.
+		glog.Warningf(
+			"vault-api events: resync refresh failed, keeping cursor %d: %v",
+			e.lastSeq,
+			err,
+		)
+		return
 	}
 	e.publish("board", []byte("{}"))
 	if hasSeq {
