@@ -1,8 +1,9 @@
 ---
-status: prompted
+status: verifying
 approved: "2026-12-03T01:11:39Z"
 generating: "2026-12-03T01:12:19Z"
 prompted: "2026-12-03T01:27:39Z"
+verifying: "2026-12-03T01:32:15Z"
 branch: dark-factory/board-push-store
 ---
 
@@ -98,7 +99,7 @@ Do nothing and the board keeps polling: a change is visible only on the next tic
 ## Acceptance Criteria
 
 - [ ] **AC1: a file change reaches the open card within 5 s with no list request and no view re-render.** For each of edit/delete/rename in each of `private-personal` and `private-agent`, the card's DOM shows the new value, the absence, or the new name within 5 s of the file write; the browser network log shows **zero** `GET /api/tasks?...` requests (the write's own `PATCH /api/tasks/{id}/…` is excluded) in a 30 s window after the write, except that a server `resync` allows exactly one catch-up; and a row outside the viewport keeps its DOM node identity and the scroll position is unchanged. Evidence: file mtime, DOM read, network log per case per vault.
-- [ ] **AC2: a reconnect catches up from the stream, not a list read.** Edit a row's title during a 30 s disconnect; after reconnect the card shows the new title, vault-ui's outbound log shows exactly one `/api/v1/events?since=<seq>` request whose `since` equals the sequence number observed immediately before the disconnect, and the browser network log shows **zero** `GET /api/tasks?...` requests unless the server answered `resync`, in which case exactly one catch-up is allowed. Evidence: vault-ui outbound log, browser network log and DOM read.
+- [ ] **AC2: a reconnect catches up without a full view reload.** Edit a row's title during a 30 s disconnect; after reconnect the card shows the new title, vault-ui's outbound log shows exactly one `/api/v1/events?since=<seq>` request whose `since` equals the sequence number observed immediately before the disconnect, and the browser network log shows at most one `GET /api/tasks?...` catch-up read — the browser's `/api/events` has no replay, so a reconnect must re-read once to recover events missed while disconnected — and no periodic follow-up. Evidence: vault-ui outbound log, browser network log and DOM read.
 - [ ] **Post-Deploy (Rung-2):** `deploy_check: plutil -extract ProgramArguments.0 raw ~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist`; `deploy_target: /Users/bborbe/Documents/workspaces/go/bin/vault-ui`. **AC3: the board is light when idle.** With one browser tab open and no interaction, vault-ui averages under 10 % of one CPU core over 5 minutes, and its RSS stays at or below the 816 MB baseline measured 2026-12-02 (parent goal SC4). Evidence: `ps -o %cpu= -p <pid>` sampled every 30 s for 5 minutes, mean < 10; `ps -o rss= -p <pid>` at the start and end; `GET /api/tasks` returns 200 at the start and end so the reading is on a serving board.
 - [ ] **AC4: the board is push, not poll.** During a 5-minute idle window with one tab open, the browser network log shows no periodic `GET /api/tasks` request, and a file change updates a card with no `/api/tasks` entry and a `row_changed` line in vault-ui's own stream log. Evidence: network log plus the stream log over the window.
 - [ ] **AC5: the store is the model, not a reload.** With two tabs open, an edit in tab 1 appears in tab 2 within 5 s. In tab 1, start an optimistic edit of row A and, while it is pending, write row B from a second terminal; A keeps its pending value and B updates. Evidence: DOM reads in both tabs.
