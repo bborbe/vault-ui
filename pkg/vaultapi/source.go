@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -217,11 +218,19 @@ func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	pageChanged := true
 	switch change.Kind {
 	case KindTask:
+		existing, found := findTask(s.tasks, change.Vault, change.ID)
 		s.tasks = dropTask(s.tasks, change.Vault, change.ID)
 		if !change.Deleted && s.taskInPolledSet(task) {
 			s.tasks = append(s.tasks, task)
+		}
+		// A task change that moved only updated_at / claude_session_id takes the
+		// board's cheap session refresh; bumping the page revision would rebuild
+		// the whole vault's task snapshot for a session write.
+		if !change.Deleted && found && !taskPageChanged(existing, task) {
+			pageChanged = false
 		}
 	case KindGoal:
 		s.goals = dropGoal(s.goals, change.Vault, change.ID)
@@ -234,8 +243,27 @@ func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 			s.topics = append(s.topics, topic)
 		}
 	}
-	s.bumpRevisionLocked(change.Vault)
+	s.bumpRevisionLocked(change.Vault, pageChanged)
 	return nil
+}
+
+// findTask returns the cached task matching vault and id.
+func findTask(tasks []Task, vault, id string) (Task, bool) {
+	for _, t := range tasks {
+		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+			return t, true
+		}
+	}
+	return Task{}, false
+}
+
+// taskPageChanged reports whether the page-derived fields of two task rows
+// differ. The two session-volatile fields are masked first, so a session-only
+// move is not a page change.
+func taskPageChanged(a, b Task) bool {
+	a.UpdatedAt, b.UpdatedAt = "", ""
+	a.ClaudeSessionID, b.ClaudeSessionID = nil, nil
+	return !reflect.DeepEqual(a, b)
 }
 
 // taskInPolledSet reports whether a task belongs in the polled cache: every
@@ -260,16 +288,20 @@ func (s *Source) taskInPolledSet(t Task) bool {
 	}
 }
 
-// bumpRevisionLocked advances the named vault's page revision and marks the
-// vault present. The caller holds the mutex.
-func (s *Source) bumpRevisionLocked(vault string) {
+// bumpRevisionLocked advances the named vault's page or session revision and
+// marks the vault present. The caller holds the mutex.
+func (s *Source) bumpRevisionLocked(vault string, pageChanged bool) {
 	key := vaultKey(vault)
 	rv, ok := s.revisions[key]
 	if !ok {
 		rv = &vaultRevision{}
 		s.revisions[key] = rv
 	}
-	rv.page++
+	if pageChanged {
+		rv.page++
+	} else {
+		rv.session++
+	}
 	rv.present = true
 }
 

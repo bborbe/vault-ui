@@ -45,6 +45,31 @@ var _ = Describe("Source.ApplyRowChange", func() {
 		Expect(source.Revision("Personal")).To(Equal(before + 1))
 	})
 
+	It("bumps only the session revision when a task change is session-only", func() {
+		session := "s1"
+		item, err := json.Marshal(Task{
+			ID: "T1", Title: "T1", Vault: "personal", Status: "todo", ClaudeSessionID: &session,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apply(RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: "T1", Item: item,
+		})).To(Succeed())
+		pageBefore := source.Revision("Personal")
+		sessionBefore := source.SessionRevision("Personal")
+
+		session2 := "s2"
+		item2, err := json.Marshal(Task{
+			ID: "T1", Title: "T1", Vault: "personal", Status: "todo", ClaudeSessionID: &session2,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apply(RowChange{
+			Seq: 2, Vault: "personal", Kind: KindTask, ID: "T1", Item: item2,
+		})).To(Succeed())
+
+		Expect(source.Revision("Personal")).To(Equal(pageBefore))
+		Expect(source.SessionRevision("Personal")).To(Equal(sessionBefore + 1))
+	})
+
 	It("replaces an existing row instead of duplicating it", func() {
 		Expect(apply(taskChange(1, "todo", "Old"))).To(Succeed())
 		Expect(apply(taskChange(2, "in_progress", "New"))).To(Succeed())
