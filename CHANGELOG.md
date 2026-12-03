@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.125.9
 
 - fix: one parser now reads every date field on the board. `parseVaultDate` delegates the standard shapes to `github.com/bborbe/time` and adds the zone-less `T`-separated form an Obsidian date-time property writes (`2026-12-03T18:00:00`, read as local time); `defer_date`, `completed_date` and `modified_date` all go through it, so a new shape is accepted everywhere at once. Previously a zone-less `defer_date` 500'd the whole `/api/topics` view, and a zone-less `completed_date` was silently ignored
 - fix: an unparseable `defer_date` no longer fails the list at all — its row renders as ordinary active work and a warning names the value, so no single scalar can blank the Tasks, Goals or Topics board
