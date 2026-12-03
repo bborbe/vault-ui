@@ -181,9 +181,32 @@ func sseFrame(name, data string) string {
 	return "event: " + name + "\ndata: " + data + "\n\n"
 }
 
+// receiveEvent returns the next non-board event. The initial load publishes one
+// board wake-up before the stream opens, so a row-expecting spec skips it.
 func receiveEvent(ch <-chan publishedEvent) publishedEvent {
 	var event publishedEvent
-	Eventually(ch, 2*time.Second).Should(Receive(&event))
+	Eventually(func() bool {
+		select {
+		case event = <-ch:
+			return event.name != "board"
+		default:
+			return false
+		}
+	}, 2*time.Second).Should(BeTrue())
+	return event
+}
+
+// receiveBoard returns the next board wake-up (the initial load's or a resync's).
+func receiveBoard(ch <-chan publishedEvent) publishedEvent {
+	var event publishedEvent
+	Eventually(func() bool {
+		select {
+		case event = <-ch:
+			return event.name == "board"
+		default:
+			return false
+		}
+	}, 2*time.Second).Should(BeTrue())
 	return event
 }
 
@@ -246,7 +269,7 @@ var _ = Describe("EventStream", func() {
 		fixture := newStreamFixture(srv)
 		defer fixture.stop()
 
-		event := receiveEvent(fixture.published)
+		event := receiveBoard(fixture.published)
 		Expect(event.name).To(Equal("board"))
 		Expect(srv.tasksRead()).To(BeNumerically(">=", 2))
 	})
@@ -259,7 +282,7 @@ var _ = Describe("EventStream", func() {
 		fixture := newStreamFixture(srv)
 		defer fixture.stop()
 
-		Expect(receiveEvent(fixture.published).name).To(Equal("board"))
+		Expect(receiveBoard(fixture.published).name).To(Equal("board"))
 		event := receiveEvent(fixture.published)
 		Expect(event.name).To(Equal(RowChangedEvent))
 		Expect(string(event.data)).To(Equal(next))
@@ -295,7 +318,7 @@ var _ = Describe("EventStream", func() {
 
 		// The scanner rejects the frame; a resync reloads the rows it carried and
 		// wakes the board, rather than advancing the cursor past them.
-		event := receiveEvent(fixture.published)
+		event := receiveBoard(fixture.published)
 		Expect(event.name).To(Equal("board"))
 		Expect(srv.tasksRead()).To(BeNumerically(">=", 2))
 	})

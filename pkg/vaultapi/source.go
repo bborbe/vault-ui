@@ -46,8 +46,6 @@ type Source struct {
 	// bytes.
 	completedLookback time.Duration
 
-	onChange func()
-
 	// refreshMu serialises whole loads (fetch + swap) across the initial load,
 	// resyncs and the mutation service's Refresh callers.
 	refreshMu sync.Mutex
@@ -123,15 +121,6 @@ func NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []stri
 // vault is the vault-api vault name, id the item's title.
 func (s *Source) RecordPending(vault, kind, id string, fields PendingFields) {
 	s.pending.Record(vault, kind, id, fields)
-}
-
-// SetOnChange installs the callback run after a poll observes changed content.
-// The poll calls it outside its own lock, after the new lists and revision are
-// visible to readers, so a callback that re-reads the board sees fresh data.
-func (s *Source) SetOnChange(onChange func()) {
-	s.mu.Lock()
-	s.onChange = onChange
-	s.mu.Unlock()
 }
 
 // Client returns the source's vault-api client. The page view reads its page
@@ -402,20 +391,12 @@ func (s *Source) poll(ctx context.Context) error {
 	hashes := hashVaults(tasks, goals, topics)
 
 	s.mu.Lock()
-	changed := !s.loaded
 	s.tasks, s.goals, s.topics = tasks, goals, topics
 	s.vaults = vaults
 	s.loaded = true
 	s.unavailable = false
-	if s.advanceRevisionsLocked(hashes) {
-		changed = true
-	}
-	onChange := s.onChange
+	s.advanceRevisionsLocked(hashes)
 	s.mu.Unlock()
-
-	if changed && onChange != nil {
-		onChange()
-	}
 	return nil
 }
 

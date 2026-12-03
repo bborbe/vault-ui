@@ -122,10 +122,23 @@ func (e *EventStream) Run(ctx context.Context) error {
 		}
 	}
 
+	// The initial load replaces the poll. A board opened before it finished, or a
+	// browser reconnecting across a deploy, has an empty view until a row is
+	// pushed; the wake-up makes it read the now-loaded cache. The removed
+	// SetOnChange wiring used to cover exactly this window.
+	e.publish("board", []byte("{}"))
+
 	backoff = initialBackoff
 	for {
 		if ctx.Err() != nil {
 			return nil
+		}
+		// Retry a failed full load before reopening: a resync whose Refresh failed
+		// leaves the cache stale and unavailable, and nothing else retries it.
+		if e.source.Unavailable() {
+			if err := e.source.Refresh(ctx); err != nil {
+				glog.Warningf("vault-api events: retry load: %v", err)
+			}
 		}
 		connected, err := e.stream(ctx)
 		if ctx.Err() != nil {
