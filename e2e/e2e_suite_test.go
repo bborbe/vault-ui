@@ -67,6 +67,10 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 // their boards then render last-good rows that never change. Restoring here
 // makes the outage a spec-local state rather than a suite-wide one.
 var _ = AfterEach(func(ctx SpecContext) {
+	// A spec that left the stream blocked would strand every spec after it with
+	// a permanently unavailable source. Unblocking here makes a stream-only
+	// outage spec-local, the same way restartStub makes a stopped stub local.
+	unblockStreams()
 	if stubServer == nil {
 		Expect(restartStub(ctx)).To(Succeed(), "restore the fixture stub for the next spec")
 	}

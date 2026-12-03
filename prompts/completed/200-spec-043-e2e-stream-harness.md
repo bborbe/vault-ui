@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [043-board-push-store]
+summary: The e2e fixture vault-api now serves /api/v1/events/seq and the SSE row stream, emits row_changed frames on fixture changes, and simulates a stream-only outage; the outage spec is re-driven by a closed stream and a plain-Go test pins the stream serialization.
+execution_id: vault-ui-board-stream-exec-200-spec-043-e2e-stream-harness
+dark-factory-version: v0.199.11
 created: "2026-12-03T02:43:00Z"
 queued: "2026-12-03T01:43:47Z"
+started: "2026-12-03T01:52:40Z"
+completed: "2026-12-03T01:56:21Z"
 branch: dark-factory/board-push-store
 ---
 

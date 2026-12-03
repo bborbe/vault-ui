@@ -7,7 +7,6 @@
 package e2e
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 
@@ -15,10 +14,13 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// Scenario: with the fixture vault-api up the board shows rows; with it down the
-// board keeps its last-good rows and renders the "vault-api unavailable" banner.
+// Scenario: with the fixture vault-api up the board shows rows; when the event
+// stream closes the board keeps its last-good rows and renders the "vault-api
+// unavailable" banner. The down-state is a closed stream, not a failed poll:
+// blockStreams() refuses the stream and closes the live connection while the
+// list routes keep serving, so the outage is stream-only.
 var _ = Describe("Scenario: vault-api outage", func() {
-	It("shows the unavailable banner and keeps the row count when the source is down", func() {
+	It("shows the unavailable banner and keeps the row count when the stream closes", func() {
 		// Up: the board serves the fixture rows from the stub vault-api.
 		page := newPage("/")
 		Eventually(func() int { return countOf(page, ".task-card") }, "20s", "500ms").
@@ -34,13 +36,13 @@ var _ = Describe("Scenario: vault-api outage", func() {
 		Expect(healthyVisible).To(BeFalse(), "the banner is absent while vault-api is up")
 		_ = page.Close()
 
-		// Down: close the stub, and wait for the source's next poll to record it.
-		// No deferred stopStub here: it ran after the restart below and left the
-		// suite with no source for every spec that followed. The suite's
-		// AfterEach restores the stub if this spec fails mid-outage.
-		stopStub()
+		// Down: close the event stream. The EventStream's dropped connection
+		// sets Source.Unavailable, which the banner reads. No deferred unblock
+		// here: the suite's AfterEach unblocks the stream if this spec fails
+		// mid-outage.
+		blockStreams()
 		Eventually(func() bool { return sourceUnavailable() }, "25s", "500ms").
-			Should(BeTrue(), "the source polls every 10s; the outage registers on the next tick")
+			Should(BeTrue(), "the dropped stream marks the source unavailable")
 
 		// Reload: the banner is visible and the last-good rows are unchanged.
 		downPage := newPage("/")
@@ -53,12 +55,13 @@ var _ = Describe("Scenario: vault-api outage", func() {
 			Should(Equal(rows), "the board keeps its last-good rows")
 		_ = downPage.Close()
 
-		// Recovery: restart the stub. The next poll clears the flag, and a fresh
-		// load renders the board with no banner — the "absent when up" half again,
-		// this time after a real outage rather than on the first load.
-		Expect(restartStub(context.Background())).To(Succeed(), "restart the fixture stub")
+		// Recovery: unblock the stream. The EventStream reconnects, clears the
+		// flag, and a fresh load renders the board with no banner — the "absent
+		// when up" half again, this time after a real outage rather than on the
+		// first load.
+		unblockStreams()
 		Eventually(func() bool { return sourceUnavailable() }, "25s", "500ms").
-			Should(BeFalse(), "the source recovers on the next poll after the stub restarts")
+			Should(BeFalse(), "the source recovers once the stream reconnects")
 		recoveredPage := newPage("/")
 		defer func() { _ = recoveredPage.Close() }()
 		recoveredBanner := recoveredPage.Locator("[data-testid='vault-api-unavailable']")

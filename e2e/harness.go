@@ -24,10 +24,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bborbe/errors"
 	markdown "github.com/bborbe/vault-markdown"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/golang/glog"
 )
 
@@ -50,7 +53,36 @@ var (
 	stubServer *http.Server
 	stubURL    string
 	stubRoot   string
+
+	// stubSeq is the monotonic sequence number the stub's event stream carries.
+	// Every emitted row frame increments it, so the stream is strictly ordered.
+	stubSeq atomic.Int64
+	// stubStreamsBlocked simulates a stream-only outage: when set, the events
+	// route refuses with 503 and any live connection is closed while the list
+	// routes keep serving.
+	stubStreamsBlocked atomic.Bool
+	// stubStreamsMu guards stubStreams, the set of live event-stream
+	// connections blockStreams can close.
+	stubStreamsMu sync.Mutex
+	// stubStreams is the live subscriber set: one entry per open stream.
+	stubStreams = map[*stubSubscriber]struct{}{}
+	// stubBroadcast is the fan-out channel the fixture watcher feeds. A
+	// broadcaster goroutine copies each frame to every subscriber without
+	// blocking, so a slow subscriber drops its copy rather than stalling the
+	// watcher.
+	stubBroadcast = make(chan []byte, 16)
+	// stubCancel stops the fixture watcher and broadcaster started by
+	// listenStub, so a stub restart never leaks goroutines.
+	stubCancel context.CancelFunc
 )
+
+// stubSubscriber is one live event-stream connection: frames carries the rows
+// the broadcaster fans out, and done is closed by blockStreams to end the
+// handler (and with it the HTTP connection).
+type stubSubscriber struct {
+	frames chan []byte
+	done   chan struct{}
+}
 
 // startStub runs a fixture vault-api serving the seeded fixture's tasks, goals
 // and topics, so the board reads a hermetic source instead of the live one. Its
@@ -75,14 +107,157 @@ func listenStub(ctx context.Context) error {
 	addr := strings.TrimPrefix(stubURL, "http://")
 	stubServer = &http.Server{Addr: addr, Handler: stubHandler()}
 	go func() { _ = stubServer.ListenAndServe() }()
+	startStubWatcher(ctx)
 	return waitStub(ctx)
 }
 
-// stubHandler serves the seeded fixture as the vault-api list endpoints. It
-// re-reads the fixture vault on every request rather than answering a fixed
-// body, so a spec that writes a page into the vault sees it on the board's next
-// poll — the propagation path the board has now that no page-index watcher
-// exists.
+// startStubWatcher records the fixture baseline and starts the watcher that
+// emits a row event per new or changed page, plus the broadcaster that fans
+// those frames out to the live streams. The baseline is taken now, so files
+// seeded before the stub started emit nothing — only a mid-run change does.
+func startStubWatcher(ctx context.Context) {
+	watcherCtx, cancel := context.WithCancel(ctx)
+	stubCancel = cancel
+	baseline := snapshotFixture()
+	go runStubWatcher(watcherCtx, baseline)
+	go runStubBroadcaster(watcherCtx)
+}
+
+// runStubWatcher polls the fixture folders every 200ms and emits a row frame
+// for each file that appeared or changed, and a delete frame for each that
+// disappeared.
+func runStubWatcher(ctx context.Context, baseline map[string]stubFileState) {
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			current := snapshotFixture()
+			emitStubChanges(baseline, current)
+			baseline = current
+		}
+	}
+}
+
+// runStubBroadcaster copies each frame the watcher publishes to every live
+// subscriber. A subscriber whose buffer is full drops the frame; the specs
+// write one change at a time, so a dropped frame is not observed.
+func runStubBroadcaster(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case frame := <-stubBroadcast:
+			stubStreamsMu.Lock()
+			for sub := range stubStreams {
+				select {
+				case sub.frames <- frame:
+				default:
+				}
+			}
+			stubStreamsMu.Unlock()
+		}
+	}
+}
+
+// stubFileState is one fixture page's change signal: size plus modification
+// time. A page whose either changed is treated as changed.
+type stubFileState struct {
+	size    int64
+	modTime time.Time
+}
+
+// snapshotFixture records the size and modtime of every markdown page in the
+// three fixture folders, keyed by the vault-relative slash path.
+func snapshotFixture() map[string]stubFileState {
+	out := map[string]stubFileState{}
+	for _, dir := range deferredFixtureDirs {
+		entries, err := os.ReadDir(filepath.Join(stubRoot, dir))
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+				continue
+			}
+			info, statErr := entry.Info()
+			if statErr != nil {
+				continue
+			}
+			rel := filepath.ToSlash(filepath.Join(dir, entry.Name()))
+			out[rel] = stubFileState{size: info.Size(), modTime: info.ModTime()}
+		}
+	}
+	return out
+}
+
+// emitStubChanges publishes a present frame for every new or changed file and a
+// delete frame for every file that vanished since baseline.
+func emitStubChanges(baseline, current map[string]stubFileState) {
+	for rel, state := range current {
+		if prev, ok := baseline[rel]; ok && prev == state {
+			continue
+		}
+		publishStubRow(rel, false)
+	}
+	for rel := range baseline {
+		if _, ok := current[rel]; ok {
+			continue
+		}
+		publishStubRow(rel, true)
+	}
+}
+
+// publishStubRow builds a RowChange for rel and hands it to the broadcaster.
+// A deleted row carries no item.
+func publishStubRow(rel string, deleted bool) {
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	name := filepath.Base(rel)
+	title := strings.TrimSuffix(name, ".md")
+	change := vaultapi.RowChange{
+		Seq:     stubSeq.Add(1),
+		Vault:   "fixture",
+		Kind:    deferredFixtureKind[dir],
+		ID:      title,
+		Path:    rel,
+		Deleted: deleted,
+	}
+	if !deleted {
+		item := stubItemFor(dir, name)
+		change.Item = json.RawMessage(mustStubJSON(item))
+	}
+	select {
+	case stubBroadcast <- []byte(mustStubJSON(change)):
+	default:
+		glog.Warningf("stub watcher: broadcaster full, dropped %s", rel)
+	}
+}
+
+// stubItemFor renders one fixture page as a vault-api list item, the same
+// mapping stubList applies.
+func stubItemFor(dir, name string) stubItem {
+	front := stubFrontmatter(filepath.Join(stubRoot, dir, name))
+	title := strings.TrimSuffix(name, ".md")
+	return stubItem{
+		ID:        title,
+		Title:     title,
+		Path:      filepath.Join(stubRoot, dir, name),
+		Status:    front["status"],
+		Phase:     front["phase"],
+		Assignee:  front["assignee"],
+		Role:      front["role"],
+		Vault:     "fixture",
+		DeferDate: front["defer_date"],
+	}
+}
+
+// stubHandler serves the seeded fixture as the vault-api list and event-stream
+// endpoints. It re-reads the fixture vault on every request rather than
+// answering a fixed body, so a spec that writes a page into the vault sees it on
+// the board: the fixture watcher emits a row frame the stream carries to the
+// board's EventStream.
 func stubHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +274,12 @@ func stubHandler() http.Handler {
 	mux.HandleFunc("/api/v1/assignees", func(w http.ResponseWriter, _ *http.Request) {
 		writeStubJSON(w, stubAssignees())
 	})
+	// The event-stream routes sit above the /api/v1/pages/ prefix handler so a
+	// greedy page pattern cannot swallow them.
+	mux.HandleFunc("/api/v1/events/seq", func(w http.ResponseWriter, _ *http.Request) {
+		writeStubJSON(w, mustStubJSON(map[string]int64{"seq": stubSeq.Load()}))
+	})
+	mux.HandleFunc("/api/v1/events", stubEvents)
 	// One prefix handler dispatches the page routes. The /backlinks suffix is
 	// checked first because a single greedy page pattern would swallow it.
 	mux.HandleFunc("/api/v1/pages/", func(w http.ResponseWriter, r *http.Request) {
@@ -263,23 +444,11 @@ func stubList(dir string, statuses []string) string {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
-		path := filepath.Join(stubRoot, dir, entry.Name())
-		front := stubFrontmatter(path)
-		if len(statuses) > 0 && !slices.Contains(statuses, front["status"]) {
+		item := stubItemFor(dir, entry.Name())
+		if len(statuses) > 0 && !slices.Contains(statuses, item.Status) {
 			continue
 		}
-		title := strings.TrimSuffix(entry.Name(), ".md")
-		items = append(items, stubItem{
-			ID:        title,
-			Title:     title,
-			Path:      path,
-			Status:    front["status"],
-			Phase:     front["phase"],
-			Assignee:  front["assignee"],
-			Role:      front["role"],
-			Vault:     "fixture",
-			DeferDate: front["defer_date"],
-		})
+		items = append(items, item)
 	}
 	// Mirror the real envelope, including `warnings` as a NUMBER. The stub used
 	// to send only `items`, so a client that declared the field as []string
@@ -402,8 +571,91 @@ func writeStubJSON(w http.ResponseWriter, body string) {
 	_, _ = w.Write([]byte(body))
 }
 
-// stopStub closes the stub so the board's next poll fails — the outage state.
+// stubEvents serves GET /api/v1/events as a Server-Sent Events stream. When the
+// stream is blocked it refuses with 503 immediately, which simulates a
+// stream-only outage: the list routes keep serving.
+func stubEvents(w http.ResponseWriter, r *http.Request) {
+	if stubStreamsBlocked.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	// Register before the first flush, so a frame the watcher emits the instant
+	// the client sees headers is not dropped.
+	sub := &stubSubscriber{frames: make(chan []byte, 8), done: make(chan struct{})}
+	stubStreamsMu.Lock()
+	stubStreams[sub] = struct{}{}
+	stubStreamsMu.Unlock()
+	defer func() {
+		stubStreamsMu.Lock()
+		delete(stubStreams, sub)
+		stubStreamsMu.Unlock()
+	}()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	ping := time.NewTicker(15 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-sub.done:
+			return
+		case frame := <-sub.frames:
+			if _, err := fmt.Fprintf(
+				w, "event: %s\ndata: %s\n\n", vaultapi.RowChangedEvent, frame,
+			); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-ping.C:
+			if _, err := fmt.Fprintf(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+// blockStreams refuses new event streams and closes every live one, while the
+// list routes keep serving. The vault-ui EventStream sees its connection close
+// and marks the source unavailable.
+func blockStreams() {
+	stubStreamsBlocked.Store(true)
+	stubStreamsMu.Lock()
+	defer stubStreamsMu.Unlock()
+	for sub := range stubStreams {
+		select {
+		case <-sub.done:
+		default:
+			close(sub.done)
+		}
+	}
+}
+
+// unblockStreams lets the event stream serve again, so the EventStream
+// reconnects and clears the unavailable flag.
+func unblockStreams() {
+	stubStreamsBlocked.Store(false)
+}
+
+// stopStub closes the stub and stops its watcher, so the board's next stream
+// connection fails and the outage state is observable.
 func stopStub() {
+	if stubCancel != nil {
+		stubCancel()
+		stubCancel = nil
+	}
 	if stubServer != nil {
 		_ = stubServer.Close()
 		stubServer = nil
