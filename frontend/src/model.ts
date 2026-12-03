@@ -192,6 +192,46 @@ export function matchesRole(roles: string[], card: Card): boolean {
   return roles.includes((card as { role?: string }).role || "");
 }
 
+// BoardFilters is the filter subset a board row must satisfy. BoardState is
+// assignable to it; the structural shape keeps this module free of a cycle
+// through state.ts.
+export interface BoardFilters {
+  vaults: string[];
+  assignees: string[];
+  statuses: string[];
+  roles: string[];
+  goals: string[];
+  liveOnly: boolean;
+}
+
+// matchesBoardFilters is the one predicate both paths use: the fetch's rows are
+// filtered by it at render, and an event-applied row is gated by it before it
+// enters the store. Without the second use an event can insert or keep a row
+// the open view would never have fetched.
+export function matchesBoardFilters(card: Card, filters: BoardFilters): boolean {
+  if (!matchesRole(filters.roles, card)) return false;
+  if (!matchesAssignee(filters.assignees, card)) return false;
+  const row = card as unknown as Record<string, unknown>;
+  if (
+    filters.statuses.length > 0 &&
+    !filters.statuses.includes(String(row.status ?? "in_progress"))
+  ) {
+    return false;
+  }
+  if (filters.vaults.length > 0) {
+    const vault = String(row.vault ?? "").toLowerCase();
+    if (!filters.vaults.some((selected) => selected.toLowerCase() === vault)) {
+      return false;
+    }
+  }
+  if (filters.goals.length > 0) {
+    const goals = (row.goals as string[] | undefined) ?? [];
+    if (!goals.some((goal) => filters.goals.includes(goal))) return false;
+  }
+  if (filters.liveOnly && row.session_state !== "live") return false;
+  return true;
+}
+
 // roleLabel is the card badge's text for a page's `role:` value. The field is
 // free-form on disk, so the three known values get a friendly label and any
 // other value renders verbatim rather than being swallowed.

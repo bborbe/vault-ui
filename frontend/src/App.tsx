@@ -18,7 +18,7 @@ import {
 import type { CardActions } from "./components/Card";
 import Toolbar from "./components/Toolbar";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, itemKey, matchesAssignee, matchesRole, matchesStatus, routeFor } from "./model";
+import { cardKey, itemKey, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -338,14 +338,12 @@ export default function App() {
           return;
         }
 
-        const status = String(change.item?.status);
-        const statusExcluded =
-          filters.statuses.length > 0 && !filters.statuses.includes(status);
-
         if (row) {
-          // A row that no longer matches the open filter must leave the store,
-          // not stay on screen stale.
-          if (statusExcluded) {
+          // Gate the row the frame would produce through the same predicate the
+          // fetch uses. A row that no longer matches must leave the store, not
+          // stay on screen stale.
+          const updated = applyRowChange([row], change)[0];
+          if (!matchesBoardFilters(updated, filters)) {
             setCards((current) =>
               current
                 ? applyRowChange(current, { ...change, deleted: true })
@@ -360,16 +358,9 @@ export default function App() {
           return;
         }
 
-        // Insert only a row the open view selects.
-        if (statusExcluded) return;
-        if (
-          filters.vaults.length > 0 &&
-          !filters.vaults.some(
-            (vault) => vault.toLowerCase() === change.vault.toLowerCase(),
-          )
-        ) {
-          return;
-        }
+        // Insert only a row the open view would have fetched.
+        const inserted = applyRowChange([], change)[0];
+        if (!matchesBoardFilters(inserted, filters)) return;
         setCards((current) => (current ? applyRowChange(current, change) : current));
       },
     );
@@ -814,8 +805,8 @@ export default function App() {
   // fetch would make the chip a no-op until the next reload — the fetch only
   // re-runs when its own query inputs change.
   const visibleCards = useMemo(
-    () => (cards ?? []).filter((card) => matchesRole(state.roles, card)),
-    [cards, state.roles],
+    () => (cards ?? []).filter((card) => matchesBoardFilters(card, state)),
+    [cards, state],
   );
 
   const closeTopic = useCallback(() => {
