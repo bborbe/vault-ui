@@ -127,9 +127,14 @@ func (e *EventStream) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		err := e.stream(ctx)
+		connected, err := e.stream(ctx)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if connected {
+			// A connection that opened and delivered frames resets the delay, so a
+			// later drop reconnects quickly instead of inheriting a long backoff.
+			backoff = initialBackoff
 		}
 		glog.Warningf("vault-api events: stream dropped: %v", err)
 		e.source.setStreamDown(true)
@@ -170,27 +175,27 @@ func (e *EventStream) fetchSeq(ctx context.Context) (int64, error) {
 
 // stream opens one connection from the last applied sequence and reads it until
 // it ends or fails.
-func (e *EventStream) stream(ctx context.Context) error {
+func (e *EventStream) stream(ctx context.Context) (bool, error) {
 	query := url.Values{"since": {strconv.FormatInt(e.lastSeq, 10)}}
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet, e.baseURL+eventsPath+"?"+query.Encode(), nil,
 	)
 	if err != nil {
-		return errors.Wrapf(ctx, err, "build events request")
+		return false, errors.Wrapf(ctx, err, "build events request")
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := e.http.Do(req)
 	if err != nil {
-		return errors.Wrapf(ctx, err, "open events stream")
+		return false, errors.Wrapf(ctx, err, "open events stream")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return errors.Errorf(ctx, "events stream: status %d", resp.StatusCode)
+		return false, errors.Errorf(ctx, "events stream: status %d", resp.StatusCode)
 	}
 	// The stream is live again: clear the disconnected banner. A failed load's
 	// flag is tracked separately and is not cleared here.
 	e.source.setStreamDown(false)
-	return e.readStream(ctx, resp.Body)
+	return true, e.readStream(ctx, resp.Body)
 }
 
 // readStream parses SSE frames and dispatches each complete one. A blank line
@@ -238,6 +243,15 @@ func (e *EventStream) readStream(ctx context.Context, body io.Reader) error {
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if stderrors.Is(err, bufio.ErrTooLong) {
+			// One oversized frame must not wedge the stream: advance the cursor past
+			// it so the reconnect does not hit the same line again.
+			glog.Warningf("vault-api events: oversized frame skipped")
+			if seq, seqErr := e.fetchSeq(ctx); seqErr == nil {
+				e.lastSeq = seq
+			}
+			return errors.Errorf(ctx, "oversized frame skipped")
+		}
 		return errors.Wrapf(ctx, err, "read events stream")
 	}
 	return io.EOF
@@ -289,7 +303,9 @@ func (e *EventStream) resync(ctx context.Context, reason string, data []byte) {
 	}
 	hasSeq := false
 	if len(data) > 0 {
-		if err := json.Unmarshal(data, &payload); err == nil {
+		// Only a positive seq is a cursor. A `{}` or a body with seq 0 is not:
+		// treating it as one would rewind the cursor to 0 and replay the buffer.
+		if err := json.Unmarshal(data, &payload); err == nil && payload.Seq > 0 {
 			hasSeq = true
 		}
 	}
