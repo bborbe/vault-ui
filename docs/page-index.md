@@ -251,6 +251,8 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
 
 ## Frame ordering
 
+- vault-api's row stream is consumed and forwarded as `row_changed` only after
+  the row is applied to the source cache; see [event-stream](event-stream.md).
 - A task/goal watcher event's WebSocket frame is sent only after a read that
   started after that event has been applied, so a client that re-fetches on the
   frame sees fresh data.

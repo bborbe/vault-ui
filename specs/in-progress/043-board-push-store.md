@@ -1,7 +1,8 @@
 ---
-status: generating
+status: prompted
 approved: "2026-12-03T01:11:39Z"
 generating: "2026-12-03T01:12:19Z"
+prompted: "2026-12-03T01:27:39Z"
 branch: dark-factory/board-push-store
 ---
 

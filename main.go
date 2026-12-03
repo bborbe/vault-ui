@@ -66,6 +66,7 @@ func execute(ctx context.Context) error {
 		vaultapi.New(vaultapi.ConfigFromEnv()), libtime.NewCurrentDateTime(),
 	)
 	vaultSource.SetOnChange(factory.CreateSourceChangeBroadcaster(manager))
+	eventStream := factory.CreateEventStream(vaultSource, hub)
 	holds := factory.CreateHolds(manager)
 	// The embedded React build is the served page; `make build` refreshes it
 	// before the binary is linked, so the bytes are always the current build.
@@ -112,6 +113,7 @@ func execute(ctx context.Context) error {
 	if err := run.CancelOnFirstErrorWait(ctx,
 		factory.CreateVaultDiscovery(loader, readiness),
 		vaultSource.Run,
+		eventStream.Run,
 		factory.CreateSessionStateWatcher(
 			loader, manager, sessionState, heartbeatStore, sessionstate.DefaultRescanInterval,
 		),

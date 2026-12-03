@@ -177,6 +177,138 @@ func (s *Source) Refresh(ctx context.Context) error {
 	return s.poll(ctx)
 }
 
+// ApplyRowChange applies one row event to the cache: a present item is upserted
+// into the polled set, a deleted item is dropped, and the vault's page revision
+// advances so the task-list snapshot rebuilds on its next read.
+//
+// The event is O(1) in the changed row. It does not recompute the vault hashes:
+// a later poll's advanceRevisionsLocked harmlessly re-bumps on its stale hash,
+// so the event's bump and the poll's bump both rebuild once each rather than
+// risk missing a change.
+func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
+	var (
+		task  Task
+		goal  Goal
+		topic Topic
+	)
+	switch change.Kind {
+	case KindTask:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &task); err != nil {
+				return errors.Wrapf(ctx, err, "decode task row seq %d", change.Seq)
+			}
+		}
+	case KindGoal:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &goal); err != nil {
+				return errors.Wrapf(ctx, err, "decode goal row seq %d", change.Seq)
+			}
+		}
+	case KindTopic:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &topic); err != nil {
+				return errors.Wrapf(ctx, err, "decode topic row seq %d", change.Seq)
+			}
+		}
+	default:
+		return errors.Errorf(ctx, "unknown row kind %q", change.Kind)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch change.Kind {
+	case KindTask:
+		s.tasks = dropTask(s.tasks, change.Vault, change.ID)
+		if !change.Deleted && s.taskInPolledSet(task) {
+			s.tasks = append(s.tasks, task)
+		}
+	case KindGoal:
+		s.goals = dropGoal(s.goals, change.Vault, change.ID)
+		if !change.Deleted {
+			s.goals = append(s.goals, goal)
+		}
+	case KindTopic:
+		s.topics = dropTopic(s.topics, change.Vault, change.ID)
+		if !change.Deleted {
+			s.topics = append(s.topics, topic)
+		}
+	}
+	s.bumpRevisionLocked(change.Vault)
+	return nil
+}
+
+// taskInPolledSet reports whether a task belongs in the polled cache: every
+// open status, plus a completion inside the lookback window. An unparseable
+// updated_at counts as in-set so a malformed timestamp does not hide a row.
+func (s *Source) taskInPolledSet(t Task) bool {
+	switch t.Status {
+	case "todo", "next", "in_progress", "hold", "backlog":
+		return true
+	case "completed":
+		updated, err := time.Parse(time.RFC3339, t.UpdatedAt)
+		if err != nil {
+			return true
+		}
+		lookback := s.completedLookback
+		if lookback == 0 {
+			lookback = 8 * time.Hour
+		}
+		return !updated.Before(s.clock.Now().UTC().Time().Add(-lookback))
+	default:
+		return false
+	}
+}
+
+// bumpRevisionLocked advances the named vault's page revision and marks the
+// vault present. The caller holds the mutex.
+func (s *Source) bumpRevisionLocked(vault string) {
+	key := vaultKey(vault)
+	rv, ok := s.revisions[key]
+	if !ok {
+		rv = &vaultRevision{}
+		s.revisions[key] = rv
+	}
+	rv.page++
+	rv.present = true
+}
+
+// dropTask returns a copy of tasks without the row matching vault and id. It
+// never mutates the input: a reader may hold the published slice.
+func dropTask(tasks []Task, vault, id string) []Task {
+	out := make([]Task, 0, len(tasks))
+	for _, t := range tasks {
+		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// dropGoal returns a copy of goals without the row matching vault and title.
+func dropGoal(goals []Goal, vault, id string) []Goal {
+	out := make([]Goal, 0, len(goals))
+	for _, g := range goals {
+		if matchesVault(g.Vault, vault) && g.Title == id {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// dropTopic returns a copy of topics without the row matching vault and title.
+func dropTopic(topics []Topic, vault, id string) []Topic {
+	out := make([]Topic, 0, len(topics))
+	for _, t := range topics {
+		if matchesVault(t.Vault, vault) && t.Title == id {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // poll fetches every list and advances the revision only when the content
 // changed. A failed fetch keeps the last-good cache (the board serves
 // last-known rows; the unavailable state is a later step) and logs the failure.
@@ -378,11 +510,16 @@ func mergeTasks(defaultStatus, completed []Task) []Task {
 // taskMergeKey is the dedup key for mergeTasks: the item id, falling back to
 // the title when the server reports no id.
 func taskMergeKey(t Task) string {
-	id := t.ID
-	if id == "" {
-		id = t.Title
+	return t.Vault + "\x00" + taskIdentity(t)
+}
+
+// taskIdentity is a task's id, falling back to the title when the server
+// reports no id. The poll's merge and the event apply use the same identity.
+func taskIdentity(t Task) string {
+	if t.ID == "" {
+		return t.Title
 	}
-	return t.Vault + "\x00" + id
+	return t.ID
 }
 
 // taskUpdatedAfter reports whether a is strictly newer than b by `updated_at`.
