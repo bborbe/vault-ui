@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - feat: vault-ui now consumes vault-api's sequence-numbered `GET /api/v1/events` stream, applies each row to its cache and forwards it as a typed `row_changed` event with a `since` cursor, gap detection and `resync` handling
+- feat: the board renders from one browser store keyed by `(kind, vault, id)` and patches a single row per `row_changed` event instead of reloading the view, so a row change keeps every other card's DOM node and issues no `/api/tasks` read; the pending optimistic overlay clears on the row's own applied frame, and a `board` wake-up reloads only when no write is pending
 
 ## v0.125.8
 
