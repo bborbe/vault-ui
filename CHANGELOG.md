@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- test: the board's row store is covered for a delete and a rename as well as an in-place patch — the App tests drive both through the `row_changed` event and assert the old card leaves, the new name appears, and neither costs a `/api/tasks` re-read
+
 ## v0.128.0
 
 - feat: `vault-ui --version` prints the build's release tag and exits 0 without creating a listener, so a running process can be checked against its release; `make build` stamps `git describe --tags --exact-match` on a clean tagged checkout and `devel` everywhere else, and the documented `git archive` upgrade flow passes the tag explicitly because the archive has no `.git` — the upgrade guide's install and verify steps now name `~/.local/bin/vault-ui` (the path launchd actually runs) and read the version back from the live process
