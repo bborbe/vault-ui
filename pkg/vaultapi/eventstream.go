@@ -88,9 +88,11 @@ func NewEventStream(source *Source, publish EventPublisher, cfg Config) *EventSt
 	}
 }
 
-// Run reads the sequence cursor, opens the stream, and applies/forwards frames
-// until ctx is done. A dropped stream reconnects from the last applied
-// sequence with a bounded backoff.
+// Run reads the sequence cursor, runs one full load, opens the stream, and
+// applies/forwards frames until ctx is done. The startup order is load-bearing:
+// a change before the cursor read is in the full load, and a change after it is
+// replayed by the stream, so no change falls in a gap. A dropped stream
+// reconnects from the last applied sequence with a bounded backoff.
 func (e *EventStream) Run(ctx context.Context) error {
 	if seq, err := e.fetchSeq(ctx); err != nil {
 		glog.Warningf("vault-api events: read sequence cursor: %v", err)
@@ -98,7 +100,29 @@ func (e *EventStream) Run(ctx context.Context) error {
 		e.lastSeq = seq
 	}
 
+	// Initial full load before the stream opens. A failed load must not leave the
+	// cache empty with the stream applying only deltas to it, so retry with the
+	// same backoff a dropped stream uses and open the stream only after success.
 	backoff := initialBackoff
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err := e.source.Refresh(ctx); err == nil {
+			break
+		} else {
+			glog.Warningf("vault-api events: initial load: %v", err)
+		}
+		if !sleepContext(ctx, backoff) {
+			return nil
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+
+	backoff = initialBackoff
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -108,6 +132,7 @@ func (e *EventStream) Run(ctx context.Context) error {
 			return nil
 		}
 		glog.Warningf("vault-api events: stream dropped: %v", err)
+		e.source.setStreamDown(true)
 		if !sleepContext(ctx, backoff) {
 			return nil
 		}
@@ -162,6 +187,9 @@ func (e *EventStream) stream(ctx context.Context) error {
 	if resp.StatusCode != http.StatusOK {
 		return errors.Errorf(ctx, "events stream: status %d", resp.StatusCode)
 	}
+	// The stream is live again: clear the disconnected banner. A failed load's
+	// flag is tracked separately and is not cleared here.
+	e.source.setStreamDown(false)
 	return e.readStream(ctx, resp.Body)
 }
 
