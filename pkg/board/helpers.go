@@ -5,6 +5,7 @@
 package board
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -58,35 +59,52 @@ func strPtr(value string) *string {
 	return &value
 }
 
-// parseDateTime parses vault-cli's "2006-01-02T15:04:05Z" UTC form, returning
-// nil for an empty or unparseable value.
+// parseDateTime renders a vault date as a nullable DateTime, nil for an empty
+// or unparseable value. It goes through parseVaultDate so modified_date accepts
+// exactly the shapes every other date field accepts.
 func parseDateTime(value string) *libtime.DateTime {
-	if value == "" {
-		return nil
-	}
-	parsed, err := time.Parse(time.RFC3339, value)
-	if err != nil {
+	parsed, ok := parseVaultDate(value)
+	if !ok {
 		return nil
 	}
 	utc := libtime.DateTime(parsed.UTC())
 	return &utc
 }
 
-// parseDeferDate reproduces Python `_parse_defer_date`: a date-only value is
-// midnight UTC on that date, an RFC3339 datetime is taken as-is (UTC when
-// naive), and Go's time.Time string form is accepted because the vault-api
-// projects the raw frontmatter value for goals and topics.
-func parseDeferDate(value string) (time.Time, bool) {
-	if parsed, err := time.Parse("2006-01-02", value); err == nil {
-		return parsed.UTC(), true
+// parseVaultDate accepts every shape a vault file can carry: a date-only value
+// (midnight UTC on that date), an RFC3339 datetime, the zone-less datetime
+// Obsidian's Properties editor writes ("2026-12-03T18:00:00"), and Go's
+// time.Time string form, which the vault-api projects verbatim for unquoted
+// YAML values.
+//
+// Every date field the board reads goes through this one function — defer_date,
+// completed_date and modified_date alike — so a new shape is accepted
+// everywhere at once and no field can disagree with another about what a date
+// is.
+//
+// The standard shapes are delegated to github.com/bborbe/time. Its ParseTime
+// covers date-only, RFC3339, "2006-01-02T15:04Z07:00" and time.DateTime
+// ("2006-01-02 15:04:05", space-separated). The context it takes is used only
+// to wrap errors, which this parser discards, so a background one is honest
+// here: there is no I/O and nothing to cancel.
+func parseVaultDate(value string) (time.Time, bool) {
+	if value == "" {
+		return time.Time{}, false
 	}
-	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
+	if parsed, err := libtime.ParseDateTime(context.Background(), value); err == nil {
+		return parsed.Time().UTC(), true
+	}
+	// Obsidian's date-time property writes the ISO form with a "T" separator
+	// and no offset ("2026-12-03T18:00:00"). time.DateTime's space-separated
+	// layout does not match it, so it needs its own. Parsed in local time: a
+	// value with no zone is the operator's wall clock, which is how Obsidian
+	// displays it. One layout covers fractional seconds too — Go accepts a
+	// fractional second in the input even when the layout omits it.
+	if parsed, err := time.ParseInLocation("2006-01-02T15:04:05", value, time.Local); err == nil {
 		return parsed.UTC(), true
 	}
 	// An unquoted YAML date reaches the board as Go's time.Time form
-	// ("2026-08-27 00:00:00 +0000 UTC"), not RFC3339. Without this branch
-	// those goals fail to parse and ListGoals returns an error, turning the
-	// goal list into a 500 instead of merely hiding a row.
+	// ("2026-08-27 00:00:00 +0000 UTC"), not RFC3339.
 	if parsed, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 MST", value); err == nil {
 		return parsed.UTC(), true
 	}
@@ -94,8 +112,7 @@ func parseDeferDate(value string) (time.Time, bool) {
 	// fixed zone, and Go renders a nameless zone by printing the offset in both
 	// the numeric and the zone-name position ("2026-12-31 00:00:00 +0100
 	// +0100"). The branch above requires a real zone name and rejects that
-	// shape, so one such page fails to parse and 500s the whole list instead of
-	// hiding a row.
+	// shape.
 	if parsed, err := time.Parse("2006-01-02 15:04:05.999999999 -0700 -0700", value); err == nil {
 		return parsed.UTC(), true
 	}
