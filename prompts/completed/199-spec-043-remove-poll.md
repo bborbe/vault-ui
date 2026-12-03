@@ -1,5 +1,5 @@
 ---
-status: approved
+status: completed
 spec: [043-board-push-store]
 created: "2026-12-03T02:42:00Z"
 queued: "2026-12-03T01:43:47Z"
