@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: `vault-ui --version` prints the build's release tag and exits 0 without creating a listener, so a running process can be checked against its release; `make build` stamps `git describe --tags --exact-match` on a clean tagged checkout and `devel` everywhere else, and the documented `git archive` upgrade flow passes the tag explicitly because the archive has no `.git` — the upgrade guide's install and verify steps now name `~/.local/bin/vault-ui` (the path launchd actually runs) and read the version back from the live process
+
 ## v0.127.0
 
 - test: the e2e fixture vault-api now serves `GET /api/v1/events/seq` and the `GET /api/v1/events` SSE stream, emits a `row_changed` frame when a fixture page changes, and can block/close the stream to simulate a stream-only outage; the outage spec is re-driven by a closed stream instead of a failed poll, and a plain-Go harness test pins the stream's serialization contract

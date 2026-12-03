@@ -13,6 +13,16 @@ export GOPRIVATE ?= github.com/bborbe/vault-markdown
 
 FRONTEND_DIR ?= frontend
 
+# VERSION is what `vault-ui --version` reports. Only a clean checkout sitting
+# exactly on a tag counts as a release build: `--exact-match` returns nothing on
+# a commit past the tag, and the clean check rules out a dirty tree, so every
+# working-tree build reports "devel". An unstamped `git archive` extraction has
+# no .git and falls back to devel too, which is why the documented upgrade flow
+# passes the tag explicitly.
+VERSION ?= $(shell \
+	tag=$$(git describe --tags --exact-match 2>/dev/null); \
+	if [ -n "$$tag" ] && [ -z "$$(git status --porcelain)" ]; then echo "$$tag"; else echo devel; fi)
+
 .PHONY: frontend
 frontend:
 	cd $(FRONTEND_DIR) && npm ci && npm run build
@@ -43,7 +53,7 @@ check-frontend:
 .PHONY: build
 build: types frontend
 	mkdir -p $(HOME)/Documents/workspaces/go/bin
-	go build -buildvcs=false -o $(HOME)/Documents/workspaces/go/bin/vault-ui .
+	go build -buildvcs=false -ldflags "-X main.version=$(VERSION)" -o $(HOME)/Documents/workspaces/go/bin/vault-ui .
 
 .PHONY: format
 format:
