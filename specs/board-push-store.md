@@ -22,7 +22,7 @@ Within 5 s of a vault file change, the open board shows the new value for an edi
 
 ## Blocked By
 
-`bborbe/vault-api#96` — merged, released, and running locally. Do not approve this spec until `GET http://127.0.0.1:9091/api/v1/events/seq` answers `{"seq":N}`.
+None — `bborbe/vault-api#96` merged as `d93eb1ab` and released as `v0.45.0`. The local deploy of that build is a verification step, not a precondition for the code prompts.
 
 ## Non-goals
 
@@ -45,7 +45,7 @@ Do nothing and the board keeps polling: a change is visible only on the next tic
 
 ## Assumptions
 
-- **Precondition:** `bborbe/vault-api#96` must be merged, released, and running locally before prompt 1 starts. As of 2026-12-02 it is an open draft and `GET /api/v1/events/seq` returns 404; this spec stays `draft` until it answers `{"seq":N}`. The event shape is `{seq, vault, kind, id, path, deleted, item}`; `item` is the `TaskItem`/`GoalItem`/`TopicItem` the REST endpoints serve.
+- `bborbe/vault-api#96` is merged and released as `v0.45.0`; the local deploy is the measurement step. The event shape is `{seq, vault, kind, id, path, deleted, item}`; `item` is the `TaskItem`/`GoalItem`/`TopicItem` the REST endpoints serve.
 - The stream delivers frames in sequence order on one connection; a subscriber that overflows gets a gap, which the client treats as a resync.
 - The stream sends a `resync` event when its buffer no longer reaches the requested `since`, and `GET /api/v1/events/seq` returns the current sequence number.
 - The local vault-api serves `private-personal` (primary, watched) and `private-agent` (attached, 2 s stat-diff).
