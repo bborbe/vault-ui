@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -177,6 +178,191 @@ func (s *Source) Refresh(ctx context.Context) error {
 	return s.poll(ctx)
 }
 
+// ApplyRowChange applies one row event to the cache: a present item is upserted
+// into the polled set, a deleted item is dropped, and the vault's page revision
+// advances so the task-list snapshot rebuilds on its next read.
+//
+// The event re-derives one row. The cached slice is copied under the lock, so
+// the work is O(n) in the cached row count, not O(1); it does not recompute the
+// vault hashes: a later poll's advanceRevisionsLocked harmlessly re-bumps on its
+// stale hash, so the event's bump and the poll's bump both rebuild once each
+// rather than risk missing a change.
+func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
+	var (
+		task  Task
+		goal  Goal
+		topic Topic
+	)
+	switch change.Kind {
+	case KindTask:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &task); err != nil {
+				return errors.Wrapf(ctx, err, "decode task row seq %d", change.Seq)
+			}
+		}
+	case KindGoal:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &goal); err != nil {
+				return errors.Wrapf(ctx, err, "decode goal row seq %d", change.Seq)
+			}
+		}
+	case KindTopic:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &topic); err != nil {
+				return errors.Wrapf(ctx, err, "decode topic row seq %d", change.Seq)
+			}
+		}
+	default:
+		return errors.Errorf(ctx, "unknown row kind %q", change.Kind)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pageChanged := true
+	switch change.Kind {
+	case KindTask:
+		existing, found := findTask(s.tasks, change.Vault, change.ID)
+		s.tasks = dropTask(s.tasks, change.Vault, change.ID)
+		if !change.Deleted && s.taskInPolledSet(task) {
+			s.tasks = append(s.tasks, task)
+		}
+		// A task change that moved only updated_at / claude_session_id takes the
+		// board's cheap session refresh; bumping the page revision would rebuild
+		// the whole vault's task snapshot for a session write.
+		if !change.Deleted && found && !taskPageChanged(existing, task) {
+			pageChanged = false
+		}
+	case KindGoal:
+		s.goals = dropGoal(s.goals, change.Vault, change.ID)
+		if !change.Deleted {
+			s.goals = append(s.goals, goal)
+		}
+	case KindTopic:
+		s.topics = dropTopic(s.topics, change.Vault, change.ID)
+		if !change.Deleted {
+			s.topics = append(s.topics, topic)
+		}
+	}
+	s.bumpRevisionLocked(change.Vault, pageChanged)
+	return nil
+}
+
+// findTask returns the cached task matching vault and id.
+func findTask(tasks []Task, vault, id string) (Task, bool) {
+	for _, t := range tasks {
+		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+			return t, true
+		}
+	}
+	return Task{}, false
+}
+
+// taskPageChanged reports whether the page-derived fields of two task rows
+// differ. The two session-volatile fields are masked first, so a session-only
+// move is not a page change.
+func taskPageChanged(a, b Task) bool {
+	a.UpdatedAt, b.UpdatedAt = "", ""
+	a.ClaudeSessionID, b.ClaudeSessionID = nil, nil
+	return !reflect.DeepEqual(a, b)
+}
+
+// taskInPolledSet reports whether a task belongs in the polled cache: every
+// open status, plus a completion inside the lookback window. An unparseable
+// updated_at counts as in-set so a malformed timestamp does not hide a row.
+// polledOpenStatuses are the task statuses the poll fetches unconditionally.
+// The event path's in-set predicate reads the same list, so the two cannot drift.
+var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlog"}
+
+func (s *Source) taskInPolledSet(t Task) bool {
+	if slices.Contains(polledOpenStatuses, t.Status) {
+		return true
+	}
+	if t.Status != "completed" {
+		return false
+	}
+	updated, err := time.Parse(time.RFC3339, t.UpdatedAt)
+	if err != nil {
+		return true
+	}
+	lookback := s.completedLookback
+	if lookback == 0 {
+		lookback = 8 * time.Hour
+	}
+	return !updated.Before(s.clock.Now().UTC().Time().Add(-lookback))
+}
+
+// bumpRevisionLocked advances the named vault's page or session revision and
+// marks the vault present. The caller holds the mutex.
+func (s *Source) bumpRevisionLocked(vault string, pageChanged bool) {
+	key := vaultKey(vault)
+	rv, ok := s.revisions[key]
+	if !ok {
+		rv = &vaultRevision{}
+		s.revisions[key] = rv
+	}
+	if pageChanged {
+		rv.page++
+	} else {
+		rv.session++
+	}
+	rv.present = true
+}
+
+// dropTask returns a copy of tasks without the row matching vault and id. It
+// never mutates the input: a reader may hold the published slice.
+func dropTask(tasks []Task, vault, id string) []Task {
+	out := make([]Task, 0, len(tasks))
+	for _, t := range tasks {
+		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// dropGoal returns a copy of goals without the row matching vault and id.
+func dropGoal(goals []Goal, vault, id string) []Goal {
+	out := make([]Goal, 0, len(goals))
+	for _, g := range goals {
+		if matchesVault(g.Vault, vault) && goalIdentity(g) == id {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// dropTopic returns a copy of topics without the row matching vault and id.
+func dropTopic(topics []Topic, vault, id string) []Topic {
+	out := make([]Topic, 0, len(topics))
+	for _, t := range topics {
+		if matchesVault(t.Vault, vault) && topicIdentity(t) == id {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// goalIdentity is a goal's id, falling back to the title when the server
+// reports no id. The event envelope's id is the same field.
+func goalIdentity(g Goal) string {
+	if g.ID == "" {
+		return g.Title
+	}
+	return g.ID
+}
+
+// topicIdentity is a topic's id, falling back to the title when the server
+// reports no id. The event envelope's id is the same field.
+func topicIdentity(t Topic) string {
+	if t.ID == "" {
+		return t.Title
+	}
+	return t.ID
+}
+
 // poll fetches every list and advances the revision only when the content
 // changed. A failed fetch keeps the last-good cache (the board serves
 // last-known rows; the unavailable state is a later step) and logs the failure.
@@ -193,7 +379,7 @@ func (s *Source) poll(ctx context.Context) error {
 	// The board shows the open statuses plus recently completed tasks. Two
 	// filtered queries fetch exactly those; the unfiltered corpus is 35 MB and
 	// `aborted` alone is 4.4 MB, so it is fetched on demand instead.
-	reqURL := url.Values{"status": {"todo", "next", "in_progress", "hold", "backlog"}}
+	reqURL := url.Values{"status": slices.Clone(polledOpenStatuses)}
 	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", reqURL.Encode())
 	envelope, err := s.client.ListTaskEnvelope(ctx, reqURL)
 	if err != nil {
@@ -378,11 +564,16 @@ func mergeTasks(defaultStatus, completed []Task) []Task {
 // taskMergeKey is the dedup key for mergeTasks: the item id, falling back to
 // the title when the server reports no id.
 func taskMergeKey(t Task) string {
-	id := t.ID
-	if id == "" {
-		id = t.Title
+	return t.Vault + "\x00" + taskIdentity(t)
+}
+
+// taskIdentity is a task's id, falling back to the title when the server
+// reports no id. The poll's merge and the event apply use the same identity.
+func taskIdentity(t Task) string {
+	if t.ID == "" {
+		return t.Title
 	}
-	return t.Vault + "\x00" + id
+	return t.ID
 }
 
 // taskUpdatedAfter reports whether a is strictly newer than b by `updated_at`.

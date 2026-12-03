@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: vault-ui now consumes vault-api's sequence-numbered `GET /api/v1/events` stream, applies each row to its cache and forwards it as a typed `row_changed` event with a `since` cursor, gap detection and `resync` handling
+
 ## v0.125.9
 
 - fix: one parser now reads every date field on the board. `parseVaultDate` delegates the standard shapes to `github.com/bborbe/time` and adds the zone-less `T`-separated form an Obsidian date-time property writes (`2026-12-03T18:00:00`, read as local time); `defer_date`, `completed_date` and `modified_date` all go through it, so a new shape is accepted everywhere at once. Previously a zone-less `defer_date` 500'd the whole `/api/topics` view, and a zone-less `completed_date` was silently ignored

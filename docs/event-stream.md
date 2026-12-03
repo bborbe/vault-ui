@@ -1,0 +1,70 @@
+# vault-api event stream
+
+vault-ui consumes vault-api's sequence-numbered row stream so a row pushed by
+vault-api reaches the browser without waiting for the next poll. The stream is a
+transport for the same `Task`/`Goal`/`Topic` rows the REST endpoints serve; it
+never replaces the REST read path.
+
+## vault-api contract
+
+Two endpoints, both on the configured `VAULT_API_URL` origin:
+
+- `GET /api/v1/events/seq` returns `{"seq": N}` — the server's current sequence
+  number. vault-ui reads it once at startup for its initial cursor.
+- `GET /api/v1/events?since=<seq>` is a Server-Sent Events stream. Every row
+  frame's `data:` is one JSON object:
+
+  ```json
+  {
+    "seq": 42,
+    "vault": "personal",
+    "kind": "task",
+    "id": "2026-12-02-fix-thing",
+    "path": "tasks/2026-12-02-fix-thing.md",
+    "deleted": false,
+    "item": { "id": "...", "title": "...", "vault": "...", "status": "todo" }
+  }
+  ```
+
+  `kind` is `task`, `goal` or `topic`; `id` is the page name; `path` is the
+  vault-relative `.md` path; `deleted` marks a delete (and the old path of a
+  rename); `item` is the same item shape the REST endpoints serve, and decodes
+  into `vaultapi.Task`, `vaultapi.Goal` or `vaultapi.Topic`. A delete frame may
+  carry no `item`.
+
+- A `resync` event means the stream's buffer no longer reaches the requested
+  `since`. Its `data:` carries `{"seq": N}`, the server's current sequence
+  number. A subscriber that overflowed its buffer gets a gap instead.
+
+Delivery is in sequence order on one connection.
+
+## vault-ui behaviour
+
+- **Cursor.** vault-ui reads `/api/v1/events/seq` for its initial cursor and
+  opens `/api/v1/events?since=<cursor>`. Every reconnect resumes from the last
+  applied sequence, never from zero.
+- **Duplicate.** A frame at or below the last applied sequence is dropped; it
+  was already applied.
+- **Gap.** A frame whose `seq` is greater than `last+1` is treated as a resync:
+  the cache is reloaded in full before the stream resumes.
+- **Apply before forward.** Each row is applied to the server-side row cache
+  (the `vaultapi.Source` cache the board's REST reads rebuild from) before it is
+  forwarded. A present row is upserted, a deleted row is dropped, and the vault's
+  page revision advances so the next task-list read rebuilds. A task that leaves
+  the polled set (an `aborted` row, or a completion outside the 8 h lookback) is
+  dropped, mirroring what the next poll would produce.
+- **Forward.** Each applied row is forwarded on vault-ui's own `/api/events`
+  stream as a typed `row_changed` event carrying the same envelope bytes. A
+  `resync` is forwarded as a full reload plus an untyped `board` wake-up, which
+  makes the browser re-read the board.
+
+## Failure modes
+
+- **Stream drop.** Keep the cache and reconnect from the last applied sequence
+  with a bounded backoff (1 s doubling to 30 s).
+- **Gap.** Resync: `Refresh` the cache, publish `board`, and set the cursor from
+  the resync frame (or a fresh cursor read).
+- **Malformed frame.** Reject it, log it, and do not forward it. The cursor does
+  not advance, so the next frame is evaluated against the last good sequence.
+- **Apply failure.** Do not forward the row; log it and let the next event or a
+  resync reconcile the cache.

@@ -251,6 +251,15 @@ func (n *notifyingManager) Broadcast(payload []byte) {
 	n.hub.Notify()
 }
 
+// CreateEventStream returns the vault-api row-stream consumer. It applies each
+// pushed row to the source cache and forwards it to the SSE hub as a typed
+// row_changed event. Its Run must run in main's run group.
+func CreateEventStream(source *vaultapi.Source, hub *events.Hub) *vaultapi.EventStream {
+	return vaultapi.NewEventStream(source, func(name string, data []byte) {
+		hub.Publish(events.Event{Name: name, Data: data})
+	}, vaultapi.ConfigFromEnv())
+}
+
 // CreateMutationPublisher returns the publisher the mutation service announces
 // write outcomes through. Updates go through the websocket publisher, whose
 // Broadcast wakes the SSE stream via the notifying manager. A refused write
