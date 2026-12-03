@@ -303,6 +303,12 @@ var vault = board.Vault{
 	TopicsFolder: "23 Topics",
 }
 
+// localNaive renders t the way Obsidian's date-time property writes it: the
+// local wall clock with a "T" separator and no offset.
+func localNaive(t time.Time) string {
+	return t.In(time.Local).Format("2006-01-02T15:04:05")
+}
+
 func item(name string, mutate ...func(*ops.TaskListItem)) ops.TaskListItem {
 	entry := ops.TaskListItem{Name: name, Status: "todo"}
 	for _, fn := range mutate {
@@ -653,6 +659,11 @@ var _ = Describe("ListTasks", func() {
 		Entry("deferred in the past", "2020-01-01", 8, true, false, false),
 		Entry("deferred far future", "2099-01-01", 8, true, false, true),
 		Entry("deferred inside the window", "2026-10-05", 168, true, true, false),
+		// Obsidian writes a date-time property with no offset; the row must
+		// still be placed in the window rather than failing the whole list.
+		Entry("Obsidian zone-less datetime inside the window", localNaive(baseTime.Add(2*time.Hour)), 8, true, true, false),
+		// An unparseable value is shown as ordinary active work, never a 500.
+		Entry("unparseable defer date is shown, not fatal", "not-a-date", 8, true, false, false),
 	)
 
 	It("moves a row from deferred to upcoming as the window widens", func() {
@@ -684,6 +695,18 @@ var _ = Describe("ListTasks", func() {
 		Expect(responses[0].RecentlyCompleted).To(BeTrue())
 		Expect(responses[0].Phase).NotTo(BeNil())
 		Expect(*responses[0].Phase).To(Equal("done"))
+	})
+
+	It("reads a completed_date in the Obsidian zone-less form", func() {
+		h := newHarness(item("Done", func(i *ops.TaskListItem) {
+			i.Status = "completed"
+			i.CompletedDate = localNaive(baseTime.Add(-time.Hour))
+			i.Phase = "execution"
+		}))
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].RecentlyCompleted).To(BeTrue())
 	})
 
 	It("drops a completed task older than the lookback window", func() {
@@ -1114,6 +1137,11 @@ var _ = Describe("ListGoals", func() {
 		Entry("deferred in the past", "2020-01-01", 8, true, false, false),
 		Entry("deferred far future", "2099-01-01", 8, true, false, true),
 		Entry("deferred inside the window", "2026-10-05", 168, true, true, false),
+		// Obsidian writes a date-time property with no offset; the row must
+		// still be placed in the window rather than failing the whole list.
+		Entry("Obsidian zone-less datetime inside the window", localNaive(baseTime.Add(2*time.Hour)), 8, true, true, false),
+		// An unparseable value is shown as ordinary active work, never a 500.
+		Entry("unparseable defer date is shown, not fatal", "not-a-date", 8, true, false, false),
 	)
 
 	It("keeps only live goals when SessionLive is set", func() {
@@ -1386,6 +1414,11 @@ var _ = Describe("ListTopics", func() {
 		Entry("deferred in the past", "2020-01-01", 8, true, false, false),
 		Entry("deferred far future", "2099-01-01", 8, true, false, true),
 		Entry("deferred inside the window", "2026-10-05", 168, true, true, false),
+		// Obsidian writes a date-time property with no offset; the row must
+		// still be placed in the window rather than failing the whole list.
+		Entry("Obsidian zone-less datetime inside the window", localNaive(baseTime.Add(2*time.Hour)), 8, true, true, false),
+		// An unparseable value is shown as ordinary active work, never a 500.
+		Entry("unparseable defer date is shown, not fatal", "not-a-date", 8, true, false, false),
 	)
 
 	It("carries the flag from the topic row onto the response", func() {
