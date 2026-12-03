@@ -6,8 +6,11 @@ All notable changes to this project will be documented in this file.
 
 - test: the e2e fixture vault-api now serves `GET /api/v1/events/seq` and the `GET /api/v1/events` SSE stream, emits a `row_changed` frame when a fixture page changes, and can block/close the stream to simulate a stream-only outage; the outage spec is re-driven by a closed stream instead of a failed poll, and a plain-Go harness test pins the stream's serialization contract
 - perf: the periodic vault-api poll is removed — freshness now comes from the pushed `/api/v1/events` stream, startup reads the sequence cursor then runs one full load before streaming, and REST is only the first view load and a resync catch-up
-- feat: vault-ui now consumes vault-api's sequence-numbered `GET /api/v1/events` stream, applies each row to its cache and forwards it as a typed `row_changed` event with a `since` cursor, gap detection and `resync` handling
 - feat: the board renders from one browser store keyed by `(kind, vault, id)` and patches a single row per `row_changed` event instead of reloading the view, so a row change keeps every other card's DOM node and issues no `/api/tasks` read; the pending optimistic overlay clears on the row's own applied frame, and a `board` wake-up reloads only when no write is pending
+
+## v0.126.0
+
+- feat: vault-ui now consumes vault-api's sequence-numbered `GET /api/v1/events` stream, applies each row to its cache and forwards it as a typed `row_changed` event with a `since` cursor, gap detection and `resync` handling
 
 ## v0.125.9
 
