@@ -78,6 +78,7 @@ Create `~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist`:
 
 **Important:**
 
+- ⚠️ **This example points launchd at the build output. The operator's installed plist runs `~/.local/bin/vault-ui` instead** — see § 5 for why (a rebuild changes the code-signing identity, and `~/Documents` is TCC-protected) and for the install step that copies the release there.
 - launchd does **not** expand `~` — use absolute paths everywhere.
 - **`VAULT_UI_LISTEN` pins the bind address.** The binary defaults to `:8000`, which listens on **every** interface and serves every vault page to the LAN. `host:`/`port:` in `config.yaml` do not set the API listener, so a plist without this key silently exposes the board. `127.0.0.1:8000` keeps it loopback-only.
 - **`GLOG_logtostderr=1` puts the startup proof in the log file.** glog writes INFO to a `$TMPDIR/vault-ui.*.log.INFO.*` file by default, so the "board reads tasks from vault-api at …" line would never reach `StandardErrorPath`. This env var (honoured without `flag.Parse`) redirects glog to stderr, which launchd captures into `~/Library/Logs/vault-ui.log`.
@@ -119,9 +120,9 @@ The `lsof` line is the check that catches a bind-address regression: a `*:8000` 
 
 ## 5. Upgrade flow
 
-The plist runs the **built binary** at `~/Documents/workspaces/go/bin/vault-ui`, not the repo checkout — the frontend is embedded in the binary at build time. A `git pull` alone leaves the live board on the old code.
+The plist runs the **built binary** at `~/.local/bin/vault-ui`, not the repo checkout — the frontend is embedded in the binary at build time. `make build` writes `~/Documents/workspaces/go/bin/vault-ui`; the launchd job runs a copy at `~/.local/bin/vault-ui` (see the TCC note in the vault's vault-ui Development Instructions for why). A `git pull` alone leaves the live board on the old code.
 
-⚠️ **Never write that path with a bare `go build`, and never build into it from a feature worktree.** `frontend/dist` is git-ignored except `.gitkeep`, so a fresh worktree's dist is empty by design. `go build -o ~/Documents/workspaces/go/bin/vault-ui .` there embeds nothing, and the board then returns `{"detail":"Not Found"}` for `/` and every HTML route while `/api/*` keeps answering 200 — the API probes look healthy and the outage reads as a routing bug. `make build` is the only writer of the live path (it runs `types`, then `npm ci && npm run build`, then the Go build); dev builds go to a temp path, and the `assets/index-` probe under "Verify before you swap" is what catches a frontend-less build.
+⚠️ **Never write that build output with a bare `go build`, and never build into it from a feature worktree.** `frontend/dist` is git-ignored except `.gitkeep`, so a fresh worktree's dist is empty by design. `go build -o ~/Documents/workspaces/go/bin/vault-ui .` there embeds nothing, and the board then returns `{"detail":"Not Found"}` for `/` and every HTML route while `/api/*` keeps answering 200 — the API probes look healthy and the outage reads as a routing bug. `make build` is the only writer of the build output (it runs `types`, then `npm ci && npm run build`, then the Go build); dev builds go to a temp path, and the `assets/index-` probe under "Verify before you swap" is what catches a frontend-less build.
 
 Unlike the other `bborbe` Go tools (`vault-cli`, `dark-factory`, …), which are `make install` → `go install` CLIs with no service attached, vault-ui is a long-running launchd service: there is a process to replace, so an upgrade has two steps, not one.
 
@@ -133,24 +134,27 @@ git fetch --tags
 mkdir -p /tmp/vault-ui-build-X.Y.Z
 git archive vX.Y.Z | tar -x -C /tmp/vault-ui-build-X.Y.Z
 cd /tmp/vault-ui-build-X.Y.Z && make types frontend
-GOPRIVATE=github.com/bborbe/vault-markdown go build -buildvcs=false -o /tmp/vault-ui-X.Y.Z .
+GOPRIVATE=github.com/bborbe/vault-markdown go build -buildvcs=false \
+  -ldflags "-X main.version=vX.Y.Z" -o /tmp/vault-ui-X.Y.Z .
 ```
+
+The `-ldflags "-X main.version=vX.Y.Z"` is not optional. `git archive` extracts a tree with **no `.git`**, so `git describe` cannot resolve the tag and an unstamped build reports `devel` — the exact "is this the release?" question this flow exists to answer. `make build` computes `VERSION` for you, but only from a clean checkout sitting exactly on a tag; an archive has neither.
 
 The build directory and the output binary are deliberately different paths: `tar -x -C` needs the directory to exist first, and a binary written into the tree it was built from is easy to mistake for a source file later.
 
 `GOPRIVATE` is not decoration — the Makefile exports it for `github.com/bborbe/vault-markdown`, because `proxy.golang.org` and `sum.golang.org` still serve cached "not found" results for that module. A bare `go build` without it fails to resolve the dependency; `make build` would set it, but `make build` also writes to the live launchd path, which is the step being avoided here.
 
-Building into a temp path also keeps the build off the live service: `make build` writes straight to `~/Documents/workspaces/go/bin/vault-ui` (`Makefile:38`), the path launchd runs with `KeepAlive`, so its mere completion changes what the service does on its next start.
+Building into a temp path also keeps the build off the live service: `make build` builds the working tree, so on a checkout that is not exactly at a release tag it produces a `devel` binary — not the release this flow is installing. The archive build is the released bytes.
 
-**Verify before you swap.** Run the new binary on spare ports and probe it. `:9090` is the default admin port (`defaultAdminListen`, `pkg/factory/api.go`), so it has to be overridden as well or the run dies `bind: address already in use`:
+**Verify before you swap.** First read the version off the artifact — this is the check the old flow could not do. Then run it on spare ports and probe it. `:9090` is the default admin port (`defaultAdminListen`, `pkg/factory/api.go`), so it has to be overridden as well or the run dies `bind: address already in use`:
 
 ```bash
+/tmp/vault-ui-X.Y.Z --version                                  # expect vX.Y.Z
 cd /tmp/vault-ui-build-X.Y.Z
 VAULT_UI_LISTEN=127.0.0.1:18030 VAULT_UI_ADMIN_LISTEN=127.0.0.1:18031 \
   /tmp/vault-ui-X.Y.Z &
 sleep 2
 curl -s http://127.0.0.1:18030/ | grep -c 'assets/index-'   # expect >= 1
-curl -s http://127.0.0.1:18030/ | grep -c 'app.js'          # expect 0
 kill %1
 ```
 
@@ -159,20 +163,25 @@ The `&` is load-bearing: the binary serves in the foreground, so without it the 
 **Then install and restart:**
 
 ```bash
-mv /tmp/vault-ui-X.Y.Z ~/Documents/workspaces/go/bin/vault-ui
+cp ~/.local/bin/vault-ui /tmp/vault-ui-prev                  # rollback copy
+mv /tmp/vault-ui-X.Y.Z ~/.local/bin/vault-ui
 launchctl kickstart -k gui/$(id -u)/com.github.bborbe.vault-ui
 ```
 
 `mv`, not `cp`: the destination is the executable the running service was started from, and `cp` truncates it in place, which macOS refuses with `Text file busy`. A rename swaps the directory entry, so the running process keeps its old inode and the next start picks up the new binary.
 
+`cp` the previous binary out **first**: `mv` unlinks the old directory entry, so without the copy a rollback has nothing to rename back. To roll back, `mv /tmp/vault-ui-prev ~/.local/bin/vault-ui` and kickstart again.
+
 **Verify the live board:**
 
 ```bash
-ls -l ~/Documents/workspaces/go/bin/vault-ui                  # mtime must be after the build
+ls -l ~/.local/bin/vault-ui                                   # mtime must be after the build
+~/.local/bin/vault-ui --version                               # expect vX.Y.Z, never devel
 curl -s http://127.0.0.1:8000/ | grep -c 'assets/index-'      # expect >= 1
-curl -s http://127.0.0.1:8000/ | grep -c 'app.js'             # expect 0
 curl -s http://127.0.0.1:8000/api/events | head -2            # expect "event: board"
 ```
+
+`--version` is the identity check: it reads the tag the running binary was built from, so a release that landed on disk while the board kept serving the old build is visible in one line. The `assets/index-` probe stays as the embedded-frontend check.
 
 No hard refresh is needed. Vite content-hashes the bundle filename (`assets/index-<hash>.js`), so a new deploy is a new URL and a stale tab fetches it. The old `app.js?v=…` token this page used to grep does not exist after the React cutover — a probe that still greps it returns nothing and reads as a failed upgrade.
 

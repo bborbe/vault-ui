@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 
@@ -28,7 +29,16 @@ import (
 // VAULT_UI_ADMIN_LISTEN (see factory.CreateAdminListen), which is what lets
 // `make e2e` bind its own port instead of stopping the live board.
 
+// version is stamped at build time with
+// -ldflags "-X main.version=$(VERSION)". It stays "devel" for an unstamped
+// build, so a local build can never be mistaken for a released one.
+var version = "devel"
+
 func main() {
+	if versionRequested(os.Args[1:]) {
+		fmt.Println(version)
+		return
+	}
 	defer glog.Flush()
 	ctx := run.ContextWithSig(context.Background())
 	if err := execute(ctx); err != nil {
@@ -36,6 +46,18 @@ func main() {
 		glog.Flush()
 		os.Exit(1)
 	}
+}
+
+// versionRequested reports whether the invocation asks for the version. It is
+// answered before execute() so the flag never creates a listener: the live
+// board holds :9090, and a version probe must not fail on a bind.
+func versionRequested(args []string) bool {
+	for _, arg := range args {
+		if arg == "--version" || arg == "-version" {
+			return true
+		}
+	}
+	return false
 }
 
 func execute(ctx context.Context) error {
