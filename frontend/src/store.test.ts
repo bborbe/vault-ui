@@ -209,3 +209,70 @@ describe("applyRowChange", () => {
     );
   });
 });
+
+describe("applyRowChange goal and topic", () => {
+  it("inserts a goal without the task completed derivation", () => {
+    const next = applyRowChange(
+      [],
+      change({
+        kind: "goal",
+        id: "g-1",
+        path: "24 Goals/g-1.md",
+        item: {
+          id: "g-1",
+          title: "Ship it",
+          status: "completed",
+          vault: "private-personal",
+        },
+      }),
+    );
+    const inserted = next[0] as unknown as Record<string, unknown>;
+    expect(inserted.status).toBe("completed");
+    // Only a task moves to Done on completion; a goal keeps its own phase.
+    expect(inserted.phase).toBeUndefined();
+    expect(inserted.recently_completed).toBe(false);
+    expect(pageUrlFromObsidianUrl(inserted.obsidian_url as string)).toBe(
+      "/v/private-personal/page/24%20Goals/g-1.md",
+    );
+  });
+
+  it("updates an existing goal and deletes a topic by id + path", () => {
+    const goalRow = {
+      id: "g-1",
+      title: "Ship it",
+      status: "in_progress",
+      vault: "Private-Personal",
+      obsidian_url: "obsidian://open?vault=Private-Personal&file=24%20Goals%2Fg-1.md",
+      recently_completed: false,
+      open_questions: [],
+    } as unknown as Card;
+    const updatedGoal = applyRowChange(
+      [goalRow],
+      change({
+        kind: "goal",
+        id: "g-1",
+        path: "24 Goals/g-1.md",
+        item: { id: "g-1", title: "Ship it", status: "in_progress" },
+      }),
+    );
+    expect(updatedGoal).toHaveLength(1);
+    expect((updatedGoal[0] as unknown as Record<string, unknown>).vault).toBe(
+      "Private-Personal",
+    );
+
+    const topicRow = {
+      id: "p-1",
+      title: "A topic",
+      status: "in_progress",
+      vault: "Private-Personal",
+      obsidian_url: "obsidian://open?vault=Private-Personal&file=23%20Topics%2Fp-1.md",
+      recently_completed: false,
+      open_questions: [],
+    } as unknown as Card;
+    const deletedTopic = applyRowChange(
+      [topicRow],
+      change({ kind: "topic", id: "p-1", path: "23 Topics/p-1.md", deleted: true }),
+    );
+    expect(deletedTopic).toHaveLength(0);
+  });
+});

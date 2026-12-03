@@ -79,30 +79,43 @@ function defaults(_kind: CardKind): Record<string, unknown> {
   };
 }
 
-// withCompleted is the one completed-row derivation both branches share: a
-// completed row moves to Done (the server's phaseOverride) and is marked
-// recently completed; any other row is not. Without it a task completed from
-// the board would stay in its old column.
-function withCompleted(row: Record<string, unknown>): Record<string, unknown> {
-  if (row.status === "completed") {
+// withCompleted is the one completed-row derivation both branches share. Only a
+// task moves to Done on completion (the server's phaseOverride); a completed
+// goal or topic keeps its own phase. Without it a task completed from the board
+// would stay in its old column.
+function withCompleted(
+  kind: CardKind,
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  if (kind === "task" && row.status === "completed") {
     return { ...row, phase: "done", recently_completed: true };
   }
   return { ...row, recently_completed: false };
+}
+
+// rowMatchesChange reports whether a stored row is the one a change names.
+// Identity is the row's id plus the RAW vault from its obsidian_url: the event's
+// `vault` is the raw vault-cli name while a loaded row's `vault` is the display
+// name (which a vault_name override can change), so the display vault cannot be
+// compared. The link carries the raw vault, so that is the comparable identity.
+export function rowMatchesChange(row: Card, change: RowChange): boolean {
+  const stored = row as unknown as Record<string, unknown>;
+  if (String(stored.id) !== change.id) return false;
+  const url = stored.obsidian_url as string | undefined;
+  if (!url) return false;
+  try {
+    const vault = new URL(url).searchParams.get("vault") ?? "";
+    return vault.toLowerCase() === change.vault.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 // applyRowChange returns a new list with exactly the changed row replaced,
 // removed (deleted) or inserted (a create/rename), leaving every other row's
 // object identity unchanged.
 export function applyRowChange(cards: Card[], change: RowChange): Card[] {
-  const key = storeKey(change.kind, change.vault, change.id);
-  const index = cards.findIndex(
-    (row) =>
-      storeKey(
-        change.kind,
-        (row as { vault: string }).vault,
-        (row as { id: string }).id,
-      ) === key,
-  );
+  const index = cards.findIndex((row) => rowMatchesChange(row, change));
 
   if (change.deleted) {
     if (index === -1) return cards;
@@ -113,7 +126,7 @@ export function applyRowChange(cards: Card[], change: RowChange): Card[] {
 
   if (index !== -1) {
     const row = cards[index] as unknown as Record<string, unknown>;
-    const updated = withCompleted({
+    const updated = withCompleted(change.kind, {
       ...row,
       ...pickItem(item),
       modified_date: item.updated_at ?? row.modified_date,
@@ -124,7 +137,7 @@ export function applyRowChange(cards: Card[], change: RowChange): Card[] {
   }
 
   const vault = (item.vault as string | undefined) ?? change.vault;
-  const inserted = withCompleted({
+  const inserted = withCompleted(change.kind, {
     ...defaults(change.kind),
     ...pickItem(item),
     id: change.id,
