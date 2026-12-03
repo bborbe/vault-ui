@@ -65,7 +65,9 @@ func execute(ctx context.Context) error {
 	vaultSource := vaultapi.NewSource(
 		vaultapi.New(vaultapi.ConfigFromEnv()), libtime.NewCurrentDateTime(),
 	)
-	vaultSource.SetOnChange(factory.CreateSourceChangeBroadcaster(manager))
+	// The EventStream performs the initial load and publishes the board wake-up
+	// on resync, so the source has no onChange callback: wiring one here would
+	// emit a second `board` per resync.
 	eventStream := factory.CreateEventStream(vaultSource, hub)
 	holds := factory.CreateHolds(manager)
 	// The embedded React build is the served page; `make build` refreshes it
@@ -112,7 +114,6 @@ func execute(ctx context.Context) error {
 
 	if err := run.CancelOnFirstErrorWait(ctx,
 		factory.CreateVaultDiscovery(loader, readiness),
-		vaultSource.Run,
 		eventStream.Run,
 		factory.CreateSessionStateWatcher(
 			loader, manager, sessionState, heartbeatStore, sessionstate.DefaultRescanInterval,

@@ -1,9 +1,10 @@
 # vault-api event stream
 
 vault-ui consumes vault-api's sequence-numbered row stream so a row pushed by
-vault-api reaches the browser without waiting for the next poll. The stream is a
-transport for the same `Task`/`Goal`/`Topic` rows the REST endpoints serve; it
-never replaces the REST read path.
+vault-api reaches the browser without a REST re-read. The stream is the sole
+freshness driver: there is no periodic poll. REST stays for the first load of a
+view and for a resync catch-up, and serves the same `Task`/`Goal`/`Topic` rows
+the stream carries.
 
 ## vault-api contract
 
@@ -40,9 +41,14 @@ Delivery is in sequence order on one connection.
 
 ## vault-ui behaviour
 
-- **Cursor.** vault-ui reads `/api/v1/events/seq` for its initial cursor and
-  opens `/api/v1/events?since=<cursor>`. Every reconnect resumes from the last
-  applied sequence, never from zero.
+- **Cursor.** At startup vault-ui reads `/api/v1/events/seq` for its initial
+  cursor, then runs one full REST load (`Source.Refresh`), and only then opens
+  `/api/v1/events?since=<cursor>`. This order is load-bearing: a change before
+  the cursor read is in the full load, and a change after it is replayed by the
+  stream, so no change falls in a gap. The full load retries with the same
+  bounded backoff a dropped stream uses, and the stream opens only after a load
+  succeeds. Every reconnect resumes from the last applied sequence, never from
+  zero.
 - **Duplicate.** A frame at or below the last applied sequence is dropped; it
   was already applied.
 - **Gap.** A frame whose `seq` is greater than `last+1` is treated as a resync:
@@ -52,7 +58,7 @@ Delivery is in sequence order on one connection.
   forwarded. A present row is upserted, a deleted row is dropped, and the vault's
   page revision advances so the next task-list read rebuilds. A task that leaves
   the polled set (an `aborted` row, or a completion outside the 8 h lookback) is
-  dropped, mirroring what the next poll would produce.
+  dropped, mirroring what the next full load would produce.
 - **Forward.** Each applied row is forwarded on vault-ui's own `/api/events`
   stream as a typed `row_changed` event carrying the same envelope bytes. A
   `resync` is forwarded as a full reload plus an untyped `board` wake-up, which
@@ -61,7 +67,10 @@ Delivery is in sequence order on one connection.
 ## Failure modes
 
 - **Stream drop.** Keep the cache and reconnect from the last applied sequence
-  with a bounded backoff (1 s doubling to 30 s).
+  with a bounded backoff (1 s doubling to 30 s). A dropped stream marks the board
+  unavailable; a successful reopen clears it. A failed full load also marks it
+  unavailable and only a successful load clears that flag, so a transient list
+  failure does not clear the banner over a stale or empty cache.
 - **Gap.** Resync: `Refresh` the cache, publish `board`, and set the cursor from
   the resync frame (or a fresh cursor read).
 - **Malformed frame.** Reject it, log it, and do not forward it. The cursor does
