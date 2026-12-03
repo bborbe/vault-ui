@@ -1,8 +1,13 @@
 ---
 status: completed
 spec: [043-board-push-store]
+summary: 'Removed the periodic vault-api poll: EventStream now reads the seq cursor, runs one full load with backoff, then streams; stream connectivity drives availability; REST is only first-load/resync.'
+execution_id: vault-ui-board-stream-exec-199-spec-043-remove-poll
+dark-factory-version: v0.199.11
 created: "2026-12-03T02:42:00Z"
 queued: "2026-12-03T01:43:47Z"
+started: "2026-12-03T01:48:50Z"
+completed: "2026-12-03T01:52:35Z"
 branch: dark-factory/board-push-store
 ---
 

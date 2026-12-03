@@ -37,9 +37,15 @@ type streamServer struct {
 	since        []int64
 	requests     int
 	taskRequests int
+	// paths records every request path in arrival order, so a spec can assert
+	// the startup sequence.
+	paths []string
 	// closeAfter makes the first N /events requests return after writing their
 	// script, so a spec can exercise the reconnect path.
 	closeAfter int
+	// taskFailures makes the next N /api/v1/tasks requests fail, so a spec can
+	// exercise a failing initial load.
+	taskFailures int
 	// seqStatus overrides the cursor endpoint's status when non-zero.
 	seqStatus int
 	// tasksStatus overrides the tasks endpoint's status when non-zero.
@@ -53,6 +59,9 @@ func newStreamServer(seq int64, scripts ...string) *streamServer {
 }
 
 func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.paths = append(s.paths, r.URL.Path)
+	s.mu.Unlock()
 	switch r.URL.Path {
 	case eventsSeqPath:
 		s.mu.Lock()
@@ -93,7 +102,15 @@ func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.taskRequests++
 		status := s.tasksStatus
+		fail := s.taskFailures > 0
+		if fail {
+			s.taskFailures--
+		}
 		s.mu.Unlock()
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if status != 0 && status != http.StatusOK {
 			w.WriteHeader(status)
 			return
@@ -118,6 +135,12 @@ func (s *streamServer) tasksRead() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.taskRequests
+}
+
+func (s *streamServer) requestPaths() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.paths...)
 }
 
 // streamFixture drives one EventStream against a streamServer.
@@ -158,9 +181,32 @@ func sseFrame(name, data string) string {
 	return "event: " + name + "\ndata: " + data + "\n\n"
 }
 
+// receiveEvent returns the next non-board event. The initial load publishes one
+// board wake-up before the stream opens, so a row-expecting spec skips it.
 func receiveEvent(ch <-chan publishedEvent) publishedEvent {
 	var event publishedEvent
-	Eventually(ch, 2*time.Second).Should(Receive(&event))
+	Eventually(func() bool {
+		select {
+		case event = <-ch:
+			return event.name != "board"
+		default:
+			return false
+		}
+	}, 2*time.Second).Should(BeTrue())
+	return event
+}
+
+// receiveBoard returns the next board wake-up (the initial load's or a resync's).
+func receiveBoard(ch <-chan publishedEvent) publishedEvent {
+	var event publishedEvent
+	Eventually(func() bool {
+		select {
+		case event = <-ch:
+			return event.name == "board"
+		default:
+			return false
+		}
+	}, 2*time.Second).Should(BeTrue())
 	return event
 }
 
@@ -223,7 +269,7 @@ var _ = Describe("EventStream", func() {
 		fixture := newStreamFixture(srv)
 		defer fixture.stop()
 
-		event := receiveEvent(fixture.published)
+		event := receiveBoard(fixture.published)
 		Expect(event.name).To(Equal("board"))
 		Expect(srv.tasksRead()).To(BeNumerically(">=", 2))
 	})
@@ -236,7 +282,7 @@ var _ = Describe("EventStream", func() {
 		fixture := newStreamFixture(srv)
 		defer fixture.stop()
 
-		Expect(receiveEvent(fixture.published).name).To(Equal("board"))
+		Expect(receiveBoard(fixture.published).name).To(Equal("board"))
 		event := receiveEvent(fixture.published)
 		Expect(event.name).To(Equal(RowChangedEvent))
 		Expect(string(event.data)).To(Equal(next))
@@ -272,7 +318,7 @@ var _ = Describe("EventStream", func() {
 
 		// The scanner rejects the frame; a resync reloads the rows it carried and
 		// wakes the board, rather than advancing the cursor past them.
-		event := receiveEvent(fixture.published)
+		event := receiveBoard(fixture.published)
 		Expect(event.name).To(Equal("board"))
 		Expect(srv.tasksRead()).To(BeNumerically(">=", 2))
 	})
@@ -311,4 +357,67 @@ var _ = Describe("EventStream", func() {
 		Expect(string(event.data)).To(Equal(valid))
 		Consistently(fixture.published, 150*time.Millisecond).ShouldNot(Receive())
 	})
+
+	It("reads the cursor, runs one full load, then opens the stream", func() {
+		srv := newStreamServer(7)
+		fixture := newStreamFixture(srv)
+		defer fixture.stop()
+
+		// seq, two task queries, goals, topics, then the stream.
+		Eventually(srv.requestPaths, 2*time.Second).Should(HaveLen(6))
+		paths := srv.requestPaths()
+		Expect(paths[0]).To(Equal(eventsSeqPath))
+		taskIdx := indexOfPath(paths, "/api/v1/tasks")
+		eventsIdx := indexOfPath(paths, eventsPath)
+		Expect(taskIdx).To(BeNumerically(">", 0))
+		Expect(eventsIdx).To(BeNumerically(">", taskIdx))
+		Expect(srv.recordedSince()).To(Equal([]int64{7}))
+	})
+
+	It("retries a failed initial load and does not clear availability over it", func() {
+		srv := newStreamServer(0)
+		srv.taskFailures = 1
+		fixture := newStreamFixture(srv)
+		defer fixture.stop()
+
+		// The first load fails; the banner must not clear before a load succeeds.
+		Eventually(fixture.source.Unavailable, 500*time.Millisecond).Should(BeTrue())
+		Consistently(fixture.source.Unavailable, 300*time.Millisecond).Should(BeTrue())
+
+		// The retry succeeds and only then does the stream open.
+		Eventually(srv.recordedSince, 4*time.Second).Should(Equal([]int64{0}))
+		Expect(srv.tasksRead()).To(BeNumerically(">=", 3))
+		Eventually(fixture.source.Unavailable, 2*time.Second).Should(BeFalse())
+	})
+
+	It("marks the board unavailable while the stream is down and clears on reopen", func() {
+		srv := newStreamServer(0)
+		srv.closeAfter = 1
+		fixture := newStreamFixture(srv)
+		defer fixture.stop()
+
+		Eventually(fixture.source.Unavailable, 2*time.Second).Should(BeTrue())
+		Eventually(fixture.source.Unavailable, 4*time.Second).Should(BeFalse())
+	})
+
+	It("makes no task request while the stream is idle", func() {
+		srv := newStreamServer(0)
+		fixture := newStreamFixture(srv)
+		defer fixture.stop()
+
+		Eventually(srv.recordedSince, 2*time.Second).Should(HaveLen(1))
+		// The single initial load issues exactly two task queries; a periodic
+		// poll would add more within the hold window.
+		Consistently(srv.tasksRead, 12*time.Second).Should(Equal(2))
+	})
 })
+
+// indexOfPath returns the first index of path in paths, or -1.
+func indexOfPath(paths []string, path string) int {
+	for i, p := range paths {
+		if p == path {
+			return i
+		}
+	}
+	return -1
+}

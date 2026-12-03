@@ -407,8 +407,8 @@ vaults on the next read.
   `updated_at` and `claude_session_id` from the source before classifying, with
   the pending-write overlay applied (`Source.TaskVolatile`, the same overlay the
   full build's list path applies), so the refreshed rows carry the revision that
-  moved and a just-written `claude_session_id` the poll has not reflected yet is
-  not reverted. The full-rebuild fallback for a page move is unchanged.
+  moved and a just-written `claude_session_id` the source has not reflected yet
+  is not reverted. The full-rebuild fallback for a page move is unchanged.
 - No row patch was implemented; `changedPages` stays dead. The frontend is
   untouched.
 
@@ -453,7 +453,7 @@ unrecovered panic there would unwind a bare goroutine and exit the process.
 client learns about the new rows from the request to the publication. A warm read
 starts the rebuild behind the reader, so the read that discovers the change
 returns the pre-rebuild rows; the only other wake sources are the vault-api
-poll's `source_changed` frame (which finds the same hash next poll and stays
+source-change frame (which finds the same hash on the next load and stays
 silent), mutation broadcasts and the session watcher. Without a wake-up on
 publication an external change (an agent editing a task file) would leave the
 board on the stale row until an unrelated event. `taskSnapshotStore` therefore

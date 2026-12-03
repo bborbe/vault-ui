@@ -243,7 +243,8 @@ func (s *service) taskWritten(vault vaultconfig.Vault, taskID string) func(conte
 
 // refreshSource re-reads the board's read source before the update frame is
 // published, so the client's refetch sees the write. A refresh failure is
-// logged and the frame still goes out: the 10s poll catches the row up.
+// logged and the frame still goes out: the next pushed row or resync catches
+// the row up.
 func (s *service) refreshSource(ctx context.Context) {
 	if s.deps.Refresher == nil {
 		return

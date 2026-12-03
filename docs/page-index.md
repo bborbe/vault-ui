@@ -145,7 +145,7 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
   re-read of that file. An event whose path is not a single plain filename
   directly inside its folder costs one stat-diff of that folder instead.
 - A missed watcher event is repaired by the rescan within `RescanInterval`
-  (50 s) plus the poll granularity plus one stat-diff — under 60 s normally. If
+  (50 s) plus one stat-diff — under 60 s normally. If
   a listing or a read hangs, each storage call is bounded by `rebuildTimeout`
   (2 min), so the worst case is the rescan interval plus that timeout. The 60 s
   ceiling holds for every change to a file's presence, size, modification time
