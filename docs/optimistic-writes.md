@@ -95,20 +95,28 @@ again.
 ## Board overlay
 
 The 202 body is applied to the card immediately and held as pending, per item.
-A refetch (a poll, or an unrelated frame in the same vault) overlays the pending
-values instead of reverting them. The item's own frame clears the entry with
-exactly one re-read; watcher frames for that item are ignored while it is
-pending. After the own frame confirms it, the first non-`deleted` watcher frame
-for that item is treated as the echo, ignored once and the expectation is
-consumed, so any later frame is dispatched normally; the expectation lapses after
-`OWN_WRITE_ECHO_CEILING_MS` (30 s) if no echo arrives. The trade-off: a genuine
-external edit of that item inside the ceiling, when no echo came, is picked up by
-the next poll or an unrelated frame instead. A `write_failed` frame clears the
-entry, shows an error toast and re-reads, so the card returns to its previous
-value, and drops the echo expectation. The task session-clear entry (publishes no
-frame) clears when a re-read shows the server caught up. A WebSocket reconnect
-also drops the echo expectation and discards all pending state before its
-catch-up read.
+The board keeps one store of rows keyed by `(kind, lower-cased vault, id)` and
+renders from it. A `row_changed` event patches exactly the row it names —
+replaced, removed, or inserted for a create/rename — and never re-runs a view
+load; every other row keeps its object identity, so only the changed card
+re-renders.
+
+The write's own applied `row_changed` clears the pending entry and applies the
+server's row: from then on the server's value is the truth. There is no second
+echo expectation — a mutation's own frame is the payload-free `board` wake-up,
+and the one `row_changed` for the write is the watcher frame — so a later frame
+for that row is a genuine change and is applied normally. A full load (a
+resync/reconnect `board`, or a filter change) still overlays the pending values
+via `mergePending` instead of reverting them; an entry the server has caught up
+with, or whose 30 s TTL has lapsed, is dropped.
+
+A `board` wake-up reloads the view only when no write is pending: a successful
+write emits one too, so reloading on it would issue a `/api/tasks` read after
+every write. A `row_changed` never triggers a load.
+
+A `write_failed` frame clears the entry, shows an error toast and re-reads, so
+the card returns to its previous value. A WebSocket reconnect discards all
+pending state before its catch-up read.
 
 ## Write-status contract
 

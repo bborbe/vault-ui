@@ -18,8 +18,9 @@ import {
 import type { CardActions } from "./components/Card";
 import Toolbar from "./components/Toolbar";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, itemKey, matchesAssignee, matchesRole, matchesStatus, routeFor } from "./model";
+import { cardKey, itemKey, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
 import type { BoardState } from "./state";
+import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
   buildSearch,
   parseSearch,
@@ -108,6 +109,11 @@ export default function App() {
   const [now, setNow] = useState(() => new Date());
 
   const pending = useRef(new Map<string, { fields: Record<string, unknown>; until: number }>());
+  // The event handlers below run outside render, so they read the live filters
+  // and rows through refs the effects keep current rather than through a
+  // closure the subscription effect captured once.
+  const filtersRef = useRef(state);
+  const cardsRef = useRef<CardModel[] | null>(null);
   // A refusal can reach the stream before the 202 that queued the write has
   // been handled here, so there is no pending entry yet to drop. The refusal is
   // remembered by key and the 202's optimistic value is then discarded.
@@ -139,6 +145,14 @@ export default function App() {
       isError ? 4000 : 2000,
     );
   }, []);
+
+  // Keep the event handlers' refs current without re-subscribing the stream.
+  useEffect(() => {
+    filtersRef.current = state;
+  }, [state]);
+  useEffect(() => {
+    cardsRef.current = cards;
+  }, [cards]);
 
   // The clock behind the activity-age labels. Thirty seconds is enough for a
   // glanceable age and cheap enough to leave running.
@@ -283,12 +297,22 @@ export default function App() {
     return () => controller.abort();
   }, [loadView, ready]);
 
-  // Live updates: a board event is a wake-up, so one code path builds the
-  // model. A write_failed event drops the refused write's pending overlay
-  // before the re-read, so the card returns to the value the file still holds.
+  // Live updates. A `row_changed` patches exactly one row in the store and
+  // never re-reads. A `board` wake-up reloads only for a resync/reconnect: a
+  // successful write also emits one, so reloading on it while a write is
+  // pending would issue a /api/tasks read after every write. A write_failed
+  // event drops the refused write's pending overlay before the re-read, so the
+  // card returns to the value the file still holds.
   useEffect(() => {
     return api.subscribeBoard(
       () => {
+        // Prune expired pending entries before gating: a write whose row_changed
+        // never arrived must not hold the gate shut forever.
+        const now = Date.now();
+        for (const [key, entry] of pending.current) {
+          if (entry.until <= now) pending.current.delete(key);
+        }
+        if (pending.current.size > 0) return;
         void loadRef.current();
       },
       setConnected,
@@ -297,6 +321,47 @@ export default function App() {
         if (!pending.current.delete(key)) refused.current.set(key, Date.now());
         addToast(`Write failed: ${failure.reason}`, true);
         void loadRef.current();
+      },
+      (change) => {
+        const filters = filtersRef.current;
+        if (change.kind !== kindOfView(filters.view)) return;
+
+        // Resolve the row the change names by id + path, which is stable across
+        // a vault_name override (the event's vault is raw, the row's is display).
+        const held = cardsRef.current;
+        const row = held?.find((candidate) => rowMatchesChange(candidate, change));
+
+        if (change.deleted) {
+          if (row) {
+            setCards((current) => (current ? applyRowChange(current, change) : current));
+          }
+          return;
+        }
+
+        if (row) {
+          // Gate the row the frame would produce through the same predicate the
+          // fetch uses. A row that no longer matches must leave the store, not
+          // stay on screen stale.
+          const updated = applyRowChange([row], change)[0];
+          if (!matchesBoardFilters(updated, filters)) {
+            setCards((current) =>
+              current
+                ? applyRowChange(current, { ...change, deleted: true })
+                : current,
+            );
+            return;
+          }
+          // The server's row is the truth now: drop the pending overlay and
+          // apply the frame.
+          pending.current.delete(cardKey(change.kind, row));
+          setCards((current) => (current ? applyRowChange(current, change) : current));
+          return;
+        }
+
+        // Insert only a row the open view would have fetched.
+        const inserted = applyRowChange([], change)[0];
+        if (!matchesBoardFilters(inserted, filters)) return;
+        setCards((current) => (current ? applyRowChange(current, change) : current));
       },
     );
   }, [addToast]);
@@ -740,8 +805,8 @@ export default function App() {
   // fetch would make the chip a no-op until the next reload — the fetch only
   // re-runs when its own query inputs change.
   const visibleCards = useMemo(
-    () => (cards ?? []).filter((card) => matchesRole(state.roles, card)),
-    [cards, state.roles],
+    () => (cards ?? []).filter((card) => matchesBoardFilters(card, state)),
+    [cards, state],
   );
 
   const closeTopic = useCallback(() => {
