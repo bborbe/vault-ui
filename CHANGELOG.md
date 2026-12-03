@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.128.1
 
 - test: the board's row store is covered for a delete and a rename as well as an in-place patch — the App tests drive both through the `row_changed` event and assert the old card leaves, the new name appears, and neither costs a `/api/tasks` re-read
 
