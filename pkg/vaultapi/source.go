@@ -254,23 +254,26 @@ func taskPageChanged(a, b Task) bool {
 // taskInPolledSet reports whether a task belongs in the polled cache: every
 // open status, plus a completion inside the lookback window. An unparseable
 // updated_at counts as in-set so a malformed timestamp does not hide a row.
+// polledOpenStatuses are the task statuses the poll fetches unconditionally.
+// The event path's in-set predicate reads the same list, so the two cannot drift.
+var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlog"}
+
 func (s *Source) taskInPolledSet(t Task) bool {
-	switch t.Status {
-	case "todo", "next", "in_progress", "hold", "backlog":
+	if slices.Contains(polledOpenStatuses, t.Status) {
 		return true
-	case "completed":
-		updated, err := time.Parse(time.RFC3339, t.UpdatedAt)
-		if err != nil {
-			return true
-		}
-		lookback := s.completedLookback
-		if lookback == 0 {
-			lookback = 8 * time.Hour
-		}
-		return !updated.Before(s.clock.Now().UTC().Time().Add(-lookback))
-	default:
+	}
+	if t.Status != "completed" {
 		return false
 	}
+	updated, err := time.Parse(time.RFC3339, t.UpdatedAt)
+	if err != nil {
+		return true
+	}
+	lookback := s.completedLookback
+	if lookback == 0 {
+		lookback = 8 * time.Hour
+	}
+	return !updated.Before(s.clock.Now().UTC().Time().Add(-lookback))
 }
 
 // bumpRevisionLocked advances the named vault's page or session revision and
@@ -303,11 +306,11 @@ func dropTask(tasks []Task, vault, id string) []Task {
 	return out
 }
 
-// dropGoal returns a copy of goals without the row matching vault and title.
+// dropGoal returns a copy of goals without the row matching vault and id.
 func dropGoal(goals []Goal, vault, id string) []Goal {
 	out := make([]Goal, 0, len(goals))
 	for _, g := range goals {
-		if matchesVault(g.Vault, vault) && g.Title == id {
+		if matchesVault(g.Vault, vault) && goalIdentity(g) == id {
 			continue
 		}
 		out = append(out, g)
@@ -315,16 +318,34 @@ func dropGoal(goals []Goal, vault, id string) []Goal {
 	return out
 }
 
-// dropTopic returns a copy of topics without the row matching vault and title.
+// dropTopic returns a copy of topics without the row matching vault and id.
 func dropTopic(topics []Topic, vault, id string) []Topic {
 	out := make([]Topic, 0, len(topics))
 	for _, t := range topics {
-		if matchesVault(t.Vault, vault) && t.Title == id {
+		if matchesVault(t.Vault, vault) && topicIdentity(t) == id {
 			continue
 		}
 		out = append(out, t)
 	}
 	return out
+}
+
+// goalIdentity is a goal's id, falling back to the title when the server
+// reports no id. The event envelope's id is the same field.
+func goalIdentity(g Goal) string {
+	if g.ID == "" {
+		return g.Title
+	}
+	return g.ID
+}
+
+// topicIdentity is a topic's id, falling back to the title when the server
+// reports no id. The event envelope's id is the same field.
+func topicIdentity(t Topic) string {
+	if t.ID == "" {
+		return t.Title
+	}
+	return t.ID
 }
 
 // poll fetches every list and advances the revision only when the content
@@ -343,7 +364,7 @@ func (s *Source) poll(ctx context.Context) error {
 	// The board shows the open statuses plus recently completed tasks. Two
 	// filtered queries fetch exactly those; the unfiltered corpus is 35 MB and
 	// `aborted` alone is 4.4 MB, so it is fetched on demand instead.
-	reqURL := url.Values{"status": {"todo", "next", "in_progress", "hold", "backlog"}}
+	reqURL := url.Values{"status": slices.Clone(polledOpenStatuses)}
 	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", reqURL.Encode())
 	envelope, err := s.client.ListTaskEnvelope(ctx, reqURL)
 	if err != nil {
