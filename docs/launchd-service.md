@@ -78,6 +78,7 @@ Create `~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist`:
 
 **Important:**
 
+- ⚠️ **This example points launchd at the build output. The operator's installed plist runs `~/.local/bin/vault-ui` instead** — see § 5 for why (a rebuild changes the code-signing identity, and `~/Documents` is TCC-protected) and for the install step that copies the release there.
 - launchd does **not** expand `~` — use absolute paths everywhere.
 - **`VAULT_UI_LISTEN` pins the bind address.** The binary defaults to `:8000`, which listens on **every** interface and serves every vault page to the LAN. `host:`/`port:` in `config.yaml` do not set the API listener, so a plist without this key silently exposes the board. `127.0.0.1:8000` keeps it loopback-only.
 - **`GLOG_logtostderr=1` puts the startup proof in the log file.** glog writes INFO to a `$TMPDIR/vault-ui.*.log.INFO.*` file by default, so the "board reads tasks from vault-api at …" line would never reach `StandardErrorPath`. This env var (honoured without `flag.Parse`) redirects glog to stderr, which launchd captures into `~/Library/Logs/vault-ui.log`.
@@ -143,7 +144,7 @@ The build directory and the output binary are deliberately different paths: `tar
 
 `GOPRIVATE` is not decoration — the Makefile exports it for `github.com/bborbe/vault-markdown`, because `proxy.golang.org` and `sum.golang.org` still serve cached "not found" results for that module. A bare `go build` without it fails to resolve the dependency; `make build` would set it, but `make build` also writes to the live launchd path, which is the step being avoided here.
 
-Building into a temp path also keeps the build off the live service: `make build` writes straight to `~/Documents/workspaces/go/bin/vault-ui` (`Makefile:38`), the path launchd runs with `KeepAlive`, so its mere completion changes what the service does on its next start.
+Building into a temp path also keeps the build off the live service: `make build` builds the working tree, so on a checkout that is not exactly at a release tag it produces a `devel` binary — not the release this flow is installing. The archive build is the released bytes.
 
 **Verify before you swap.** First read the version off the artifact — this is the check the old flow could not do. Then run it on spare ports and probe it. `:9090` is the default admin port (`defaultAdminListen`, `pkg/factory/api.go`), so it has to be overridden as well or the run dies `bind: address already in use`:
 
