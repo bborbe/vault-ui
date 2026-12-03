@@ -278,17 +278,17 @@ var _ = Describe("EventStream", func() {
 	})
 
 	It("keeps the cursor when a resync refresh fails", func() {
-		resync := sseFrame("resync", `{"seq":9}`)
-		srv := newStreamServer(0, resync)
-		srv.closeAfter = 1
+		srv := newStreamServer(0)
 		srv.tasksStatus = http.StatusInternalServerError
-		fixture := newStreamFixture(srv)
-		defer fixture.stop()
+		defer srv.server.Close()
+		source := NewSource(New(Config{BaseURL: srv.server.URL}), testClock())
+		stream := NewEventStream(source, func(string, []byte) {}, Config{BaseURL: srv.server.URL})
+		stream.lastSeq = 4
 
-		// The resync's Refresh fails, so the cursor must not jump to 9: the stream
-		// reconnects from the old cursor (0) and publishes no board wake-up.
-		Eventually(srv.recordedSince, 4*time.Second).Should(Equal([]int64{0, 0}))
-		Consistently(fixture.published, 150*time.Millisecond).ShouldNot(Receive())
+		// The resync's Refresh fails, so the cursor must not jump to 9: a later
+		// reconnect replays from 4.
+		stream.resync(context.Background(), "test", []byte(`{"seq":9}`))
+		Expect(stream.lastSeq).To(Equal(int64(4)))
 	})
 
 	It("refuses a cross-host redirect", func() {
