@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,8 @@ type streamServer struct {
 	taskFailures int
 	// seqStatus overrides the cursor endpoint's status when non-zero.
 	seqStatus int
+	// tasksStatus overrides the tasks endpoint's status when non-zero.
+	tasksStatus int
 }
 
 func newStreamServer(seq int64, scripts ...string) *streamServer {
@@ -98,6 +101,7 @@ func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/tasks":
 		s.mu.Lock()
 		s.taskRequests++
+		status := s.tasksStatus
 		fail := s.taskFailures > 0
 		if fail {
 			s.taskFailures--
@@ -105,6 +109,10 @@ func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		if fail {
 			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if status != 0 && status != http.StatusOK {
+			w.WriteHeader(status)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -277,6 +285,33 @@ var _ = Describe("EventStream", func() {
 		defer fixture.stop()
 
 		Eventually(srv.recordedSince, 2*time.Second).Should(Equal([]int64{0}))
+	})
+
+	It("resyncs on an oversized frame instead of skipping rows", func() {
+		oversized := "data: " + strings.Repeat("x", scannerBufferSize+1) + "\n\n"
+		srv := newStreamServer(0, oversized)
+		fixture := newStreamFixture(srv)
+		defer fixture.stop()
+
+		// The scanner rejects the frame; a resync reloads the rows it carried and
+		// wakes the board, rather than advancing the cursor past them.
+		event := receiveEvent(fixture.published)
+		Expect(event.name).To(Equal("board"))
+		Expect(srv.tasksRead()).To(BeNumerically(">=", 2))
+	})
+
+	It("keeps the cursor when a resync refresh fails", func() {
+		srv := newStreamServer(0)
+		srv.tasksStatus = http.StatusInternalServerError
+		defer srv.server.Close()
+		source := NewSource(New(Config{BaseURL: srv.server.URL}), testClock())
+		stream := NewEventStream(source, func(string, []byte) {}, Config{BaseURL: srv.server.URL})
+		stream.lastSeq = 4
+
+		// The resync's Refresh fails, so the cursor must not jump to 9: a later
+		// reconnect replays from 4.
+		stream.resync(context.Background(), "test", []byte(`{"seq":9}`))
+		Expect(stream.lastSeq).To(Equal(int64(4)))
 	})
 
 	It("refuses a cross-host redirect", func() {
