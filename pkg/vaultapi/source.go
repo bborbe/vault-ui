@@ -181,10 +181,11 @@ func (s *Source) Refresh(ctx context.Context) error {
 // into the polled set, a deleted item is dropped, and the vault's page revision
 // advances so the task-list snapshot rebuilds on its next read.
 //
-// The event is O(1) in the changed row. It does not recompute the vault hashes:
-// a later poll's advanceRevisionsLocked harmlessly re-bumps on its stale hash,
-// so the event's bump and the poll's bump both rebuild once each rather than
-// risk missing a change.
+// The event re-derives one row. The cached slice is copied under the lock, so
+// the work is O(n) in the cached row count, not O(1); it does not recompute the
+// vault hashes: a later poll's advanceRevisionsLocked harmlessly re-bumps on its
+// stale hash, so the event's bump and the poll's bump both rebuild once each
+// rather than risk missing a change.
 func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 	var (
 		task  Task
