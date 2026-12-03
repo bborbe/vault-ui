@@ -1,5 +1,7 @@
 ---
-status: draft
+status: approved
+approved: "2026-12-03T01:11:39Z"
+branch: dark-factory/board-push-store
 ---
 
 ## Summary
