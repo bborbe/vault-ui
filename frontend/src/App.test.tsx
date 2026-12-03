@@ -168,8 +168,8 @@ describe("App", () => {
       fireEvent.click(await screen.findByTitle(/^Flag/));
       expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
 
-      // The negative control: a plain wake-up re-reads the unchanged file, and
-      // the pending overlay keeps the optimistic value on the card.
+      // A write's own `board` wake-up must not re-read: its `row_changed` is
+      // the update, and the optimistic value stays on the card meanwhile.
       const taskReads = () =>
         vi
           .mocked(fetch)
@@ -178,8 +178,8 @@ describe("App", () => {
           ).length;
       const readsBefore = taskReads();
       FakeEventSource.current!.emit("board");
-      await waitFor(() => expect(taskReads()).toBeGreaterThan(readsBefore));
       await act(async () => undefined);
+      expect(taskReads()).toBe(readsBefore);
       expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
 
       FakeEventSource.current!.emit(
@@ -255,6 +255,84 @@ describe("App", () => {
       // A later wake-up on the same connection still re-reads.
       FakeEventSource.current!.emit("board");
       await waitFor(() => expect(taskReads()).toBeGreaterThan(before));
+    });
+
+    it("patches one row from a row_changed without re-reading the view", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 2,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrated the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+          },
+        }),
+      );
+
+      expect(
+        await screen.findByRole("link", { name: /Migrated the board/ }),
+      ).toBeInTheDocument();
+      expect(taskReads()).toBe(before);
+    });
+
+    it("keeps the row's DOM node identity across an optimistic flag write and its echo", async () => {
+      render(<App />);
+      const initial = (await screen.findByRole("link", { name: /Migrate the board/ })).closest(
+        ".task-card",
+      ) as HTMLElement;
+
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
+      const afterOptimistic = (await screen.findByRole("link", { name: /Migrate the board/ })).closest(
+        ".task-card",
+      ) as HTMLElement;
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 3,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            flag: true,
+            vault: "private-personal",
+            updated_at: "2026-12-03T12:00:00Z",
+          },
+        }),
+      );
+      await act(async () => undefined);
+
+      const afterEcho = (await screen.findByRole("link", { name: /Migrate the board/ })).closest(
+        ".task-card",
+      ) as HTMLElement;
+      expect(afterEcho).toBe(afterOptimistic);
+      expect(afterEcho).toBe(initial);
+      expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
     });
 
     it("waits for the persisted selection before the first load", async () => {

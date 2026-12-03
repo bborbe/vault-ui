@@ -13,6 +13,7 @@ import type {
   TopicResponse,
   VaultResponse,
 } from "./types";
+import type { RowChange } from "./store";
 
 export const TASKS_URL = "/api/tasks";
 export const GOALS_URL = "/api/goals";
@@ -242,14 +243,16 @@ export interface WriteFailure {
 // socket: the page never streams data back, and the browser reconnects on its
 // own. A `board` event is a wake-up
 // ("read the board again") rather than a data frame, so one code path builds
-// the model from the JSON endpoints. The one data-carrying event is
-// `write_failed`: a refused write leaves the file unchanged, so a re-read alone
-// would keep showing the optimistic value. jsdom (Vitest) has no EventSource,
-// so the guard is load-bearing rather than defensive noise.
+// the model from the JSON endpoints. Two events carry data: `row_changed`, one
+// applied row the browser patches into its store without a re-read, and
+// `write_failed`, a refused write that leaves the file unchanged, so a re-read
+// alone would keep showing the optimistic value. jsdom (Vitest) has no
+// EventSource, so the guard is load-bearing rather than defensive noise.
 export function subscribeBoard(
   onChange: () => void,
   onStatus?: (connected: boolean) => void,
   onWriteFailed?: (failure: WriteFailure) => void,
+  onRowChanged?: (change: RowChange) => void,
 ): () => void {
   if (typeof EventSource === "undefined") {
     return () => undefined;
@@ -267,6 +270,15 @@ export function subscribeBoard(
       return;
     }
     onChange();
+  });
+  source.addEventListener("row_changed", (event) => {
+    let change: RowChange;
+    try {
+      change = JSON.parse((event as MessageEvent<string>).data) as RowChange;
+    } catch {
+      return;
+    }
+    if (change && typeof change.id === "string") onRowChanged?.(change);
   });
   source.addEventListener("write_failed", (event) => {
     let failure: WriteFailure;
