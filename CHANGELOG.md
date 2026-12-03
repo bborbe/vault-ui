@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: one parser now reads every date field on the board. `parseVaultDate` delegates the standard shapes to `github.com/bborbe/time` and adds the zone-less `T`-separated form an Obsidian date-time property writes (`2026-12-03T18:00:00`, read as local time); `defer_date`, `completed_date` and `modified_date` all go through it, so a new shape is accepted everywhere at once. Previously a zone-less `defer_date` 500'd the whole `/api/topics` view, and a zone-less `completed_date` was silently ignored
+- fix: an unparseable `defer_date` no longer fails the list at all — its row renders as ordinary active work and a warning names the value, so no single scalar can blank the Tasks, Goals or Topics board
+
 ## v0.125.8
 
 - test: Add a board list speed guard at 100,000 tasks — `pkg/board/speed_guard_test.go` builds an in-memory corpus of 100,000 `in_progress` tasks, 5,000 recently completed tasks, 200 goals and 200 topics, times the median of five `-race` runs for `ListTasks`, `ListGoals`, `ListTopics` and the served `ListTasksBody` wrapper, and fails `make test` when any median exceeds 1 s; it also asserts the status-filtered list returns exactly the 100,000 `in_progress` rows. Measured baseline recorded in `docs/task-list-rebuild-cost.md`

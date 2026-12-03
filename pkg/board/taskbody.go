@@ -260,7 +260,7 @@ func taskBodyBoundary(
 			if row.item.DeferDate == "" {
 				continue
 			}
-			deferAt, ok := parseDeferDate(row.item.DeferDate)
+			deferAt, ok := parseVaultDate(row.item.DeferDate)
 			if !ok {
 				continue
 			}
