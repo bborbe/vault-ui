@@ -18,7 +18,9 @@ FRONTEND_DIR ?= frontend
 # a commit past the tag, and the clean check rules out a dirty tree, so every
 # working-tree build reports "devel". An unstamped `git archive` extraction has
 # no .git and falls back to devel too, which is why the documented upgrade flow
-# passes the tag explicitly.
+# passes the tag explicitly. An explicit `VERSION=` on the make command line (or
+# in the environment) overrides the derivation on purpose, so the archive flow
+# can pass a known tag.
 VERSION ?= $(shell \
 	tag=$$(git describe --tags --exact-match 2>/dev/null); \
 	if [ -n "$$tag" ] && [ -z "$$(git status --porcelain)" ]; then echo "$$tag"; else echo devel; fi)

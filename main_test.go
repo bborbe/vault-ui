@@ -28,9 +28,11 @@ var _ = Describe("Main", func() {
 })
 
 // runVersion builds the binary with the given extra build args and runs it with
-// --version. Ports 1 are unprivileged, so a build that tried to serve instead of
-// answering would fail the bind and exit non-zero — which is what makes the
-// exit-0 assertion prove no listener was created.
+// --version. Ports 1 are privileged, so a non-root build that tried to serve
+// instead of answering would fail the bind and exit non-zero — which is what
+// makes the exit-0 assertion prove no listener was created. As root the bind
+// would succeed, but the 10s context timeout still turns a serving build into a
+// failure.
 func runVersion(buildArgs ...string) (string, error) {
 	dir, err := os.MkdirTemp("", "vault-ui-version-")
 	if err != nil {
