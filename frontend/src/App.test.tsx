@@ -293,6 +293,86 @@ describe("App", () => {
       expect(taskReads()).toBe(before);
     });
 
+    it("removes a row from a deleted row_changed without re-reading the view", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: true,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByRole("link", { name: /Migrate the board/ })).not.toBeInTheDocument(),
+      );
+      expect(taskReads()).toBe(before);
+    });
+
+    it("moves a renamed row to its new name from a delete and an insert, without re-reading", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      // vault-api reports a rename as a delete of the old path plus an insert
+      // of the new one, so the store must drop the old row and add the new
+      // name without a re-read.
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 5,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: true,
+        }),
+      );
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 6,
+          vault: "private-personal",
+          kind: "task",
+          id: "Migrated the board",
+          path: "25 Tasks/Migrated the board.md",
+          deleted: false,
+          item: {
+            id: "Migrated the board",
+            title: "Migrated the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+          },
+        }),
+      );
+
+      expect(
+        await screen.findByRole("link", { name: /Migrated the board/ }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /Migrate the board/ })).not.toBeInTheDocument();
+      expect(taskReads()).toBe(before);
+    });
+
     it("keeps the row's DOM node identity across an optimistic flag write and its echo", async () => {
       render(<App />);
       const initial = (await screen.findByRole("link", { name: /Migrate the board/ })).closest(
