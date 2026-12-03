@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.127.0
 
 - test: the e2e fixture vault-api now serves `GET /api/v1/events/seq` and the `GET /api/v1/events` SSE stream, emits a `row_changed` frame when a fixture page changes, and can block/close the stream to simulate a stream-only outage; the outage spec is re-driven by a closed stream instead of a failed poll, and a plain-Go harness test pins the stream's serialization contract
 - perf: the periodic vault-api poll is removed — freshness now comes from the pushed `/api/v1/events` stream, startup reads the sequence cursor then runs one full load before streaming, and REST is only the first view load and a resync catch-up
