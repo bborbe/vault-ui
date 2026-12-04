@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.130.0
 
 - feat: vault-ui now publishes darwin/linux amd64+arm64 binary archives through a GoReleaser pipeline and installs from a GoReleaser-generated `brew install --cask vault-ui` cask, replacing the retired Python-wheel cask; the cask's `postflight` keeps generating `~/.config/vault-ui/config.yaml` and the launchd agent, but now points `ProgramArguments` at the stable `$(brew --prefix)/bin/vault-ui` shim so `brew upgrade` no longer breaks the `KeepAlive` service
 
