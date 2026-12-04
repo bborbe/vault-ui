@@ -244,13 +244,13 @@ func taskBodyBoundary(
 	for _, rows := range perVault {
 		for _, row := range rows {
 			if row.item.Status == "completed" {
+				// Same rule as visibleRow, over the same rows: an undated completion
+				// contributes no boundary. These rows are pre-filter, so falling back
+				// to ModifiedDate here would let a row that never renders keep the
+				// body cache short-lived — and with a spread of freshly re-indexed
+				// undated rows it would expire the cache within minutes for a body
+				// nothing visible changed.
 				completedAt := parseFlexibleDate(row.item.CompletedDate)
-				if completedAt == nil {
-					if modifiedAt := parseDateTime(row.item.ModifiedDate); modifiedAt != nil {
-						value := modifiedAt.Time()
-						completedAt = &value
-					}
-				}
 				if completedAt == nil {
 					continue
 				}

@@ -445,7 +445,7 @@ var _ = Describe("taskBodyCache", func() {
 		Expect(h.Encodes()).To(Equal(2))
 	})
 
-	It("uses the modified date when a completed row has no completed date", func() {
+	It("ignores a completed row with no completed date, however fresh its modified date", func() {
 		rows := []taskSnapshotRow{
 			bodySnapshotRow("NoDates", func(i *ops.TaskListItem) {
 				i.Status = "completed"
@@ -455,9 +455,21 @@ var _ = Describe("taskBodyCache", func() {
 				i.ModifiedDate = bodyBaseTime.Add(-2 * time.Hour).Format(time.RFC3339)
 			}),
 		}
-		// The row with neither date is skipped; the modified-only row leaves the
-		// window at now+6h.
-		Expect(taskBodyBoundary([][]taskSnapshotRow{rows}, bodyBaseTime, 8)).
+		// Same rule as visibleRow, over the same pre-filter rows: an undated
+		// completion contributes no boundary. A modified date is not a completion
+		// date, and letting it through would keep the body cache short-lived for a
+		// row that never renders.
+		Expect(taskBodyBoundary([][]taskSnapshotRow{rows}, bodyBaseTime, 8)).To(BeZero())
+
+		// The dated row still moves the boundary — the rule is "no completed_date",
+		// not "no completed rows".
+		dated := []taskSnapshotRow{
+			bodySnapshotRow("Dated", func(i *ops.TaskListItem) {
+				i.Status = "completed"
+				i.CompletedDate = bodyBaseTime.Add(-2 * time.Hour).Format(time.RFC3339)
+			}),
+		}
+		Expect(taskBodyBoundary([][]taskSnapshotRow{dated}, bodyBaseTime, 8)).
 			To(Equal(bodyBaseTime.Add(6 * time.Hour)))
 	})
 
