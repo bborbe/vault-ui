@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: vault-ui now publishes darwin/linux amd64+arm64 binary archives through a GoReleaser pipeline and installs from a GoReleaser-generated `brew install --cask vault-ui` cask, replacing the retired Python-wheel cask; the cask's `postflight` keeps generating `~/.config/vault-ui/config.yaml` and the launchd agent, but now points `ProgramArguments` at the stable `$(brew --prefix)/bin/vault-ui` shim so `brew upgrade` no longer breaks the `KeepAlive` service
+
 ## v0.129.1
 
 - fix: the e2e fixture vault-api's watcher and broadcaster are started on a suite-lifetime context, so a fixture write after `BeforeSuite` actually emits a `row_changed` frame — Ginkgo cancels the `SpecContext` a setup node is handed when that node ends, which killed both goroutines and left the two live-update specs and the outage recovery assertion red; the outage spec's baseline is now read from the row set the server serves for the board's own query instead of a two-poll DOM plateau. Origin: the e2e stream harness shipped with the poll removal. The production path is unchanged.
