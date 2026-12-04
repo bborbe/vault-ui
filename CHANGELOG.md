@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: vault-ui now publishes darwin/linux amd64+arm64 binary archives through a GoReleaser pipeline and installs from a GoReleaser-generated `brew install --cask vault-ui` cask, replacing the retired Python-wheel cask; the cask's `postflight` keeps generating `~/.config/vault-ui/config.yaml` and the launchd agent, but now points `ProgramArguments` at the stable `$(brew --prefix)/bin/vault-ui` shim so `brew upgrade` no longer breaks the `KeepAlive` service
+
 ## v0.128.1
 
 - test: the board's row store is covered for a delete and a rename as well as an in-place patch — the App tests drive both through the `row_changed` event and assert the old card leaves, the new name appears, and neither costs a `/api/tasks` re-read

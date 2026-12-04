@@ -5,6 +5,9 @@ config.yaml
 /build/
 /bin/
 
+# GoReleaser output (snapshot builds and the generated cask land here)
+/dist/
+
 # Frontend build output. The directory must exist for go:embed to compile, so
 # its .gitkeep is committed and everything else is ignored.
 /frontend/dist/*

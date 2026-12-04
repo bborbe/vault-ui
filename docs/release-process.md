@@ -13,7 +13,7 @@ make e2e                         # the gate — must exit 0
 make run                         # serve it on :8000 for a manual look
 ```
 
-`make e2e` builds the binary, serves it on a free port against a throwaway vault, and drives the two scenarios — `scenarios/001-board-views-and-filters.md` and `scenarios/002-task-mutations.md` — in a real browser. **It needs the live board stopped:** the binary binds the admin port `:9090` unconditionally (spec 021 forbids a port knob), so the target refuses to start while `com.github.bborbe.vault-ui` holds it and prints the `launchctl bootout` / `bootstrap` pair to use.
+`make e2e` builds the binary, serves it on a free port against a throwaway vault, and drives the two scenarios — `scenarios/001-board-views-and-filters.md` and `scenarios/002-task-mutations.md` — in a real browser. **It runs alongside the live board.** The harness reserves a free admin port (`e2e/harness.go` § `freePort`) and passes it as `VAULT_UI_ADMIN_LISTEN`, which `pkg/factory/api.go` honours over the default `:9090`, so nothing has to be stopped first. (This page said the opposite until 2026-12-04, from a spec-021-era claim that the admin port had no knob; the knob exists.)
 
 A scenario that fails stops the merge: fix the regression, re-run `make e2e`. Do not merge with the suite red and do not narrow it to the files the diff touched — the board is one page, and a change to a filter or a column renders through code the diff did not name.
 
@@ -21,7 +21,7 @@ A scenario that fails stops the merge: fix the regression, re-run `make e2e`. Do
 
 `make precommit` runs `format vet test`, and none of it renders the page. The failure class this gate exists for is a render-time one: a caught render error reaches `showToast` plus a console line and nothing else, and an uncaught one leaves the page showing its last render — the `#ws-status` indicator reports WebSocket state, never render state, so a broken page reads as stale or dead. Both read as clean to a unit test. This is the same rule the development guide states for any served UI asset — precommit-green is not the page renders.
 
-The suite lives in `e2e/` and is deliberately outside `precommit` and outside CI: it needs Chromium and a free `:9090`, so it is a PR-time command, not a pre-commit hook. The browser-free half (`freePort`, the fixture seeder, the config writer) does run under `precommit`, so a broken harness fails fast instead of silently skipping.
+The suite lives in `e2e/` and is deliberately outside `precommit` and outside CI: it needs Chromium, so it is a PR-time command, not a pre-commit hook. The browser-free half (`freePort`, the fixture seeder, the config writer) does run under `precommit`, so a broken harness fails fast instead of silently skipping.
 
 ## What a scenario must carry
 
