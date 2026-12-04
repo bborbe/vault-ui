@@ -38,13 +38,8 @@ brew install --cask bborbe/tap/vault-ui
 The cask installs the released Go binary, generates `~/.config/vault-ui/config.yaml`
 from `vault-cli config list` when it is absent, and registers the launchd agent
 that serves `http://127.0.0.1:8000`. Upgrade with `brew upgrade --cask vault-ui`.
-Full service detail: `docs/launchd-service.md`.
 
-Building from source (`make build`) writes `~/Documents/workspaces/go/bin/vault-ui`
-and is for development only. `make build` runs the frontend build first and
-embeds the result; a bare `go build -o ~/Documents/workspaces/go/bin/vault-ui .`
-from a worktree embeds an empty `frontend/dist` and produces a binary that returns
-`{"detail":"Not Found"}` on every page while `/api/*` still answers 200.
+Building from source is for development; see `docs/launchd-service.md`.
 
 ## Usage
 
