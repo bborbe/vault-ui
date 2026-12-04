@@ -73,6 +73,15 @@ homebrew_casks:
     # while the same call succeeds unsandboxed. `install_steps` therefore cannot
     # bring the agent up, and the board would stay down until the next login.
     custom_block: |
+      # NOTE: this is a legacy `postflight` on purpose, not an oversight.
+      # Homebrew's `postflight_steps` DSL is the modern form, but those steps run
+      # inside Homebrew's seatbelt sandbox, whose profile carries
+      # `(deny mach-lookup)` with an allowlist that excludes launchd. Measured
+      # 2026-12-04 on Homebrew 7.0.19: `launchctl bootstrap` there fails
+      # `Bootstrap failed: 5: Input/output error`, while the identical call
+      # unsandboxed returns 0. The agent would never start. `brew style` flags
+      # this as Cask/InstallSteps; `brew install` does not, and the tap runs no
+      # CI. Revisit if Homebrew drops the legacy block.
       postflight do
         # The archive holds an unsigned binary; strip the download quarantine so
         # it runs without a Gatekeeper prompt on first launch.
