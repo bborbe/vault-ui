@@ -117,29 +117,34 @@ type backlinkList struct {
 // renders: the frontmatter-derived fields (priority, due/planned/defer dates,
 // blocked_by, jira, mode, claude_session_id) and the Open Questions section.
 type Task struct {
-	ID              string         `json:"id"`
-	Title           string         `json:"title"`
-	Path            string         `json:"path"`
-	Status          string         `json:"status"`
-	Phase           string         `json:"phase"`
-	TaskType        string         `json:"task_type"`
-	Stage           string         `json:"stage"`
-	Assignee        string         `json:"assignee"`
-	Goals           []string       `json:"goals"`
-	Cluster         *string        `json:"cluster"`
-	Flag            bool           `json:"flag"`
-	Vault           string         `json:"vault"`
-	UpdatedAt       string         `json:"updated_at"`
-	BlockedBy       []string       `json:"blocked_by"`
-	ClaudeSessionID *string        `json:"claude_session_id"`
-	DueDate         *string        `json:"due_date"`
-	PlannedDate     *string        `json:"planned_date"`
-	DeferDate       *string        `json:"defer_date"`
-	Priority        int            `json:"priority"`
-	Jira            *string        `json:"jira"`
-	Mode            *string        `json:"mode"`
-	Role            *string        `json:"role"`
-	OpenQuestions   []OpenQuestion `json:"open_questions"`
+	ID              string   `json:"id"`
+	Title           string   `json:"title"`
+	Path            string   `json:"path"`
+	Status          string   `json:"status"`
+	Phase           string   `json:"phase"`
+	TaskType        string   `json:"task_type"`
+	Stage           string   `json:"stage"`
+	Assignee        string   `json:"assignee"`
+	Goals           []string `json:"goals"`
+	Cluster         *string  `json:"cluster"`
+	Flag            bool     `json:"flag"`
+	Vault           string   `json:"vault"`
+	UpdatedAt       string   `json:"updated_at"`
+	BlockedBy       []string `json:"blocked_by"`
+	ClaudeSessionID *string  `json:"claude_session_id"`
+	DueDate         *string  `json:"due_date"`
+	PlannedDate     *string  `json:"planned_date"`
+	DeferDate       *string  `json:"defer_date"`
+	// CompletedDate is the page's frontmatter completed_date as vault-api renders
+	// it — YYYY-MM-DD or RFC3339, absent when the page carries none. Distinct from
+	// UpdatedAt on purpose: UpdatedAt moves whenever a page is re-indexed, so it
+	// cannot answer "when was this completed".
+	CompletedDate *string        `json:"completed_date"`
+	Priority      int            `json:"priority"`
+	Jira          *string        `json:"jira"`
+	Mode          *string        `json:"mode"`
+	Role          *string        `json:"role"`
+	OpenQuestions []OpenQuestion `json:"open_questions"`
 }
 
 // Goal is one vault-api goal item.
