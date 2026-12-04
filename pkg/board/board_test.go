@@ -719,6 +719,32 @@ var _ = Describe("ListTasks", func() {
 		Expect(responses).To(BeEmpty())
 	})
 
+	It("hides a completed task that carries no completion date, however fresh its index stamp", func() {
+		// The defect this guards: ModifiedDate is vault-api's updated_at, which moves
+		// whenever a page is re-indexed. Using it as a completion date made every
+		// completed row read as freshly done. A row with no completed_date must be
+		// hidden, not stamped.
+		h := newHarness(item("Undated", func(i *ops.TaskListItem) {
+			i.Status = "completed"
+			i.CompletedDate = ""
+			i.ModifiedDate = baseTime.Add(-time.Minute).Format(time.RFC3339)
+		}))
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(BeEmpty())
+	})
+
+	It("hides an old completion even when its index stamp is fresh", func() {
+		h := newHarness(item("Stale", func(i *ops.TaskListItem) {
+			i.Status = "completed"
+			i.CompletedDate = baseTime.Add(-48 * time.Hour).Format(time.RFC3339)
+			i.ModifiedDate = baseTime.Add(-time.Minute).Format(time.RFC3339)
+		}))
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(BeEmpty())
+	})
+
 	It("derives blocked and blockers from the status cache", func() {
 		h := newHarness(
 			item("Blocked", func(i *ops.TaskListItem) {

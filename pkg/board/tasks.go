@@ -769,13 +769,13 @@ func (b *board) visibleRow(
 ) (taskRow, bool, error) {
 	row := taskRow{item: item}
 	if item.Status == "completed" {
+		// Bound on the page's own completed_date, never on ModifiedDate. The
+		// fallback that used to stand here let an index stamp impersonate a
+		// completion time: ModifiedDate moves whenever a page is re-read, so every
+		// completed row read as freshly completed and the window admitted the whole
+		// history — 3,873 rows where the recent set belongs. A row whose page
+		// carries no completed_date is hidden rather than guessed at.
 		completedAt := parseFlexibleDate(item.CompletedDate)
-		if completedAt == nil {
-			if modifiedAt := parseDateTime(item.ModifiedDate); modifiedAt != nil {
-				value := modifiedAt.Time()
-				completedAt = &value
-			}
-		}
 		if completedAt != nil && !completedAt.Before(lookback) {
 			row.recentlyCompleted = true
 			done := "done"

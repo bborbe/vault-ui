@@ -253,6 +253,86 @@ func TestStubServesEventStream(t *testing.T) {
 	}
 }
 
+// TestStubWatcherOutlivesCallerContext pins the stub watcher's lifetime to the
+// stub, not to the context that started it. Ginkgo cancels the node's
+// SpecContext when BeforeSuite ends, so a watcher derived from it dies before
+// any spec runs and a fixture write never reaches the open board. This test
+// starts the stub with a cancelable caller context, opens the stream, cancels
+// that caller context, and then writes: a watcher that inherited the caller's
+// lifetime emits nothing and the read below times out.
+//
+// The stream is opened before the write on purpose: the stub has no replay, so
+// a frame emitted before the subscriber registers is dropped and the test
+// would flake. The stream's own context derives from Background, so cancelling
+// the caller context (the one startStub received) does not tear it down.
+func TestStubWatcherOutlivesCallerContext(t *testing.T) {
+	root := t.TempDir()
+	if err := seedFixture(context.Background(), root); err != nil {
+		t.Fatalf("seedFixture: %v", err)
+	}
+	callerCtx, cancelCaller := context.WithCancel(context.Background())
+	if err := startStub(callerCtx, root); err != nil {
+		cancelCaller()
+		t.Fatalf("startStub: %v", err)
+	}
+	defer stopStub()
+
+	streamCtx, cancelStream := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelStream()
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, stubURL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatalf("build events request: %v", err)
+	}
+	streamResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET events: %v", err)
+	}
+	defer func() { _ = streamResp.Body.Close() }()
+	if streamResp.StatusCode != http.StatusOK {
+		t.Fatalf("events status %d, want 200", streamResp.StatusCode)
+	}
+
+	// The node that started the stub has finished: cancel the context it
+	// passed. The watcher must keep running anyway.
+	cancelCaller()
+
+	title := "Outlives Caller Context Task"
+	if err := writeFixtureTask(streamCtx, root, title); err != nil {
+		t.Fatalf("writeFixtureTask: %v", err)
+	}
+
+	scanner := bufio.NewScanner(streamResp.Body)
+	var data string
+	for scanner.Scan() {
+		if line := scanner.Text(); strings.HasPrefix(line, "data: ") {
+			data = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("read events stream: %v", err)
+	}
+	if data == "" {
+		t.Fatalf("stream sent no data frame after the caller context was cancelled")
+	}
+	var change vaultapi.RowChange
+	if err := json.Unmarshal([]byte(data), &change); err != nil {
+		t.Fatalf("unmarshal row change: %v", err)
+	}
+	if change.Seq <= 0 {
+		t.Fatalf("expected Seq > 0, got %d", change.Seq)
+	}
+	if change.ID != title {
+		t.Fatalf("expected ID %q, got %q", title, change.ID)
+	}
+	if change.Kind != vaultapi.KindTask {
+		t.Fatalf("expected Kind %q, got %q", vaultapi.KindTask, change.Kind)
+	}
+	if change.Deleted {
+		t.Fatalf("expected Deleted false for a new file")
+	}
+}
+
 // TestDeferredFixturesAreRemovable proves the seeded deferred pages can be
 // removed, and that the probe can tell the difference — a cleanup assertion
 // that also passes with nothing seeded proves nothing. It runs without a
