@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - perf: the periodic vault-api poll is removed — freshness now comes from the pushed `/api/v1/events` stream, startup reads the sequence cursor then runs one full load before streaming, and REST is only the first view load and a resync catch-up
 - feat: vault-ui now consumes vault-api's sequence-numbered `GET /api/v1/events` stream, applies each row to its cache and forwards it as a typed `row_changed` event with a `since` cursor, gap detection and `resync` handling
 - feat: the board renders from one browser store keyed by `(kind, vault, id)` and patches a single row per `row_changed` event instead of reloading the view, so a row change keeps every other card's DOM node and issues no `/api/tasks` read; the pending optimistic overlay clears on the row's own applied frame, and a `board` wake-up reloads only when no write is pending
+- fix: the e2e fixture watcher and broadcaster started by prompt 200's stream harness now run on a suite-lifetime context instead of the Ginkgo `BeforeSuite` node's `SpecContext`, so a fixture write after setup reaches the open board; the outage spec's baseline is now anchored on the row set the server serves for the board's own query rather than a transient DOM count, making it independent of spec order; a plain-Go test pins the watcher's lifetime, and the production path is unchanged
 
 ## v0.125.8
 
