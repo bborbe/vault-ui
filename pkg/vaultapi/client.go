@@ -135,6 +135,11 @@ type Task struct {
 	DueDate         *string        `json:"due_date"`
 	PlannedDate     *string        `json:"planned_date"`
 	DeferDate       *string        `json:"defer_date"`
+	// CompletedDate is the page's frontmatter completed_date as vault-api renders
+	// it — YYYY-MM-DD or RFC3339, absent when the page carries none. Distinct from
+	// UpdatedAt on purpose: UpdatedAt moves whenever a page is re-indexed, so it
+	// cannot answer "when was this completed".
+	CompletedDate   *string        `json:"completed_date"`
 	Priority        int            `json:"priority"`
 	Jira            *string        `json:"jira"`
 	Mode            *string        `json:"mode"`

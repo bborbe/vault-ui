@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the Done column bounds on the page's `completed_date` instead of the index stamp, so the board shows the recently-completed set rather than every completed task ever filed.** `visibleRow` fell back to `modified_date` whenever a completed row carried no completion date, and `modified_date` is vault-api's `updated_at`, which moves whenever a page is re-indexed rather than when it was completed. Measured before the change: 3,873 completed rows rendered for a four-vault board whose `LookbackHours` window is 8, all of them stamped inside one 14-minute window. The projection now carries `completed_date` end to end (vault-api → `Task` → `TaskListItem`), and a row whose page carries none is hidden rather than guessed at — 426 of the 1,182 completed files in `seibert-brogrammers` have no date and correctly leave the board.
+
 ## v0.128.1
 
 - test: the board's row store is covered for a delete and a rename as well as an in-place patch — the App tests drive both through the `row_changed` event and assert the old card leaves, the new name appears, and neither costs a `/api/tasks` re-read
