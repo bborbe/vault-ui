@@ -107,7 +107,7 @@ func listenStub(ctx context.Context) error {
 	addr := strings.TrimPrefix(stubURL, "http://")
 	stubServer = &http.Server{Addr: addr, Handler: stubHandler()}
 	go func() { _ = stubServer.ListenAndServe() }()
-	startStubWatcher(ctx)
+	startStubWatcher()
 	return waitStub(ctx)
 }
 
@@ -115,8 +115,21 @@ func listenStub(ctx context.Context) error {
 // emits a row event per new or changed page, plus the broadcaster that fans
 // those frames out to the live streams. The baseline is taken now, so files
 // seeded before the stub started emit nothing — only a mid-run change does.
-func startStubWatcher(ctx context.Context) {
-	watcherCtx, cancel := context.WithCancel(ctx)
+//
+// The watcher's lifetime is the stub's, not the caller's. BeforeSuite hands
+// startStub the node's SpecContext, which Ginkgo cancels as soon as the node
+// finishes; deriving from it killed the loop immediately after BeforeSuite and
+// no fixture write ever reached the board. Deriving from Background makes the
+// stub outlive the node that started it, while stopStub/restartStub still own
+// the cancel.
+func startStubWatcher() {
+	// A Background-derived context never self-cancels, so a restart that
+	// overwrote stubCancel without cancelling the old pair would orphan the
+	// previous watcher and broadcaster for the rest of the suite.
+	if stubCancel != nil {
+		stubCancel()
+	}
+	watcherCtx, cancel := context.WithCancel(context.Background())
 	stubCancel = cancel
 	baseline := snapshotFixture()
 	go runStubWatcher(watcherCtx, baseline)

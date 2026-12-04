@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the e2e fixture vault-api's watcher and broadcaster are started on a suite-lifetime context, so a fixture write after `BeforeSuite` actually emits a `row_changed` frame — Ginkgo cancels the `SpecContext` a setup node is handed when that node ends, which killed both goroutines and left the two live-update specs and the outage recovery assertion red; the outage spec's baseline is now read from the row set the server serves for the board's own query instead of a two-poll DOM plateau. Origin: the e2e stream harness shipped with the poll removal. The production path is unchanged.
+
 ## v0.129.0
 
 - fix: **the Done column bounds on the page's `completed_date` instead of the index stamp.** `visibleRow` fell back to `modified_date` whenever a completed row carried no completion date, and `modified_date` is vault-api's `updated_at`, which moves whenever a page is re-indexed rather than when it was completed. Measured before the change: 3,873 completed rows rendered for a four-vault board whose `LookbackHours` window is 8, all of them stamped inside one 14-minute window. The projection now carries `completed_date` end to end (vault-api → `Task` → `TaskListItem`), and a row whose page carries none is hidden rather than guessed at — 426 of the 1,182 completed files in `seibert-brogrammers` have no date and leave the board. ⚠️ **Consequence worth knowing:** the board now trusts the page's own `completed_date`, so a completion written *without* stamping that field — a hand frontmatter edit, a script flipping `status` alone — is invisible in Done until the date is added. There is no fallback that can separate a five-minute-old unstamped completion from a two-year-old one, and inventing one is the defect this removes. Backfilling the field, or making every writer stamp it, is the follow-up.
