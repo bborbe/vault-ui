@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.131.0
 
 - feat: the board header shows a sync badge counting operator writes (flag, assignee, status, phase) the server has not yet confirmed — hidden at zero, amber after 10 s, red once a write fails or times out; hover or click lists each write with card title, field → value, age and state. A refused write keeps its reason on screen for 60 s, and a write whose 30 s overlay expires unconfirmed is shown as timed out instead of being dropped silently.
 
