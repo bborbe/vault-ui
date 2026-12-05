@@ -125,6 +125,7 @@ export default function Toolbar({
   assigneeOptions,
   humanCount,
   connected,
+  syncSlot,
   onChange,
   onRefresh,
 }: {
@@ -133,6 +134,7 @@ export default function Toolbar({
   assigneeOptions: { named: string[]; hasUnassigned: boolean };
   humanCount: number;
   connected: boolean;
+  syncSlot?: ReactNode;
   onChange: (patch: Partial<BoardState>) => void;
   onRefresh: () => void;
 }) {
@@ -416,6 +418,8 @@ export default function Toolbar({
             </label>
           </div>
         </Dropdown>
+
+        {syncSlot}
 
         <span
           id="ws-status"
