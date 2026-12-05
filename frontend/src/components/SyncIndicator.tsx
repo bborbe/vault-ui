@@ -20,6 +20,15 @@ export default function SyncIndicator({ log, now }: { log: SyncEntry[]; now: num
   const ref = useRef<HTMLDivElement>(null);
   const { count, level } = summarize(log, now);
 
+  // An emptied badge unmounts its list; drop the pin so the next write does
+  // not reopen it unasked.
+  useEffect(() => {
+    if (count === 0) {
+      setPinned(false);
+      setHover(false);
+    }
+  }, [count]);
+
   useEffect(() => {
     if (!pinned) return;
     const onDocumentClick = (event: MouseEvent) => {

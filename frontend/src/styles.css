@@ -382,7 +382,7 @@ h1 {
 .sync-list {
     position: absolute;
     right: 0;
-    top: calc(100% + 6px);
+    top: 100%;
     z-index: 50;
     min-width: 420px;
     max-height: 360px;
