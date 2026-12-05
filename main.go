@@ -20,6 +20,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/fdlimit"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
+	"github.com/bborbe/vault-ui/pkg/managerresolver"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionstate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -98,9 +99,13 @@ func execute(ctx context.Context) error {
 	if err != nil {
 		return errors.Wrap(ctx, err, "root frontend dist")
 	}
+	// The manager gate is resolved once at startup, so a board approval obeys
+	// the same require_manager_on_approve config the CLI does. A config change
+	// takes effect on restart.
+	managerResolver := managerresolver.New(loader).For(ctx)
 	apiHandler := factory.CreateAPIHandler(
 		loader, configPath, paneResolver, launches, locks, homeDir, readiness, manager,
-		hub, sessionSnapshot, writeQueue, vaultSource, holds, dist,
+		hub, sessionSnapshot, writeQueue, vaultSource, holds, dist, managerResolver,
 	)
 
 	// One page index for the process: the cleanup sweep's task, goal and topic

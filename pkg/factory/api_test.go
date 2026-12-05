@@ -82,6 +82,7 @@ func newTestAPIHandlerWithManager(
 		source,
 		nil,
 		testDist(),
+		nil,
 	)
 }
 

@@ -120,7 +120,12 @@ func cleanupSweepParams(
 // Its list operation reads through listStore — the process-wide page index — so
 // a warm pass opens no vault file; every other operation keeps its own storage.
 func cleanupOpsFor(vault vaultconfig.Vault, listStore storage.PageStorage) cleanup.VaultOps {
-	return newCleanupVaultOps(vaultCLIConfig(vault), vaultOpsFactory(vault, listStore))
+	return newCleanupVaultOps(
+		vaultCLIConfig(vault),
+		// The cleanup sweep never approves, so it passes no manager gate: a nil
+		// resolver keeps it from reading the gate config.
+		vaultOpsFactory(vault, listStore, nil),
+	)
 }
 
 // cleanupVaultOps adapts a vault's vault-cli OpSet to the cleanup sweep's

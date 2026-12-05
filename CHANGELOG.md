@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: board approvals now obey vault-cli's `require_manager_on_approve` config — a task dragged to planning is refused when its goal resolves no live manager, a successful approval records `manager_at_approval`, and the gate is resolved once at startup so a config change takes effect on restart
+
 ## v0.130.0
 
 - feat: vault-ui now publishes darwin/linux amd64+arm64 binary archives through a GoReleaser pipeline and installs from a GoReleaser-generated `brew install --cask vault-ui` cask, replacing the retired Python-wheel cask; the cask's `postflight` keeps generating `~/.config/vault-ui/config.yaml` and the launchd agent, but now points `ProgramArguments` at the stable `$(brew --prefix)/bin/vault-ui` shim so `brew upgrade` no longer breaks the `KeepAlive` service

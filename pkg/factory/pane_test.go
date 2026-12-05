@@ -118,6 +118,7 @@ func paneHandler(
 		events.NewHub(),
 		sessionSnapshot, startWriteQueue(), source, nil,
 		fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<!doctype html><html></html>")}},
+		nil,
 	)
 }
 
