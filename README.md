@@ -132,6 +132,15 @@ Moves a task to `phase` and mirrors its `status`. The body carries `phase`
 phases), and `answers` (optional). The write is queued, so the route answers
 **202** before the vault file is touched.
 
+The `todo` → `planning` move is the operator's approval and obeys vault-cli's
+manager gate. When `require_manager_on_approve` is set in vault-cli's config (not
+in vault-ui's `config.yaml.example`), a task whose goal resolves no live manager
+is refused and nothing is written; a successful approval records the manager in
+`manager_at_approval` beside `approved_by` and `approved_at`. The gate is
+resolved once at startup, so changing the key takes effect on restart. With the
+key absent or false the gate stays off and the approval writes no
+`manager_at_approval`, exactly as before.
+
 `answers` is an optional array of `{index, answer}` pairs recording the
 operator's answers to the task's `Open Questions` section, where `index` is the
 1-based position of the item in that section. It is only meaningful on the

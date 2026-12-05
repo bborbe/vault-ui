@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: board approvals now obey vault-cli's `require_manager_on_approve` config — a task dragged to planning is refused when its goal resolves no live manager, a successful approval records `manager_at_approval`, and the gate is resolved once at startup so a config change takes effect on restart
+
 ## v0.131.0
 
 - feat: the board header shows a sync badge counting operator writes (flag, assignee, status, phase) the server has not yet confirmed — hidden at zero, amber after 10 s, red once a write fails or times out; hover or click lists each write with card title, field → value, age and state. A refused write keeps its reason on screen for 60 s, and a write whose 30 s overlay expires unconfirmed is shown as timed out instead of being dropped silently.

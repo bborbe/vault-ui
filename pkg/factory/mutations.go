@@ -51,18 +51,26 @@ func vaultCLIConfig(vault vaultconfig.Vault) *config.Vault {
 // mutationOpsFactory builds a vault-cli op set for one resolved vault, wiring
 // the session starter and resumer from the vault's claude script. Its list
 // reads stay on disk: the mutation path must see the file it just wrote.
-func mutationOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
+func mutationOpsFactory(
+	vault vaultconfig.Vault, managerResolver ops.ManagerResolver,
+) vaultui.OpSet {
 	cliVault := vaultCLIConfig(vault)
 	return vaultOpsFactory(
 		vault,
 		storage.NewPageStorage(storage.NewConfigFromVault(cliVault)),
+		managerResolver,
 	)
 }
 
 // vaultOpsFactory builds the op set for one resolved vault with the given list
 // store. mutationOpsFactory passes a disk-backed store; cleanupOpsFor passes the
-// process-wide page index.
-func vaultOpsFactory(vault vaultconfig.Vault, listStore storage.PageStorage) vaultui.OpSet {
+// process-wide page index. managerResolver is the manager gate the approval
+// operation uses; cleanupOpsFor passes nil because the sweep never approves.
+func vaultOpsFactory(
+	vault vaultconfig.Vault,
+	listStore storage.PageStorage,
+	managerResolver ops.ManagerResolver,
+) vaultui.OpSet {
 	cliVault := vaultCLIConfig(vault)
 	locker := ops.NewSessionLocker()
 	starter := ops.NewClaudeSessionStarter(vault.ClaudeScript, locker)
@@ -84,6 +92,7 @@ func vaultOpsFactory(vault vaultconfig.Vault, listStore storage.PageStorage) vau
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
 		launcherFactory,
+		managerResolver,
 	)
 }
 
@@ -115,10 +124,13 @@ func CreateMutationService(
 	writeQueue mutations.WriteQueue,
 	refresher mutations.Refresher,
 	pending mutations.PendingRecorder,
+	managerResolver ops.ManagerResolver,
 ) mutations.Service {
 	return mutations.New(mutations.Deps{
-		Config:    &mutationConfigProvider{loader: loader, configPath: configPath},
-		Ops:       mutationOpsFactory,
+		Config: &mutationConfigProvider{loader: loader, configPath: configPath},
+		Ops: func(vault vaultconfig.Vault) vaultui.OpSet {
+			return mutationOpsFactory(vault, managerResolver)
+		},
 		Launch:    launches,
 		Locks:     locks,
 		Publisher: publisher,
