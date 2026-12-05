@@ -7,6 +7,7 @@ created: "2026-12-05T02:05:00Z"
 queued: "2026-12-05T01:42:48Z"
 started: "2026-12-05T01:43:43Z"
 completed: "2026-12-05T01:49:38Z"
+pr-url: https://github.com/bborbe/vault-ui/pull/310
 branch: dark-factory/201-ui-approve-manager-gate
 ---
 
