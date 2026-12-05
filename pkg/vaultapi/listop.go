@@ -95,6 +95,7 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 		ClaudeSessionID: v.ClaudeSessionID,
 		Phase:           v.Phase,
 		ModifiedDate:    t.UpdatedAt,
+		CompletedDate:   deref(t.CompletedDate),
 		Goals:           t.Goals,
 		Flag:            v.Flag,
 		BlockedBy:       t.BlockedBy,

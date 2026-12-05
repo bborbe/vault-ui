@@ -1,0 +1,151 @@
+// The board's row store. Pure functions only: no DOM, no fetch. The store is
+// one list of rows keyed by (kind, lower-cased vault, id); a `row_changed`
+// event replaces, removes or inserts exactly one row and leaves every other
+// row's object identity untouched, so React re-renders only the changed card.
+import type { Card, CardKind, View } from "./model";
+
+// RowChange is the `row_changed` payload: vault-api's envelope forwarded
+// verbatim by the server. `item` is the raw REST item, not a board response, so
+// the store maps it onto the row shape client-side.
+export interface RowChange {
+  seq: number;
+  vault: string;
+  kind: CardKind;
+  id: string;
+  path: string;
+  deleted: boolean;
+  item: Record<string, unknown>;
+}
+
+// storeKey is the store identity: kind, lower-cased vault, and id. The event's
+// raw vault may differ from a loaded row's display vault only by case, so the
+// lower-casing makes the lookup case-insensitive.
+export function storeKey(kind: CardKind, vault: string, id: string): string {
+  return `${kind}\u0000${vault.toLowerCase()}\u0000${id}`;
+}
+
+// kindOfView maps the view name to the entity kind a row carries.
+export function kindOfView(view: View): CardKind {
+  return view === "goals" ? "goal" : view === "topics" ? "topic" : "task";
+}
+
+// The frontmatter keys the row shape owns. Anything else on the raw item —
+// path, updated_at, vault, task_type, stage, cluster — is deliberately not
+// copied: the display vault and the derived keys must survive an edit.
+const ITEM_KEYS = [
+  "id",
+  "title",
+  "status",
+  "phase",
+  "priority",
+  "assignee",
+  "goals",
+  "flag",
+  "blocked_by",
+  "defer_date",
+  "planned_date",
+  "due_date",
+  "claude_session_id",
+  "jira",
+  "mode",
+  "role",
+  "open_questions",
+] as const;
+
+// pickItem copies only the frontmatter keys the row shape owns.
+export function pickItem(item: Record<string, unknown>): Record<string, unknown> {
+  const picked: Record<string, unknown> = {};
+  for (const key of ITEM_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(item, key)) picked[key] = item[key];
+  }
+  return picked;
+}
+
+// obsidianFromPath builds the same deep link board.ObsidianURL does. The vault
+// is the raw vault-cli name, which is what the server's link uses.
+export function obsidianFromPath(vault: string, path: string): string {
+  return `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(path)}`;
+}
+
+// defaults supplies the response defaults a raw item lacks.
+function defaults(_kind: CardKind): Record<string, unknown> {
+  return {
+    blocked: false,
+    blockers: [],
+    upcoming: false,
+    deferred: false,
+    recently_completed: false,
+    goals: [],
+  };
+}
+
+// withCompleted is the one completed-row derivation both branches share. Only a
+// task moves to Done on completion (the server's phaseOverride); a completed
+// goal or topic keeps its own phase. Without it a task completed from the board
+// would stay in its old column.
+function withCompleted(
+  kind: CardKind,
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  if (kind === "task" && row.status === "completed") {
+    return { ...row, phase: "done", recently_completed: true };
+  }
+  return { ...row, recently_completed: false };
+}
+
+// rowMatchesChange reports whether a stored row is the one a change names.
+// Identity is the row's id plus the RAW vault from its obsidian_url: the event's
+// `vault` is the raw vault-cli name while a loaded row's `vault` is the display
+// name (which a vault_name override can change), so the display vault cannot be
+// compared. The link carries the raw vault, so that is the comparable identity.
+export function rowMatchesChange(row: Card, change: RowChange): boolean {
+  const stored = row as unknown as Record<string, unknown>;
+  if (String(stored.id) !== change.id) return false;
+  const url = stored.obsidian_url as string | undefined;
+  if (!url) return false;
+  try {
+    const vault = new URL(url).searchParams.get("vault") ?? "";
+    return vault.toLowerCase() === change.vault.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+// applyRowChange returns a new list with exactly the changed row replaced,
+// removed (deleted) or inserted (a create/rename), leaving every other row's
+// object identity unchanged.
+export function applyRowChange(cards: Card[], change: RowChange): Card[] {
+  const index = cards.findIndex((row) => rowMatchesChange(row, change));
+
+  if (change.deleted) {
+    if (index === -1) return cards;
+    return [...cards.slice(0, index), ...cards.slice(index + 1)];
+  }
+
+  const item = change.item ?? {};
+
+  if (index !== -1) {
+    const row = cards[index] as unknown as Record<string, unknown>;
+    const updated = withCompleted(change.kind, {
+      ...row,
+      ...pickItem(item),
+      modified_date: item.updated_at ?? row.modified_date,
+    });
+    const next = [...cards];
+    next[index] = updated as unknown as Card;
+    return next;
+  }
+
+  const vault = (item.vault as string | undefined) ?? change.vault;
+  const inserted = withCompleted(change.kind, {
+    ...defaults(change.kind),
+    ...pickItem(item),
+    id: change.id,
+    title: (item.title as string | undefined) ?? change.id,
+    vault,
+    obsidian_url: obsidianFromPath(vault, change.path),
+    modified_date: item.updated_at,
+    open_questions: item.open_questions ?? [],
+  });
+  return [...cards, inserted as unknown as Card];
+}

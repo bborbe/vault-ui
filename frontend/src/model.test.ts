@@ -9,6 +9,7 @@ import {
   extractJira,
   itemKey,
   matchesAssignee,
+  matchesBoardFilters,
   pageUrlFromObsidianUrl,
   priorityValue,
   sortCards,
@@ -138,6 +139,60 @@ describe("matchesAssignee", () => {
   it("treats a missing assignee as the unassigned token", () => {
     expect(matchesAssignee([""], { id: "a", title: "a" } as never)).toBe(true);
     expect(matchesAssignee(["e2e"], { id: "a", title: "a" } as never)).toBe(false);
+  });
+});
+
+describe("matchesBoardFilters", () => {
+  const filters = {
+    vaults: [],
+    assignees: [],
+    statuses: [],
+    roles: [],
+    goals: [],
+    liveOnly: false,
+  };
+  const task = (overrides: Record<string, unknown>) =>
+    ({ id: "t", title: "t", status: "in_progress", vault: "V", ...overrides }) as never;
+
+  it("matches every row when no filter is set", () => {
+    expect(matchesBoardFilters(task({}), filters)).toBe(true);
+  });
+
+  it("excludes a row by assignee, goal, live-only, status and vault", () => {
+    expect(
+      matchesBoardFilters(task({ assignee: "bob" }), { ...filters, assignees: ["eve"] }),
+    ).toBe(false);
+    expect(matchesBoardFilters(task({ goals: ["g1"] }), { ...filters, goals: ["g2"] })).toBe(
+      false,
+    );
+    expect(
+      matchesBoardFilters(task({ session_state: null }), { ...filters, liveOnly: true }),
+    ).toBe(false);
+    expect(
+      matchesBoardFilters(task({ status: "backlog" }), {
+        ...filters,
+        statuses: ["in_progress"],
+      }),
+    ).toBe(false);
+    expect(matchesBoardFilters(task({ vault: "Other" }), { ...filters, vaults: ["V"] })).toBe(
+      false,
+    );
+  });
+
+  it("keeps a row that satisfies every filter", () => {
+    expect(
+      matchesBoardFilters(
+        task({ assignee: "bob", goals: ["g1"], session_state: "live", vault: "v" }),
+        {
+          vaults: ["V"],
+          assignees: ["bob"],
+          statuses: ["in_progress"],
+          roles: [],
+          goals: ["g1"],
+          liveOnly: true,
+        },
+      ),
+    ).toBe(true);
   });
 });
 

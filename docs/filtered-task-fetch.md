@@ -1,13 +1,13 @@
 # Filtered task fetch — request set, baselines and lazy views
 
 This is the durable record for spec 042 ([[042-filtered-task-fetch]]): what the
-board's vault-api poll requests, the measured size of each query, and the rules
-that keep every status view correct now that the poll no longer holds the whole
-corpus.
+board's full vault-api load requests, the measured size of each query, and the
+rules that keep every status view correct now that the load no longer holds the
+whole corpus.
 
-## The poll's two task queries
+## The full load's two task queries
 
-Every poll (`Source.poll`, `pkg/vaultapi/source.go`) issues exactly two
+Each full load (`Source.poll`, `pkg/vaultapi/source.go`) issues exactly two
 `GET /api/v1/tasks` requests and no unfiltered one:
 
 1. **Default-status union**
@@ -29,11 +29,11 @@ not rendered as completed. `pkg/vaultapi/source_filter_internal_test.go` pins
 the request set with a recording client and `pkg/vaultapi/client_internal_test.go`
 pins the wire shape (path and repeated `status` parameters).
 
-The poll logs each request URL at Info (`vault-api poll tasks: GET ...`), so the
-cadence and the filters are observable from the operator's log.
+The load logs each request URL at Info (`vault-api poll tasks: GET ...`), so the
+filters and each load are observable from the operator's log.
 
-If either query fails the poll returns before swapping the cache: the previous
-poll's rows for **both** queries keep serving and `Unavailable()` reports true.
+If either query fails the load returns before swapping the cache: the previous
+load's rows for **both** queries keep serving and `Unavailable()` reports true.
 A half-swapped set is never published.
 
 ## Baselines
@@ -60,9 +60,9 @@ The default poll therefore transfers under 5 MB, while `aborted` alone would be
 `aborted` is excluded from the default poll and fetched per request when the
 operator selects it (`Source.TasksForStatus`). The request is
 `GET /api/v1/tasks?status=aborted&vault=<vault>` and its rows are derived and
-appended to the snapshot for that response only; the poll cache is untouched.
-Because the fetch is per request, a poll tick cannot empty the Aborted view, and
-the rows are still present after any number of polls.
+appended to the snapshot for that response only; the load cache is untouched.
+Because the fetch is per request, a full load cannot empty the Aborted view, and
+the rows are still present across any number of loads.
 
 ## Absent-blocker rule
 
@@ -78,7 +78,7 @@ The assignee dropdown no longer walks the (now smaller) task snapshot, because a
 name that appears only on a completed or aborted row would vanish. It reads
 vault-api's `GET /api/v1/assignees?vault=<vault>` (`{"named": [...],
 "has_unassigned": bool}`), narrowed to the selected vaults and unioned with the
-pending-write overlay so an optimistic assignee write shows before the next poll.
+pending-write overlay so an optimistic assignee write shows before the next load.
 
 ## See also
 

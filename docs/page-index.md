@@ -145,7 +145,7 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
   re-read of that file. An event whose path is not a single plain filename
   directly inside its folder costs one stat-diff of that folder instead.
 - A missed watcher event is repaired by the rescan within `RescanInterval`
-  (50 s) plus the poll granularity plus one stat-diff — under 60 s normally. If
+  (50 s) plus one stat-diff — under 60 s normally. If
   a listing or a read hangs, each storage call is bounded by `rebuildTimeout`
   (2 min), so the worst case is the rescan interval plus that timeout. The 60 s
   ceiling holds for every change to a file's presence, size, modification time
@@ -251,6 +251,8 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
 
 ## Frame ordering
 
+- vault-api's row stream is consumed and forwarded as `row_changed` only after
+  the row is applied to the source cache; see [event-stream](event-stream.md).
 - A task/goal watcher event's WebSocket frame is sent only after a read that
   started after that event has been applied, so a client that re-fetches on the
   frame sees fresh data.

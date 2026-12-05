@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,13 +21,11 @@ import (
 	"github.com/golang/glog"
 )
 
-// DefaultPollInterval is how often the source refetches vault-api.
-const DefaultPollInterval = 10 * time.Second
-
-// Source polls vault-api, caches the fetched lists per vault, and advances a
-// per-vault revision whenever that vault's list content changes. It is both the
-// board's task/goal/topic read source and its board.IndexRevisions: vault-api
-// has no push revision signal, so this poll is the freshness model.
+// Source caches the fetched lists per vault and advances a per-vault revision
+// whenever that vault's list content changes. It is both the board's
+// task/goal/topic read source and its board.IndexRevisions. The cache is filled
+// by the EventStream's initial load and by a resync catch-up; between those the
+// stream applies pushed row changes to it, so it is the freshness model.
 //
 // Each vault carries two monotonic counters. The page revision covers every
 // field of the vault's tasks, goals and topics except the two session-volatile
@@ -38,9 +37,8 @@ const DefaultPollInterval = 10 * time.Second
 // counters, and the counters are keyed by the vault-api vault name the list
 // reads already take.
 type Source struct {
-	client   Client
-	interval time.Duration
-	clock    libtime.CurrentDateTimeGetter
+	client Client
+	clock  libtime.CurrentDateTimeGetter
 
 	// completedLookback is the completed-status window the poll requests. It
 	// mirrors board.LookbackHours: the board only renders a completed task that
@@ -48,10 +46,8 @@ type Source struct {
 	// bytes.
 	completedLookback time.Duration
 
-	onChange func()
-
-	// refreshMu serialises whole polls (fetch + swap) across the ticker and
-	// Refresh callers.
+	// refreshMu serialises whole loads (fetch + swap) across the initial load,
+	// resyncs and the mutation service's Refresh callers.
 	refreshMu sync.Mutex
 
 	mu sync.RWMutex
@@ -65,21 +61,26 @@ type Source struct {
 	// vaults vault-api reported serving. Nil means no coverage claim (no poll
 	// yet, or a server that predates the field); an empty non-nil slice means
 	// it serves nothing.
-	vaults      []string
-	loaded      bool
+	vaults []string
+	loaded bool
+	// unavailable records that the last full load failed. streamDown records
+	// that the event stream is currently disconnected. Unavailable reports
+	// either, so a stream reconnect cannot clear the banner while the cache
+	// still holds a failed load's last-good rows.
 	unavailable bool
+	streamDown  bool
 
 	// pending lays board writes vault-api has not reflected yet over the
 	// cached rows the list path serves.
 	pending *Overlay
 }
 
-// NewSource returns a Source polling client every DefaultPollInterval. clock
-// supplies the `now` the completed-status lookback is measured from.
+// NewSource returns a Source for the vault-api client. The EventStream's initial
+// load and resyncs fill it. clock supplies the `now` the completed-status
+// lookback is measured from.
 func NewSource(client Client, clock libtime.CurrentDateTimeGetter) *Source {
 	return &Source{
 		client:            client,
-		interval:          DefaultPollInterval,
 		clock:             clock,
 		completedLookback: 8 * time.Hour,
 		revisions:         map[string]*vaultRevision{},
@@ -88,12 +89,11 @@ func NewSource(client Client, clock libtime.CurrentDateTimeGetter) *Source {
 }
 
 // NewSourceFromData returns a Source primed with fixed data and a non-zero
-// revision, without a client or a poller. It is the test seam: production uses
-// NewSource + Run. vaults is the coverage set: nil means unknown, an empty
-// non-nil slice means the source serves nothing.
+// revision, without a client. It is the test seam: production uses NewSource
+// and fills it through the EventStream. vaults is the coverage set: nil means
+// unknown, an empty non-nil slice means the source serves nothing.
 func NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source {
 	s := &Source{
-		interval:          DefaultPollInterval,
 		clock:             libtime.NewCurrentDateTime(),
 		completedLookback: 8 * time.Hour,
 		tasks:             tasks,
@@ -123,15 +123,6 @@ func (s *Source) RecordPending(vault, kind, id string, fields PendingFields) {
 	s.pending.Record(vault, kind, id, fields)
 }
 
-// SetOnChange installs the callback run after a poll observes changed content.
-// The poll calls it outside its own lock, after the new lists and revision are
-// visible to readers, so a callback that re-reads the board sees fresh data.
-func (s *Source) SetOnChange(onChange func()) {
-	s.mu.Lock()
-	s.onChange = onChange
-	s.mu.Unlock()
-}
-
 // Client returns the source's vault-api client. The page view reads its page
 // and backlink data through it, so the factory can wire the page service from
 // the same client the board polls with.
@@ -148,33 +139,202 @@ func (s *Source) BaseURL() string {
 	return s.client.BaseURL()
 }
 
-// Run polls until ctx is done. Its first poll runs synchronously so the board
-// has data as soon as the run group starts serving.
-func (s *Source) Run(ctx context.Context) error {
-	_ = s.poll(ctx)
-	ticker := time.NewTicker(s.interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			_ = s.poll(ctx)
-		}
-	}
-}
-
-// Refresh runs one poll synchronously and returns the first fetch error. The
-// mutation service calls it after a write so the next read of the cache sees the
-// write instead of the pre-write rows the 10s ticker has not replaced yet. It is
-// safe to call concurrently with Run: the cache is only swapped under the lock,
-// and refreshMu serialises overlapping polls so a stale fetch cannot overwrite a
-// newer one.
+// Refresh runs one full load synchronously and returns the first fetch error.
+// The EventStream's initial load and resyncs call it, as does the mutation
+// service after a write so the next read of the cache sees the write instead of
+// the pre-write rows the cache has not replaced yet. It is safe to call
+// concurrently: the cache is only swapped under the lock, and refreshMu
+// serialises overlapping loads so a stale fetch cannot overwrite a newer one.
 func (s *Source) Refresh(ctx context.Context) error {
 	if s.client == nil {
 		return nil
 	}
 	return s.poll(ctx)
+}
+
+// ApplyRowChange applies one row event to the cache: a present item is upserted
+// into the polled set, a deleted item is dropped, and the vault's page revision
+// advances so the task-list snapshot rebuilds on its next read.
+//
+// The event re-derives one row. The cached slice is copied under the lock, so
+// the work is O(n) in the cached row count, not O(1); it does not recompute the
+// vault hashes: a later load's advanceRevisionsLocked harmlessly re-bumps on its
+// stale hash, so the event's bump and the load's bump both rebuild once each
+// rather than risk missing a change.
+func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
+	var (
+		task  Task
+		goal  Goal
+		topic Topic
+	)
+	switch change.Kind {
+	case KindTask:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &task); err != nil {
+				return errors.Wrapf(ctx, err, "decode task row seq %d", change.Seq)
+			}
+		}
+	case KindGoal:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &goal); err != nil {
+				return errors.Wrapf(ctx, err, "decode goal row seq %d", change.Seq)
+			}
+		}
+	case KindTopic:
+		if !change.Deleted {
+			if err := json.Unmarshal(change.Item, &topic); err != nil {
+				return errors.Wrapf(ctx, err, "decode topic row seq %d", change.Seq)
+			}
+		}
+	default:
+		return errors.Errorf(ctx, "unknown row kind %q", change.Kind)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pageChanged := true
+	switch change.Kind {
+	case KindTask:
+		existing, found := findTask(s.tasks, change.Vault, change.ID)
+		s.tasks = dropTask(s.tasks, change.Vault, change.ID)
+		if !change.Deleted && s.taskInPolledSet(task) {
+			s.tasks = append(s.tasks, task)
+		}
+		// A task change that moved only updated_at / claude_session_id takes the
+		// board's cheap session refresh; bumping the page revision would rebuild
+		// the whole vault's task snapshot for a session write.
+		if !change.Deleted && found && !taskPageChanged(existing, task) {
+			pageChanged = false
+		}
+	case KindGoal:
+		s.goals = dropGoal(s.goals, change.Vault, change.ID)
+		if !change.Deleted {
+			s.goals = append(s.goals, goal)
+		}
+	case KindTopic:
+		s.topics = dropTopic(s.topics, change.Vault, change.ID)
+		if !change.Deleted {
+			s.topics = append(s.topics, topic)
+		}
+	}
+	s.bumpRevisionLocked(change.Vault, pageChanged)
+	return nil
+}
+
+// findTask returns the cached task matching vault and id.
+func findTask(tasks []Task, vault, id string) (Task, bool) {
+	for _, t := range tasks {
+		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+			return t, true
+		}
+	}
+	return Task{}, false
+}
+
+// taskPageChanged reports whether the page-derived fields of two task rows
+// differ. The two session-volatile fields are masked first, so a session-only
+// move is not a page change.
+func taskPageChanged(a, b Task) bool {
+	a.UpdatedAt, b.UpdatedAt = "", ""
+	a.ClaudeSessionID, b.ClaudeSessionID = nil, nil
+	return !reflect.DeepEqual(a, b)
+}
+
+// taskInPolledSet reports whether a task belongs in the polled cache: every
+// open status, plus a completion inside the lookback window. An unparseable
+// updated_at counts as in-set so a malformed timestamp does not hide a row.
+// polledOpenStatuses are the task statuses the poll fetches unconditionally.
+// The event path's in-set predicate reads the same list, so the two cannot drift.
+var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlog"}
+
+func (s *Source) taskInPolledSet(t Task) bool {
+	if slices.Contains(polledOpenStatuses, t.Status) {
+		return true
+	}
+	if t.Status != "completed" {
+		return false
+	}
+	updated, err := time.Parse(time.RFC3339, t.UpdatedAt)
+	if err != nil {
+		return true
+	}
+	lookback := s.completedLookback
+	if lookback == 0 {
+		lookback = 8 * time.Hour
+	}
+	return !updated.Before(s.clock.Now().UTC().Time().Add(-lookback))
+}
+
+// bumpRevisionLocked advances the named vault's page or session revision and
+// marks the vault present. The caller holds the mutex.
+func (s *Source) bumpRevisionLocked(vault string, pageChanged bool) {
+	key := vaultKey(vault)
+	rv, ok := s.revisions[key]
+	if !ok {
+		rv = &vaultRevision{}
+		s.revisions[key] = rv
+	}
+	if pageChanged {
+		rv.page++
+	} else {
+		rv.session++
+	}
+	rv.present = true
+}
+
+// dropTask returns a copy of tasks without the row matching vault and id. It
+// never mutates the input: a reader may hold the published slice.
+func dropTask(tasks []Task, vault, id string) []Task {
+	out := make([]Task, 0, len(tasks))
+	for _, t := range tasks {
+		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// dropGoal returns a copy of goals without the row matching vault and id.
+func dropGoal(goals []Goal, vault, id string) []Goal {
+	out := make([]Goal, 0, len(goals))
+	for _, g := range goals {
+		if matchesVault(g.Vault, vault) && goalIdentity(g) == id {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// dropTopic returns a copy of topics without the row matching vault and id.
+func dropTopic(topics []Topic, vault, id string) []Topic {
+	out := make([]Topic, 0, len(topics))
+	for _, t := range topics {
+		if matchesVault(t.Vault, vault) && topicIdentity(t) == id {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// goalIdentity is a goal's id, falling back to the title when the server
+// reports no id. The event envelope's id is the same field.
+func goalIdentity(g Goal) string {
+	if g.ID == "" {
+		return g.Title
+	}
+	return g.ID
+}
+
+// topicIdentity is a topic's id, falling back to the title when the server
+// reports no id. The event envelope's id is the same field.
+func topicIdentity(t Topic) string {
+	if t.ID == "" {
+		return t.Title
+	}
+	return t.ID
 }
 
 // poll fetches every list and advances the revision only when the content
@@ -193,7 +353,7 @@ func (s *Source) poll(ctx context.Context) error {
 	// The board shows the open statuses plus recently completed tasks. Two
 	// filtered queries fetch exactly those; the unfiltered corpus is 35 MB and
 	// `aborted` alone is 4.4 MB, so it is fetched on demand instead.
-	reqURL := url.Values{"status": {"todo", "next", "in_progress", "hold", "backlog"}}
+	reqURL := url.Values{"status": slices.Clone(polledOpenStatuses)}
 	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", reqURL.Encode())
 	envelope, err := s.client.ListTaskEnvelope(ctx, reqURL)
 	if err != nil {
@@ -231,36 +391,36 @@ func (s *Source) poll(ctx context.Context) error {
 	hashes := hashVaults(tasks, goals, topics)
 
 	s.mu.Lock()
-	changed := !s.loaded
 	s.tasks, s.goals, s.topics = tasks, goals, topics
 	s.vaults = vaults
 	s.loaded = true
 	s.unavailable = false
-	if s.advanceRevisionsLocked(hashes) {
-		changed = true
-	}
-	onChange := s.onChange
+	s.advanceRevisionsLocked(hashes)
 	s.mu.Unlock()
-
-	if changed && onChange != nil {
-		onChange()
-	}
 	return nil
 }
 
-// setUnavailable records the source's reachability after a poll.
+// setUnavailable records whether the last full load failed.
 func (s *Source) setUnavailable(unavailable bool) {
 	s.mu.Lock()
 	s.unavailable = unavailable
 	s.mu.Unlock()
 }
 
-// Unavailable reports whether the last poll failed — the board then serves the
-// last-good rows and the frontend shows the "vault-api unavailable" banner.
+// setStreamDown records whether the event stream is currently disconnected.
+func (s *Source) setStreamDown(down bool) {
+	s.mu.Lock()
+	s.streamDown = down
+	s.mu.Unlock()
+}
+
+// Unavailable reports whether the event stream is disconnected or the last full
+// load failed — the board then serves the last-good rows and the frontend shows
+// the "vault-api unavailable" banner.
 func (s *Source) Unavailable() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.unavailable
+	return s.unavailable || s.streamDown
 }
 
 // IndexedVaults returns the vaults vault-api reported serving on the last
@@ -378,11 +538,16 @@ func mergeTasks(defaultStatus, completed []Task) []Task {
 // taskMergeKey is the dedup key for mergeTasks: the item id, falling back to
 // the title when the server reports no id.
 func taskMergeKey(t Task) string {
-	id := t.ID
-	if id == "" {
-		id = t.Title
+	return t.Vault + "\x00" + taskIdentity(t)
+}
+
+// taskIdentity is a task's id, falling back to the title when the server
+// reports no id. The poll's merge and the event apply use the same identity.
+func taskIdentity(t Task) string {
+	if t.ID == "" {
+		return t.Title
 	}
-	return t.Vault + "\x00" + id
+	return t.ID
 }
 
 // taskUpdatedAfter reports whether a is strictly newer than b by `updated_at`.
@@ -425,7 +590,7 @@ type TaskVolatileFields struct {
 // The board's session refresh reads these instead of the raw cached rows: a
 // write records its `claude_session_id` on the overlay and deliberately does not
 // refresh the source, so the overlay is the only carrier of the new value until
-// the next poll. A refresh that read the raw rows would revert a card the full
+// the next load. A refresh that read the raw rows would revert a card the full
 // build had just shown with the written session id.
 func (s *Source) TaskVolatile(vaultName string) []TaskVolatileFields {
 	tasks := s.Tasks(vaultName)

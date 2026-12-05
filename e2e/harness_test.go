@@ -9,8 +9,11 @@
 package e2e
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/bborbe/vault-ui/pkg/factory"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
@@ -153,6 +157,179 @@ func TestWriteConfigProducesAConfigTheLoaderAccepts(t *testing.T) {
 	}
 	if config.Vaults[1].TasksFolder != "25 Tasks" {
 		t.Fatalf("expected unserved TasksFolder %q, got %q", "25 Tasks", config.Vaults[1].TasksFolder)
+	}
+}
+
+// TestStubServesEventStream is the serialization contract the browser suite
+// would otherwise be the only thing to catch. It proves the stub serves the
+// sequence cursor and the SSE stream, and that a fixture write reaches the
+// stream as a row_changed frame the client can unmarshal. It does not read a
+// line before writing a file: the stream only sends a 15 s ping when idle, so
+// a bare line read would block the test for 15 s.
+func TestStubServesEventStream(t *testing.T) {
+	root := t.TempDir()
+	if err := seedFixture(context.Background(), root); err != nil {
+		t.Fatalf("seedFixture: %v", err)
+	}
+	if err := startStub(context.Background(), root); err != nil {
+		t.Fatalf("startStub: %v", err)
+	}
+	defer stopStub()
+
+	seqResp, err := http.Get(stubURL + "/api/v1/events/seq")
+	if err != nil {
+		t.Fatalf("GET events/seq: %v", err)
+	}
+	var seqBody struct {
+		Seq *int64 `json:"seq"`
+	}
+	if err := json.NewDecoder(seqResp.Body).Decode(&seqBody); err != nil {
+		_ = seqResp.Body.Close()
+		t.Fatalf("decode events/seq: %v", err)
+	}
+	_ = seqResp.Body.Close()
+	if seqBody.Seq == nil {
+		t.Fatalf("events/seq body has no numeric seq")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, stubURL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatalf("build events request: %v", err)
+	}
+	streamResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET events: %v", err)
+	}
+	defer func() { _ = streamResp.Body.Close() }()
+	if streamResp.StatusCode != http.StatusOK {
+		t.Fatalf("events status %d, want 200", streamResp.StatusCode)
+	}
+	if ct := streamResp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("events Content-Type %q, want text/event-stream", ct)
+	}
+
+	title := "Stream Fixture Task"
+	if err := writeFixtureTask(ctx, root, title); err != nil {
+		t.Fatalf("writeFixtureTask: %v", err)
+	}
+
+	scanner := bufio.NewScanner(streamResp.Body)
+	var data string
+	for scanner.Scan() {
+		if line := scanner.Text(); strings.HasPrefix(line, "data: ") {
+			data = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("read events stream: %v", err)
+	}
+	if data == "" {
+		t.Fatalf("stream sent no data frame")
+	}
+	var change vaultapi.RowChange
+	if err := json.Unmarshal([]byte(data), &change); err != nil {
+		t.Fatalf("unmarshal row change: %v", err)
+	}
+	if change.Seq <= 0 {
+		t.Fatalf("expected Seq > 0, got %d", change.Seq)
+	}
+	if change.Vault != "fixture" {
+		t.Fatalf("expected Vault %q, got %q", "fixture", change.Vault)
+	}
+	if change.Kind != vaultapi.KindTask {
+		t.Fatalf("expected Kind %q, got %q", vaultapi.KindTask, change.Kind)
+	}
+	if change.ID != title {
+		t.Fatalf("expected ID %q, got %q", title, change.ID)
+	}
+	if change.Deleted {
+		t.Fatalf("expected Deleted false for a new file")
+	}
+	if len(change.Item) == 0 {
+		t.Fatalf("expected a non-empty Item")
+	}
+}
+
+// TestStubWatcherOutlivesCallerContext pins the stub watcher's lifetime to the
+// stub, not to the context that started it. Ginkgo cancels the node's
+// SpecContext when BeforeSuite ends, so a watcher derived from it dies before
+// any spec runs and a fixture write never reaches the open board. This test
+// starts the stub with a cancelable caller context, opens the stream, cancels
+// that caller context, and then writes: a watcher that inherited the caller's
+// lifetime emits nothing and the read below times out.
+//
+// The stream is opened before the write on purpose: the stub has no replay, so
+// a frame emitted before the subscriber registers is dropped and the test
+// would flake. The stream's own context derives from Background, so cancelling
+// the caller context (the one startStub received) does not tear it down.
+func TestStubWatcherOutlivesCallerContext(t *testing.T) {
+	root := t.TempDir()
+	if err := seedFixture(context.Background(), root); err != nil {
+		t.Fatalf("seedFixture: %v", err)
+	}
+	callerCtx, cancelCaller := context.WithCancel(context.Background())
+	if err := startStub(callerCtx, root); err != nil {
+		cancelCaller()
+		t.Fatalf("startStub: %v", err)
+	}
+	defer stopStub()
+
+	streamCtx, cancelStream := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelStream()
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, stubURL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatalf("build events request: %v", err)
+	}
+	streamResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET events: %v", err)
+	}
+	defer func() { _ = streamResp.Body.Close() }()
+	if streamResp.StatusCode != http.StatusOK {
+		t.Fatalf("events status %d, want 200", streamResp.StatusCode)
+	}
+
+	// The node that started the stub has finished: cancel the context it
+	// passed. The watcher must keep running anyway.
+	cancelCaller()
+
+	title := "Outlives Caller Context Task"
+	if err := writeFixtureTask(streamCtx, root, title); err != nil {
+		t.Fatalf("writeFixtureTask: %v", err)
+	}
+
+	scanner := bufio.NewScanner(streamResp.Body)
+	var data string
+	for scanner.Scan() {
+		if line := scanner.Text(); strings.HasPrefix(line, "data: ") {
+			data = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("read events stream: %v", err)
+	}
+	if data == "" {
+		t.Fatalf("stream sent no data frame after the caller context was cancelled")
+	}
+	var change vaultapi.RowChange
+	if err := json.Unmarshal([]byte(data), &change); err != nil {
+		t.Fatalf("unmarshal row change: %v", err)
+	}
+	if change.Seq <= 0 {
+		t.Fatalf("expected Seq > 0, got %d", change.Seq)
+	}
+	if change.ID != title {
+		t.Fatalf("expected ID %q, got %q", title, change.ID)
+	}
+	if change.Kind != vaultapi.KindTask {
+		t.Fatalf("expected Kind %q, got %q", vaultapi.KindTask, change.Kind)
+	}
+	if change.Deleted {
+		t.Fatalf("expected Deleted false for a new file")
 	}
 }
 

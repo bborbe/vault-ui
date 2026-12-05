@@ -1,0 +1,374 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package vaultapi
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	stderrors "errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+	"github.com/golang/glog"
+)
+
+// RowChange is one vault-api row event: the SSE data frame.
+type RowChange struct {
+	Seq     int64           `json:"seq"`
+	Vault   string          `json:"vault"`
+	Kind    string          `json:"kind"`
+	ID      string          `json:"id"`
+	Path    string          `json:"path"`
+	Deleted bool            `json:"deleted"`
+	Item    json.RawMessage `json:"item"`
+}
+
+// RowChangedEvent is the SSE event name a forwarded row carries.
+const RowChangedEvent = "row_changed"
+
+const (
+	// resyncEvent is the frame name vault-api sends when the stream's buffer no
+	// longer reaches the requested `since`.
+	resyncEvent = "resync"
+	// eventsSeqPath is the cursor endpoint.
+	eventsSeqPath = "/api/v1/events/seq"
+	// eventsPath is the row stream endpoint.
+	eventsPath = "/api/v1/events"
+	// seqTimeout bounds the cursor read; the stream itself is unbounded and is
+	// cancelled through its context.
+	seqTimeout = 5 * time.Second
+	// scannerBufferSize is the maximum SSE line the scanner accepts. An item can
+	// be large, so the default 64 KiB is not enough.
+	scannerBufferSize = 1 << 20
+	// initialBackoff is the first reconnect delay; it doubles to maxBackoff.
+	initialBackoff = time.Second
+	maxBackoff     = 30 * time.Second
+)
+
+// EventPublisher publishes one typed SSE event by name.
+type EventPublisher func(name string, data []byte)
+
+// EventStream subscribes to vault-api's /api/v1/events stream and applies each
+// row to the source cache, forwarding it as a typed event. It resumes every
+// reconnect from the last applied sequence, so a dropped stream never loses a
+// row it had already applied.
+type EventStream struct {
+	source  *Source
+	publish EventPublisher
+	baseURL string
+	http    *http.Client
+	lastSeq int64
+}
+
+// NewEventStream returns an EventStream reading from cfg.BaseURL. Its HTTP
+// client carries the same cross-host redirect policy as New, but no Timeout:
+// the stream is long-lived, so cancellation is the context, not a deadline.
+func NewEventStream(source *Source, publish EventPublisher, cfg Config) *EventStream {
+	base, parseErr := url.Parse(cfg.BaseURL)
+	return &EventStream{
+		source:  source,
+		publish: publish,
+		baseURL: cfg.BaseURL,
+		http: &http.Client{
+			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+				if parseErr != nil || base == nil || req.URL.Host != base.Host {
+					return stderrors.New("refusing cross-host redirect to " + req.URL.String())
+				}
+				return nil
+			},
+		},
+	}
+}
+
+// Run reads the sequence cursor, runs one full load, opens the stream, and
+// applies/forwards frames until ctx is done. The startup order is load-bearing:
+// a change before the cursor read is in the full load, and a change after it is
+// replayed by the stream, so no change falls in a gap. A dropped stream
+// reconnects from the last applied sequence with a bounded backoff.
+func (e *EventStream) Run(ctx context.Context) error {
+	if seq, err := e.fetchSeq(ctx); err != nil {
+		glog.Warningf("vault-api events: read sequence cursor: %v", err)
+	} else {
+		e.lastSeq = seq
+	}
+
+	// Initial full load before the stream opens. A failed load must not leave the
+	// cache empty with the stream applying only deltas to it, so retry with the
+	// same backoff a dropped stream uses and open the stream only after success.
+	backoff := initialBackoff
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err := e.source.Refresh(ctx); err == nil {
+			break
+		} else {
+			glog.Warningf("vault-api events: initial load: %v", err)
+		}
+		if !sleepContext(ctx, backoff) {
+			return nil
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+
+	// The initial load replaces the poll. A board opened before it finished, or a
+	// browser reconnecting across a deploy, has an empty view until a row is
+	// pushed; the wake-up makes it read the now-loaded cache. The removed
+	// SetOnChange wiring used to cover exactly this window.
+	e.publish("board", []byte("{}"))
+
+	backoff = initialBackoff
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		// Retry a failed full load before reopening: a resync whose Refresh failed
+		// leaves the cache stale and unavailable, and nothing else retries it.
+		if e.source.Unavailable() {
+			if err := e.source.Refresh(ctx); err != nil {
+				glog.Warningf("vault-api events: retry load: %v", err)
+			}
+		}
+		connected, err := e.stream(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if connected {
+			// A connection that opened and delivered frames resets the delay, so a
+			// later drop reconnects quickly instead of inheriting a long backoff.
+			backoff = initialBackoff
+		}
+		glog.Warningf("vault-api events: stream dropped: %v", err)
+		e.source.setStreamDown(true)
+		if !sleepContext(ctx, backoff) {
+			return nil
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+}
+
+// fetchSeq reads GET /api/v1/events/seq under a short timeout.
+func (e *EventStream) fetchSeq(ctx context.Context) (int64, error) {
+	seqCtx, cancel := context.WithTimeout(ctx, seqTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(seqCtx, http.MethodGet, e.baseURL+eventsSeqPath, nil)
+	if err != nil {
+		return 0, errors.Wrapf(ctx, err, "build seq request")
+	}
+	resp, err := e.http.Do(req)
+	if err != nil {
+		return 0, errors.Wrapf(ctx, err, "read seq")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return 0, errors.Errorf(ctx, "read seq: status %d", resp.StatusCode)
+	}
+	var body struct {
+		Seq int64 `json:"seq"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return 0, errors.Wrapf(ctx, err, "decode seq")
+	}
+	return body.Seq, nil
+}
+
+// stream opens one connection from the last applied sequence and reads it until
+// it ends or fails.
+func (e *EventStream) stream(ctx context.Context) (bool, error) {
+	query := url.Values{"since": {strconv.FormatInt(e.lastSeq, 10)}}
+	req, err := http.NewRequestWithContext(
+		ctx, http.MethodGet, e.baseURL+eventsPath+"?"+query.Encode(), nil,
+	)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "build events request")
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := e.http.Do(req)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "open events stream")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false, errors.Errorf(ctx, "events stream: status %d", resp.StatusCode)
+	}
+	// The stream is live again: clear the disconnected banner. A failed load's
+	// flag is tracked separately and is not cleared here.
+	e.source.setStreamDown(false)
+	frames, err := e.readStream(ctx, resp.Body)
+	// A 200 that closes without a frame is not a healthy connection: the backoff
+	// must keep growing until a frame actually arrives.
+	return frames > 0, err
+}
+
+// readStream parses SSE frames and dispatches each complete one. A blank line
+// closes the accumulated frame; comment lines and unknown fields are ignored.
+func (e *EventStream) readStream(ctx context.Context, body io.Reader) (int, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64*1024), scannerBufferSize)
+
+	var (
+		eventName string
+		data      strings.Builder
+		hasData   bool
+		frames    int
+	)
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return frames, nil
+		}
+		line := scanner.Text()
+		if line == "" {
+			if eventName != "" || hasData {
+				if err := e.dispatch(ctx, eventName, []byte(data.String())); err != nil {
+					return frames, err
+				}
+				frames++
+			}
+			eventName = ""
+			data.Reset()
+			hasData = false
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		field, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "event":
+			eventName = value
+		case "data":
+			if hasData {
+				data.WriteByte('\n')
+			}
+			data.WriteString(value)
+			hasData = true
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		if stderrors.Is(err, bufio.ErrTooLong) {
+			// One oversized frame must not wedge the stream. A resync reloads the
+			// rows this frame carried and advances the cursor only if the reload
+			// succeeds, so nothing is skipped silently.
+			glog.Warningf("vault-api events: oversized frame, resyncing")
+			if err := e.resync(ctx, "oversized frame", nil); err != nil {
+				return frames, err
+			}
+			return frames, errors.Errorf(ctx, "oversized frame skipped")
+		}
+		return frames, errors.Wrapf(ctx, err, "read events stream")
+	}
+	return frames, io.EOF
+}
+
+// dispatch routes one complete frame. A `resync` frame reloads the cache; any
+// other frame with data is a row frame, whatever its event name (the server
+// may send `row_changed` or leave the name empty).
+func (e *EventStream) dispatch(ctx context.Context, name string, data []byte) error {
+	if name == resyncEvent {
+		return e.resync(ctx, "resync frame", data)
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	var change RowChange
+	if err := json.Unmarshal(data, &change); err != nil {
+		glog.Warningf("vault-api events: malformed frame: %v", err)
+		return nil
+	}
+	return e.applyFrame(ctx, change, data)
+}
+
+// applyFrame applies one row change, then forwards the original frame bytes.
+// A sequence at or below the cursor is a duplicate; a gap forces a resync.
+func (e *EventStream) applyFrame(ctx context.Context, change RowChange, raw []byte) error {
+	if change.Seq <= e.lastSeq {
+		return nil
+	}
+	if change.Seq > e.lastSeq+1 {
+		glog.Warningf("vault-api events: sequence gap at %d (last %d)", change.Seq, e.lastSeq)
+		return e.resync(ctx, "gap", nil)
+	}
+	if err := e.source.ApplyRowChange(ctx, change); err != nil {
+		glog.Warningf("vault-api events: apply seq %d: %v", change.Seq, err)
+		return nil
+	}
+	e.lastSeq = change.Seq
+	e.publish(RowChangedEvent, raw)
+	return nil
+}
+
+// resync reloads the whole cache and wakes the board. The cursor comes from the
+// frame's `{seq}` when it carries one, else from a fresh cursor read.
+func (e *EventStream) resync(ctx context.Context, reason string, data []byte) error {
+	var payload struct {
+		Seq int64 `json:"seq"`
+	}
+	hasSeq := false
+	if len(data) > 0 {
+		// Only a positive seq is a cursor. A `{}` or a body with seq 0 is not:
+		// treating it as one would rewind the cursor to 0 and replay the buffer.
+		if err := json.Unmarshal(data, &payload); err == nil && payload.Seq > 0 {
+			hasSeq = true
+		}
+	}
+	if hasSeq {
+		glog.Warningf("vault-api events: resync (reason=%s) at seq %d", reason, payload.Seq)
+	} else {
+		glog.Warningf("vault-api events: resync (reason=%s) at seq %d", reason, e.lastSeq)
+	}
+	if err := e.source.Refresh(ctx); err != nil {
+		// Do not advance the cursor: the rows this resync was to reconcile are not
+		// loaded, so the next reconnect must replay from the old cursor. Return the
+		// error so the connection closes and reconnects with backoff; otherwise
+		// every later frame on this connection re-triggers the same full poll.
+		glog.Warningf(
+			"vault-api events: resync refresh failed, keeping cursor %d: %v",
+			e.lastSeq,
+			err,
+		)
+		return errors.Wrapf(ctx, err, "resync refresh")
+	}
+	e.publish("board", []byte("{}"))
+	if hasSeq {
+		e.lastSeq = payload.Seq
+		return nil
+	}
+	seq, err := e.fetchSeq(ctx)
+	if err != nil {
+		glog.Warningf("vault-api events: resync seq: %v", err)
+		return err
+	}
+	e.lastSeq = seq
+	return nil
+}
+
+// sleepContext waits for d or until ctx is done, reporting whether the wait
+// completed.
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

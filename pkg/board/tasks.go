@@ -14,6 +14,7 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
@@ -742,9 +743,13 @@ func deferVisibility(
 	if deferDate == "" {
 		return true, false, false, nil
 	}
-	deferAt, ok := parseDeferDate(deferDate)
+	deferAt, ok := parseVaultDate(deferDate)
 	if !ok {
-		return false, false, false, errors.Errorf(ctx, "invalid defer_date %q", deferDate)
+		// Fail open: one malformed defer_date must never blank a whole view.
+		// The row renders as ordinary active work and the value is reported so
+		// the page can be fixed, instead of a 500 that hides every card.
+		glog.Warningf("ignoring unparseable defer_date %q", deferDate)
+		return true, false, false, nil
 	}
 	if !deferAt.After(now) {
 		return true, false, false, nil
@@ -764,13 +769,13 @@ func (b *board) visibleRow(
 ) (taskRow, bool, error) {
 	row := taskRow{item: item}
 	if item.Status == "completed" {
+		// Bound on the page's own completed_date, never on ModifiedDate. The
+		// fallback that used to stand here let an index stamp impersonate a
+		// completion time: ModifiedDate moves whenever a page is re-read, so every
+		// completed row read as freshly completed and the window admitted the whole
+		// history — 3,873 rows where the recent set belongs. A row whose page
+		// carries no completed_date is hidden rather than guessed at.
 		completedAt := parseFlexibleDate(item.CompletedDate)
-		if completedAt == nil {
-			if modifiedAt := parseDateTime(item.ModifiedDate); modifiedAt != nil {
-				value := modifiedAt.Time()
-				completedAt = &value
-			}
-		}
 		if completedAt != nil && !completedAt.Before(lookback) {
 			row.recentlyCompleted = true
 			done := "done"
@@ -978,20 +983,16 @@ func dateTimeString(value *libtime.DateTime) *string {
 	return &formatted
 }
 
-// parseFlexibleDate parses a date-only or RFC3339 value as UTC midnight/instant.
+// parseFlexibleDate parses a vault date as a nullable instant, nil for an empty
+// or unparseable value. It goes through parseVaultDate so completed_date
+// accepts exactly the shapes every other date field accepts.
 func parseFlexibleDate(value string) *time.Time {
-	if value == "" {
+	parsed, ok := parseVaultDate(value)
+	if !ok {
 		return nil
 	}
-	if parsed, err := time.Parse("2006-01-02", value); err == nil {
-		utc := parsed.UTC()
-		return &utc
-	}
-	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
-		utc := parsed.UTC()
-		return &utc
-	}
-	return nil
+	utc := parsed.UTC()
+	return &utc
 }
 
 // sessionStatePtr renders the classification as a nullable string: the "none"

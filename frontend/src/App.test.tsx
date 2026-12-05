@@ -168,8 +168,8 @@ describe("App", () => {
       fireEvent.click(await screen.findByTitle(/^Flag/));
       expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
 
-      // The negative control: a plain wake-up re-reads the unchanged file, and
-      // the pending overlay keeps the optimistic value on the card.
+      // A write's own `board` wake-up must not re-read: its `row_changed` is
+      // the update, and the optimistic value stays on the card meanwhile.
       const taskReads = () =>
         vi
           .mocked(fetch)
@@ -178,8 +178,8 @@ describe("App", () => {
           ).length;
       const readsBefore = taskReads();
       FakeEventSource.current!.emit("board");
-      await waitFor(() => expect(taskReads()).toBeGreaterThan(readsBefore));
       await act(async () => undefined);
+      expect(taskReads()).toBe(readsBefore);
       expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
 
       FakeEventSource.current!.emit(
@@ -255,6 +255,164 @@ describe("App", () => {
       // A later wake-up on the same connection still re-reads.
       FakeEventSource.current!.emit("board");
       await waitFor(() => expect(taskReads()).toBeGreaterThan(before));
+    });
+
+    it("patches one row from a row_changed without re-reading the view", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 2,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrated the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+          },
+        }),
+      );
+
+      expect(
+        await screen.findByRole("link", { name: /Migrated the board/ }),
+      ).toBeInTheDocument();
+      expect(taskReads()).toBe(before);
+    });
+
+    it("removes a row from a deleted row_changed without re-reading the view", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: true,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByRole("link", { name: /Migrate the board/ })).not.toBeInTheDocument(),
+      );
+      expect(taskReads()).toBe(before);
+    });
+
+    it("moves a renamed row to its new name from a delete and an insert, without re-reading", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const before = taskReads();
+
+      // vault-api reports a rename as a delete of the old path plus an insert
+      // of the new one, so the store must drop the old row and add the new
+      // name without a re-read.
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 5,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: true,
+        }),
+      );
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 6,
+          vault: "private-personal",
+          kind: "task",
+          id: "Migrated the board",
+          path: "25 Tasks/Migrated the board.md",
+          deleted: false,
+          item: {
+            id: "Migrated the board",
+            title: "Migrated the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+          },
+        }),
+      );
+
+      expect(
+        await screen.findByRole("link", { name: /Migrated the board/ }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /Migrate the board/ })).not.toBeInTheDocument();
+      expect(taskReads()).toBe(before);
+    });
+
+    it("keeps the row's DOM node identity across an optimistic flag write and its echo", async () => {
+      render(<App />);
+      const initial = (await screen.findByRole("link", { name: /Migrate the board/ })).closest(
+        ".task-card",
+      ) as HTMLElement;
+
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
+      const afterOptimistic = (await screen.findByRole("link", { name: /Migrate the board/ })).closest(
+        ".task-card",
+      ) as HTMLElement;
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 3,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/t-1.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            flag: true,
+            vault: "private-personal",
+            updated_at: "2026-12-03T12:00:00Z",
+          },
+        }),
+      );
+      await act(async () => undefined);
+
+      const afterEcho = (await screen.findByRole("link", { name: /Migrate the board/ })).closest(
+        ".task-card",
+      ) as HTMLElement;
+      expect(afterEcho).toBe(afterOptimistic);
+      expect(afterEcho).toBe(initial);
+      expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
     });
 
     it("waits for the persisted selection before the first load", async () => {
@@ -411,5 +569,45 @@ describe("rejecting a drop the board cannot honour", () => {
       dataTransfer: { getData: (key: string) => (key === "text/plain" ? "g-1" : "private-personal") },
     });
     expect(patches).toHaveLength(0);
+  });
+});
+
+describe("the sync badge", () => {
+  it("counts a flag write the server has not confirmed and lists it on hover", async () => {
+    window.history.replaceState({}, "", "/");
+    window.localStorage.clear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const body = (value: unknown) =>
+          Promise.resolve({ ok: true, status: 202, json: async () => value });
+        if (String(url).startsWith("/api/tasks/t-1/flag") && method === "PATCH") {
+          return body({ flag: true });
+        }
+        if (String(url).startsWith("/api/tasks")) return body(tasks);
+        if (String(url).startsWith("/api/source-status")) return body({ unavailable: false });
+        if (String(url).startsWith("/api/vaults")) return body([{ name: "private-personal", source: true }]);
+        if (String(url).startsWith("/api/assignees")) return body({ named: [], has_unassigned: false });
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      }),
+    );
+
+    render(<App />);
+    const title = await screen.findByRole("link", { name: /Migrate the board/ });
+    expect(screen.queryByTestId("sync-badge")).toBeNull();
+
+    const flagButton = (title.closest(".task-card") as HTMLElement).querySelector(".flag-btn") as HTMLElement;
+    fireEvent.click(flagButton);
+
+    const badge = await screen.findByTestId("sync-badge");
+    expect(badge).toHaveTextContent("1");
+    expect(badge).toHaveClass("sync-ok");
+
+    fireEvent.mouseEnter(badge.parentElement as HTMLElement);
+    const list = await screen.findByTestId("sync-list");
+    expect(list).toHaveTextContent("Migrate the board");
+    expect(list).toHaveTextContent("flag → true");
+    expect(list).toHaveTextContent("waiting");
   });
 });

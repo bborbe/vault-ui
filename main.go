@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 
@@ -28,7 +29,16 @@ import (
 // VAULT_UI_ADMIN_LISTEN (see factory.CreateAdminListen), which is what lets
 // `make e2e` bind its own port instead of stopping the live board.
 
+// version is stamped at build time with
+// -ldflags "-X main.version=$(VERSION)". It stays "devel" for an unstamped
+// build, so a local build can never be mistaken for a released one.
+var version = "devel"
+
 func main() {
+	if versionRequested(os.Args[1:]) {
+		fmt.Println(version)
+		return
+	}
 	defer glog.Flush()
 	ctx := run.ContextWithSig(context.Background())
 	if err := execute(ctx); err != nil {
@@ -36,6 +46,18 @@ func main() {
 		glog.Flush()
 		os.Exit(1)
 	}
+}
+
+// versionRequested reports whether the invocation asks for the version. It is
+// answered before execute() so the flag never creates a listener: the live
+// board holds :9090, and a version probe must not fail on a bind.
+func versionRequested(args []string) bool {
+	for _, arg := range args {
+		if arg == "--version" || arg == "-version" {
+			return true
+		}
+	}
+	return false
 }
 
 func execute(ctx context.Context) error {
@@ -65,7 +87,10 @@ func execute(ctx context.Context) error {
 	vaultSource := vaultapi.NewSource(
 		vaultapi.New(vaultapi.ConfigFromEnv()), libtime.NewCurrentDateTime(),
 	)
-	vaultSource.SetOnChange(factory.CreateSourceChangeBroadcaster(manager))
+	// The EventStream performs the initial load and publishes the board wake-up
+	// on resync, so the source has no onChange callback: wiring one here would
+	// emit a second `board` per resync.
+	eventStream := factory.CreateEventStream(vaultSource, hub)
 	holds := factory.CreateHolds(manager)
 	// The embedded React build is the served page; `make build` refreshes it
 	// before the binary is linked, so the bytes are always the current build.
@@ -111,7 +136,7 @@ func execute(ctx context.Context) error {
 
 	if err := run.CancelOnFirstErrorWait(ctx,
 		factory.CreateVaultDiscovery(loader, readiness),
-		vaultSource.Run,
+		eventStream.Run,
 		factory.CreateSessionStateWatcher(
 			loader, manager, sessionState, heartbeatStore, sessionstate.DefaultRescanInterval,
 		),
