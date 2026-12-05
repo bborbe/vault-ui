@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: the board header shows a sync badge counting operator writes (flag, assignee, status, phase) the server has not yet confirmed — hidden at zero, amber after 10 s, red once a write fails or times out; hover or click lists each write with card title, field → value, age and state. A refused write keeps its reason on screen for 60 s, and a write whose 30 s overlay expires unconfirmed is shown as timed out instead of being dropped silently.
+
 ## v0.130.0
 
 - feat: vault-ui now publishes darwin/linux amd64+arm64 binary archives through a GoReleaser pipeline and installs from a GoReleaser-generated `brew install --cask vault-ui` cask, replacing the retired Python-wheel cask; the cask's `postflight` keeps generating `~/.config/vault-ui/config.yaml` and the launchd agent, but now points `ProgramArguments` at the stable `$(brew --prefix)/bin/vault-ui` shim so `brew upgrade` no longer breaks the `KeepAlive` service

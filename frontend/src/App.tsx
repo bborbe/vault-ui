@@ -16,9 +16,11 @@ import {
   type ToastMessage,
 } from "./components/Dialogs";
 import type { CardActions } from "./components/Card";
+import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
+import { addWaiting, fail, prune, settle, timeOut, type SyncEntry } from "./syncLog";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, itemKey, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
+import { cardKey, cardTitle, itemKey, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -52,6 +54,11 @@ const TASK_PHASES = [
 // that 202's optimistic value. The two normally land milliseconds apart; the
 // bound keeps a refusal from another tab from swallowing a later write here.
 const REFUSAL_RACE_MS = 5000;
+
+// The frontmatter fields an operator write sets. Only these are shown in the
+// sync badge: the session-launch overlays are local bookkeeping, not writes the
+// server confirms field-for-field.
+const WRITE_FIELDS = new Set(["flag", "assignee", "status", "phase"]);
 
 const VIEW_KIND: Record<BoardState["view"], CardKind> = {
   tasks: "task",
@@ -107,6 +114,8 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [starting, setStarting] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(() => new Date());
+  const [syncLog, setSyncLog] = useState<SyncEntry[]>([]);
+  const [syncNow, setSyncNow] = useState(() => Date.now());
 
   const pending = useRef(new Map<string, { fields: Record<string, unknown>; until: number }>());
   // The event handlers below run outside render, so they read the live filters
@@ -161,6 +170,26 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  // The sync badge's clock. It runs only while the badge shows something: it
+  // ages the rows, times out a write whose overlay expired without any event or
+  // read noticing (the silently dropped write), and forgets ended rows.
+  const syncActive = syncLog.length > 0;
+  useEffect(() => {
+    if (!syncActive) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      for (const [key, entry] of pending.current) {
+        if (entry.until <= current) {
+          pending.current.delete(key);
+          setSyncLog((log) => timeOut(log, key, current));
+        }
+      }
+      setSyncLog((log) => prune(log, current));
+      setSyncNow(current);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [syncActive]);
+
   // mergePending re-applies every optimistic write onto a freshly fetched list.
   // An entry the server has caught up with is dropped; an expired one is
   // dropped so a write that never lands cannot stick forever.
@@ -169,6 +198,7 @@ export default function App() {
     pending.current.forEach((entry, key) => {
       if (entry.until < Date.now()) {
         pending.current.delete(key);
+        setSyncLog((log) => timeOut(log, key, Date.now()));
         return;
       }
       const card = merged.find((candidate) => cardKey(viewKind, candidate) === key);
@@ -178,6 +208,7 @@ export default function App() {
       );
       if (caughtUp) {
         pending.current.delete(key);
+        setSyncLog((log) => settle(log, key));
         return;
       }
       Object.assign(card, entry.fields);
@@ -310,7 +341,10 @@ export default function App() {
         // never arrived must not hold the gate shut forever.
         const now = Date.now();
         for (const [key, entry] of pending.current) {
-          if (entry.until <= now) pending.current.delete(key);
+          if (entry.until <= now) {
+            pending.current.delete(key);
+            setSyncLog((log) => timeOut(log, key, now));
+          }
         }
         if (pending.current.size > 0) return;
         void loadRef.current();
@@ -319,6 +353,9 @@ export default function App() {
       (failure) => {
         const key = itemKey(failure.item_kind, failure.vault, failure.task_id);
         if (!pending.current.delete(key)) refused.current.set(key, Date.now());
+        const failedCard = cardsRef.current?.find((candidate) => cardKey(failure.item_kind, candidate) === key);
+        const failedTitle = failedCard ? cardTitle(failedCard) : failure.task_id;
+        setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
         addToast(`Write failed: ${failure.reason}`, true);
         void loadRef.current();
       },
@@ -353,7 +390,9 @@ export default function App() {
           }
           // The server's row is the truth now: drop the pending overlay and
           // apply the frame.
-          pending.current.delete(cardKey(change.kind, row));
+          const changedKey = cardKey(change.kind, row);
+          pending.current.delete(changedKey);
+          setSyncLog((log) => settle(log, changedKey));
           setCards((current) => (current ? applyRowChange(current, change) : current));
           return;
         }
@@ -389,6 +428,9 @@ export default function App() {
     // keeps the value the file still holds.
     if (refusedAt !== undefined && Date.now() - refusedAt < REFUSAL_RACE_MS) return;
     pending.current.set(key, { fields, until: Date.now() + 30000 });
+    if (Object.keys(fields).some((field) => WRITE_FIELDS.has(field))) {
+      setSyncLog((log) => addWaiting(log, key, cardTitle(card), fields, Date.now()));
+    }
     setCards((current) =>
       current
         ? current.map((candidate) =>
@@ -836,6 +878,7 @@ export default function App() {
           assigneeOptions={assigneeOptions}
           humanCount={humanCount}
           connected={connected}
+          syncSlot={<SyncIndicator log={syncLog} now={syncNow} />}
           onChange={onChange}
           onRefresh={() => void refresh()}
         />

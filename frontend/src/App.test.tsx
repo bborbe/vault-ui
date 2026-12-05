@@ -571,3 +571,43 @@ describe("rejecting a drop the board cannot honour", () => {
     expect(patches).toHaveLength(0);
   });
 });
+
+describe("the sync badge", () => {
+  it("counts a flag write the server has not confirmed and lists it on hover", async () => {
+    window.history.replaceState({}, "", "/");
+    window.localStorage.clear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const body = (value: unknown) =>
+          Promise.resolve({ ok: true, status: 202, json: async () => value });
+        if (String(url).startsWith("/api/tasks/t-1/flag") && method === "PATCH") {
+          return body({ flag: true });
+        }
+        if (String(url).startsWith("/api/tasks")) return body(tasks);
+        if (String(url).startsWith("/api/source-status")) return body({ unavailable: false });
+        if (String(url).startsWith("/api/vaults")) return body([{ name: "private-personal", source: true }]);
+        if (String(url).startsWith("/api/assignees")) return body({ named: [], has_unassigned: false });
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      }),
+    );
+
+    render(<App />);
+    const title = await screen.findByRole("link", { name: /Migrate the board/ });
+    expect(screen.queryByTestId("sync-badge")).toBeNull();
+
+    const flagButton = (title.closest(".task-card") as HTMLElement).querySelector(".flag-btn") as HTMLElement;
+    fireEvent.click(flagButton);
+
+    const badge = await screen.findByTestId("sync-badge");
+    expect(badge).toHaveTextContent("1");
+    expect(badge).toHaveClass("sync-ok");
+
+    fireEvent.mouseEnter(badge.parentElement as HTMLElement);
+    const list = await screen.findByTestId("sync-list");
+    expect(list).toHaveTextContent("Migrate the board");
+    expect(list).toHaveTextContent("flag → true");
+    expect(list).toHaveTextContent("waiting");
+  });
+});

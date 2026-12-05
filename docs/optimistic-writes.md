@@ -118,6 +118,22 @@ A `write_failed` frame clears the entry, shows an error toast and re-reads, so
 the card returns to its previous value. A WebSocket reconnect discards all
 pending state before its catch-up read.
 
+### Sync badge
+
+The header shows a `⟳ N` badge next to the live dot while any operator write
+(`flag`, `assignee`, `status`, `phase`) is pending; session-launch overlays are
+not counted, because no frame confirms them field for field. The badge is hidden
+at zero, amber once a write has waited 10 s, and red while any row is failed or
+timed out. Hover or click lists each write: card title, `field → value`, age and
+state.
+
+A write cleared by its `row_changed` or a caught-up load leaves the list. A
+`write_failed` frame turns its row into `failed` with the server's reason, and an
+entry whose 30 s TTL lapses turns into `timed out` instead of vanishing — a
+once-a-second clock catches a lapse even when no frame or load arrives. Failed
+and timed-out rows stay listed for 60 s. The logic lives in
+`frontend/src/syncLog.ts`.
+
 ## Write-status contract
 
 A queued write answers **202**, never 200, so the client can tell "accepted" from
