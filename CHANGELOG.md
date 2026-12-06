@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the vault-api row cache replaces a task's row when the event's id changes shape instead of appending a second row — `ApplyRowChange` now matches a task by its vault-relative path (falling back to the envelope id, the item id and the title), because vault-api reports the same file under the page slug at create and under its `task_identifier` UUID once stamped, so `/api/tasks` served two rows for one file and the board rendered two cards
+
 ## v0.131.3
 
 - docs: refresh the cask's legacy-`postflight` rationale with the 2026-12-06 sandbox re-measurement on Homebrew 7.0.19-65-gba41f89 (`launchctl bootstrap` exits 5 sandboxed, 0 unsandboxed)
