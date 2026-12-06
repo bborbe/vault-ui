@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [044-flagged-row-state-badge]
+summary: Added the Scenario 003 Playwright board spec that drives the real binary against a stubbed claude-wrapper flagged-states endpoint, with fixture pages per state, a mutable stub, and state-unknown fallbacks.
+execution_id: vault-ui-flagged-prompts-exec-206-flagged-state-e2e
+dark-factory-version: v0.201.1
 created: "2026-12-06T19:35:00Z"
 queued: "2026-12-06T18:42:14Z"
+started: "2026-12-06T21:37:25Z"
+completed: "2026-12-06T21:41:39Z"
 branch: dark-factory/flagged-row-state-badge
 task: 475421cc-f766-56a0-b0fe-41d56f5e037b
 ---
