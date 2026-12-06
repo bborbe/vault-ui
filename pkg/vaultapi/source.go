@@ -195,8 +195,8 @@ func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 	pageChanged := true
 	switch change.Kind {
 	case KindTask:
-		existing, found := findTask(s.tasks, change.Vault, change.ID)
-		s.tasks = dropTask(s.tasks, change.Vault, change.ID)
+		existing, found := findTask(s.tasks, change.Vault, change, task)
+		s.tasks = dropTask(s.tasks, change.Vault, change, task)
 		if !change.Deleted && s.taskInPolledSet(task) {
 			s.tasks = append(s.tasks, task)
 		}
@@ -221,14 +221,38 @@ func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 	return nil
 }
 
-// findTask returns the cached task matching vault and id.
-func findTask(tasks []Task, vault, id string) (Task, bool) {
+// findTask returns the cached task the change addresses.
+func findTask(tasks []Task, vault string, change RowChange, item Task) (Task, bool) {
 	for _, t := range tasks {
-		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+		if matchesVault(t.Vault, vault) && taskChangeMatches(t, change, item) {
 			return t, true
 		}
 	}
 	return Task{}, false
+}
+
+// taskChangeMatches reports whether a cached task row is the one the change
+// addresses. A row is identified by its path, its task_identifier id and its
+// title; the envelope id is whichever of those the emitting write carried — the
+// page name at create, the task_identifier once stamped — so it is compared
+// against all three rather than trusted as the cache key. When both sides name
+// a path, the path decides: two rows can share a title but not a path.
+func taskChangeMatches(t Task, change RowChange, item Task) bool {
+	for _, p := range []string{item.Path, change.Path} {
+		if p == "" {
+			continue
+		}
+		if t.Path != "" {
+			return t.Path == p
+		}
+		break
+	}
+	for _, key := range []string{change.ID, item.ID, item.Title} {
+		if key != "" && (t.Path == key || t.ID == key || t.Title == key) {
+			return true
+		}
+	}
+	return false
 }
 
 // taskPageChanged reports whether the page-derived fields of two task rows
@@ -282,12 +306,12 @@ func (s *Source) bumpRevisionLocked(vault string, pageChanged bool) {
 	rv.present = true
 }
 
-// dropTask returns a copy of tasks without the row matching vault and id. It
+// dropTask returns a copy of tasks without the row the change addresses. It
 // never mutates the input: a reader may hold the published slice.
-func dropTask(tasks []Task, vault, id string) []Task {
+func dropTask(tasks []Task, vault string, change RowChange, item Task) []Task {
 	out := make([]Task, 0, len(tasks))
 	for _, t := range tasks {
-		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+		if matchesVault(t.Vault, vault) && taskChangeMatches(t, change, item) {
 			continue
 		}
 		out = append(out, t)
