@@ -124,7 +124,9 @@ and the one `row_changed` for the write is the watcher frame — so a later fram
 for that row is a genuine change and is applied normally. A full load (a
 resync/reconnect `board`, or a filter change) still overlays the pending values
 via `mergePending` instead of reverting them; an entry the server has caught up
-with, or whose 30 s TTL has lapsed, is dropped.
+with is dropped — checked before the TTL, so a write that landed late settles —
+and one whose 30 s TTL has lapsed without landing moves to the expired set (see
+Sync badge).
 
 A `board` wake-up reloads the view only when no write is pending: a successful
 write emits one too, so reloading on it would issue a `/api/tasks` read after
@@ -146,9 +148,13 @@ state.
 A write cleared by its `row_changed` or a caught-up load leaves the list. A
 `write_failed` frame turns its row into `failed` with the server's reason, and an
 entry whose 30 s TTL lapses turns into `timed out` instead of vanishing — a
-once-a-second clock catches a lapse even when no frame or load arrives. Failed
+once-a-second clock catches a lapse even when no frame or load arrives, and
+re-reads the board. Under load a write can land after its TTL, so a lapsed
+write is kept in an expired set for 60 s: a later `row_changed`, or a load whose
+card already carries the written values, settles its row and removes it from the
+list. Only a write the re-read still shows unapplied stays `timed out`. Failed
 and timed-out rows stay listed for 60 s. The logic lives in
-`frontend/src/syncLog.ts`.
+`frontend/src/syncLog.ts` and `frontend/src/pendingWrites.ts`.
 
 ## Write-status contract
 

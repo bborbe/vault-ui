@@ -18,7 +18,8 @@ import {
 import type { CardActions } from "./components/Card";
 import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
-import { addWaiting, fail, prune, settle, timeOut, type SyncEntry } from "./syncLog";
+import { addWaiting, fail, LINGER_MS, prune, settle, timeOut, type SyncEntry } from "./syncLog";
+import { caughtUp, expirePending } from "./pendingWrites";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
 import { cardKey, cardTitle, itemKey, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
 import type { BoardState } from "./state";
@@ -118,6 +119,11 @@ export default function App() {
   const [syncNow, setSyncNow] = useState(() => Date.now());
 
   const pending = useRef(new Map<string, { fields: Record<string, unknown>; until: number }>());
+  // expired holds writes whose overlay ran out before the server confirmed
+  // them. Under load a write can land after the overlay's TTL; the next read
+  // compares the card against these fields and settles the row if the write
+  // did land, instead of leaving a landed write marked `timed out`.
+  const expired = useRef(new Map<string, { fields: Record<string, unknown>; at: number }>());
   // The event handlers below run outside render, so they read the live filters
   // and rows through refs the effects keep current rather than through a
   // closure the subscription effect captured once.
@@ -178,11 +184,12 @@ export default function App() {
     if (!syncActive) return;
     const timer = window.setInterval(() => {
       const current = Date.now();
-      for (const [key, entry] of pending.current) {
-        if (entry.until <= current) {
-          pending.current.delete(key);
-          setSyncLog((log) => timeOut(log, key, current));
-        }
+      // An expiry re-reads the board so a write that landed late reconciles.
+      if (expirePending(pending.current, expired.current, current, setSyncLog)) {
+        void loadRef.current();
+      }
+      for (const [key, entry] of expired.current) {
+        if (current - entry.at >= LINGER_MS) expired.current.delete(key);
       }
       setSyncLog((log) => prune(log, current));
       setSyncNow(current);
@@ -191,27 +198,35 @@ export default function App() {
   }, [syncActive]);
 
   // mergePending re-applies every optimistic write onto a freshly fetched list.
-  // An entry the server has caught up with is dropped; an expired one is
-  // dropped so a write that never lands cannot stick forever.
+  // An entry the server has caught up with is dropped — checked before expiry,
+  // so a write that landed late settles rather than timing out. An expired one
+  // that has not landed is dropped so it cannot stick forever, and a write that
+  // already timed out settles here once the read shows its value.
   const mergePending = useCallback((viewKind: CardKind, list: CardModel[]) => {
     const merged = list.map((card) => ({ ...card }));
-    pending.current.forEach((entry, key) => {
-      if (entry.until < Date.now()) {
-        pending.current.delete(key);
-        setSyncLog((log) => timeOut(log, key, Date.now()));
-        return;
+    const findCard = (key: string) => merged.find((candidate) => cardKey(viewKind, candidate) === key);
+    expired.current.forEach((entry, key) => {
+      const card = findCard(key);
+      if (card && caughtUp(card, entry.fields)) {
+        expired.current.delete(key);
+        setSyncLog((log) => settle(log, key));
       }
-      const card = merged.find((candidate) => cardKey(viewKind, candidate) === key);
-      if (!card) return;
-      const caughtUp = Object.entries(entry.fields).every(
-        ([field, value]) => (card as unknown as Record<string, unknown>)[field] === value,
-      );
-      if (caughtUp) {
+    });
+    const now = Date.now();
+    pending.current.forEach((entry, key) => {
+      const card = findCard(key);
+      if (card && caughtUp(card, entry.fields)) {
         pending.current.delete(key);
         setSyncLog((log) => settle(log, key));
         return;
       }
-      Object.assign(card, entry.fields);
+      if (entry.until < now) {
+        pending.current.delete(key);
+        expired.current.set(key, { fields: entry.fields, at: now });
+        setSyncLog((log) => timeOut(log, key, now));
+        return;
+      }
+      if (card) Object.assign(card, entry.fields);
     });
     return merged;
   }, []);
@@ -339,20 +354,16 @@ export default function App() {
       () => {
         // Prune expired pending entries before gating: a write whose row_changed
         // never arrived must not hold the gate shut forever.
-        const now = Date.now();
-        for (const [key, entry] of pending.current) {
-          if (entry.until <= now) {
-            pending.current.delete(key);
-            setSyncLog((log) => timeOut(log, key, now));
-          }
-        }
+        expirePending(pending.current, expired.current, Date.now(), setSyncLog);
         if (pending.current.size > 0) return;
         void loadRef.current();
       },
       setConnected,
       (failure) => {
         const key = itemKey(failure.item_kind, failure.vault, failure.task_id);
-        if (!pending.current.delete(key)) refused.current.set(key, Date.now());
+        // A refusal for a write whose overlay already expired is that write's
+        // answer, not one racing ahead of a 202 — never park it in `refused`.
+        if (!pending.current.delete(key) && !expired.current.delete(key)) refused.current.set(key, Date.now());
         const failedCard = cardsRef.current?.find((candidate) => cardKey(failure.item_kind, candidate) === key);
         const failedTitle = failedCard ? cardTitle(failedCard) : failure.task_id;
         setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
@@ -392,6 +403,7 @@ export default function App() {
           // apply the frame.
           const changedKey = cardKey(change.kind, row);
           pending.current.delete(changedKey);
+          expired.current.delete(changedKey);
           setSyncLog((log) => settle(log, changedKey));
           setCards((current) => (current ? applyRowChange(current, change) : current));
           return;
