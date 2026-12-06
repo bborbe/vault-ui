@@ -93,6 +93,7 @@ func execute(ctx context.Context) error {
 	// emit a second `board` per resync.
 	eventStream := factory.CreateEventStream(vaultSource, hub)
 	holds := factory.CreateHolds(manager)
+	flaggedStates := factory.CreateFlaggedStates(manager)
 	// The embedded React build is the served page; `make build` refreshes it
 	// before the binary is linked, so the bytes are always the current build.
 	dist, err := fs.Sub(frontendDist, "frontend/dist")
@@ -105,7 +106,8 @@ func execute(ctx context.Context) error {
 	managerResolver := managerresolver.New(loader).For(ctx)
 	apiHandler := factory.CreateAPIHandler(
 		loader, configPath, paneResolver, launches, locks, homeDir, readiness, manager,
-		hub, sessionSnapshot, writeQueue, vaultSource, holds, dist, managerResolver,
+		hub, sessionSnapshot, writeQueue, vaultSource, holds, flaggedStates, dist,
+		managerResolver,
 	)
 
 	// One page index for the process: the cleanup sweep's task, goal and topic
@@ -147,6 +149,7 @@ func execute(ctx context.Context) error {
 		),
 		sessionSnapshot.Run,
 		holds.Run,
+		flaggedStates.Run,
 		pageIndex.Rescan,
 		factory.CreateCleanupSweep(
 			loader, configPath, launches, locks, homeDir,

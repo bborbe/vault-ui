@@ -106,6 +106,12 @@ type TaskResponse struct {
 	// always emitted: null when the wrapper does not hold the row, or when the
 	// wrapper cannot be reached (fail-open — the card simply shows no reason).
 	HoldReason *HoldResponse `json:"hold_reason"`
+	// FlaggedState is claude-wrapper's coarse verdict for the row, read from the
+	// wrapper's flagged-states endpoint. It is Go-only and always emitted: null
+	// when the row is unflagged or no lookup is wired. It is separate from the
+	// hold: the hold is why the tick did not open the row, this is the wrapper's
+	// verdict on the row.
+	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
 }
 
 // GoalResponse is the wire shape of a goal card.
@@ -162,6 +168,9 @@ type GoalResponse struct {
 	// HoldReason is the wrapper's hold reason for the goal, on the same terms as
 	// TaskResponse.HoldReason.
 	HoldReason *HoldResponse `json:"hold_reason"`
+	// FlaggedState is the wrapper's verdict for the goal, on the same terms as
+	// TaskResponse.FlaggedState.
+	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
 }
 
 // TopicResponse is the wire shape of a topic list entry.
@@ -242,6 +251,9 @@ type TopicResponse struct {
 	// HoldReason is the wrapper's hold reason for the topic, on the same terms as
 	// TaskResponse.HoldReason.
 	HoldReason *HoldResponse `json:"hold_reason"`
+	// FlaggedState is the wrapper's verdict for the topic, on the same terms as
+	// TaskResponse.FlaggedState.
+	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
 }
 
 // HoldResponse is why claude-wrapper's flagged tick holds a row rather than
@@ -268,12 +280,17 @@ type HoldResponse struct {
 	SessionID *string `json:"session_id"`
 }
 
-// FlaggedStateResponse is claude-wrapper's coarse verdict for a flagged row:
-// the state it reports and whether that verdict is known. The board passes it
-// through to the card and never derives it.
+// FlaggedStateResponse is claude-wrapper's coarse verdict for a flagged row,
+// read from the wrapper's flagged-states endpoint. Known is true only for the
+// classified states — running, waiting, waiting-on-operator and broken. An
+// excluded row carries State "excluded" with Known false so the card can
+// suppress it; an unresolved row carries an empty State with Known false so the
+// card can read it as unknown.
 type FlaggedStateResponse struct {
+	// State is the wrapper's verdict verbatim (e.g. "broken").
 	State string `json:"state"`
-	Known bool   `json:"known"`
+	// Known is true only when State is one of the classified verdicts.
+	Known bool `json:"known"`
 }
 
 // TopicDetailResponse is the wire shape of a single topic and the work it

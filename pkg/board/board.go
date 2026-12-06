@@ -21,6 +21,7 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
+	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -130,6 +131,10 @@ type Deps struct {
 	// Holds supplies claude-wrapper's hold reason for each flagged row. A nil
 	// value means every card carries a null hold (tests, or the feature off).
 	Holds openable.Lookup
+	// FlaggedStates supplies claude-wrapper's coarse verdict for each flagged
+	// row. A nil value means every card carries a null flagged_state (tests, or
+	// the feature off).
+	FlaggedStates flaggedstate.Lookup
 	// OnPublish is called when a background task-list rebuild publishes rows
 	// that differ from the ones the key last served. A warm read no longer blocks
 	// on its rebuild, so this is the only thing that tells an open client the new
@@ -165,35 +170,37 @@ func (b *board) SourceUnavailable() bool {
 }
 
 type board struct {
-	vaults   VaultsProvider
-	ops      OpsProvider
-	launch   launchregistry.Registry
-	clock    libtime.CurrentDateTimeGetter
-	signals  SessionSignals
-	sessions SessionProbe
-	index    IndexRevisions
-	panes    PanesResolver
-	source   *vaultapi.Source
-	homeDir  string
-	holds    openable.Lookup
-	snapshot *taskSnapshotStore
-	bodies   *taskBodyCache
+	vaults        VaultsProvider
+	ops           OpsProvider
+	launch        launchregistry.Registry
+	clock         libtime.CurrentDateTimeGetter
+	signals       SessionSignals
+	sessions      SessionProbe
+	index         IndexRevisions
+	panes         PanesResolver
+	source        *vaultapi.Source
+	homeDir       string
+	holds         openable.Lookup
+	flaggedStates flaggedstate.Lookup
+	snapshot      *taskSnapshotStore
+	bodies        *taskBodyCache
 }
 
 // New returns a Board backed by the given dependencies.
 func New(deps Deps) Board {
 	b := &board{
-		vaults:   deps.Vaults,
-		ops:      deps.Ops,
-		launch:   deps.Launch,
-		clock:    deps.Clock,
-		signals:  deps.Signals,
-		sessions: deps.Sessions,
-		index:    deps.Index,
-		panes:    deps.Panes,
-		source:   deps.Source,
-		homeDir:  deps.HomeDir,
-		holds:    deps.Holds,
+		vaults:        deps.Vaults,
+		ops:           deps.Ops,
+		launch:        deps.Launch,
+		clock:         deps.Clock,
+		signals:       deps.Signals,
+		sessions:      deps.Sessions,
+		index:         deps.Index,
+		panes:         deps.Panes,
+		source:        deps.Source,
+		homeDir:       deps.HomeDir,
+		holds:         deps.Holds,
+		flaggedStates: deps.FlaggedStates,
 	}
 	b.snapshot = newTaskSnapshotStore(taskSnapshotParams{
 		Build:       b.buildTaskRows,
@@ -287,6 +294,25 @@ func (b *board) holdFor(vault Vault, kind, name string) *api.HoldResponse {
 		return b.holds.Hold(vault.Name, kind, name)
 	}
 	return nil
+}
+
+// flaggedStateFor joins the wrapper's flagged-state verdicts to a board row by
+// (session id, vault, kind, name). The wrapper names a vault by its vault-cli
+// name, which the board carries as VaultName; the display name is tried as well
+// so a vault whose two names differ still joins. It always returns a non-nil
+// response for a flagged row: an unresolved row is {"state":"","known":false},
+// which the card reads as unknown.
+func (b *board) flaggedStateFor(
+	vault Vault, kind, name, sessionID string,
+) *api.FlaggedStateResponse {
+	if b.flaggedStates == nil {
+		return nil
+	}
+	state, known := b.flaggedStates.State(sessionID, vault.VaultName, kind, name)
+	if !known && state == "" && vault.Name != vault.VaultName {
+		state, known = b.flaggedStates.State(sessionID, vault.Name, kind, name)
+	}
+	return &api.FlaggedStateResponse{State: state, Known: known}
 }
 
 // holdsSignalName is the pseudo-vault name the held-set generation travels

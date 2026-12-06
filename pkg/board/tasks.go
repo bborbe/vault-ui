@@ -23,6 +23,12 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
+// flaggedStatesSignalName is the pseudo-vault name the wrapper's flagged-state
+// set generation travels under in a task body's signal vector, alongside
+// holdsSignalName. The NUL byte keeps it from ever colliding with a configured
+// vault name.
+const flaggedStatesSignalName = "\x00flagged-state"
+
 // defaultStatuses is the effective status set when no status[] is supplied.
 var defaultStatuses = []string{"todo", "next", "in_progress", "hold", "completed"}
 
@@ -123,6 +129,11 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.openQuestions = row.openQuestions
 			response := b.taskResponse(vault, visibleTask, row.activityDate)
 			response.HoldReason = b.holdFor(vault, holdKindTask, row.item.Name)
+			if response.Flag {
+				response.FlaggedState = b.flaggedStateFor(
+					vault, holdKindTask, row.item.Name, row.item.ClaudeSessionID,
+				)
+			}
 			responses = append(responses, response)
 		}
 	}
@@ -211,6 +222,15 @@ func (b *board) taskSnapshotSignals(selected []Vault) []VaultSignal {
 	// the previous hold reasons.
 	if b.holds != nil {
 		signals = append(signals, VaultSignal{Name: holdsSignalName, Signal: b.holds.Generation()})
+	}
+	// The wrapper's flagged-state set is likewise not part of any vault's rows,
+	// so a change in it must move the signal vector on its own or a held body
+	// would keep serving the previous verdicts.
+	if b.flaggedStates != nil {
+		signals = append(signals, VaultSignal{
+			Name:   flaggedStatesSignalName,
+			Signal: b.flaggedStates.Generation(),
+		})
 	}
 	return signals
 }

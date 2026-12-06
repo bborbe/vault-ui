@@ -1,12 +1,15 @@
 ---
-status: approved
+status: completed
 spec: [044-flagged-row-state-badge]
+summary: Added flagged_state to task/goal/topic cards, wired pkg/flaggedstate into the board, factory and main run group, regenerated types.ts, and covered the join and JSON boundary with tests
+execution_id: vault-ui-flagged-prompts-exec-204-flagged-state-payload
+dark-factory-version: v0.201.1
 created: "2026-12-06T19:25:00Z"
 queued: "2026-12-06T18:42:14Z"
-completed: "2026-12-06T20:47:17Z"
+started: "2026-12-06T21:25:50Z"
+completed: "2026-12-06T21:33:33Z"
 branch: dark-factory/flagged-row-state-badge
 task: 475421cc-f766-56a0-b0fe-41d56f5e037b
-lastFailReason: 'setup workflow: sync with remote: git merge origin default branch: merge origin/master: : git merge origin/master failed: exit status 1'
 ---
 
 # Carry the flagged state on every card payload
