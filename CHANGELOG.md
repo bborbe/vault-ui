@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.131.3
 
 - docs: refresh the cask's legacy-`postflight` rationale with the 2026-12-06 sandbox re-measurement on Homebrew 7.0.19-65-gba41f89 (`launchctl bootstrap` exits 5 sandboxed, 0 unsandboxed)
 
