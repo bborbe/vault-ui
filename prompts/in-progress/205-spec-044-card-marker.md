@@ -1,7 +1,8 @@
 ---
-status: draft
+status: approved
 spec: [044-flagged-row-state-badge]
 created: "2026-12-06T15:00:00Z"
+queued: "2026-12-06T17:54:09Z"
 branch: dark-factory/flagged-row-state-badge
 task: 475421cc-f766-56a0-b0fe-41d56f5e037b
 ---
