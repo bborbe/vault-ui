@@ -268,6 +268,14 @@ type HoldResponse struct {
 	SessionID *string `json:"session_id"`
 }
 
+// FlaggedStateResponse is claude-wrapper's coarse verdict for a flagged row:
+// the state it reports and whether that verdict is known. The board passes it
+// through to the card and never derives it.
+type FlaggedStateResponse struct {
+	State string `json:"state"`
+	Known bool   `json:"known"`
+}
+
 // TopicDetailResponse is the wire shape of a single topic and the work it
 // tracks.
 type TopicDetailResponse struct {
