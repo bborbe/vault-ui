@@ -3,8 +3,10 @@ status: approved
 spec: [044-flagged-row-state-badge]
 created: "2026-12-06T19:25:00Z"
 queued: "2026-12-06T18:42:14Z"
+completed: "2026-12-06T20:47:17Z"
 branch: dark-factory/flagged-row-state-badge
 task: 475421cc-f766-56a0-b0fe-41d56f5e037b
+lastFailReason: 'setup workflow: sync with remote: git merge origin default branch: merge origin/master: : git merge origin/master failed: exit status 1'
 ---
 
 # Carry the flagged state on every card payload
