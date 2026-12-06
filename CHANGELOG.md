@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- feat: add `pkg/flaggedstate`, a fail-open, briefly cached client and store for claude-wrapper's `GET /api/1.0/flagged-states` that resolves each flagged row's coarse verdict by session id and by `vault/kind/name`; an unreachable, non-200 or unparseable wrapper yields no verdicts and never an error, and `api.FlaggedStateResponse` carries the state plus whether it is known
+- feat: add `pkg/flaggedstate`, a fail-open, briefly cached client and store for claude-wrapper's `GET /api/1.0/flagged-states`; `States.State(sessionID, vault, kind, name)` returns a row's coarse `state` and whether it is a known verdict, resolving a `vault/kind/name` key or a session-id key without parsing; an unreachable, non-200 or unparseable wrapper yields no verdicts and never an error, only families the wrapper has ticked are indexed, an `excluded` row carries `state:"excluded"` with `known:false`, and an unrecognised state reads as unknown
 
 ## v0.131.2
 

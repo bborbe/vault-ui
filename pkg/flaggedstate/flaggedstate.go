@@ -26,9 +26,8 @@ import (
 const (
 	// DefaultBaseURL is claude-wrapper's default base URL.
 	DefaultBaseURL = openable.DefaultBaseURL
-	// DefaultTimeout bounds one flagged-states request.
-	DefaultTimeout = openable.DefaultTimeout
-	// DefaultInterval is the period between two flagged-states reads.
+	// DefaultInterval is the period between two flagged-states reads — the same
+	// "briefly cached" window the existing wrapper read uses.
 	DefaultInterval = openable.DefaultInterval
 
 	// flaggedStatesPath is the wrapper's flagged-states endpoint.
@@ -74,13 +73,14 @@ type Client interface {
 }
 
 // NewClient creates a Client for baseURL. A blank baseURL falls back to
-// DefaultBaseURL; a nil client falls back to one bounded by DefaultTimeout.
+// DefaultBaseURL; a nil client falls back to one bounded by openable's default
+// timeout.
 func NewClient(baseURL string, client *http.Client) Client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
 	if client == nil {
-		client = &http.Client{Timeout: DefaultTimeout}
+		client = &http.Client{Timeout: openable.DefaultTimeout}
 	}
 	return &httpClient{baseURL: strings.TrimRight(baseURL, "/"), client: client}
 }

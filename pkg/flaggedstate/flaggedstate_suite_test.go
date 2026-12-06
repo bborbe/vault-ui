@@ -22,5 +22,5 @@ func TestFlaggedState(t *testing.T) {
 	// Force verbose reporting so each spec's name appears under `go test -v`;
 	// the acceptance check greps those names out of the verbose output.
 	reporterConfig.Verbose = true
-	RunSpecs(t, "FlaggedState Suite", suiteConfig, reporterConfig)
+	RunSpecs(t, "Flagged State Suite", suiteConfig, reporterConfig)
 }

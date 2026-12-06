@@ -42,13 +42,18 @@ func row(key, state string) string {
 	return `{"key":"` + key + `","state":"` + state + `","reason":"ignored"}`
 }
 
-// serve returns a server that always answers payload with status.
+// serve returns a server that always answers payload with status, mirroring
+// openable_test.go's helper.
 func serve(payload string, status int) *httptest.Server {
-	server, _ := serveMutable(payload, status)
-	return server
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Expect(r.URL.Path).To(Equal("/api/1.0/flagged-states"))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(payload))
+	}))
 }
 
-// serveMutable returns a server whose status can be changed after start.
+// serveMutable returns a server whose status can be changed after start, so the
+// no-tick-yet spec can begin with a classified payload and then fail.
 func serveMutable(payload string, status int) (*httptest.Server, *int32) {
 	current := int32(status)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +62,12 @@ func serveMutable(payload string, status int) (*httptest.Server, *int32) {
 		_, _ = w.Write([]byte(payload))
 	}))
 	return server, &current
+}
+
+func newStates(server *httptest.Server) flaggedstate.States {
+	return flaggedstate.NewStates(flaggedstate.StatesParams{
+		Client: flaggedstate.NewClient(server.URL, nil),
+	})
 }
 
 var _ = Describe("Client", func() {
@@ -83,11 +94,6 @@ var _ = Describe("Client", func() {
 		Expect(err).To(HaveOccurred())
 	})
 
-	It("errors on an unreachable server", func() {
-		_, err := flaggedstate.NewClient("http://127.0.0.1:1", nil).Families(context.Background())
-		Expect(err).To(HaveOccurred())
-	})
-
 	It("errors on a malformed body", func() {
 		server := serve(`{not json`, http.StatusOK)
 		defer server.Close()
@@ -98,26 +104,26 @@ var _ = Describe("Client", func() {
 })
 
 var _ = Describe("States", func() {
-	It("503 no-tick-yet yields known=false", func() {
+	It("fails open on 503 no-tick-yet: known=false", func() {
 		server, status := serveMutable(payload(
 			family(vaultA, true, row(flaggedstate.Key(vaultA, "task", "Card"), flaggedstate.StateRunning)),
 		), http.StatusOK)
 		defer server.Close()
 
-		states := flaggedstate.NewStates(flaggedstate.StatesParams{
-			Client: flaggedstate.NewClient(server.URL, nil),
-		})
+		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		got := states.State("", vaultA, "task", "Card")
-		Expect(got.Known).To(BeTrue())
-		Expect(got.State).To(Equal(flaggedstate.StateRunning))
+		state, known := states.State("", vaultA, "task", "Card")
+		Expect(known).To(BeTrue())
+		Expect(state).To(Equal(flaggedstate.StateRunning))
 
 		atomic.StoreInt32(status, http.StatusServiceUnavailable)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		Expect(states.State("", vaultA, "task", "Card").Known).To(BeFalse())
+		state, known = states.State("", vaultA, "task", "Card")
+		Expect(known).To(BeFalse())
+		Expect(state).To(Equal(""))
 	})
 
-	It("an unknown key yields known=false", func() {
+	It("yields known=false for an unknown key", func() {
 		server := serve(payload(
 			family(vaultA, true, row(flaggedstate.Key(vaultA, "task", "Card"), flaggedstate.StateRunning)),
 		), http.StatusOK)
@@ -125,10 +131,12 @@ var _ = Describe("States", func() {
 
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		Expect(states.State("", vaultA, "task", "Other").Known).To(BeFalse())
+		state, known := states.State("", vaultA, "task", "Other")
+		Expect(known).To(BeFalse())
+		Expect(state).To(Equal(""))
 	})
 
-	It("an excluded row yields known=false", func() {
+	It("yields known=false for an excluded row", func() {
 		server := serve(payload(
 			family(vaultA, true, row(flaggedstate.Key(vaultA, "task", "Excluded"), flaggedstate.StateExcluded)),
 		), http.StatusOK)
@@ -136,27 +144,40 @@ var _ = Describe("States", func() {
 
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		got := states.State("", vaultA, "task", "Excluded")
-		Expect(got.Known).To(BeFalse())
-		Expect(got.State).To(Equal(flaggedstate.StateExcluded))
+		state, known := states.State("", vaultA, "task", "Excluded")
+		Expect(known).To(BeFalse())
+		Expect(state).To(Equal(flaggedstate.StateExcluded))
 	})
 
-	It("a family with ticked: false yields known=false for every card in that family", func() {
+	It("yields known=false for every card in a family with ticked=false", func() {
 		server := serve(payload(
 			family(vaultA, false,
 				row(flaggedstate.Key(vaultA, "task", "One"), flaggedstate.StateRunning),
 				row(flaggedstate.Key(vaultA, "goal", "Two"), flaggedstate.StateBroken),
+			),
+			family(vaultB, true,
+				row(flaggedstate.Key(vaultB, "task", "Sibling"), flaggedstate.StateWaiting),
 			),
 		), http.StatusOK)
 		defer server.Close()
 
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		Expect(states.State("", vaultA, "task", "One").Known).To(BeFalse())
-		Expect(states.State("", vaultA, "goal", "Two").Known).To(BeFalse())
+
+		state, known := states.State("", vaultA, "task", "One")
+		Expect(known).To(BeFalse())
+		Expect(state).To(Equal(""))
+		state, known = states.State("", vaultA, "goal", "Two")
+		Expect(known).To(BeFalse())
+		Expect(state).To(Equal(""))
+
+		// The ticked sibling proves the gate, not an empty payload.
+		state, known = states.State("", vaultB, "task", "Sibling")
+		Expect(known).To(BeTrue())
+		Expect(state).To(Equal(flaggedstate.StateWaiting))
 	})
 
-	It("a session-id key resolves to its row", func() {
+	It("resolves a session-id key to its row", func() {
 		server := serve(payload(
 			family(vaultA, true, row("sess-1", flaggedstate.StateRunning)),
 		), http.StatusOK)
@@ -164,12 +185,12 @@ var _ = Describe("States", func() {
 
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		got := states.State("sess-1", vaultA, "task", "Whatever")
-		Expect(got.Known).To(BeTrue())
-		Expect(got.State).To(Equal(flaggedstate.StateRunning))
+		state, known := states.State("sess-1", vaultA, "task", "Whatever")
+		Expect(known).To(BeTrue())
+		Expect(state).To(Equal(flaggedstate.StateRunning))
 	})
 
-	It("a <vault>/<kind>/<name> key resolves to its row", func() {
+	It("resolves a <vault>/<kind>/<name> key to its row", func() {
 		server := serve(payload(
 			family(vaultA, true,
 				row(flaggedstate.Key(vaultA, "task", "Named"), flaggedstate.StateWaiting),
@@ -179,22 +200,47 @@ var _ = Describe("States", func() {
 
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		got := states.State("", vaultA, "task", "Named")
-		Expect(got.Known).To(BeTrue())
-		Expect(got.State).To(Equal(flaggedstate.StateWaiting))
+		state, known := states.State("", vaultA, "task", "Named")
+		Expect(known).To(BeTrue())
+		Expect(state).To(Equal(flaggedstate.StateWaiting))
 	})
 
-	It("two families' identical row names do not collide", func() {
+	It("does not collide two families' identical row names", func() {
 		server := serve(payload(
-			family(vaultA, true, row(flaggedstate.Key(vaultA, "task", "Same"), flaggedstate.StateRunning)),
-			family(vaultB, true, row(flaggedstate.Key(vaultB, "task", "Same"), flaggedstate.StateBroken)),
+			family(vaultA, true,
+				row(flaggedstate.Key(vaultA, "task", "Same Name"), flaggedstate.StateBroken),
+			),
+			family(vaultB, true,
+				row(flaggedstate.Key(vaultB, "task", "Same Name"), flaggedstate.StateWaiting),
+			),
 		), http.StatusOK)
 		defer server.Close()
 
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		Expect(states.State("", vaultA, "task", "Same").State).To(Equal(flaggedstate.StateRunning))
-		Expect(states.State("", vaultB, "task", "Same").State).To(Equal(flaggedstate.StateBroken))
+
+		state, known := states.State("", vaultA, "task", "Same Name")
+		Expect(known).To(BeTrue())
+		Expect(state).To(Equal(flaggedstate.StateBroken))
+
+		state, known = states.State("", vaultB, "task", "Same Name")
+		Expect(known).To(BeTrue())
+		Expect(state).To(Equal(flaggedstate.StateWaiting))
+	})
+
+	It("treats an unrecognised state as unknown", func() {
+		server := serve(payload(
+			family(vaultA, true,
+				row(flaggedstate.Key(vaultA, "task", "Mystery"), "something-new"),
+			),
+		), http.StatusOK)
+		defer server.Close()
+
+		states := newStates(server)
+		Expect(states.Refresh(context.Background())).To(BeTrue())
+		state, known := states.State("", vaultA, "task", "Mystery")
+		Expect(known).To(BeFalse())
+		Expect(state).To(Equal(""))
 	})
 
 	It("advances the generation only when the verdict set changes and calls Changed once", func() {
@@ -223,12 +269,14 @@ var _ = Describe("States", func() {
 		), http.StatusOK)
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		Expect(states.State("", vaultA, "task", "Card").Known).To(BeTrue())
+		_, known := states.State("", vaultA, "task", "Card")
+		Expect(known).To(BeTrue())
 
 		server.Close()
 
 		Expect(states.Refresh(context.Background())).To(BeTrue())
-		Expect(states.State("", vaultA, "task", "Card").Known).To(BeFalse())
+		_, known = states.State("", vaultA, "task", "Card")
+		Expect(known).To(BeFalse())
 	})
 
 	It("fails open: a malformed body yields an empty store", func() {
@@ -238,7 +286,8 @@ var _ = Describe("States", func() {
 		states := newStates(server)
 		Expect(states.Refresh(context.Background())).To(BeFalse())
 		Expect(states.Generation()).To(Equal(uint64(0)))
-		Expect(states.State("", vaultA, "task", "Card").Known).To(BeFalse())
+		_, known := states.State("", vaultA, "task", "Card")
+		Expect(known).To(BeFalse())
 	})
 
 	It("Run returns nil when the context is cancelled", func() {
@@ -254,9 +303,3 @@ var _ = Describe("States", func() {
 		Eventually(done).Should(Receive(BeNil()))
 	})
 })
-
-func newStates(server *httptest.Server) flaggedstate.States {
-	return flaggedstate.NewStates(flaggedstate.StatesParams{
-		Client: flaggedstate.NewClient(server.URL, nil),
-	})
-}

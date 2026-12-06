@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/golang/glog"
-
-	"github.com/bborbe/vault-ui/pkg/api"
 )
 
 // Lookup answers the board's per-row question: what is claude-wrapper's coarse
@@ -22,10 +20,9 @@ import (
 type Lookup interface {
 	// State returns claude-wrapper's verdict for the row. Known is true only for
 	// a classified state (running, waiting, waiting-on-operator, broken). An
-	// excluded row returns Known=false with State=="excluded" so the caller can
-	// suppress the marker. An unknown/absent/unticked row returns the zero
-	// value (Known=false, State=="").
-	State(sessionID, vault, kind, name string) api.FlaggedStateResponse
+	// excluded row returns ("excluded", false) so the caller can suppress the
+	// marker. An unknown, absent or unticked row returns ("", false).
+	State(sessionID, vault, kind, name string) (state string, known bool)
 	Generation() uint64
 }
 
@@ -53,18 +50,20 @@ func NewStates(params StatesParams) States {
 	if params.Interval <= 0 {
 		params.Interval = DefaultInterval
 	}
-	return &states{
-		params: params,
-		rows:   map[string]api.FlaggedStateResponse{},
-		ticked: map[string]bool{},
-	}
+	return &states{params: params, index: map[string]rowState{}}
+}
+
+// rowState is one row's normalised verdict. state is returned verbatim for the
+// excluded case so the caller can recognise it even though known is false.
+type rowState struct {
+	state string
+	known bool
 }
 
 type states struct {
 	params     StatesParams
 	mu         sync.RWMutex
-	rows       map[string]api.FlaggedStateResponse
-	ticked     map[string]bool
+	index      map[string]rowState
 	generation uint64
 }
 
@@ -73,23 +72,22 @@ func Key(vault, kind, name string) string {
 	return vault + "/" + kind + "/" + name
 }
 
-// State resolves a row's verdict. A family the wrapper has not ticked is
-// unknown for every card in it, even when the family carried rows.
-func (s *states) State(sessionID, vault, kind, name string) api.FlaggedStateResponse {
+// State resolves a row's verdict. The composite key is tried first, then the
+// raw session id, so a row the wrapper keyed either way resolves without the
+// store parsing the key. Rows from a family the wrapper has not ticked are
+// never indexed, so they read as unknown.
+func (s *states) State(sessionID, vault, kind, name string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if !s.ticked[vault] {
-		return api.FlaggedStateResponse{}
+	if row, ok := s.index[Key(vault, kind, name)]; ok {
+		return row.state, row.known
 	}
 	if sessionID != "" {
-		if response, ok := s.rows[sessionID]; ok {
-			return response
+		if row, ok := s.index[sessionID]; ok {
+			return row.state, row.known
 		}
 	}
-	if response, ok := s.rows[Key(vault, kind, name)]; ok {
-		return response
-	}
-	return api.FlaggedStateResponse{}
+	return "", false
 }
 
 func (s *states) Generation() uint64 {
@@ -98,30 +96,30 @@ func (s *states) Generation() uint64 {
 	return s.generation
 }
 
+// Refresh performs one read. Only ticked families are indexed; an error leaves
+// the index empty and is never returned, so the board fails open.
 func (s *states) Refresh(ctx context.Context) bool {
-	nextRows := map[string]api.FlaggedStateResponse{}
-	nextTicked := map[string]bool{}
+	next := map[string]rowState{}
 	families, err := s.params.Client.Families(ctx)
 	if err != nil {
 		// Fail-open: no wrapper, no verdicts.
-		glog.V(3).Infof("[FlaggedState] cannot read claude-wrapper flagged-states: %v", err)
+		glog.V(3).Infof("[FlaggedState] cannot read claude-wrapper flagged states: %v", err)
 	} else {
 		for _, family := range families {
-			nextTicked[family.Family] = family.Ticked
 			if !family.Ticked {
 				continue
 			}
 			for _, row := range family.Rows {
-				nextRows[row.Key] = verdict(row.State)
+				state, known := verdict(row.State)
+				next[row.Key] = rowState{state: state, known: known}
 			}
 		}
 	}
 
 	s.mu.Lock()
-	changed := !reflect.DeepEqual(s.rows, nextRows) || !reflect.DeepEqual(s.ticked, nextTicked)
+	changed := !reflect.DeepEqual(s.index, next)
 	if changed {
-		s.rows = nextRows
-		s.ticked = nextTicked
+		s.index = next
 		s.generation++
 	}
 	s.mu.Unlock()
@@ -132,15 +130,17 @@ func (s *states) Refresh(ctx context.Context) bool {
 	return changed
 }
 
-// verdict normalises a wrapper row state into the board's wire verdict.
-func verdict(state string) api.FlaggedStateResponse {
+// verdict normalises a wrapper row state into the store's verdict. The excluded
+// state is returned verbatim with known=false so the caller can suppress it;
+// every unrecognised value collapses to ("", false) and reads as unknown.
+func verdict(state string) (string, bool) {
 	switch state {
 	case StateRunning, StateWaiting, StateWaitingOnOperator, StateBroken:
-		return api.FlaggedStateResponse{State: state, Known: true}
+		return state, true
 	case StateExcluded:
-		return api.FlaggedStateResponse{State: StateExcluded, Known: false}
+		return StateExcluded, false
 	default:
-		return api.FlaggedStateResponse{}
+		return "", false
 	}
 }
 
