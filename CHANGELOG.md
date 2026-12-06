@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- docs: refresh the cask's legacy-`postflight` rationale with the 2026-12-06 sandbox re-measurement on Homebrew 7.0.19-65-gba41f89 (`launchctl bootstrap` exits 5 sandboxed, 0 unsandboxed)
+
 ## v0.131.2
 
 - fix: the sync badge no longer reports a write as timed out when it landed after the 30 s overlay expired — a lapse re-reads the board, and a row whose card shows the written value settles instead of staying `⚠ timed out`; only a write the re-read still shows unapplied remains timed out
