@@ -361,7 +361,9 @@ export default function App() {
       setConnected,
       (failure) => {
         const key = itemKey(failure.item_kind, failure.vault, failure.task_id);
-        if (!pending.current.delete(key)) refused.current.set(key, Date.now());
+        // A refusal for a write whose overlay already expired is that write's
+        // answer, not one racing ahead of a 202 — never park it in `refused`.
+        if (!pending.current.delete(key) && !expired.current.delete(key)) refused.current.set(key, Date.now());
         const failedCard = cardsRef.current?.find((candidate) => cardKey(failure.item_kind, candidate) === key);
         const failedTitle = failedCard ? cardTitle(failedCard) : failure.task_id;
         setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
