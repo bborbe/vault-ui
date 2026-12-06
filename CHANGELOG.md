@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - fix: the sync badge no longer reports a write as timed out when it landed after the 30 s overlay expired — a lapse re-reads the board, and a row whose card shows the written value settles instead of staying `⚠ timed out`; only a write the re-read still shows unapplied remains timed out
+- fix: a `row_changed` now replaces its row instead of appending a duplicate card — the row is resolved by the note's vault-relative path (with the event id as a fallback), because vault-api's id space (a `task_identifier` UUID, or a slug before one exists) is not the board's `item.Name`
 
 ## v0.131.1
 

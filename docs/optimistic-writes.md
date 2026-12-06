@@ -107,6 +107,16 @@ replaced, removed, or inserted for a create/rename — and never re-runs a view
 load; every other row keeps its object identity, so only the changed card
 re-renders.
 
+A `row_changed` is resolved to its row by the note's vault-relative **path**,
+not by the event's `id`: the event's id belongs to vault-api's id space (a
+`task_identifier` UUID once stamped, or a slug before one exists) while the
+board's rows are keyed by `item.Name`, so the two never match. Both sides carry
+the path — the event's `path` and the row's `obsidian_url` `file` parameter — and
+the vault from that same link is a secondary check, since one path can exist in
+two vaults. When either side has no usable path (no link, or an empty `path`),
+the match falls back to the id plus that raw vault, so a frame that matched
+before still matches.
+
 The write's own applied `row_changed` clears the pending entry and applies the
 server's row: from then on the server's value is the truth. There is no second
 echo expectation — a mutation's own frame is the payload-free `board` wake-up,
