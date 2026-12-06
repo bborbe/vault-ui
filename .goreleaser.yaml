@@ -70,10 +70,9 @@ homebrew_casks:
     # 7.0.19-65-gba41f89: `postflight_steps` run inside Homebrew's seatbelt
     # sandbox, whose profile denies `mach-lookup` outside a short allowlist, so
     # `launchctl bootstrap` fails with `Bootstrap failed: 5: Input/output error`
-    # (exit 5) while the identical call unsandboxed returns 0. Evidence:
-    # ~/.local/state/cask-postflight/2026-12-06/. `install_steps` therefore
-    # cannot bring the agent up, and the board would stay down until the next
-    # login.
+    # (exit 5) while the identical call unsandboxed returns 0. `install_steps`
+    # therefore cannot bring the agent up, and the board would stay down until
+    # the next login.
     custom_block: |
       # NOTE: this is a legacy `postflight` on purpose, not an oversight.
       # Homebrew's `postflight_steps` DSL is the modern form, but those steps run
