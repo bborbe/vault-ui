@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the vault-api row cache replaces a task's row when the event's id changes shape instead of appending a second row — `ApplyRowChange` now matches a task by its vault-relative path (falling back to the envelope id, the item id and the title), because vault-api reports the same file under the page slug at create and under its `task_identifier` UUID once stamped, so `/api/tasks` served two rows for one file and the board rendered two cards
+
 ## v0.131.2
 
 - fix: the sync badge no longer reports a write as timed out when it landed after the 30 s overlay expired — a lapse re-reads the board, and a row whose card shows the written value settles instead of staying `⚠ timed out`; only a write the re-read still shows unapplied remains timed out
