@@ -94,21 +94,46 @@ function withCompleted(
 }
 
 // rowMatchesChange reports whether a stored row is the one a change names.
-// Identity is the row's id plus the RAW vault from its obsidian_url: the event's
-// `vault` is the raw vault-cli name while a loaded row's `vault` is the display
-// name (which a vault_name override can change), so the display vault cannot be
-// compared. The link carries the raw vault, so that is the comparable identity.
+//
+// Identity is the note's vault-relative path, which the event's `path` and the
+// row's obsidian_url both carry: vault-api names the row by its own id space (a
+// `task_identifier` UUID, or a slug before one exists) while the board names it
+// by `item.Name`, so the ids never match. The vault is a secondary check — the
+// same path can exist in two vaults — and is read from the same link, because
+// the event's `vault` is the raw vault-cli name while a loaded row's `vault` is
+// the display name (which a vault_name override can change).
+//
+// When either side has no usable path (no link, or an empty `path`), fall back
+// to the id plus that raw vault, so a frame that matched before still matches.
+// searchParams.get already URL-decodes `file`, so it is never decoded again: a
+// second decode throws on a filename containing `%`.
 export function rowMatchesChange(row: Card, change: RowChange): boolean {
   const stored = row as unknown as Record<string, unknown>;
-  if (String(stored.id) !== change.id) return false;
   const url = stored.obsidian_url as string | undefined;
-  if (!url) return false;
+
+  // A row with no link carries neither a path nor a raw vault: fall back to the
+  // bare id.
+  if (!url) return String(stored.id) === change.id;
+
+  let rowPath: string | null = null;
+  let rowVault = "";
   try {
-    const vault = new URL(url).searchParams.get("vault") ?? "";
-    return vault.toLowerCase() === change.vault.toLowerCase();
+    const params = new URL(url).searchParams;
+    rowPath = params.get("file");
+    rowVault = params.get("vault") ?? "";
   } catch {
     return false;
   }
+
+  if (rowPath && change.path) {
+    if (rowPath !== change.path) return false;
+    return rowVault.toLowerCase() === change.vault.toLowerCase();
+  }
+
+  // Either side lacks a usable path: fall back to the id, keeping the raw-vault
+  // check the id comparison always had.
+  if (String(stored.id) !== change.id) return false;
+  return rowVault.toLowerCase() === change.vault.toLowerCase();
 }
 
 // applyRowChange returns a new list with exactly the changed row replaced,

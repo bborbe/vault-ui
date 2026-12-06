@@ -210,6 +210,75 @@ describe("applyRowChange", () => {
   });
 });
 
+describe("applyRowChange path identity", () => {
+  // The live pair observed on 2026-12-06: the row is named by its file
+  // basename, while the event carries vault-api's id (a task_identifier UUID
+  // after stamping, a slug before). Both carry the same vault-relative path.
+  const reproRow = {
+    id: "Repro Duplicate Card Probe",
+    title: "Repro Duplicate Card Probe",
+    status: "in_progress",
+    phase: "execution",
+    vault: "private-personal",
+    obsidian_url:
+      "obsidian://open?vault=private-personal&file=25%20Tasks/Repro%20Duplicate%20Card%20Probe.md",
+    flag: false,
+    open_questions: [],
+  } as unknown as Card;
+
+  it("replaces the row named by a UUID id via the shared path", () => {
+    const next = applyRowChange([reproRow], {
+      seq: 1,
+      vault: "private-personal",
+      kind: "task",
+      id: "dad17338-50c7-4ec5-95fe-f1a6d3c76db4",
+      path: "25 Tasks/Repro Duplicate Card Probe.md",
+      deleted: false,
+      item: { flag: true },
+    });
+
+    expect(next).toHaveLength(1);
+    expect(next[0]).not.toBe(reproRow);
+    expect((next[0] as unknown as Record<string, unknown>).flag).toBe(true);
+  });
+
+  it("replaces the row named by a slug id via the shared path", () => {
+    const next = applyRowChange([reproRow], {
+      seq: 1,
+      vault: "private-personal",
+      kind: "task",
+      id: "repro-duplicate-card-probe",
+      path: "25 Tasks/Repro Duplicate Card Probe.md",
+      deleted: false,
+      item: { flag: true },
+    });
+
+    expect(next).toHaveLength(1);
+    expect((next[0] as unknown as Record<string, unknown>).flag).toBe(true);
+  });
+
+  it("does not over-match a row in the same vault with a different path", () => {
+    // The id would match, so only the path check can keep this from matching.
+    const next = applyRowChange(
+      [rowA],
+      change({ id: "t-1", path: "25 Tasks/t-other.md", item: { flag: true } }),
+    );
+
+    expect(next).toHaveLength(2);
+    expect(next[0]).toBe(rowA);
+  });
+
+  it("still matches by id when the change carries no path", () => {
+    const next = applyRowChange(
+      [rowA],
+      change({ path: "", item: { title: "Renamed" } }),
+    );
+
+    expect(next).toHaveLength(1);
+    expect((next[0] as unknown as { title: string }).title).toBe("Renamed");
+  });
+});
+
 describe("applyRowChange goal and topic", () => {
   it("inserts a goal without the task completed derivation", () => {
     const next = applyRowChange(
