@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [044-flagged-row-state-badge]
+summary: Rendered the wrapper's flagged_state as a distinct broken/waiting/waiting-on-operator/unknown marker on flagged non-terminal cards, with styling, tests, docs and changelog.
+execution_id: vault-ui-flagged-prompts-exec-205-flagged-state-marker
+dark-factory-version: v0.201.1
 created: "2026-12-06T19:30:00Z"
 queued: "2026-12-06T18:42:14Z"
+started: "2026-12-06T21:33:39Z"
+completed: "2026-12-06T21:37:19Z"
 branch: dark-factory/flagged-row-state-badge
 task: 475421cc-f766-56a0-b0fe-41d56f5e037b
 ---

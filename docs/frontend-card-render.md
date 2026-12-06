@@ -37,10 +37,25 @@ three mappers; the single-template rule it established still holds.
 | Title | `.card-content > h3.task-title`; the anchor links to the in-app page view when the Obsidian deep link resolves (`pageUrlFromObsidianUrl`), else to `obsidian://`; the Obsidian hand-off is the sibling `.obsidian-handoff` anchor (`↗`). |
 | Blocked | `.card-blocked` with the `.blocked-badge` naming every still-open blocker; clicking jumps to that card on the board. |
 | Hold reason | `.card-hold-reason` when claude-wrapper holds a flagged, open row; a reason the card already says is suppressed. |
+| Flagged state | `.flagged-state` when the wrapper's `flagged_state` names a non-running verdict on a flagged, non-terminal card: `.flagged-state-broken`, `.flagged-state-waiting`, `.flagged-state-waiting-on-operator`, or `.flagged-state-unknown` when the wrapper did not answer. |
 | Deferred | `.card-deferred` with a `.deferred-badge` showing `⏰ YYYY-MM-DD` when the row's `deferred` flag is set and it carries a `defer_date`; the card is greyed like an upcoming card. The badge shows the row's own defer date, so a parked row reads as parked rather than broken. |
 | Jira | `.card-jira` from the page's own `jira:` value, falling back to a key in the title. |
 | Footer left | Flag button, hold badge, assignee badge (or `+ Assign to me`), priority chip, mode pill, and — for topics — the detail button. |
 | Footer right | Activity age, then the session control. |
+
+### Flagged state marker
+
+A flagged, non-terminal card renders a marker for the wrapper's coarse
+`flagged_state` verdict. It is a pure function of that payload (`state` and
+`known`) — no card field such as `status`, `session_state`, `defer_date`,
+blockers or the hold reason chooses it. Each verdict gets one class:
+`flagged-state-broken` (`✖ broken`), `flagged-state-waiting` (`◷ waiting`),
+`flagged-state-waiting-on-operator` (`✋ waiting on you`), and
+`flagged-state-unknown` (`? state unknown`) when the wrapper sent no known
+verdict. A `running` or `excluded` state renders nothing, and so does an
+unflagged card or an older payload with no `flagged_state`. When the card also
+renders the hold chip the marker sits inside that `.hold-reason` span; otherwise
+it gets its own `.card-flagged-state` row.
 
 ## Column order
 

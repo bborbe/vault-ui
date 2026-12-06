@@ -1734,6 +1734,52 @@ a.obsidian-handoff:hover {
     text-decoration: underline;
 }
 
+/* claude-wrapper's flagged-state marker. A compact pill that sits either
+   inside the hold chip or on its own row. The layout rule carries no state
+   class; each verdict below paints it. flex-shrink:0 keeps the chip's
+   ellipsised summary from swallowing the marker. */
+.flagged-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    font-size: 0.7rem;
+    line-height: 1rem;
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.flagged-state-glyph {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+/* broken and waiting-on-operator both need a human: one red family. */
+.flagged-state-broken,
+.flagged-state-waiting-on-operator {
+    color: #fecaca;             /* red-200 */
+    background: #7f1d1d;        /* red-900 */
+}
+
+/* waiting is "will resolve itself" — a calm blue, not the alarm family. */
+.flagged-state-waiting {
+    color: #bfdbfe;             /* blue-200 */
+    background: #1e3a8a;        /* blue-900 */
+}
+
+/* unknown is the muted "no answer" state. */
+.flagged-state-unknown {
+    color: #cbd5e1;             /* slate-300 */
+    background: #334155;        /* slate-700 */
+}
+
+.card-flagged-state {
+    display: flex;
+    padding-top: 0.25rem;
+    min-width: 0;
+}
+
 /* The page variant is a callout, not a badge. It composes with .hold-reason,
    whose pill shape (999px radius, nowrap, hidden overflow, ellipsised summary)
    is right for a one-line card row and wrong for a paragraph: a long hold

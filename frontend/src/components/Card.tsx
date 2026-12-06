@@ -1,4 +1,5 @@
-import type { HoldResponse } from "../types";
+import type { ReactNode } from "react";
+import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
@@ -63,8 +64,14 @@ export default function Card({
   const deferred = Boolean((card as { deferred?: boolean }).deferred);
   const deferDate = (card as { defer_date?: string }).defer_date || "";
   const recentlyCompleted = Boolean((card as { recently_completed?: boolean }).recently_completed);
-  const hold = status === "hold";
+  const onHold = status === "hold";
   const obsidianUrl = (card as { obsidian_url?: string }).obsidian_url || "";
+  // The marker is a pure function of the wrapper's own verdict: `known` is
+  // passed through from the payload, never re-derived from the card.
+  const flaggedState = (card as { flagged_state?: FlaggedStateResponse }).flagged_state;
+  const hold = visibleHold(card, flag, status);
+  const markerInfo = flaggedStateMarker(flag, status, flaggedState);
+  const marker = markerInfo ? <FlaggedStateMarker marker={markerInfo} /> : null;
 
   const jira = jiraBadge(
     (card as { title: string }).title,
@@ -81,7 +88,7 @@ export default function Card({
     upcoming ? "upcoming" : "",
     deferred ? "deferred" : "",
     recentlyCompleted || (config.greyWhenTerminal && isTerminal(status)) ? "recently-completed" : "",
-    hold ? "on-hold" : "",
+    onHold ? "on-hold" : "",
     flag ? "flagged" : "",
   ]
     .filter(Boolean)
@@ -176,7 +183,11 @@ export default function Card({
         </div>
       )}
 
-      <HoldReasonRow card={card} flag={flag} status={status} />
+      {hold ? (
+        <HoldReasonRow hold={hold} marker={marker} />
+      ) : marker ? (
+        <div className="card-flagged-state">{marker}</div>
+      ) : null}
 
       {deferred && deferDate && (
         <div className="card-deferred">
@@ -205,7 +216,7 @@ export default function Card({
           >
             {flag ? "🚩" : "⚑"}
           </button>
-          {hold && (
+          {onHold && (
             <span className="hold-badge" title={config.holdTitle}>
               ⏸ HOLD
             </span>
@@ -373,29 +384,86 @@ function SessionControl({
   );
 }
 
-// HoldReasonRow renders why claude-wrapper's flagged tick holds a card rather
-// than opening it. A reason the card already says is suppressed.
-function HoldReasonRow({
-  card,
-  flag,
-  status,
-}: {
-  card: CardModel;
-  flag: boolean;
-  status?: string;
-}) {
+// visibleHold resolves the wrapper hold reason that actually renders. The
+// suppression rules are unchanged: a non-flagged or terminal card has no hold,
+// a `not-absent` hold is redundant while the session is live, and a `blocked`
+// hold is suppressed when the card's own `.card-blocked` row already names the
+// blockers.
+function visibleHold(card: CardModel, flag: boolean, status?: string): HoldResponse | null {
   const hold = (card as { hold_reason?: HoldResponse }).hold_reason;
   if (!hold || !flag || isTerminal(status)) return null;
   if (hold.reason === "not-absent" && (card as { session_state?: string }).session_state === "live") {
     return null;
   }
-  const blockers = hold.blockers ?? [];
   // Suppression reads the card's own blockers, not the wrapper's: the card
   // already renders a `.card-blocked` row naming them, so repeating them here
   // would say it twice. The legacy page suppressed off `item.blockers` too.
   const cardBlockers = (card as { blockers?: string[] }).blockers ?? [];
   if (hold.reason === "blocked" && cardBlockers.length > 0) return null;
+  return hold;
+}
 
+// FLAGGED_STATE_MARKERS maps the wrapper's verdict to the marker's glyph and
+// label. The key is the class suffix; "unknown" is both the `known:false`
+// fallback and the defensive bucket for a state the store never emits.
+const FLAGGED_STATE_MARKERS: Record<string, { glyph: string; label: string }> = {
+  broken: { glyph: "✖", label: "broken" },
+  waiting: { glyph: "◷", label: "waiting" },
+  "waiting-on-operator": { glyph: "✋", label: "waiting on you" },
+  unknown: { glyph: "?", label: "state unknown" },
+};
+
+interface FlaggedMarker {
+  key: string;
+  glyph: string;
+  label: string;
+}
+
+// flaggedStateMarker picks the marker from the wrapper's payload alone. The
+// first matching no-marker case wins, then `known:false` reads as unknown, then
+// the classified states. No card field (status, session_state, defer_date,
+// blockers, hold reason) can change the answer.
+function flaggedStateMarker(
+  flag: boolean,
+  status: string | undefined,
+  flaggedState?: FlaggedStateResponse,
+): FlaggedMarker | null {
+  if (!flag || isTerminal(status) || !flaggedState) return null;
+  if (flaggedState.state === "excluded") return null;
+  if (flaggedState.state === "running") return null;
+
+  let key: string;
+  if (flaggedState.known === false) {
+    key = "unknown";
+  } else if (flaggedState.state === "broken") {
+    key = "broken";
+  } else if (flaggedState.state === "waiting") {
+    key = "waiting";
+  } else if (flaggedState.state === "waiting-on-operator") {
+    key = "waiting-on-operator";
+  } else {
+    key = "unknown";
+  }
+  return { key, ...FLAGGED_STATE_MARKERS[key] };
+}
+
+function FlaggedStateMarker({ marker }: { marker: FlaggedMarker }) {
+  return (
+    <span
+      className={`flagged-state flagged-state-${marker.key}`}
+      title={`claude-wrapper state: ${marker.label}`}
+    >
+      <span className="flagged-state-glyph">{marker.glyph}</span>
+      <span className="flagged-state-label">{marker.label}</span>
+    </span>
+  );
+}
+
+// HoldReasonRow renders why claude-wrapper's flagged tick holds a card rather
+// than opening it. The marker, when present, sits inside the same chip so the
+// card keeps one row.
+function HoldReasonRow({ hold, marker }: { hold: HoldResponse; marker: ReactNode }) {
+  const blockers = hold.blockers ?? [];
   const code = String(hold.reason || "").replace(/[^a-z0-9-]/g, "");
   const lines: string[] = [];
   if (hold.summary) lines.push(hold.summary);
@@ -422,6 +490,7 @@ function HoldReasonRow({
             {" "}PR
           </a>
         )}
+        {marker}
       </span>
     </div>
   );

@@ -1,0 +1,121 @@
+import { render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import Card, { type CardActions } from "./Card";
+import type { TaskResponse } from "../types";
+
+const actions: CardActions = {
+  onRun: vi.fn(),
+  onJump: vi.fn(),
+  onFlag: vi.fn(),
+  onMenu: vi.fn(),
+  onAssign: vi.fn(),
+  onAssigneeFilter: vi.fn(),
+  onDetail: vi.fn(),
+  onBlocker: vi.fn(),
+  onTakeOver: vi.fn(),
+};
+
+function makeCard(overrides: Record<string, unknown> = {}): TaskResponse {
+  return {
+    id: "t-1",
+    title: "Test task",
+    status: "in_progress",
+    vault: "private-personal",
+    obsidian_url: "",
+    blocked_by: [],
+    blocked: false,
+    blockers: [],
+    upcoming: false,
+    recently_completed: false,
+    goals: [],
+    flag: true,
+    priority: 1,
+    open_questions: [],
+    ...overrides,
+  } as unknown as TaskResponse;
+}
+
+function renderCard(card: TaskResponse) {
+  return render(
+    <Card
+      kind="task"
+      card={card}
+      actions={actions}
+      now={new Date()}
+      starting={new Set()}
+      activeAssignees={[]}
+    />,
+  );
+}
+
+describe("Card flagged-state marker", () => {
+  it("renders the broken marker", () => {
+    const { container } = renderCard(makeCard({ flagged_state: { state: "broken", known: true } }));
+    expect(container.querySelector(".flagged-state-broken")).not.toBeNull();
+    expect(container.querySelector(".flagged-state-label")?.textContent).toBe("broken");
+  });
+
+  it("renders the waiting marker", () => {
+    const { container } = renderCard(makeCard({ flagged_state: { state: "waiting", known: true } }));
+    expect(container.querySelector(".flagged-state-waiting")).not.toBeNull();
+    expect(container.querySelector(".flagged-state-label")?.textContent).toBe("waiting");
+  });
+
+  it("renders the waiting-on-operator marker", () => {
+    const { container } = renderCard(
+      makeCard({ flagged_state: { state: "waiting-on-operator", known: true } }),
+    );
+    expect(container.querySelector(".flagged-state-waiting-on-operator")).not.toBeNull();
+    expect(container.querySelector(".flagged-state-label")?.textContent).toBe("waiting on you");
+  });
+
+  it("renders no marker for a running state", () => {
+    const { container } = renderCard(makeCard({ flagged_state: { state: "running", known: true } }));
+    expect(container.querySelector(".flagged-state")).toBeNull();
+    expect(container.querySelector('[class*="flagged-state-"]')).toBeNull();
+  });
+
+  it("renders no marker for an excluded state", () => {
+    const { container } = renderCard(
+      makeCard({ flagged_state: { state: "excluded", known: false } }),
+    );
+    expect(container.querySelector(".flagged-state")).toBeNull();
+    expect(container.querySelector('[class*="flagged-state-"]')).toBeNull();
+  });
+
+  it("renders no marker on an unflagged card", () => {
+    const { container } = renderCard(
+      makeCard({ flag: false, flagged_state: { state: "broken", known: true } }),
+    );
+    expect(container.querySelector(".flagged-state")).toBeNull();
+    expect(container.querySelector('[class*="flagged-state-"]')).toBeNull();
+  });
+
+  it("renders state unknown when the wrapper did not answer", () => {
+    const { container } = renderCard(makeCard({ flagged_state: { state: "", known: false } }));
+    expect(container.querySelector(".flagged-state-unknown")).not.toBeNull();
+    expect(container.querySelector(".flagged-state-label")?.textContent).toBe("state unknown");
+  });
+
+  it("uses a distinct glyph for each non-running state", () => {
+    const glyphs = ["broken", "waiting", "waiting-on-operator"].map((state) => {
+      const { container } = renderCard(makeCard({ flagged_state: { state, known: true } }));
+      return container.querySelector(".flagged-state-glyph")?.textContent ?? "";
+    });
+    expect(new Set(glyphs).size).toBe(3);
+  });
+
+  it("derives the class only from the flagged state", () => {
+    const variants: Record<string, unknown>[] = [
+      { status: "in_progress", session_state: "live", blockers: ["Other"] },
+      { status: "hold", blockers: [] },
+      { status: "next", session_state: undefined, blockers: ["Other"] },
+    ];
+    for (const variant of variants) {
+      const { container } = renderCard(
+        makeCard({ flagged_state: { state: "broken", known: true }, ...variant }),
+      );
+      expect(container.querySelector(".flagged-state-broken")).not.toBeNull();
+    }
+  });
+});
