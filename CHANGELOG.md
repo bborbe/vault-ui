@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: add `pkg/flaggedstate`, a fail-open, briefly cached client and store for claude-wrapper's `GET /api/1.0/flagged-states` that resolves each flagged row's coarse verdict by session id and by `vault/kind/name`; an unreachable, non-200 or unparseable wrapper yields no verdicts and never an error, and `api.FlaggedStateResponse` carries the state plus whether it is known
+
 ## v0.131.2
 
 - fix: the sync badge no longer reports a write as timed out when it landed after the 30 s overlay expired — a lapse re-reads the board, and a row whose card shows the written value settles instead of staying `⚠ timed out`; only a write the re-read still shows unapplied remains timed out
