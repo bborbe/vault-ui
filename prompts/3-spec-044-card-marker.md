@@ -97,7 +97,7 @@ Docs:
      return true;
    }
    ```
-   `HoldReasonRow` keeps its existing markup and title; replace its early-return block with `if (!showHoldChip(card, flag, status)) return null;`.
+   `HoldReasonRow` keeps its existing markup and title. **Keep the `!hold` check inline** — write `if (!hold || !showHoldChip(card, flag, status)) return null;`. Replacing the whole early-return with only `if (!showHoldChip(card, flag, status)) return null;` loses TypeScript's narrowing of `hold` to non-null, so every later `hold.blockers` / `hold.label` / `hold.summary` read fails with TS2532 under `"strict": true` and `make precommit` fails at `tsc`.
 
 3. **Place the marker.** In `Card`, read `const flaggedState = (card as { flagged_state?: FlaggedStateResponse }).flagged_state;` and `const holdChip = showHoldChip(card, flag, status);`.
    - Pass `flaggedState` into `HoldReasonRow` as a new prop. Inside the rendered `.hold-reason` span, after the existing label/summary/PR children, render `{flaggedState && <FlaggedStateMarker {...flaggedState} />}` so the marker sits inside the chip.
@@ -164,7 +164,7 @@ Docs:
    `| Flagged state | `.flagged-state-broken` / `.flagged-state-waiting` / `.flagged-state-waiting-on-operator` (or `.flagged-state-unknown` reading `state unknown`) from the card's `flagged_state`; rendered inside `.hold-reason` when a hold chip is present, otherwise in its own `.card-flagged-state` row. `running`, `excluded` and an absent `flagged_state` render nothing. |`
    Also note that the class is a pure function of `flagged_state.state` (plus `known`) and is never derived from card dates, blockers or flags.
 
-7. **CHANGELOG.** Add a `## Unreleased` section at the very top of `CHANGELOG.md` (above `## v0.131.2`), and under it a bullet: the board now shows claude-wrapper's own coarse verdict on every flagged card — broken, waiting, or waiting on you, with "state unknown" when the wrapper cannot be reached — read from its `flagged-states` endpoint and never derived by the board.
+7. **CHANGELOG.** Add the bullet under `## Unreleased`: the board now shows claude-wrapper's own coarse verdict on every flagged card — broken, waiting, or waiting on you, with "state unknown" when the wrapper cannot be reached — read from its `flagged-states` endpoint and never derived by the board. **Check first whether `## Unreleased` already exists.** If it does, append the bullet to the end of that existing section — do NOT insert a second `## Unreleased` heading above it. If it does not, create it above the topmost `## v…` heading. A duplicate heading is invisible to the `awk` guard below, so after editing assert `grep -c '^## Unreleased$' CHANGELOG.md` prints exactly `1`.
 </requirements>
 
 <constraints>
@@ -186,6 +186,7 @@ cd frontend && npx vitest run src/components/Card.test.tsx && cd ..
 grep -n "flagged-state-broken" frontend/src/styles.css
 grep -c "flagged-state" docs/frontend-card-render.md
 awk '/^## /{sec=$0} /flagged[- ]state/{print sec; exit}' CHANGELOG.md
+test "$(grep -c '^## Unreleased$' CHANGELOG.md)" = "1"
 test -z "$(grep -rl 'reasonLabels' pkg frontend/src | grep -v '^pkg/openable/reason.go$')"
 ```
 
