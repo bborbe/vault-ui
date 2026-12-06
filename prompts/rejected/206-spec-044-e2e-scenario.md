@@ -1,10 +1,13 @@
 ---
-status: approved
+status: rejected
+originalStatus: approved
 spec: [044-flagged-row-state-badge]
 created: "2026-12-06T15:00:00Z"
 queued: "2026-12-06T17:54:09Z"
 branch: dark-factory/flagged-row-state-badge
 task: 475421cc-f766-56a0-b0fe-41d56f5e037b
+rejected: "2026-12-06T18:42:10Z"
+rejectedReason: superseded by the regenerated 2/3/4-flagged-state-* set, which matches the landed pkg/flaggedstate client (State returns state+known); these were written against the earlier client API and would not compile
 ---
 
 # Board scenario: flagged cards show the wrapper's verdict end to end

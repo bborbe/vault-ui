@@ -1,7 +1,8 @@
 ---
-status: draft
+status: approved
 spec: [044-flagged-row-state-badge]
 created: "2026-12-06T19:30:00Z"
+queued: "2026-12-06T18:42:14Z"
 branch: dark-factory/flagged-row-state-badge
 task: 475421cc-f766-56a0-b0fe-41d56f5e037b
 ---
@@ -72,7 +73,7 @@ Read the coding plugin guides at `/home/node/.claude/plugins/marketplaces/coding
    Add two more cases:
    - `uses a distinct glyph for each non-running state` → render broken, waiting and waiting-on-operator, collect each `.flagged-state-glyph` text, assert the set has size 3.
    - `derives the class only from the flagged state` → with `flag:true` and `{state:"broken", known:true}`, render with varied non-terminal `status` (`in_progress`, `hold`, `next`), `session_state` (`live`, absent), and `blockers` (`["Other"]`, `[]`); assert `.flagged-state-broken` is present every time.
-7. Add a `## Unreleased` section at the top of `CHANGELOG.md` (above the current top version) with a bullet that contains the literal `flagged-state` and describes the marker (states, unknown fallback, placement).
+7. Add the CHANGELOG bullet: it must contain the literal `flagged-state` and describe the marker (states, unknown fallback, placement). **Check first whether `## Unreleased` already exists.** If it does, append the bullet to the end of that existing section — do NOT insert a second `## Unreleased` heading above it. If it does not, create it above the topmost `## v…` heading. A duplicate heading is invisible to the `awk` guard below, so after editing assert `grep -c '^## Unreleased$' CHANGELOG.md` prints exactly `1`.
 8. In `docs/frontend-card-render.md`, add the marker to the "What every card renders" table and a short paragraph: it renders on flagged, non-terminal cards from the wrapper's `flagged_state`, one class per state (`flagged-state-broken`, `flagged-state-waiting`, `flagged-state-waiting-on-operator`, `flagged-state-unknown`), it sits inside the hold chip when one renders and in its own `.card-flagged-state` row otherwise, and running/excluded/unflagged cards show nothing.
 9. Before finishing, re-run `<verification>` and walk each acceptance criterion this prompt covers against the change.
 </requirements>
@@ -92,6 +93,7 @@ make precommit
 grep -n 'flagged-state-broken' frontend/src/styles.css
 grep -c 'flagged-state' docs/frontend-card-render.md
 awk '/^## /{sec=$0} /flagged[- ]state/{print sec; exit}' CHANGELOG.md
+test "$(grep -c '^## Unreleased$' CHANGELOG.md)" = "1"
 test -z "$(grep -rl 'reasonLabels' pkg frontend/src | grep -v 'pkg/openable/reason.go')"
 ! grep -rqE 'progressStallThreshold|defer_date|blocked_by' pkg/flaggedstate
 </verification>
