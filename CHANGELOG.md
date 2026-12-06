@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: a `row_changed` now replaces its row instead of appending a duplicate card — the row is resolved by the note's vault-relative path (with the event id as a fallback), because vault-api's id space (a `task_identifier` UUID, or a slug before one exists) is not the board's `item.Name`
+
 ## v0.131.1
 
 - fix: board approvals now obey vault-cli's `require_manager_on_approve` config — a task dragged to planning is refused when its goal resolves no live manager, a successful approval records `manager_at_approval`, and the gate is resolved once at startup so a config change takes effect on restart

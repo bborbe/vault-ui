@@ -275,7 +275,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: false,
           item: {
             id: "t-1",
@@ -311,7 +311,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: true,
         }),
       );
@@ -343,7 +343,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: true,
         }),
       );
@@ -392,7 +392,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: false,
           item: {
             id: "t-1",
