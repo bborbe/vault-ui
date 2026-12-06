@@ -38,11 +38,14 @@ export function addWaiting(
   ];
 }
 
-// settle drops the waiting entry for a write the server has caught up with.
+// settle drops the entry for a write the server has caught up with. A
+// timed-out entry is dropped too: the overlay's clock ran out, but a later
+// read or event showing the written value proves the write landed, so the
+// row must not keep claiming it failed.
 export function settle(log: SyncEntry[], key: string): SyncEntry[] {
-  return log.some((entry) => entry.key === key && entry.state === "waiting")
-    ? log.filter((entry) => !(entry.key === key && entry.state === "waiting"))
-    : log;
+  const settles = (entry: SyncEntry) =>
+    entry.key === key && (entry.state === "waiting" || entry.state === "timed_out");
+  return log.some(settles) ? log.filter((entry) => !settles(entry)) : log;
 }
 
 function end(

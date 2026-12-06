@@ -56,6 +56,14 @@ describe("syncLog", () => {
     expect(summarize(log, T0 + 30000).level).toBe("failed");
   });
 
+  it("clears a timed-out row once a late read shows the write landed", () => {
+    let log = addWaiting([], "k1", "Card one", { flag: true }, T0);
+    log = timeOut(log, "k1", T0 + 30000);
+    log = settle(log, "k1");
+    expect(log).toHaveLength(0);
+    expect(summarize(log, T0 + 31000).level).toBe("none");
+  });
+
   it("forgets ended rows after LINGER_MS but never a waiting one", () => {
     let log = addWaiting([], "k1", "Card one", { flag: true }, T0);
     log = fail(log, "k1", "Card one", "x", T0);

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the sync badge no longer reports a write as timed out when it landed after the 30 s overlay expired — a lapse re-reads the board, and a row whose card shows the written value settles instead of staying `⚠ timed out`; only a write the re-read still shows unapplied remains timed out
+
 ## v0.131.1
 
 - fix: board approvals now obey vault-cli's `require_manager_on_approve` config — a task dragged to planning is refused when its goal resolves no live manager, a successful approval records `manager_at_approval`, and the gate is resolved once at startup so a config change takes effect on restart
