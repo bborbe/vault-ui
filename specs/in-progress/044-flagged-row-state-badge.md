@@ -1,7 +1,10 @@
 ---
-status: approved
+status: prompted
 approved: "2026-12-06T14:43:29Z"
+generating: "2026-12-06T14:46:58Z"
+prompted: "2026-12-06T15:05:20Z"
 branch: dark-factory/flagged-row-state-badge
+task: 475421cc-f766-56a0-b0fe-41d56f5e037b
 ---
 
 ## Summary
