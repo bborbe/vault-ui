@@ -37,6 +37,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 	"github.com/bborbe/vault-ui/pkg/sessionstate"
+	"github.com/bborbe/vault-ui/pkg/stop"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/websocket"
@@ -243,6 +244,7 @@ func CreateAPIHandler(
 	pages := pageview.NewServiceWithHolds(vaults, vaultSource.Client(), holds)
 	return handler.CreateHTTPRouter(
 		service, mutationsService, CreateStaticFS(dist), hub, pages,
+		stop.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
 	)
 }
 

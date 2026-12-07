@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import type { StopResponse } from "../api";
 import type { FlaggedStateResponse, HoldResponse } from "../types";
+import StopControl from "./StopControl";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
@@ -26,6 +28,7 @@ export interface CardActions {
   onDetail: (kind: CardKind, card: CardModel) => void;
   onBlocker: (kind: CardKind, name: string) => void;
   onTakeOver: (kind: CardKind, card: CardModel) => void;
+  onStop: (kind: CardKind, card: CardModel) => Promise<StopResponse>;
 }
 
 // Card renders one board card. The class names are the e2e suite's contract —
@@ -358,6 +361,7 @@ function SessionControl({
             ↗
           </span>
         )}
+        <StopControl onStop={() => actions.onStop(kind, card)} />
       </>
     );
   }

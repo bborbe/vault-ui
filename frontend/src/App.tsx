@@ -583,6 +583,26 @@ export default function App() {
     [addToast],
   );
 
+  // stop asks the wrapper to close the card's session. A closed or stopped
+  // answer means the session is gone: the live state is dropped from the card
+  // at once and the board re-read. A refusal is left to the card's StopControl,
+  // which shows it and offers Close to ask again; a transport failure throws so
+  // the control shows it the same way.
+  const stop = useCallback(
+    async (viewKind: CardKind, card: CardModel): Promise<api.StopResponse> => {
+      const id = (card as { id: string }).id;
+      if (id.startsWith("-")) throw new Error("Invalid id");
+      const result = await api.stopSession(routeFor(viewKind), id, vaultOf(card));
+      if (result.result === "closed" || result.result === "stopped") {
+        optimistic(viewKind, card, { session_state: null });
+        addToast(result.result === "closed" ? "Session closed" : "No live session — marked stopped");
+        void loadRef.current();
+      }
+      return result;
+    },
+    [addToast, optimistic],
+  );
+
   const toggleFlag = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const current = Boolean((card as { flag?: boolean }).flag);
@@ -857,8 +877,9 @@ export default function App() {
       onDetail: (viewKind, card) => void openTopic(viewKind, card),
       onBlocker: navigateToBlocker,
       onTakeOver: (viewKind, card) => void takeOver(viewKind, card),
+      onStop: (viewKind, card) => stop(viewKind, card),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, runCard, takeOver, toggleFlag],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
   );
 
   const noSource =
