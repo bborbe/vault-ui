@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: a failed full load is retried while the event stream stays connected, so the "vault-api unavailable" banner clears once vault-api recovers instead of sticking until the stream drops
+
 ## v0.136.2
 
 - fix: bump `github.com/bborbe/vault-cli` to v0.206.2 so a Start whose request is cancelled (browser tab closed or reloaded mid-turn) no longer clears the live session's `claude_session_id` — the detached session keeps its id and the flagged-tick opens no second session. Task: b1dfd4a5-2a78-470a-bec5-c41f1ea9fc4d

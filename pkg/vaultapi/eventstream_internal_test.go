@@ -131,6 +131,14 @@ func (s *streamServer) recordedSince() []int64 {
 	return append([]int64(nil), s.since...)
 }
 
+// failTasks makes the next n /api/v1/tasks requests fail. A spec calls it while
+// the fixture is running, so it takes the lock to avoid racing the handler.
+func (s *streamServer) failTasks(n int) {
+	s.mu.Lock()
+	s.taskFailures = n
+	s.mu.Unlock()
+}
+
 func (s *streamServer) tasksRead() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -388,6 +396,32 @@ var _ = Describe("EventStream", func() {
 		Eventually(srv.recordedSince, 4*time.Second).Should(Equal([]int64{0}))
 		Expect(srv.tasksRead()).To(BeNumerically(">=", 3))
 		Eventually(fixture.source.Unavailable, 2*time.Second).Should(BeFalse())
+	})
+
+	// This fails on the code before the retry loop: with the stream held open,
+	// nothing re-runs the load, so the unavailable flag never clears.
+	It("clears a failed load while the stream stays connected", func() {
+		frame := `{"seq":1,"vault":"personal","kind":"task","id":"T1",` +
+			`"item":{"id":"T1","title":"T1","vault":"personal","status":"todo"}}`
+		srv := newStreamServer(0, sseFrame(RowChangedEvent, frame))
+		fixture := newStreamFixture(srv)
+		defer fixture.stop()
+
+		// Wait for the initial load to succeed and the stream to open; the stream
+		// then holds the connection open (no drop).
+		Eventually(srv.recordedSince, 2*time.Second).Should(HaveLen(1))
+		Expect(fixture.source.Unavailable()).To(BeFalse())
+
+		// Fail one post-write load directly, as the mutation service does. The
+		// stream is still connected, so only the retry loop can clear the flag.
+		srv.failTasks(1)
+		Expect(fixture.source.Refresh(context.Background())).To(HaveOccurred())
+		Expect(fixture.source.Unavailable()).To(BeTrue())
+
+		Eventually(fixture.source.Unavailable, 4*time.Second).Should(BeFalse())
+
+		// The flag cleared without the stream dropping: no second open.
+		Expect(srv.recordedSince()).To(HaveLen(1))
 	})
 
 	It("marks the board unavailable while the stream is down and clears on reopen", func() {

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -128,6 +129,17 @@ func (e *EventStream) Run(ctx context.Context) error {
 	// SetOnChange wiring used to cover exactly this window.
 	e.publish("board", []byte("{}"))
 
+	// Retry a failed full load while the stream stays connected. Without this,
+	// only a stream drop re-runs the load, so a transient failure (a timed-out
+	// post-write Refresh, say) leaves the banner up until the stream reconnects.
+	var loadRetry sync.WaitGroup
+	loadRetry.Add(1)
+	go func() {
+		defer loadRetry.Done()
+		e.retryFailedLoad(ctx)
+	}()
+	defer loadRetry.Wait()
+
 	backoff = initialBackoff
 	for {
 		if ctx.Err() != nil {
@@ -158,6 +170,38 @@ func (e *EventStream) Run(ctx context.Context) error {
 		if backoff > maxBackoff {
 			backoff = maxBackoff
 		}
+	}
+}
+
+// retryFailedLoad re-runs a full load while the event stream stays connected
+// and the last load failed, so the unavailable banner clears once vault-api
+// recovers. It runs for ctx's lifetime and backs off from initialBackoff to
+// maxBackoff, the same delays a dropped stream uses. A healthy board makes no
+// extra requests: it only calls Refresh when loadFailed() is true.
+func (e *EventStream) retryFailedLoad(ctx context.Context) {
+	backoff := initialBackoff
+	for {
+		if !sleepContext(ctx, backoff) {
+			return
+		}
+		if !e.source.loadFailed() {
+			// Reset so the first check after a new failure fires within
+			// initialBackoff rather than inheriting a grown delay.
+			backoff = initialBackoff
+			continue
+		}
+		if err := e.source.Refresh(ctx); err != nil {
+			glog.Warningf("vault-api events: retry failed load: %v", err)
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+			continue
+		}
+		backoff = initialBackoff
+		// Same untyped wake-up the initial load publishes, so open browsers
+		// re-read the now-loaded cache.
+		e.publish("board", []byte("{}"))
 	}
 }
 
