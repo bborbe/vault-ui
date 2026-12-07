@@ -15,12 +15,13 @@ import (
 )
 
 // managerGateFixture builds the production mutation op set over a temp vault
-// holding one goal-less todo task with an assignee, so the success case's
+// holding one todo task with a parent goal — the manager gate applies only to
+// a task that names a subject — and an assignee, so the success case's
 // post-gate owner resolution has an owner.
 func managerGateFixture() (vaultconfig.Vault, string) {
 	dir := GinkgoT().TempDir()
 	writeVaultFile(dir, "24 Tasks/Approve Me.md",
-		"---\nstatus: todo\nphase: todo\nassignee: alice\n---\n# Approve Me\n")
+		"---\nstatus: todo\nphase: todo\nassignee: alice\ngoals:\n  - '[[Gate Goal]]'\n---\n# Approve Me\n")
 	return vaultconfig.Vault{
 		Name:        "test",
 		Path:        dir,
