@@ -8,7 +8,7 @@ require (
 	github.com/bborbe/log v1.7.9
 	github.com/bborbe/run v1.11.12
 	github.com/bborbe/time v1.27.28
-	github.com/bborbe/vault-cli v0.205.1
+	github.com/bborbe/vault-cli v0.206.0
 	github.com/bborbe/vault-markdown v0.1.2
 	github.com/golang/glog v1.2.5
 	github.com/google/uuid v1.6.0
@@ -57,6 +57,7 @@ require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/pprof v0.0.0-20261111200114-fac431ef4d26 // indirect
 	github.com/hashicorp/go-uuid v1.0.4 // indirect
+	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
 	github.com/jcmturner/gofork v1.7.6 // indirect
@@ -73,6 +74,7 @@ require (
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/rcrowley/go-metrics v0.0.0-20250401214520-65e299d6c5c9 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
+	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/yuin/goldmark v1.8.7 // indirect

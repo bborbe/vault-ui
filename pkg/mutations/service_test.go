@@ -186,7 +186,7 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 	writeQueue := startWriteQueue()
 	service := mutations.New(mutations.Deps{
 		Config:    configProvider{cfg: cfgPtr},
-		Ops:       opsFactory(vault, nil),
+		Ops:       opsFactory(vault),
 		Launch:    launch,
 		Locks:     sessionlock.NewRegistry(),
 		Publisher: publisher,
@@ -228,7 +228,7 @@ func (p configProvider) Load(context.Context) (*vaultconfig.Config, error) {
 // opsFactory builds a real vault-cli op set over a vault with a nil session
 // starter (session launches are unavailable, exercising that path).
 func opsFactory(
-	vault vaultconfig.Vault, resolver ops.ManagerResolver,
+	vault vaultconfig.Vault,
 ) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
 		storageConfig := &storage.Config{
@@ -252,7 +252,7 @@ func opsFactory(
 			FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, clock, publisher, vault.Name, vault.TasksFolder),
 			FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.TasksFolder),
 			WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
-			Approve:          ops.NewTaskApproveOperation(taskStore, clock, resolver),
+			Approve:          ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:           ops.NewTaskAnswerOperation(taskStore),
 			Defer:            ops.NewDeferOperation(taskStore, dailyStore, clock),
 			Complete:         ops.NewCompleteOperation(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
@@ -298,7 +298,7 @@ func opsFactoryWithStarter(
 			FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, clock, ops.NewEscalationPublisher("", "", nil), vault.Name, vault.TasksFolder),
 			FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, ops.NewEscalationPublisher("", "", nil), vault.Name, vault.TasksFolder),
 			WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
-			Approve:          ops.NewTaskApproveOperation(taskStore, clock, nil),
+			Approve:          ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:           ops.NewTaskAnswerOperation(taskStore),
 			GoalSet:          ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:        ops.NewGoalClearOperation(goalStore),
@@ -352,7 +352,7 @@ func newStarterHarnessWith(
 func (h *harness) withQueue(q mutations.WriteQueue) mutations.Service {
 	return mutations.New(mutations.Deps{
 		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactory(h.config.Vaults[0], nil),
+		Ops:       opsFactory(h.config.Vaults[0]),
 		Launch:    h.launch,
 		Locks:     sessionlock.NewRegistry(),
 		Publisher: h.publisher,
@@ -404,7 +404,7 @@ func (h *harness) writeLauncherTask(name string, extra ...string) {
 func (h *harness) withSignalingScanner() mutations.Service {
 	return mutations.New(mutations.Deps{
 		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactory(h.config.Vaults[0], nil),
+		Ops:       opsFactory(h.config.Vaults[0]),
 		Launch:    h.launch,
 		Locks:     sessionlock.NewRegistry(),
 		Publisher: h.publisher,
@@ -1952,120 +1952,6 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 	})
 })
 
-var _ = Describe("UpdateTaskPhase manager gate on the board approval", func() {
-	var h *harness
-	var ctx context.Context
-
-	BeforeEach(func() {
-		h = newHarness()
-		ctx = context.Background()
-	})
-
-	// serviceWithResolver rebuilds the harness service with the real op set
-	// built over the given resolver, so the fake resolver reaches the real
-	// approve op. It shares the harness's queue and publisher.
-	serviceWithResolver := func(resolver ops.ManagerResolver) mutations.Service {
-		return mutations.New(mutations.Deps{
-			Config:    configProvider{cfg: h.cfgPtr},
-			Ops:       opsFactory(h.config.Vaults[0], resolver),
-			Launch:    h.launch,
-			Locks:     sessionlock.NewRegistry(),
-			Publisher: h.publisher,
-			Queue:     h.queue,
-			Clock:     libtime.NewCurrentDateTime(),
-			Scanner:   session.ProcessScanner(noScanner),
-			Signaler:  &fakeSignaler{},
-			Pane:      h.pane,
-			Jump:      h.jump,
-			HomeDir:   h.dir,
-		})
-	}
-
-	// writeFailedReason returns the reason of the single write_failed frame.
-	writeFailedReason := func() string {
-		h.drain()
-		ExpectWithOffset(1, h.publisher.PublishWriteFailedCallCount()).To(Equal(1))
-		_, _, _, _, reason := h.publisher.PublishWriteFailedArgsForCall(0)
-		return reason
-	}
-
-	It("refuses a goal-backed todo task when no manager resolves", func() {
-		h.writeTodoTask(
-			"TaskTodo",
-			"status: todo\nphase: todo\nassignee: alice\ngoals:\n  - \"[[GoalOne]]\"",
-		)
-		resolver := &vcmocks.ManagerResolver{}
-		resolver.LiveManagerForGoalReturns("", false, nil)
-
-		_, err := serviceWithResolver(resolver).UpdatePhase(
-			ctx, "task", "personal", "TaskTodo", api.UpdatePhaseRequest{Phase: "planning"},
-		)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(writeFailedReason()).To(ContainSubstring("resolves no manager"))
-
-		content := h.readTask("TaskTodo")
-		Expect(content).NotTo(ContainSubstring("approved_by"))
-		Expect(content).NotTo(ContainSubstring("approved_at"))
-		Expect(content).To(ContainSubstring("phase: todo"))
-	})
-
-	It("approves a goal-backed todo task and records the manager", func() {
-		h.writeTodoTask(
-			"TaskTodoGoal",
-			"status: todo\nphase: todo\nassignee: alice\ngoals:\n  - \"[[GoalOne]]\"",
-		)
-		resolver := &vcmocks.ManagerResolver{}
-		resolver.LiveManagerForGoalReturns("Goal Manager", true, nil)
-
-		_, err := serviceWithResolver(resolver).UpdatePhase(
-			ctx, "task", "personal", "TaskTodoGoal", api.UpdatePhaseRequest{Phase: "planning"},
-		)
-		Expect(err).NotTo(HaveOccurred())
-		h.drain()
-		Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(0))
-
-		content := h.readTask("TaskTodoGoal")
-		Expect(content).To(ContainSubstring("approved_by: operator"))
-		Expect(content).To(ContainSubstring("approved_at:"))
-		Expect(content).To(ContainSubstring("manager_at_approval: Goal Manager"))
-	})
-
-	It("refuses when the fleet read fails, writing nothing", func() {
-		h.writeTodoTask(
-			"TaskTodo",
-			"status: todo\nphase: todo\nassignee: alice\ngoals:\n  - \"[[GoalOne]]\"",
-		)
-		resolver := &vcmocks.ManagerResolver{}
-		resolver.LiveManagerForGoalReturns("", false, errors.New("fleet unreadable"))
-
-		_, err := serviceWithResolver(resolver).UpdatePhase(
-			ctx, "task", "personal", "TaskTodo", api.UpdatePhaseRequest{Phase: "planning"},
-		)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(writeFailedReason()).To(ContainSubstring("cannot read live manager state"))
-
-		content := h.readTask("TaskTodo")
-		Expect(content).NotTo(ContainSubstring("approved_by"))
-		Expect(content).To(ContainSubstring("phase: todo"))
-	})
-
-	It("approves with the gate off and records no manager", func() {
-		h.writeTodoTask("TaskTodo", "status: todo\nphase: todo\nassignee: alice")
-
-		_, err := serviceWithResolver(nil).UpdatePhase(
-			ctx, "task", "personal", "TaskTodo", api.UpdatePhaseRequest{Phase: "planning"},
-		)
-		Expect(err).NotTo(HaveOccurred())
-		h.drain()
-		Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(0))
-
-		content := h.readTask("TaskTodo")
-		Expect(content).To(ContainSubstring("approved_by: operator"))
-		Expect(content).To(ContainSubstring("approved_at:"))
-		Expect(content).NotTo(ContainSubstring("manager_at_approval"))
-	})
-})
-
 var _ = Describe("UpdateTaskPhase answer ordering", func() {
 	var h *harness
 	var ctx context.Context
@@ -2327,7 +2213,7 @@ var _ = Describe("Mutation service launcher resolution", func() {
 		h.writeLauncherTask("LaunchStorageFail")
 		taskStore := &vcmocks.TaskStorage{}
 		taskStore.FindTaskByNameReturns(nil, errors.New("unreadable"))
-		base := opsFactory(h.config.Vaults[0], nil)
+		base := opsFactory(h.config.Vaults[0])
 		service := h.withOps(func(v vaultconfig.Vault) vaultui.OpSet {
 			set := base(v)
 			set.TaskStorage = taskStore
@@ -2344,7 +2230,7 @@ var _ = Describe("Mutation service launcher resolution", func() {
 		h.writeLauncherTask("LaunchGoalStorageFail", "goals:\n  - \"[[SomeGoal]]\"")
 		goalStore := &vcmocks.GoalStorage{}
 		goalStore.FindGoalByNameReturns(nil, errors.New("unreadable"))
-		base := opsFactory(h.config.Vaults[0], nil)
+		base := opsFactory(h.config.Vaults[0])
 		service := h.withOps(func(v vaultconfig.Vault) vaultui.OpSet {
 			set := base(v)
 			set.GoalStorage = goalStore

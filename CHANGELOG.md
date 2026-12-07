@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: remove the manager resolver and the board's manager requirement from approvals — a `todo` → `planning` move no longer consults `require_manager_on_approve` and writes no `manager_at_approval`, only `approved_by` and `approved_at`
+
 ## v0.134.0
 
 - fix: **completed goals and topics leave the Done column like completed tasks, instead of staying forever.** Goals and topics had no completed bound at all — measured 2026-12-07, the board served 207 completed goals and 9 completed topics, every one older than the window. Tasks, goals and topics now share one rule, `completedInWindow` (`pkg/board/helpers.go`): a bare date stays for its whole local calendar day, a timestamp stays `LookbackHours` (8h), and a row with no parseable date is hidden (still no `ModifiedDate` fallback). The date/timestamp split follows `libtime.DateOrDateTime`'s convention (midnight UTC is a date) — without it, the bare date `vault-cli goal complete` stamps parses to midnight UTC and a goal closed in the afternoon would leave Done the moment it closed. Goals and topics are windowed on their `completed:` key, read from vault-api's new `completed` field and carried as the item's `CompletedDate`; `TopicResponse` now serves `completed_date`. The completed-task poll reaches back to local midnight when that is earlier than now−8h, so a date-only task is not dropped before the board would. Requires vault-api with goal/topic `completed`; on an older vault-api every completed goal and topic is hidden. Tests: `completedwindow_internal_test.go`, `board_test.go`, `source_filter_internal_test.go`.
