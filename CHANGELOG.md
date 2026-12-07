@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.132.0
 
 - feat: topic cards get the same controls as task and goal cards — a `⋮` menu (Complete / Defer / Abort / Hold-or-Resume Topic, plus Reset Session when a session is recorded) and the "+ Assign to me" link. New routes `PATCH /api/topics/{id}/status`, `POST /api/topics/{id}/execute-command` (`complete-topic` via vault-cli's topic closure gate, `defer-topic` to tomorrow), `PATCH /api/topics/{id}/assign-to-me` and `DELETE /api/topics/{id}/session` mirror the goal routes
 
