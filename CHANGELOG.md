@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.133.0
 
 - fix: board writes (flag, status, phase, assign) on a card addressed by its `task_identifier` no longer fail with `find task file: <uuid>: file not found` — bump `github.com/bborbe/vault-cli` v0.203.1 → v0.205.1, whose task lookup falls back to an exact `task_identifier` match when no filename matches
 - fix: approving a task with no parent goal from the board no longer requires a live manager (vault-cli v0.204.1 applies the approve manager gate only to a task that names a goal); the gate specs now use goal-backed fixtures and a new spec covers the goal-less approval
