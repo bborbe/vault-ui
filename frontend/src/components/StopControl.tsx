@@ -37,13 +37,43 @@ type StopState =
   | { phase: "refused"; label: string; detail: string }
   | { phase: "done" };
 
+// settled holds each card's last Stop refusal, keyed by the caller's stopKey.
+// A Stop writes the page (stopped, flag), and that write makes the board
+// re-render the card — which used to remount this control and drop a refusal
+// a second after it arrived. Keeping the settled answer outside the component
+// lets the chip and its Close button survive that refresh (until a page reload).
+const settled = new Map<string, StopState>();
+
+// resetStopResults empties the settled answers; tests call it between cases.
+export function resetStopResults(): void {
+  settled.clear();
+}
+
 // StopControl is the one Stop button shared by task, goal and topic cards. It
 // is rendered only while the card's session is live. A closed or stopped answer
 // makes it disappear (the caller refreshes the card); a refusal leaves the
 // stopped state, the refusal in words and a Close button that asks again — the
-// wrapper's stop is idempotent, so asking again retries the close.
-export default function StopControl({ onStop }: { onStop: () => Promise<StopResponse> }) {
-  const [state, setState] = useState<StopState>({ phase: "idle" });
+// wrapper's stop is idempotent, so asking again retries the close. stopKey
+// names the row (vault, kind, name) so its answer outlives a card refresh.
+export default function StopControl({
+  onStop,
+  stopKey,
+}: {
+  onStop: () => Promise<StopResponse>;
+  stopKey?: string;
+}) {
+  const [state, setLocalState] = useState<StopState>(
+    () => (stopKey ? settled.get(stopKey) : undefined) ?? { phase: "idle" },
+  );
+  const setState = (next: StopState) => {
+    if (stopKey && next.phase === "refused") {
+      settled.set(stopKey, next);
+    } else if (stopKey && next.phase === "done") {
+      // A closed row that goes live again later must show a fresh Stop.
+      settled.delete(stopKey);
+    }
+    setLocalState(next);
+  };
 
   const inFlight = useRef(false);
 
