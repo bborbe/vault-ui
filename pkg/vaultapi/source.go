@@ -282,11 +282,26 @@ func (s *Source) taskInPolledSet(t Task) bool {
 	if err != nil {
 		return true
 	}
+	return !updated.Before(s.completedSince(s.clock.Now().UTC().Time()))
+}
+
+// completedSince is the earliest update time a completed task may carry and
+// still be polled. It is the earlier of now minus the lookback and the start of
+// the local day: the board keeps a task whose completed_date is a bare date for
+// that whole calendar day, so the poll must not drop it after the lookback
+// alone — a task closed at 09:00 would otherwise vanish at 17:00.
+func (s *Source) completedSince(now time.Time) time.Time {
 	lookback := s.completedLookback
 	if lookback == 0 {
 		lookback = 8 * time.Hour
 	}
-	return !updated.Before(s.clock.Now().UTC().Time().Add(-lookback))
+	since := now.Add(-lookback)
+	local := now.In(time.Local)
+	startOfDay := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
+	if startOfDay.Before(since) {
+		return startOfDay
+	}
+	return since
 }
 
 // bumpRevisionLocked advances the named vault's page or session revision and
@@ -369,10 +384,6 @@ func (s *Source) poll(ctx context.Context) error {
 	defer s.refreshMu.Unlock()
 
 	now := s.clock.Now().UTC().Time()
-	lookback := s.completedLookback
-	if lookback == 0 {
-		lookback = 8 * time.Hour
-	}
 
 	// The board shows the open statuses plus recently completed tasks. Two
 	// filtered queries fetch exactly those; the unfiltered corpus is 35 MB and
@@ -388,7 +399,7 @@ func (s *Source) poll(ctx context.Context) error {
 
 	completedURL := url.Values{
 		"status":        {"completed"},
-		"updated_since": {now.Add(-lookback).UTC().Format(time.RFC3339)},
+		"updated_since": {s.completedSince(now).UTC().Format(time.RFC3339)},
 	}
 	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", completedURL.Encode())
 	completed, err := s.client.ListTaskEnvelope(ctx, completedURL)
