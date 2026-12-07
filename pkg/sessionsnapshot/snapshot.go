@@ -68,12 +68,21 @@ type Snapshot interface {
 	// missing or blank session id and for a transcript that cannot be found,
 	// exactly as activity.TranscriptMtime does.
 	TranscriptMtime(ctx context.Context, sessionID, projectDir, projectsRoot string) *libtime.DateTime
-	// Generation advances by one on every successful refresh; it is how a
-	// consumer detects that a new session snapshot is available.
+	// Generation advances by one on every successful refresh and on every
+	// SyncRegistry; it is how a consumer detects that a new session snapshot is
+	// available.
 	Generation() uint64
 	// RefreshOnce performs one refresh and returns the first error. A failed
 	// refresh keeps the previous values.
 	RefreshOnce(ctx context.Context) error
+	// SyncRegistry copies the current store listing — live ids, locations, seen
+	// ids and the authoritative flag — into the snapshot and advances
+	// Generation. It runs no `ps` scan and touches neither the resume ids nor the
+	// transcript cache, so it is cheap and cannot fail. The session-state
+	// watcher calls it before it pushes a refresh frame, so the read that frame
+	// triggers is served from the store state that caused it rather than from a
+	// snapshot up to one refresh interval older.
+	SyncRegistry(ctx context.Context)
 	// Run refreshes once, then once per Interval until ctx is done. The startup
 	// refresh is unconditional; every later tick refreshes only when the snapshot
 	// has been read since the previous refresh. It returns nil on cancellation.
@@ -212,7 +221,7 @@ func (s *snapshot) ResumeSessionIDs(_ context.Context) []string {
 	return append([]string{}, s.resumeIDs...)
 }
 
-// Generation returns the number of successful refreshes so far.
+// Generation returns the number of successful refreshes and registry syncs so far.
 func (s *snapshot) Generation() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -341,6 +350,34 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.applyRegistryLocked(registryListing, liveKnown)
+	s.resumeIDs = append([]string{}, resumeIDs...)
+	s.refreshedAt = s.params.Clock.Now().Ptr()
+	// The projects-root listings belong to the epoch that just ended: a
+	// transcript that appeared or vanished must be seen, not served from a
+	// listing taken before the refresh.
+	s.indices = newTranscriptIndexSet()
+	s.generation++
+	s.readsAtRefresh = s.reads
+	return nil
+}
+
+// SyncRegistry copies the current store listing into the snapshot and advances
+// Generation, without a `ps` scan. It leaves readsAtRefresh alone, so the next
+// timer tick still runs the full refresh a read demanded.
+func (s *snapshot) SyncRegistry(ctx context.Context) {
+	registryListing, liveKnown := s.params.Registry(ctx)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyRegistryLocked(registryListing, liveKnown)
+	s.generation++
+}
+
+// applyRegistryLocked swaps in one store read. A read that could not reach the
+// store keeps the previous live and seen ids and only marks them unknown. The
+// caller must hold the mutex.
+func (s *snapshot) applyRegistryLocked(registryListing heartbeat.Listing, liveKnown bool) {
 	if liveKnown {
 		registryIDs := make([]string, 0, len(registryListing.Live))
 		registryLocations := make(map[string]string, len(registryListing.Live))
@@ -355,15 +392,6 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 		s.seenSessionIDs = append([]string{}, registryListing.SeenIDs...)
 	}
 	s.liveKnown = liveKnown
-	s.resumeIDs = append([]string{}, resumeIDs...)
-	s.refreshedAt = s.params.Clock.Now().Ptr()
-	// The projects-root listings belong to the epoch that just ended: a
-	// transcript that appeared or vanished must be seen, not served from a
-	// listing taken before the refresh.
-	s.indices = newTranscriptIndexSet()
-	s.generation++
-	s.readsAtRefresh = s.reads
-	return nil
 }
 
 // demanded reports whether the snapshot has been read since the last successful

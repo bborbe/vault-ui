@@ -375,6 +375,56 @@ var _ = Describe("SessionSnapshot", func() {
 		Expect(snapshot.Generation()).To(Equal(uint64(2)))
 	})
 
+	Describe("SyncRegistry", func() {
+		It("swaps in the store listing and advances Generation without a ps scan", func() {
+			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+			before := snapshot.Generation()
+
+			registry.sessions = []heartbeat.Session{{ID: "resumed", Location: "headless"}}
+			registry.seen = []string{"resumed", otherID}
+			snapshot.SyncRegistry(ctx)
+
+			Expect(scanner.callCount()).To(Equal(1))
+			Expect(snapshot.Generation()).To(Equal(before + 1))
+			Expect(snapshot.RegistrySessionIDs(ctx)).To(Equal([]string{"resumed"}))
+			Expect(snapshot.RegistryLocation(ctx, "resumed")).To(Equal("headless"))
+			Expect(snapshot.SeenSessionIDs(ctx)).To(Equal([]string{"resumed", otherID}))
+			// The resume ids belong to the last ps scan and are kept.
+			Expect(snapshot.ResumeSessionIDs(ctx)).To(Equal([]string{liveSessionID}))
+		})
+
+		It("keeps the last known ids and marks them unknown when the store cannot be reached", func() {
+			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+
+			registry.unknown = true
+			snapshot.SyncRegistry(ctx)
+
+			Expect(snapshot.LiveIDsKnown()).To(BeFalse())
+			Expect(snapshot.RegistrySessionIDs(ctx)).To(Equal([]string{otherID}))
+		})
+
+		It("does not consume the read demand the next timer tick refreshes for", func() {
+			var running sessionsnapshot.Snapshot
+			waits := 0
+			waiter := libtime.WaiterDurationFunc(func(_ context.Context, _ libtime.Duration) error {
+				waits++
+				if waits > 1 {
+					return context.Canceled
+				}
+				// A board read demands a refresh; a sync in between must not
+				// consume it, or the resume ids would go stale.
+				_ = running.RegistrySessionIDs(ctx)
+				running.SyncRegistry(ctx)
+				return nil
+			})
+
+			running = newSnapshot(scanner, registry, probe, fixedClock(), waiter)
+			Expect(running.Run(ctx)).To(Succeed())
+			// The startup refresh, then the demanded tick.
+			Expect(scanner.callCount()).To(Equal(2))
+		})
+	})
+
 	Describe("TranscriptMtime", func() {
 		var (
 			projectDir   string
