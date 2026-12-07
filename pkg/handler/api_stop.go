@@ -21,6 +21,10 @@ import (
 // that cannot be reached answers 502.
 func NewStopHandler(client stop.Client, kind, idVar string) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		if !sameOrigin(req) {
+			writeDetail(resp, http.StatusForbidden, "cross-origin stop request rejected")
+			return
+		}
 		vault, ok := requireVault(resp, req)
 		if !ok {
 			return
@@ -38,7 +42,8 @@ func NewStopHandler(client stop.Client, kind, idVar string) http.Handler {
 				writeDetail(resp, http.StatusBadGateway, unavailable.Error())
 				return
 			}
-			writeDetail(resp, http.StatusInternalServerError, err.Error())
+			glog.Errorf("stop %s %q in %q: %v", kind, name, vault, err)
+			writeDetail(resp, http.StatusInternalServerError, "Internal error")
 			return
 		}
 		writeJSON(resp, http.StatusOK, result)

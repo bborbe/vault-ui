@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { StopResponse } from "../api";
 
 // REFUSAL_LABELS spell out the wrapper's refusal tokens (`refused:<token>`).
@@ -45,7 +45,11 @@ type StopState =
 export default function StopControl({ onStop }: { onStop: () => Promise<StopResponse> }) {
   const [state, setState] = useState<StopState>({ phase: "idle" });
 
+  const inFlight = useRef(false);
+
   const stop = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setState({ phase: "busy" });
     try {
       const result = await onStop();
@@ -57,6 +61,8 @@ export default function StopControl({ onStop }: { onStop: () => Promise<StopResp
       setState({ phase: "refused", label: refusalLabel(token), detail: result.detail ?? "" });
     } catch (err) {
       setState({ phase: "refused", label: (err as Error).message, detail: "" });
+    } finally {
+      inFlight.current = false;
     }
   };
 
@@ -66,7 +72,7 @@ export default function StopControl({ onStop }: { onStop: () => Promise<StopResp
     return (
       <>
         <span className="stop-refused" title={state.detail || undefined}>
-          ⏹ stopped: {state.label}
+          ⏹ not closed: {state.label}
         </span>
         <button type="button" className="stop-close-btn" onClick={() => void stop()}>
           Close

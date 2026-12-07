@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -80,5 +82,57 @@ var _ = Describe("Client", func() {
 		_, err := stop.NewClient(server.URL, nil).Stop(context.Background(), "v", "task", "T")
 		var unavailable *stop.UnavailableError
 		Expect(stderrors.As(err, &unavailable)).To(BeTrue())
+	})
+
+	It("reports a timeout as a timed out UnavailableError", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+		}))
+		defer server.Close()
+
+		client := stop.NewClient(server.URL, &http.Client{Timeout: 50 * time.Millisecond})
+		_, err := client.Stop(context.Background(), "v", "task", "T")
+		var unavailable *stop.UnavailableError
+		Expect(stderrors.As(err, &unavailable)).To(BeTrue())
+		Expect(unavailable.Error()).To(ContainSubstring("timed out"))
+		Expect(unavailable.Error()).NotTo(ContainSubstring("unreachable"))
+		Expect(unavailable.Unwrap()).NotTo(BeNil())
+	})
+
+	It("includes a truncated body in a non-200 reason", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("boom-" + strings.Repeat("x", 1000)))
+		}))
+		defer server.Close()
+
+		_, err := stop.NewClient(server.URL, nil).Stop(context.Background(), "v", "task", "T")
+		var unavailable *stop.UnavailableError
+		Expect(stderrors.As(err, &unavailable)).To(BeTrue())
+		Expect(unavailable.Error()).To(ContainSubstring("boom-"))
+		Expect(len([]rune(unavailable.Error()))).To(BeNumerically("<", 400))
+	})
+
+	It("reports a 200 with an empty result as UnavailableError", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"vault":"v","result":""}`))
+		}))
+		defer server.Close()
+
+		_, err := stop.NewClient(server.URL, nil).Stop(context.Background(), "v", "task", "T")
+		var unavailable *stop.UnavailableError
+		Expect(stderrors.As(err, &unavailable)).To(BeTrue())
+	})
+
+	It("unwraps the cause of an unreachable wrapper", func() {
+		server := httptest.NewServer(http.NotFoundHandler())
+		url := server.URL
+		server.Close()
+
+		_, err := stop.NewClient(url, nil).Stop(context.Background(), "v", "task", "T")
+		Expect(stderrors.Unwrap(err)).NotTo(BeNil())
 	})
 })

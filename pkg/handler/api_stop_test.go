@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"testing/fstest"
 
+	"github.com/gorilla/mux"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -96,5 +97,29 @@ var _ = Describe("stop routes", func() {
 	It("requires the vault query parameter", func() {
 		recorder := post(newRouter(wrapper.URL), "/api/tasks/T/stop")
 		Expect(recorder.Code).To(Equal(http.StatusUnprocessableEntity))
+	})
+
+	It("rejects a cross-origin request with 403", func() {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/tasks/T/stop?vault=v", nil)
+		request.Header.Set("Origin", "http://evil.example")
+		newRouter(wrapper.URL).ServeHTTP(recorder, request)
+		Expect(recorder.Code).To(Equal(http.StatusForbidden))
+		Expect(received).To(BeNil())
+	})
+
+	It("rejects an empty id with 400", func() {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/tasks//stop?vault=v", nil)
+		request = mux.SetURLVars(request, map[string]string{"task_id": ""})
+		handler.NewStopHandler(stop.NewClient(wrapper.URL, nil), "task", "task_id").
+			ServeHTTP(recorder, request)
+		Expect(recorder.Code).To(Equal(http.StatusBadRequest))
+		Expect(received).To(BeNil())
+	})
+
+	It("rejects a dash-prefixed id with 400", func() {
+		recorder := post(newRouter(wrapper.URL), "/api/tasks/-rf/stop?vault=v")
+		Expect(recorder.Code).To(Equal(http.StatusBadRequest))
 	})
 })

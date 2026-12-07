@@ -37,12 +37,57 @@ describe("StopControl", () => {
     fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
 
     await screen.findByText(/worktree has uncommitted changes/);
-    expect(screen.getByText(/stopped/)).toBeTruthy();
+    expect(screen.getByText(/⏹ not closed:/)).toBeTruthy();
+    expect(screen.queryByText(/⏹ stopped/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^⏹ Stop$/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(container.textContent).toBe(""));
     expect(onStop).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a disabled Stopping… button while pending and ignores a second click", async () => {
+    let resolve: (value: StopResponse) => void = () => {};
+    const onStop = vi.fn().mockReturnValue(
+      new Promise<StopResponse>((r) => {
+        resolve = r;
+      }),
+    );
+    const { container } = render(<StopControl onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+
+    const busy = await screen.findByRole("button", { name: "Stopping…" });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(busy);
+    fireEvent.click(busy);
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    resolve(answer("closed"));
+    await waitFor(() => expect(container.textContent).toBe(""));
+  });
+
+  it("disables Close while a retry is pending", async () => {
+    let resolve: (value: StopResponse) => void = () => {};
+    const onStop = vi
+      .fn()
+      .mockResolvedValueOnce(answer("refused:busy-target"))
+      .mockReturnValueOnce(
+        new Promise<StopResponse>((r) => {
+          resolve = r;
+        }),
+      );
+    const { container } = render(<StopControl onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+
+    const busy = await screen.findByRole("button", { name: "Stopping…" });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    fireEvent.click(busy);
+    expect(onStop).toHaveBeenCalledTimes(2);
+
+    resolve(answer("closed"));
+    await waitFor(() => expect(container.textContent).toBe(""));
   });
 
   it("keeps the refusal state and offers Close again when the call fails", async () => {

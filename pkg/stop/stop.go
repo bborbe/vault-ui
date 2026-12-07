@@ -11,8 +11,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -24,8 +27,12 @@ import (
 const DefaultBaseURL = "http://localhost:18090"
 
 // DefaultTimeout bounds one stop request. A close runs the wrapper's close
-// steps, so it gets more room than the read-only openable request.
-const DefaultTimeout = 60 * time.Second
+// steps (the wrapper bounds one stop at 4 minutes), so it gets far more room
+// than the read-only openable request.
+const DefaultTimeout = 270 * time.Second
+
+// maxReasonBody caps the wrapper reply body quoted in an error reason.
+const maxReasonBody = 300
 
 // stopPath is the wrapper's stop endpoint.
 const stopPath = "/api/1.0/stop"
@@ -64,9 +71,13 @@ type request struct {
 // something other than a stop response.
 type UnavailableError struct {
 	Reason string
+	Cause  error
 }
 
 func (e *UnavailableError) Error() string { return e.Reason }
+
+// Unwrap returns the underlying cause, if any.
+func (e *UnavailableError) Unwrap() error { return e.Cause }
 
 // Client stops one session through the wrapper.
 type Client interface {
@@ -106,21 +117,56 @@ func (c *httpClient) Stop(ctx context.Context, vault, kind, name string) (*Respo
 	req.Header.Set("Content-Type", "application/json")
 	response, err := c.client.Do(req)
 	if err != nil {
-		return nil, &UnavailableError{Reason: "claude-wrapper unreachable: " + err.Error()}
+		if isTimeout(err) {
+			return nil, &UnavailableError{
+				Reason: "claude-wrapper stop timed out: " + err.Error(),
+				Cause:  err,
+			}
+		}
+		return nil, &UnavailableError{Reason: "claude-wrapper unreachable: " + err.Error(), Cause: err}
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		return nil, &UnavailableError{Reason: "read claude-wrapper stop response: " + err.Error()}
+		return nil, &UnavailableError{
+			Reason: "read claude-wrapper stop response: " + err.Error(),
+			Cause:  err,
+		}
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, &UnavailableError{
-			Reason: "claude-wrapper stop returned HTTP " + http.StatusText(response.StatusCode),
+		reason := "claude-wrapper stop returned HTTP " + http.StatusText(response.StatusCode)
+		if text := truncate(strings.TrimSpace(string(body)), maxReasonBody); text != "" {
+			reason += ": " + text
 		}
+		return nil, &UnavailableError{Reason: reason}
 	}
 	var parsed Response
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, &UnavailableError{Reason: "parse claude-wrapper stop response: " + err.Error()}
+		return nil, &UnavailableError{
+			Reason: "parse claude-wrapper stop response: " + err.Error(),
+			Cause:  err,
+		}
+	}
+	if parsed.Result == "" {
+		return nil, &UnavailableError{Reason: "claude-wrapper stop response has no result"}
 	}
 	return &parsed, nil
+}
+
+// isTimeout reports whether err is a deadline or timeout failure.
+func isTimeout(err error) bool {
+	if stderrors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
+		return true
+	}
+	var netErr net.Error
+	return stderrors.As(err, &netErr) && netErr.Timeout()
+}
+
+// truncate shortens text to at most limit runes.
+func truncate(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "…"
 }
