@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.135.1
 
 - fix: the cleanup sweep now reloads the vault config on every pass, so a `session_project_dir` edit takes effect on the next pass instead of at the next restart — the stale copy cleared a live goal's `claude_session_id` 3m46s after the config had been corrected
 
