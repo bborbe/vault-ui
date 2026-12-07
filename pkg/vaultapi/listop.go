@@ -98,6 +98,10 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 		CompletedDate:   deref(t.CompletedDate),
 		Goals:           t.Goals,
 		Flag:            v.Flag,
+		FlagSetBy:       t.FlagSetBy,
+		FlagSetAt:       deref(t.FlagSetAt),
+		Stopped:         t.Stopped,
+		StopDate:        deref(t.StopDate),
 		BlockedBy:       t.BlockedBy,
 	}
 }
@@ -153,6 +157,10 @@ func (l *listOperation) goals(
 			// item's CompletedDate so the board windows every kind by one field.
 			CompletedDate: g.Completed,
 			Flag:          g.Flag,
+			FlagSetBy:     g.FlagSetBy,
+			FlagSetAt:     deref(g.FlagSetAt),
+			Stopped:       g.Stopped,
+			StopDate:      deref(g.StopDate),
 		})
 	}
 	return items

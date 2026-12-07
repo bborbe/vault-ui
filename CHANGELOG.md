@@ -4,7 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- fix: a failed full load is retried while the event stream stays connected, so the "vault-api unavailable" banner clears once vault-api recovers instead of sticking until the stream drops
+- feat: **a live card whose page is stopped shows "⏹ stopped" and Close after a page reload.** Task and goal cards now carry `stopped`, read from the page's `stopped:` / `stop_date:` and applying claude-supervisor's stand-down ordering (an operator flag strictly newer than the stop lifts it; an agent-set or unattributed flag, or a missing stamp, does not). The refusal chip from vault-ui#324 lived only in browser memory, so after a reload a stopped-but-still-live card looked like any other live one. Bumps `github.com/bborbe/vault-cli` to v0.207.0 for `ops.TaskListItem.Stopped`/`StopDate`, and reads `stopped`, `stop_date`, `flag_set_by` and `flag_set_at` from vault-api (needs bborbe/vault-api#115 deployed; an older vault-api serves none of them and every card reads not stopped). Topics are unchanged (their stop is a marker file, not a page field). Task: 086e1553-ca6f-4c92-892f-749c0fc0513d
+- fix: a failed full load is retried while the event stream stays connected, so the "vault-api unavailable" banner clears once vault-api recovers instead of sticking until the stream drops Task: FB29AD4E-3636-430A-B5E7-F2B1B7984E73
 
 ## v0.136.2
 

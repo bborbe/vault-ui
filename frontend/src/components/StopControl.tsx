@@ -55,12 +55,20 @@ export function resetStopResults(): void {
 // stopped state, the refusal in words and a Close button that asks again — the
 // wrapper's stop is idempotent, so asking again retries the close. stopKey
 // names the row (vault, kind, name) so its answer outlives a card refresh.
+//
+// stopped is the page's own Stop mark as the server reports it. A live card
+// whose page is stopped was stopped but not closed — by this browser before a
+// reload, by another one, or from the command line — so with no answer of its
+// own the control shows "⏹ stopped" and the same Close. A refusal this browser
+// saw still wins: it says why the close was refused.
 export default function StopControl({
   onStop,
   stopKey,
+  stopped = false,
 }: {
   onStop: () => Promise<StopResponse>;
   stopKey?: string;
+  stopped?: boolean;
 }) {
   const [state, setLocalState] = useState<StopState>(
     () => (stopKey ? settled.get(stopKey) : undefined) ?? { phase: "idle" },
@@ -103,6 +111,19 @@ export default function StopControl({
       <>
         <span className="stop-refused" title={state.detail || undefined}>
           ⏹ not closed: {state.label}
+        </span>
+        <button type="button" className="stop-close-btn" onClick={() => void stop()}>
+          Close
+        </button>
+      </>
+    );
+  }
+
+  if (state.phase === "idle" && stopped) {
+    return (
+      <>
+        <span className="stop-refused" title="This page is stopped but its session is still live">
+          ⏹ stopped
         </span>
         <button type="button" className="stop-close-btn" onClick={() => void stop()}>
           Close

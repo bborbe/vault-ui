@@ -135,3 +135,38 @@ describe("refusal helpers", () => {
     expect(refusalLabel("new-thing")).toBe("new thing");
   });
 });
+
+describe("StopControl on a stopped page", () => {
+  it("shows ⏹ stopped and Close with no answer of its own, as after a reload", () => {
+    resetStopResults();
+    render(<StopControl stopKey="v|task|T" stopped onStop={vi.fn()} />);
+    expect(screen.getByText("⏹ stopped")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^⏹ Stop$/ })).toBeNull();
+  });
+
+  it("asks the idempotent Stop again on Close and disappears once closed", async () => {
+    resetStopResults();
+    const onStop = vi.fn().mockResolvedValue(answer("closed"));
+    const { container } = render(<StopControl stopKey="v|task|T" stopped onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a refused Close in words rather than the bare stopped chip", async () => {
+    resetStopResults();
+    const onStop = vi.fn().mockResolvedValue(answer("refused:gate-held", "unanswered review"));
+    render(<StopControl stopKey="v|task|T" stopped onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await screen.findByText(/⏹ not closed: a gate is held/);
+    expect(screen.queryByText("⏹ stopped")).toBeNull();
+  });
+
+  it("shows the plain Stop when the page is not stopped", () => {
+    resetStopResults();
+    render(<StopControl stopKey="v|task|T" stopped={false} onStop={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /^⏹ Stop$/ })).toBeTruthy();
+    expect(screen.queryByText("⏹ stopped")).toBeNull();
+  });
+});
