@@ -2,14 +2,17 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package board
+package standdown_test
 
 import (
+	"github.com/bborbe/vault-cli/pkg/ops"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/bborbe/vault-ui/pkg/standdown"
 )
 
-var _ = Describe("stoppedNow", func() {
+var _ = Describe("Order", func() {
 	const (
 		stopAt     = "2026-12-07T22:51:49+01:00"
 		flagBefore = "2026-12-07T20:38:55.234878+01:00"
@@ -18,7 +21,14 @@ var _ = Describe("stoppedNow", func() {
 
 	DescribeTable("applies the stand-down ordering",
 		func(stopped bool, stopDate string, flag bool, flagSetBy string, flagSetAt string, expected bool) {
-			Expect(stoppedNow(stopped, stopDate, flag, flagSetBy, flagSetAt)).To(Equal(expected))
+			item := ops.TaskListItem{
+				Stopped:   stopped,
+				StopDate:  stopDate,
+				Flag:      flag,
+				FlagSetBy: flagSetBy,
+				FlagSetAt: flagSetAt,
+			}
+			Expect(standdown.NewOrder().Stopped(item)).To(Equal(expected))
 		},
 		Entry("not stopped", false, "", true, "operator", flagAfter, false),
 		Entry("stopped after the last flag", true, stopAt, true, "operator", flagBefore, true),
