@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { StopResponse } from "../api";
-import StopControl, { refusalLabel, refusalToken } from "./StopControl";
+import StopControl, { refusalLabel, refusalToken, resetStopResults } from "./StopControl";
 
 function answer(result: string, detail = ""): StopResponse {
   return { vault: "v", kind: "task", name: "T", session_id: "s1", result, detail, steps: [] };
@@ -44,6 +44,32 @@ describe("StopControl", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(container.textContent).toBe(""));
     expect(onStop).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a refusal when the card remounts after the board refresh", async () => {
+    resetStopResults();
+    const onStop = vi.fn().mockResolvedValue(answer("refused:gate-held", "unanswered review"));
+    const first = render(<StopControl stopKey="v|goal|G" onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+    await screen.findByText(/a gate is held/);
+    first.unmount();
+
+    render(<StopControl stopKey="v|goal|G" onStop={onStop} />);
+    expect(screen.getByText(/⏹ not closed: a gate is held/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a fresh Stop for a closed row that goes live again", async () => {
+    resetStopResults();
+    const onStop = vi.fn().mockResolvedValue(answer("closed"));
+    const first = render(<StopControl stopKey="v|task|T" onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+    await waitFor(() => expect(first.container.textContent).toBe(""));
+    first.unmount();
+
+    render(<StopControl stopKey="v|task|T" onStop={onStop} />);
+    expect(screen.getByRole("button", { name: /^⏹ Stop$/ })).toBeTruthy();
   });
 
   it("shows a disabled Stopping… button while pending and ignores a second click", async () => {
@@ -107,5 +133,40 @@ describe("refusal helpers", () => {
 
   it("falls back to a spaced token for an unknown refusal", () => {
     expect(refusalLabel("new-thing")).toBe("new thing");
+  });
+});
+
+describe("StopControl on a stopped page", () => {
+  it("shows ⏹ stopped and Close with no answer of its own, as after a reload", () => {
+    resetStopResults();
+    render(<StopControl stopKey="v|task|T" stopped onStop={vi.fn()} />);
+    expect(screen.getByText("⏹ stopped")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^⏹ Stop$/ })).toBeNull();
+  });
+
+  it("asks the idempotent Stop again on Close and disappears once closed", async () => {
+    resetStopResults();
+    const onStop = vi.fn().mockResolvedValue(answer("closed"));
+    const { container } = render(<StopControl stopKey="v|task|T" stopped onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a refused Close in words rather than the bare stopped chip", async () => {
+    resetStopResults();
+    const onStop = vi.fn().mockResolvedValue(answer("refused:gate-held", "unanswered review"));
+    render(<StopControl stopKey="v|task|T" stopped onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await screen.findByText(/⏹ not closed: a gate is held/);
+    expect(screen.queryByText("⏹ stopped")).toBeNull();
+  });
+
+  it("shows the plain Stop when the page is not stopped", () => {
+    resetStopResults();
+    render(<StopControl stopKey="v|task|T" stopped={false} onStop={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /^⏹ Stop$/ })).toBeTruthy();
+    expect(screen.queryByText("⏹ stopped")).toBeNull();
   });
 });

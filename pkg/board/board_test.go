@@ -27,6 +27,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
+	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -409,6 +410,7 @@ func (h *harness) build() {
 		Source:        h.source,
 		Holds:         h.holds,
 		FlaggedStates: h.flaggedStates,
+		StandDown:     standdown.NewOrder(),
 	})
 }
 

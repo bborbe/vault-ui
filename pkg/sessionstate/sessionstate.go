@@ -36,7 +36,7 @@ import (
 
 // DefaultRescanInterval is the period between two reads of the live-session
 // source.
-const DefaultRescanInterval = 60 * time.Second
+const DefaultRescanInterval = 15 * time.Second
 
 // State is the in-memory set of live sessions. It is safe for concurrent
 // readers.

@@ -67,12 +67,20 @@ fresh; both happen on demand, never on a timer.
   URL from `ATTENTION_STORE_URL`), **not** from the harness registry directory
   under `~/.claude/sessions`: the store is the single source every liveness
   reader shares and also carries the heartbeats a cluster session posts. The
-  state is read once at startup and re-read every 60 seconds
-  (`DefaultRescanInterval`). Nothing is persisted to disk.
+  state is read once at startup and re-read every 15 seconds
+  (`DefaultRescanInterval`). The poll is one localhost GET; the `ps` scans keep
+  their own 60 s cadence (`sessionsnapshot.SessionRefreshInterval`). Nothing is
+  persisted to disk.
 - Staleness bounds:
   - A change in the store is visible after at most one poll interval
-    (`DefaultRescanInterval`, 60 s). An HTTP source cannot beat a poll, so the
+    (`DefaultRescanInterval`, 15 s). An HTTP source cannot beat a poll, so the
     watcher polls rather than watching a directory.
+  - On a change the watcher first syncs the store listing into the session
+    snapshot (`SyncRegistry`, no `ps` scan), then pushes the refresh frame. The
+    read the frame triggers is therefore classified from the new live set. Before
+    this, the frame was served from a snapshot up to 60 s older: a just-resumed
+    headless worker the store had seen not-live read `quiet` (`▶ Resume`, no
+    `⏹ Stop`), and the snapshot's later catch-up pushed no frame of its own.
   - A read that cannot reach the store is not fatal and never clears the ids:
     the state keeps the last known set, marks it non-authoritative, and the next
     poll retries. The board reads that flag so an unreachable store renders

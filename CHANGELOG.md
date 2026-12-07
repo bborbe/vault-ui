@@ -2,7 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.137.0
+
+- fix: a just-resumed headless worker now shows `● Live` with `⏹ Stop` within about 45 s of its resume, instead of `▶ Resume` for up to two minutes (or for its whole life when its turn was short). The session-state watcher now syncs the store's live set into the session snapshot (`SyncRegistry`, no `ps` scan) before it pushes the refresh frame, so the read the frame triggers no longer classifies from a snapshot up to 60 s older — where a resumed id the store had seen not-live read `quiet` and the snapshot's later catch-up pushed no frame. The store poll (`DefaultRescanInterval`) drops from 60 s to 15 s (one localhost GET); the cleanup sweep's `ps` cache keeps the 60 s `ps` cadence. Task: 514cf790-2e9c-48be-aaef-7fe7c41a3cc7
+
+- feat: **a live card whose page is stopped shows "⏹ stopped" and Close after a page reload.** Task and goal cards now carry `stopped`, read from the page's `stopped:` / `stop_date:` and applying claude-supervisor's stand-down ordering (an operator flag strictly newer than the stop lifts it; an agent-set or unattributed flag, or a missing stamp, does not). The refusal chip from vault-ui#324 lived only in browser memory, so after a reload a stopped-but-still-live card looked like any other live one. Bumps `github.com/bborbe/vault-cli` to v0.207.0 for `ops.TaskListItem.Stopped`/`StopDate`, and reads `stopped`, `stop_date`, `flag_set_by` and `flag_set_at` from vault-api (needs bborbe/vault-api#115 deployed; an older vault-api serves none of them and every card reads not stopped). Topics are unchanged (their stop is a marker file, not a page field). Task: 086e1553-ca6f-4c92-892f-749c0fc0513d
+- fix: a failed full load is retried while the event stream stays connected, so the "vault-api unavailable" banner clears once vault-api recovers instead of sticking until the stream drops Task: FB29AD4E-3636-430A-B5E7-F2B1B7984E73
+
+## v0.136.2
+
+- fix: bump `github.com/bborbe/vault-cli` to v0.206.2 so a Start whose request is cancelled (browser tab closed or reloaded mid-turn) no longer clears the live session's `claude_session_id` — the detached session keeps its id and the flagged-tick opens no second session. Task: b1dfd4a5-2a78-470a-bec5-c41f1ea9fc4d
+
+## v0.136.1
+
+- fix: a refused Stop's chip and its Close button now wrap inside the card instead of running past its right edge — the live card's action row (`.card-actions`) wraps, and `.stop-refused` wraps its text rather than clipping it with an ellipsis, so the whole refusal reason (e.g. "a gate is held") and the Close button stay visible. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
+- fix: a refused Stop no longer vanishes a second after it arrives — Stop writes the page (`stopped`, `flag`), the board re-renders the card, and that remount reset the control to a plain Stop. The refusal is now kept in a board-level store keyed by vault, kind and title, so the chip and its Close button survive the refresh (until a page reload); a row that closes and later goes live again gets a fresh Stop. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
+
+## v0.136.0
 
 - feat: task, goal and topic cards gain a `flagged_state` object carrying claude-wrapper's coarse `state` and whether it is a `known` verdict, read server-side from the flagged-states lookup and attached only to flagged rows; an unresolved flagged row carries an empty state with `known:false` (unknown), an excluded row carries `state:"excluded"` with `known:false`, and an unflagged row carries `null`; the task-list body cache invalidates when the wrapper's state set changes
 - feat: add `pkg/flaggedstate`, a fail-open, briefly cached client and store for claude-wrapper's `GET /api/1.0/flagged-states`; `States.State(sessionID, vault, kind, name)` returns a row's coarse `state` and whether it is a known verdict, resolving a `vault/kind/name` key or a session-id key without parsing; an unreachable, non-200 or unparseable wrapper yields no verdicts and never an error, only families the wrapper has ticked are indexed, an `excluded` row carries `state:"excluded"` with `known:false`, and an unrecognised state reads as unknown

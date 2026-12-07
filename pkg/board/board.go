@@ -24,6 +24,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
+	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -135,6 +136,11 @@ type Deps struct {
 	// row. A nil value means every card carries a null flagged_state (tests, or
 	// the feature off).
 	FlaggedStates flaggedstate.Lookup
+	// StandDown decides whether a task's or goal's Stop mark is still in force,
+	// so a stopped-but-live card shows as stopped after a reload. A nil value
+	// means every card reads not stopped (tests, or the feature off).
+	// Production wires it in pkg/factory/api.go.
+	StandDown standdown.Order
 	// OnPublish is called when a background task-list rebuild publishes rows
 	// that differ from the ones the key last served. A warm read no longer blocks
 	// on its rebuild, so this is the only thing that tells an open client the new
@@ -182,6 +188,7 @@ type board struct {
 	homeDir       string
 	holds         openable.Lookup
 	flaggedStates flaggedstate.Lookup
+	stand         standdown.Order
 	snapshot      *taskSnapshotStore
 	bodies        *taskBodyCache
 }
@@ -201,6 +208,7 @@ func New(deps Deps) Board {
 		homeDir:       deps.HomeDir,
 		holds:         deps.Holds,
 		flaggedStates: deps.FlaggedStates,
+		stand:         deps.StandDown,
 	}
 	b.snapshot = newTaskSnapshotStore(taskSnapshotParams{
 		Build:       b.buildTaskRows,
@@ -278,6 +286,15 @@ const (
 	holdKindGoal  = "goal"
 	holdKindTopic = "topic"
 )
+
+// stoppedFor reports whether the item's Stop mark is in force; with no
+// StandDown wired every card reads not stopped.
+func (b *board) stoppedFor(item ops.TaskListItem) bool {
+	if b.stand == nil {
+		return false
+	}
+	return b.stand.Stopped(item)
+}
 
 // holdFor joins the wrapper's held rows to a board row by (vault, kind, name).
 // The wrapper names a vault by its vault-cli name, which the board carries as

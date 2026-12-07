@@ -283,6 +283,7 @@ func (b *board) goalResponse(
 		Upcoming:             row.upcoming,
 		Deferred:             row.deferred,
 		Flag:                 item.Flag,
+		Stopped:              b.stoppedFor(item),
 		ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 			ctx,
 			b.transcriptProbe(),

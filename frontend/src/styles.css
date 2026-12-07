@@ -803,7 +803,14 @@ a.obsidian-handoff:hover {
     display: flex;
     gap: 0.375rem;
     align-items: center;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    /* A live card carries badge, jump, stop chip and Close; wrap them inside the
+       card instead of running past its right edge. */
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0.25rem;
+    max-width: 100%;
+    min-width: 0;
     /* Keeps the action right-aligned on its own row once .card-footer wraps. */
     margin-left: auto;
 }
@@ -2101,8 +2108,8 @@ a.obsidian-handoff:hover {
     background: #78350f;        /* amber-900 */
     padding: 1px 7px;
     border-radius: 999px;
-    max-width: 16rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* The refusal reason is the point of the chip: wrap it, never clip it. */
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }

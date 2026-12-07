@@ -66,8 +66,14 @@ type TaskResponse struct {
 	Vault             string   `json:"vault"`
 	Goals             []string `json:"goals"`
 	Flag              bool     `json:"flag"`
-	ActivityDate      *string  `json:"activity_date"`
-	SessionState      *string  `json:"session_state"`
+	// Stopped is true while the page's Stop mark is in force: the page carries
+	// `stopped:` and the operator has not flagged it again since its
+	// `stop_date` (the stand-down ordering claude-supervisor applies). Always
+	// emitted. Read from the page, so a stopped-but-still-live card shows as
+	// stopped after a full page reload, not only in the browser that pressed Stop.
+	Stopped      bool    `json:"stopped"`
+	ActivityDate *string `json:"activity_date"`
+	SessionState *string `json:"session_state"`
 	// Location is the location the attention store reports for the card's live
 	// session (e.g. "local", "pod"), so the wall's live badge can say where the
 	// session runs. It is Go-only (see the package doc) — the superseded Python
@@ -148,6 +154,9 @@ type GoalResponse struct {
 	// emitted (no omitempty), so a cleared flag reads back as "flag": false
 	// rather than vanishing from the payload.
 	Flag bool `json:"flag"`
+	// Stopped is true while the goal page's Stop mark is in force, on the same
+	// terms as TaskResponse.Stopped.
+	Stopped bool `json:"stopped"`
 	// Location is the location the attention store reports for the goal's live
 	// session, on the same terms as TaskResponse.Location.
 	Location *string `json:"location"`

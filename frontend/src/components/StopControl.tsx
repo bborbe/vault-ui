@@ -37,13 +37,51 @@ type StopState =
   | { phase: "refused"; label: string; detail: string }
   | { phase: "done" };
 
+// settled holds each card's last Stop refusal, keyed by the caller's stopKey.
+// A Stop writes the page (stopped, flag), and that write makes the board
+// re-render the card — which used to remount this control and drop a refusal
+// a second after it arrived. Keeping the settled answer outside the component
+// lets the chip and its Close button survive that refresh (until a page reload).
+const settled = new Map<string, StopState>();
+
+// resetStopResults empties the settled answers; tests call it between cases.
+export function resetStopResults(): void {
+  settled.clear();
+}
+
 // StopControl is the one Stop button shared by task, goal and topic cards. It
 // is rendered only while the card's session is live. A closed or stopped answer
 // makes it disappear (the caller refreshes the card); a refusal leaves the
 // stopped state, the refusal in words and a Close button that asks again — the
-// wrapper's stop is idempotent, so asking again retries the close.
-export default function StopControl({ onStop }: { onStop: () => Promise<StopResponse> }) {
-  const [state, setState] = useState<StopState>({ phase: "idle" });
+// wrapper's stop is idempotent, so asking again retries the close. stopKey
+// names the row (vault, kind, name) so its answer outlives a card refresh.
+//
+// stopped is the page's own Stop mark as the server reports it. A live card
+// whose page is stopped was stopped but not closed — by this browser before a
+// reload, by another one, or from the command line — so with no answer of its
+// own the control shows "⏹ stopped" and the same Close. A refusal this browser
+// saw still wins: it says why the close was refused.
+export default function StopControl({
+  onStop,
+  stopKey,
+  stopped = false,
+}: {
+  onStop: () => Promise<StopResponse>;
+  stopKey?: string;
+  stopped?: boolean;
+}) {
+  const [state, setLocalState] = useState<StopState>(
+    () => (stopKey ? settled.get(stopKey) : undefined) ?? { phase: "idle" },
+  );
+  const setState = (next: StopState) => {
+    if (stopKey && next.phase === "refused") {
+      settled.set(stopKey, next);
+    } else if (stopKey && next.phase === "done") {
+      // A closed row that goes live again later must show a fresh Stop.
+      settled.delete(stopKey);
+    }
+    setLocalState(next);
+  };
 
   const inFlight = useRef(false);
 
@@ -73,6 +111,19 @@ export default function StopControl({ onStop }: { onStop: () => Promise<StopResp
       <>
         <span className="stop-refused" title={state.detail || undefined}>
           ⏹ not closed: {state.label}
+        </span>
+        <button type="button" className="stop-close-btn" onClick={() => void stop()}>
+          Close
+        </button>
+      </>
+    );
+  }
+
+  if (state.phase === "idle" && stopped) {
+    return (
+      <>
+        <span className="stop-refused" title="This page is stopped but its session is still live">
+          ⏹ stopped
         </span>
         <button type="button" className="stop-close-btn" onClick={() => void stop()}>
           Close

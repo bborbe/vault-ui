@@ -74,6 +74,14 @@ export interface TaskResponse {
   vault: string;
   goals: string[];
   flag: boolean;
+  /**
+   * Stopped is true while the page's Stop mark is in force: the page carries
+   * `stopped:` and the operator has not flagged it again since its
+   * `stop_date` (the stand-down ordering claude-supervisor applies). Always
+   * emitted. Read from the page, so a stopped-but-still-live card shows as
+   * stopped after a full page reload, not only in the browser that pressed Stop.
+   */
+  stopped: boolean;
   activity_date?: string;
   session_state?: string;
   /**
@@ -179,6 +187,11 @@ export interface GoalResponse {
    * rather than vanishing from the payload.
    */
   flag: boolean;
+  /**
+   * Stopped is true while the goal page's Stop mark is in force, on the same
+   * terms as TaskResponse.Stopped.
+   */
+  stopped: boolean;
   /**
    * Location is the location the attention store reports for the goal's live
    * session, on the same terms as TaskResponse.Location.
@@ -313,6 +326,11 @@ export interface TopicResponse {
    * carries none. It is the value a deferred card shows as its date.
    */
   defer_date?: string;
+  /**
+   * CompletedDate is the topic page's `completed:` value, on the same terms as
+   * GoalResponse.CompletedDate: always emitted, null when the page carries none.
+   */
+  completed_date?: string;
   /**
    * Upcoming is true when the topic's `defer_date` falls inside the upcoming
    * window, on the same terms as TaskResponse.Upcoming: always emitted, false
@@ -526,6 +544,7 @@ export interface AssignResponse {
   status: string;
   task_id?: string;
   goal_id?: string;
+  topic_id?: string;
   assignee: string;
 }
 /**
@@ -535,6 +554,7 @@ export interface StatusUpdateResponse {
   status: string;
   task_id?: string;
   goal_id?: string;
+  topic_id?: string;
   new_status: string;
 }
 /**
@@ -562,12 +582,21 @@ export interface GoalCommandResponse {
   command: string;
 }
 /**
+ * TopicCommandResponse is the success payload of POST /api/topics/{id}/execute-command.
+ */
+export interface TopicCommandResponse {
+  status: string;
+  topic_id: string;
+  command: string;
+}
+/**
  * SessionClearResponse is the success payload of the session DELETE routes.
  */
 export interface SessionClearResponse {
   status: string;
   task_id?: string;
   goal_id?: string;
+  topic_id?: string;
 }
 /**
  * SessionSetResponse is the success payload of PATCH /api/tasks/{id}/session.

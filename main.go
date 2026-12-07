@@ -139,7 +139,8 @@ func execute(ctx context.Context) error {
 		factory.CreateVaultDiscovery(loader, readiness),
 		eventStream.Run,
 		factory.CreateSessionStateWatcher(
-			loader, manager, sessionState, heartbeatStore, sessionstate.DefaultRescanInterval,
+			loader, manager, sessionState, sessionSnapshot, heartbeatStore,
+			sessionstate.DefaultRescanInterval,
 		),
 		sessionSnapshot.Run,
 		holds.Run,

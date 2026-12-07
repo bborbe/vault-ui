@@ -20,7 +20,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sessionstate"
+	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
@@ -113,10 +113,12 @@ func createCleanupSweepParams(
 	seed := cleanupPassConfig(cfg, pageIndex, opsFor)
 
 	// The process scanner is the same `ps -axww -o args=` read the rest of the
-	// process uses; the table caches one scan per rescan interval.
+	// process uses; the table caches one scan per `ps` refresh interval. It is
+	// tied to the snapshot's `ps` cadence, not to the store poll, so shortening
+	// the cheap store poll never multiplies the `ps` children.
 	scanner := session.NewPSScanner("-axww", "-o", "args=")
 	processTable := session.NewProcessTable(
-		scanner, sessionstate.DefaultRescanInterval, libtime.NewCurrentDateTime(),
+		scanner, sessionsnapshot.SessionRefreshInterval, libtime.NewCurrentDateTime(),
 	)
 
 	return cleanup.SweepParams{

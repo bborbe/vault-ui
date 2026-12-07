@@ -449,6 +449,15 @@ func (s *Source) setStreamDown(down bool) {
 	s.mu.Unlock()
 }
 
+// loadFailed reports whether the last full load failed, ignoring the stream
+// state. The EventStream's load-retry loop keys on this: a stream outage is the
+// reconnect loop's concern, not this flag's.
+func (s *Source) loadFailed() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unavailable
+}
+
 // Unavailable reports whether the event stream is disconnected or the last full
 // load failed — the board then serves the last-good rows and the frontend shows
 // the "vault-api unavailable" banner.
