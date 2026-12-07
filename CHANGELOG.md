@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the cleanup sweep now reloads the vault config on every pass, so a `session_project_dir` edit takes effect on the next pass instead of at the next restart — the stale copy cleared a live goal's `claude_session_id` 3m46s after the config had been corrected
+
 ## v0.135.0
 
 - feat: remove the manager resolver and the board's manager requirement from approvals — a `todo` → `planning` move no longer consults `require_manager_on_approve` and writes no `manager_at_approval`, only `approved_by` and `approved_at`

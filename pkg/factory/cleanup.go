@@ -50,29 +50,26 @@ func CreateCleanupSweep(
 	filesRead func() int64,
 ) run.Func {
 	return func(ctx context.Context) error {
-		cfg, err := vaultconfig.Load(ctx, loader, configPath)
-		if err != nil {
-			return errors.Wrap(ctx, err, "load vault config for cleanup sweep")
-		}
-		sweep := cleanup.NewSweep(
-			cleanupSweepParams(cfg, launches, locks, homeDir, pageIndex, filesRead),
+		params, err := createCleanupSweepParams(
+			ctx, loader, configPath, launches, locks, homeDir, pageIndex, filesRead,
+			cleanupOpsFor,
 		)
-
-		return sweep.RunLoop(ctx)
+		if err != nil {
+			return err
+		}
+		return cleanup.NewSweep(params).RunLoop(ctx)
 	}
 }
 
-// cleanupSweepParams builds the sweep's params from the merged config and the
-// API's shared instances. Every duration comes from the package's Default*
-// constants — no flag, env var or config key exists for them.
-func cleanupSweepParams(
+// cleanupPassConfig builds one pass's vault set AND ops factory from the SAME
+// config. A per-pass reload must rebuild both, or the ops keep reading the
+// startup paths while the sweep's vault list moves. opsFor is injectable so a
+// test can drive the reload without a real vault.
+func cleanupPassConfig(
 	cfg *vaultconfig.Config,
-	launches launchregistry.Registry,
-	locks sessionlock.Registry,
-	homeDir string,
 	pageIndex index.PageIndex,
-	filesRead func() int64,
-) cleanup.SweepParams {
+	opsFor func(vault vaultconfig.Vault, pageIndex storage.PageStorage) cleanup.VaultOps,
+) cleanup.PassConfig {
 	byName := make(map[string]vaultconfig.Vault, len(cfg.Vaults))
 	vaults := make([]cleanup.Vault, 0, len(cfg.Vaults))
 	for _, vault := range cfg.Vaults {
@@ -85,6 +82,36 @@ func cleanupSweepParams(
 		})
 	}
 
+	return cleanup.PassConfig{
+		Vaults: vaults,
+		OpsFor: func(vault cleanup.Vault) cleanup.VaultOps {
+			return opsFor(byName[vault.Name], pageIndex)
+		},
+	}
+}
+
+// createCleanupSweepParams loads the config once for the startup seed and wires
+// every dependency and frozen value. VaultsFor reloads the config at the start
+// of every pass, so a config edit reaches the sweep without a restart. Every
+// duration comes from the package's Default* constants — no flag, env var or
+// config key exists for them.
+func createCleanupSweepParams(
+	ctx context.Context,
+	loader config.Loader,
+	configPath string,
+	launches launchregistry.Registry,
+	locks sessionlock.Registry,
+	homeDir string,
+	pageIndex index.PageIndex,
+	filesRead func() int64,
+	opsFor func(vault vaultconfig.Vault, pageIndex storage.PageStorage) cleanup.VaultOps,
+) (cleanup.SweepParams, error) {
+	cfg, err := vaultconfig.Load(ctx, loader, configPath)
+	if err != nil {
+		return cleanup.SweepParams{}, errors.Wrap(ctx, err, "load vault config for cleanup sweep")
+	}
+	seed := cleanupPassConfig(cfg, pageIndex, opsFor)
+
 	// The process scanner is the same `ps -axww -o args=` read the rest of the
 	// process uses; the table caches one scan per rescan interval.
 	scanner := session.NewPSScanner("-axww", "-o", "args=")
@@ -93,9 +120,14 @@ func cleanupSweepParams(
 	)
 
 	return cleanup.SweepParams{
-		Vaults: vaults,
-		OpsFor: func(vault cleanup.Vault) cleanup.VaultOps {
-			return cleanupOpsFor(byName[vault.Name], pageIndex)
+		Vaults: seed.Vaults,
+		OpsFor: seed.OpsFor,
+		VaultsFor: func(ctx context.Context) (cleanup.PassConfig, error) {
+			cfg, err := vaultconfig.Load(ctx, loader, configPath)
+			if err != nil {
+				return cleanup.PassConfig{}, err
+			}
+			return cleanupPassConfig(cfg, pageIndex, opsFor), nil
 		},
 		HomeDir:        homeDir,
 		CurrentUser:    cfg.CurrentUser,
@@ -113,7 +145,7 @@ func cleanupSweepParams(
 		LockAcquireTimeout: cleanup.DefaultLockAcquireTimeout,
 		CleanupInterval:    cleanup.DefaultCleanupInterval,
 		FilesRead:          filesRead,
-	}
+	}, nil
 }
 
 // cleanupOpsFor builds the vault-cli ops the cleanup sweep needs for one vault.
