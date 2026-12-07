@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.136.1
 
 - fix: a refused Stop's chip and its Close button now wrap inside the card instead of running past its right edge — the live card's action row (`.card-actions`) wraps, and `.stop-refused` wraps its text rather than clipping it with an ellipsis, so the whole refusal reason (e.g. "a gate is held") and the Close button stay visible. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
 - fix: a refused Stop no longer vanishes a second after it arrives — Stop writes the page (`stopped`, `flag`), the board re-renders the card, and that remount reset the control to a plain Stop. The refusal is now kept in a board-level store keyed by vault, kind and title, so the chip and its Close button survive the refresh (until a page reload); a row that closes and later goes live again gets a fresh Stop. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
