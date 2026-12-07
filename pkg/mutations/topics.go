@@ -6,8 +6,10 @@ package mutations
 
 import (
 	"context"
+	"time"
 
 	"github.com/bborbe/vault-ui/pkg/api"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
@@ -172,4 +174,163 @@ func (s *service) topicWritten(
 		s.refreshSource(ctx)
 		s.deps.Publisher.PublishTopicUpdated(ctx, vault.Name, topicID)
 	}
+}
+
+// UpdateTopicStatus queues a topic's status update (Abort / Hold / Resume from
+// the Topics view's card menu), mirroring UpdateGoalStatus. The route answers
+// 202 before the vault is written.
+func (s *service) UpdateTopicStatus(
+	ctx context.Context, vault, topicID string, req api.UpdateStatusRequest,
+) (api.StatusUpdateResponse, error) {
+	if guard := requireSafeID(topicID, "topic_id"); guard != nil {
+		return api.StatusUpdateResponse{}, guard
+	}
+	reason, gate := "", ""
+	if req.Status == "aborted" || req.Status == "completed" {
+		var closeErr *HTTPError
+		reason, gate, closeErr = closeoutArgs(req.Status, req.Reason, req.GateSuccessor)
+		if closeErr != nil {
+			return api.StatusUpdateResponse{}, closeErr
+		}
+	}
+	resolved, ok, err := s.vaultByName(ctx, vault)
+	if err != nil {
+		return api.StatusUpdateResponse{}, err
+	}
+	if !ok {
+		return api.StatusUpdateResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	write := func(ctx context.Context) error {
+		if setErr := s.opsForVault(resolved).TopicSet.Execute(
+			ctx, resolved.Path, topicID, "status", req.Status, reason, gate, "",
+		); setErr != nil {
+			return newHTTPError(500, setErr.Error())
+		}
+		s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
+			Status: strPtr(req.Status),
+		})
+		return nil
+	}
+	if err := s.enqueueWrite(
+		ctx, resolved, kindTopic, topicID, write, s.topicWritten(resolved, topicID),
+	); err != nil {
+		return api.StatusUpdateResponse{}, err
+	}
+	return api.StatusUpdateResponse{Status: "success", TopicID: topicID, NewStatus: req.Status}, nil
+}
+
+// ExecuteTopicCommand runs a topic lifecycle command (complete-topic /
+// defer-topic), mirroring ExecuteGoalCommand.
+func (s *service) ExecuteTopicCommand(
+	ctx context.Context, vault, topicID string, req api.ExecuteCommandRequest,
+) (api.TopicCommandResponse, error) {
+	if guard := requireSafeID(topicID, "topic_id"); guard != nil {
+		return api.TopicCommandResponse{}, guard
+	}
+	if req.Command != "complete-topic" && req.Command != "defer-topic" {
+		return api.TopicCommandResponse{}, newHTTPError(400, "Unknown command: "+req.Command)
+	}
+	resolved, ok, err := s.vaultByName(ctx, vault)
+	if err != nil {
+		return api.TopicCommandResponse{}, err
+	}
+	if !ok {
+		return api.TopicCommandResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	set := s.opsForVault(resolved)
+	var runErr error
+	if req.Command == "defer-topic" {
+		tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+		_, runErr = set.TopicDefer.Execute(ctx, resolved.Path, topicID, tomorrow, resolved.Name)
+	} else {
+		_, runErr = set.TopicComplete.Execute(ctx, resolved.Path, topicID, resolved.Name)
+	}
+	if runErr != nil {
+		return api.TopicCommandResponse{}, newHTTPError(500, runErr.Error())
+	}
+	s.deps.Publisher.PublishTopicUpdated(ctx, vault, topicID)
+	return api.TopicCommandResponse{Status: "success", TopicID: topicID, Command: req.Command}, nil
+}
+
+// AssignTopicToMe queues a topic's assignee write to the configured current
+// user, mirroring AssignGoalToMe. The route answers 202 before the vault is
+// written.
+func (s *service) AssignTopicToMe(
+	ctx context.Context, vault, topicID string,
+) (api.AssignResponse, error) {
+	if guard := requireSafeID(topicID, "topic_id"); guard != nil {
+		return api.AssignResponse{}, guard
+	}
+	cfg, err := s.deps.Config.Load(ctx)
+	if err != nil {
+		return api.AssignResponse{}, err
+	}
+	if cfg.CurrentUser == "" {
+		return api.AssignResponse{}, newHTTPError(
+			400, "current_user is not configured; cannot assign topic",
+		)
+	}
+	resolved, ok, err := s.vaultByName(ctx, vault)
+	if err != nil {
+		return api.AssignResponse{}, err
+	}
+	if !ok {
+		return api.AssignResponse{}, newHTTPError(404, unknownVault(vault))
+	}
+	assignee := cfg.CurrentUser
+	write := func(ctx context.Context) error {
+		if setErr := s.opsForVault(resolved).TopicSet.Execute(
+			ctx, resolved.Path, topicID, "assignee", assignee, "", "", "",
+		); setErr != nil {
+			return newHTTPError(500, setErr.Error())
+		}
+		s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
+			Assignee: strPtr(assignee),
+		})
+		return nil
+	}
+	if err := s.enqueueWrite(
+		ctx, resolved, kindTopic, topicID, write, s.topicWritten(resolved, topicID),
+	); err != nil {
+		return api.AssignResponse{}, err
+	}
+	return api.AssignResponse{Status: "success", TopicID: topicID, Assignee: assignee}, nil
+}
+
+// ClearTopicSession queues a clear of a topic's claude_session_id (Reset
+// Session), mirroring ClearGoalSession. The route answers 202 before the vault
+// is written.
+func (s *service) ClearTopicSession(
+	ctx context.Context, vault, topicID string,
+) (api.SessionClearResponse, error) {
+	if guard := requireSafeID(topicID, "topic_id"); guard != nil {
+		return api.SessionClearResponse{}, guard
+	}
+	resolved, ok, err := s.vaultByName(ctx, vault)
+	if err != nil {
+		return api.SessionClearResponse{}, err
+	}
+	if !ok {
+		return api.SessionClearResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	write := func(ctx context.Context) error {
+		set := s.opsForVault(resolved)
+		if clearErr := set.TopicClear.Execute(
+			ctx, resolved.Path, topicID, "claude_session_id",
+		); clearErr != nil {
+			return newHTTPError(500, clearErr.Error())
+		}
+		// Best-effort, as for goals: a stale marker self-heals on the next pass.
+		_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "claude_session_started")
+		s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
+			ClaudeSessionID: strPtr(""),
+		})
+		return nil
+	}
+	if err := s.enqueueWrite(
+		ctx, resolved, kindTopic, topicID, write, s.topicWritten(resolved, topicID),
+	); err != nil {
+		return api.SessionClearResponse{}, err
+	}
+	return api.SessionClearResponse{Status: "success", TopicID: topicID}, nil
 }

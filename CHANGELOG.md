@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: topic cards get the same controls as task and goal cards — a `⋮` menu (Complete / Defer / Abort / Hold-or-Resume Topic, plus Reset Session when a session is recorded) and the "+ Assign to me" link. New routes `PATCH /api/topics/{id}/status`, `POST /api/topics/{id}/execute-command` (`complete-topic` via vault-cli's topic closure gate, `defer-topic` to tomorrow), `PATCH /api/topics/{id}/assign-to-me` and `DELETE /api/topics/{id}/session` mirror the goal routes
+
 ## v0.131.4
 
 - fix: the vault-api row cache replaces a task's row when the event's id changes shape instead of appending a second row — `ApplyRowChange` now matches a task by its vault-relative path (falling back to the envelope id, the item id and the title), because vault-api reports the same file under the page slug at create and under its `task_identifier` UUID once stamped, so `/api/tasks` served two rows for one file and the board rendered two cards

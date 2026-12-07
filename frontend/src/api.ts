@@ -152,7 +152,7 @@ function sessionURL(kind: "tasks" | "goals" | "topics", id: string, action: stri
   return `/api/${kind}/${encodeURIComponent(id)}/${action}?vault=${encodeURIComponent(vault)}`;
 }
 
-export function assignToMe(kind: "tasks" | "goals", id: string, vault: string) {
+export function assignToMe(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<AssignResponse>("PATCH", sessionURL(kind, id, "assign-to-me", vault));
 }
 
@@ -183,7 +183,7 @@ export function updateFlag(
 }
 
 export function updateStatus(
-  kind: "tasks" | "goals",
+  kind: "tasks" | "goals" | "topics",
   id: string,
   status: string,
   vault: string,
@@ -207,7 +207,7 @@ export function jumpToPane(kind: "tasks" | "goals" | "topics", id: string, vault
   return sendJSON<void>("POST", sessionURL(kind, id, "jump", vault));
 }
 
-export function clearSession(kind: "tasks" | "goals", id: string, vault: string) {
+export function clearSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<unknown>("DELETE", sessionURL(kind, id, "session", vault));
 }
 
@@ -216,7 +216,7 @@ export function resumeCommand(taskID: string, vault: string, signal?: AbortSigna
 }
 
 export function executeCommand(
-  kind: "tasks" | "goals",
+  kind: "tasks" | "goals" | "topics",
   id: string,
   command: string,
   vault: string,

@@ -18,7 +18,12 @@ export type MenuAction =
   | "defer_goal"
   | "abort_goal"
   | "hold_goal"
-  | "resume_goal";
+  | "resume_goal"
+  | "complete_topic"
+  | "defer_topic"
+  | "abort_topic"
+  | "hold_topic"
+  | "resume_topic";
 
 interface MenuItem {
   label: string;
@@ -26,11 +31,22 @@ interface MenuItem {
   disabled?: boolean;
 }
 
-// menuItems is the per-kind lifecycle menu. A goal and a task share the shape;
-// only the labels and the clear-session wording differ.
+// menuItems is the per-kind lifecycle menu. Task, goal and topic share the
+// shape; only the labels and the clear-session wording differ.
 function menuItems(kind: CardKind, card: CardModel): MenuItem[] {
   const hasSession = Boolean((card as { claude_session_id?: string }).claude_session_id);
   const onHold = (card as { status?: string }).status === "hold";
+  if (kind === "topic") {
+    return [
+      ...(hasSession ? [{ label: "Reset Session", action: "clear_session" as const }] : []),
+      { label: "Complete Topic", action: "complete_topic" },
+      { label: "Defer Topic", action: "defer_topic" },
+      { label: "Abort Topic", action: "abort_topic" },
+      onHold
+        ? { label: "Resume Topic", action: "resume_topic" }
+        : { label: "Hold Topic", action: "hold_topic" },
+    ];
+  }
   if (kind === "goal") {
     return [
       ...(hasSession ? [{ label: "Reset Session", action: "clear_session" as const }] : []),

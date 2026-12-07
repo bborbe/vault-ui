@@ -70,6 +70,7 @@ type AssignResponse struct {
 	Status   string `json:"status"`
 	TaskID   string `json:"task_id,omitempty"`
 	GoalID   string `json:"goal_id,omitempty"`
+	TopicID  string `json:"topic_id,omitempty"`
 	Assignee string `json:"assignee"`
 }
 
@@ -78,6 +79,7 @@ type StatusUpdateResponse struct {
 	Status    string `json:"status"`
 	TaskID    string `json:"task_id,omitempty"`
 	GoalID    string `json:"goal_id,omitempty"`
+	TopicID   string `json:"topic_id,omitempty"`
 	NewStatus string `json:"new_status"`
 }
 
@@ -102,11 +104,19 @@ type GoalCommandResponse struct {
 	Command string `json:"command"`
 }
 
+// TopicCommandResponse is the success payload of POST /api/topics/{id}/execute-command.
+type TopicCommandResponse struct {
+	Status  string `json:"status"`
+	TopicID string `json:"topic_id"`
+	Command string `json:"command"`
+}
+
 // SessionClearResponse is the success payload of the session DELETE routes.
 type SessionClearResponse struct {
-	Status string `json:"status"`
-	TaskID string `json:"task_id,omitempty"`
-	GoalID string `json:"goal_id,omitempty"`
+	Status  string `json:"status"`
+	TaskID  string `json:"task_id,omitempty"`
+	GoalID  string `json:"goal_id,omitempty"`
+	TopicID string `json:"topic_id,omitempty"`
 }
 
 // SessionSetResponse is the success payload of PATCH /api/tasks/{id}/session.

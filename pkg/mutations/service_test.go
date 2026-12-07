@@ -265,6 +265,8 @@ func opsFactory(
 			TopicClear:       ops.NewTopicClearOperation(topicStore),
 			TopicShow:        ops.NewTopicShowOperation(topicStore),
 			TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
+			TopicDefer:       ops.NewTopicDeferOperation(topicStore, clock),
+			TopicComplete:    topicComplete,
 			GoalShow:         ops.NewGoalShowOperation(goalStore),
 			GoalApprove:      ops.NewGoalApproveOperation(goalStore, clock),
 			TopicApprove:     ops.NewTopicApproveOperation(topicStore, clock),
@@ -667,6 +669,120 @@ var _ = Describe("Mutation service", func() {
 			Expect(result.NewStatus).To(Equal("completed"))
 			h.drain()
 			Expect(h.readGoal(goalOneID)).To(ContainSubstring("completed"))
+		})
+	})
+
+	Describe("UpdateTopicStatus", func() {
+		It("writes the topic status and publishes", func() {
+			result, err := h.service.UpdateTopicStatus(
+				ctx, "personal", topicOneID, api.UpdateStatusRequest{Status: "hold"},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.TopicID).To(Equal(topicOneID))
+			h.drain()
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("status: hold"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("400s a dash-prefixed id", func() {
+			_, err := h.service.UpdateTopicStatus(
+				ctx, "personal", "-x", api.UpdateStatusRequest{Status: "hold"},
+			)
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+
+		It("400s an aborted close-out with no reason", func() {
+			_, err := h.service.UpdateTopicStatus(
+				ctx, "personal", topicOneID, api.UpdateStatusRequest{Status: "aborted"},
+			)
+			Expect(httpStatus(err)).To(Equal(400))
+			Expect(err.Error()).To(ContainSubstring("reason is required"))
+		})
+
+		It("accepts an aborted close-out with a reason", func() {
+			reason := "no longer needed"
+			result, err := h.service.UpdateTopicStatus(
+				ctx, "personal", topicOneID,
+				api.UpdateStatusRequest{Status: "aborted", Reason: &reason},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.NewStatus).To(Equal("aborted"))
+			h.drain()
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("aborted"))
+		})
+	})
+
+	Describe("AssignTopicToMe", func() {
+		It("writes the configured current user and publishes", func() {
+			result, err := h.service.AssignTopicToMe(ctx, "personal", topicOneID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.TopicID).To(Equal(topicOneID))
+			Expect(result.Assignee).To(Equal("fixtureuser"))
+			h.drain()
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("assignee: fixtureuser"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("400s when no current user is configured", func() {
+			h.cfgPtr.CurrentUser = ""
+			_, err := h.service.AssignTopicToMe(ctx, "personal", topicOneID)
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+	})
+
+	Describe("ClearTopicSession", func() {
+		It("clears the topic session id and publishes", func() {
+			result, err := h.service.ClearTopicSession(ctx, "personal", topicTwoID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.TopicID).To(Equal(topicTwoID))
+			h.drain()
+			Expect(h.readTopic(topicTwoID)).NotTo(ContainSubstring("claude_session_id"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("400s a dash-prefixed id", func() {
+			_, err := h.service.ClearTopicSession(ctx, "personal", "-z")
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+	})
+
+	Describe("ExecuteTopicCommand", func() {
+		It("400s an unknown command", func() {
+			_, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "bogus"},
+			)
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+
+		It("500s complete-topic while the closure gate is open", func() {
+			_, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "complete-topic"},
+			)
+			Expect(httpStatus(err)).To(Equal(500))
+			Expect(err.Error()).To(ContainSubstring("cannot complete topic"))
+			Expect(h.readTopic(topicOneID)).NotTo(ContainSubstring("status: completed"))
+		})
+
+		It("runs the complete-topic fast path and publishes", func() {
+			writeFile(filepath.Join(h.dir, "23 Topics", topicOneID+".md"),
+				"---\nstatus: in_progress\nphase: execution\n---\n\n# Topic One\n\n"+
+					"# Success Criteria\n\n- [x] done\n\n# Completion Gate\n\n- [x] done\n\n## Goals\n")
+			result, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "complete-topic"},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Command).To(Equal("complete-topic"))
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("status: completed"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("runs the defer-topic fast path", func() {
+			result, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "defer-topic"},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Command).To(Equal("defer-topic"))
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("defer_date"))
 		})
 	})
 
