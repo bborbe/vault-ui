@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.137.0
 
 - fix: a just-resumed headless worker now shows `● Live` with `⏹ Stop` within about 45 s of its resume, instead of `▶ Resume` for up to two minutes (or for its whole life when its turn was short). The session-state watcher now syncs the store's live set into the session snapshot (`SyncRegistry`, no `ps` scan) before it pushes the refresh frame, so the read the frame triggers no longer classifies from a snapshot up to 60 s older — where a resumed id the store had seen not-live read `quiet` and the snapshot's later catch-up pushed no frame. The store poll (`DefaultRescanInterval`) drops from 60 s to 15 s (one localhost GET); the cleanup sweep's `ps` cache keeps the 60 s `ps` cadence. Task: 514cf790-2e9c-48be-aaef-7fe7c41a3cc7
 
