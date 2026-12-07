@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **a live card whose page is stopped shows "⏹ stopped" and Close after a page reload.** Task and goal cards now carry `stopped`, read from the page's `stopped:` / `stop_date:` and applying claude-supervisor's stand-down ordering (an operator flag strictly newer than the stop lifts it; an agent-set or unattributed flag, or a missing stamp, does not). The refusal chip from vault-ui#324 lived only in browser memory, so after a reload a stopped-but-still-live card looked like any other live one. Bumps `github.com/bborbe/vault-cli` to v0.207.0 for `ops.TaskListItem.Stopped`/`StopDate`, and reads `stopped`, `stop_date`, `flag_set_by` and `flag_set_at` from vault-api (needs bborbe/vault-api#115 deployed; an older vault-api serves none of them and every card reads not stopped). Topics are unchanged (their stop is a marker file, not a page field). Task: 086e1553-ca6f-4c92-892f-749c0fc0513d
+
 ## v0.136.2
 
 - fix: bump `github.com/bborbe/vault-cli` to v0.206.2 so a Start whose request is cancelled (browser tab closed or reloaded mid-turn) no longer clears the live session's `claude_session_id` — the detached session keeps its id and the flagged-tick opens no second session. Task: b1dfd4a5-2a78-470a-bec5-c41f1ea9fc4d

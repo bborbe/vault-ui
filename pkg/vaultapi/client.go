@@ -145,6 +145,14 @@ type Task struct {
 	Mode          *string        `json:"mode"`
 	Role          *string        `json:"role"`
 	OpenQuestions []OpenQuestion `json:"open_questions"`
+	// Stopped and StopDate are the page's Stop mark (`stopped:` + `stop_date:`)
+	// as vault-api serves it: Stopped is the raw truthy read, StopDate nil when
+	// absent. FlagSetBy and FlagSetAt are the flag's provenance; together the four
+	// decide whether a later operator re-flag has overridden the stop.
+	Stopped   bool    `json:"stopped"`
+	StopDate  *string `json:"stop_date"`
+	FlagSetBy string  `json:"flag_set_by"`
+	FlagSetAt *string `json:"flag_set_at"`
 }
 
 // Goal is one vault-api goal item.
@@ -177,6 +185,11 @@ type Goal struct {
 	// key from the title, so a goal whose filename does not lead with the key
 	// shows no ticket at all.
 	Jira *string `json:"jira"`
+	// Stopped, StopDate and FlagSetAt carry the goal's Stop mark and flag time
+	// on the same terms as Task's (FlagSetBy is above).
+	Stopped   bool    `json:"stopped"`
+	StopDate  *string `json:"stop_date"`
+	FlagSetAt *string `json:"flag_set_at"`
 }
 
 // Topic is one vault-api topic item.

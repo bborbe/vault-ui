@@ -76,6 +76,7 @@ var _ = Describe("task-list payload parity", func() {
 			"role",
 			"session_state",
 			"status",
+			"stopped",
 			"title",
 			"upcoming",
 			"vault",
@@ -203,5 +204,45 @@ var _ = Describe("deferred-visibility parity", func() {
 		Expect(topics[0].DeferDate).NotTo(BeNil())
 		Expect(*topics[0].DeferDate).To(Equal("2026-12-31 00:00:00 +0100 +0100"))
 		Expect(topics[0].Deferred).To(BeTrue())
+	})
+})
+
+// A page's Stop mark reaches the task card from the list item, after the
+// re-flag ordering: a stop stands until the operator flags the row again.
+var _ = Describe("task-list stopped", func() {
+	stoppedField := func(entry ops.TaskListItem) bool {
+		h := newHarness(entry)
+		body, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		var rows []struct {
+			Stopped bool `json:"stopped"`
+		}
+		Expect(json.Unmarshal(body.Identity, &rows)).To(Succeed())
+		Expect(rows).To(HaveLen(1))
+		return rows[0].Stopped
+	}
+
+	It("serves stopped for a page stopped after its last flag", func() {
+		Expect(stoppedField(item("Stopped", func(e *ops.TaskListItem) {
+			e.Stopped = true
+			e.StopDate = "2026-12-07T22:51:49+01:00"
+			e.Flag = true
+			e.FlagSetBy = "operator"
+			e.FlagSetAt = "2026-12-07T20:38:55.234878+01:00"
+		}))).To(BeTrue())
+	})
+
+	It("serves not stopped once the operator re-flags after the stop", func() {
+		Expect(stoppedField(item("Reflagged", func(e *ops.TaskListItem) {
+			e.Stopped = true
+			e.StopDate = "2026-12-07T22:51:49+01:00"
+			e.Flag = true
+			e.FlagSetBy = "operator"
+			e.FlagSetAt = "2026-12-07T23:08:28.744277+01:00"
+		}))).To(BeFalse())
+	})
+
+	It("serves not stopped for a page with no Stop mark", func() {
+		Expect(stoppedField(item("Open"))).To(BeFalse())
 	})
 })
