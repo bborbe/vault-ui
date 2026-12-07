@@ -504,9 +504,9 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
   },
   topic: {
     draggable: true,
-    menu: false,
+    menu: true,
     detail: true,
-    assigneeClickable: false,
+    assigneeClickable: true,
     greyWhenTerminal: true,
     idDataset: "topicId",
     kindDataset: null,

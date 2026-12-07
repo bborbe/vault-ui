@@ -97,6 +97,8 @@ func CreateOpSet(
 		TopicSet:         ops.NewTopicSetOperation(topicStore, currentDateTime),
 		TopicClear:       ops.NewTopicClearOperation(topicStore),
 		TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
+		TopicDefer:       ops.NewTopicDeferOperation(topicStore, currentDateTime),
+		TopicComplete:    topicComplete,
 	}
 }
 

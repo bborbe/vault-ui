@@ -50,8 +50,16 @@ type fakeMutations struct {
 	setTaskSession   func(
 		context.Context, string, string, api.UpdateSessionRequest,
 	) (api.SessionSetResponse, error)
-	reloadCache  func(context.Context, string) (api.CacheReloadResponse, error)
-	reloadConfig func(context.Context) (api.ConfigReloadResponse, error)
+	updateTopicStatus func(
+		context.Context, string, string, api.UpdateStatusRequest,
+	) (api.StatusUpdateResponse, error)
+	executeTopicCommand func(
+		context.Context, string, string, api.ExecuteCommandRequest,
+	) (api.TopicCommandResponse, error)
+	assignTopicToMe   func(context.Context, string, string) (api.AssignResponse, error)
+	clearTopicSession func(context.Context, string, string) (api.SessionClearResponse, error)
+	reloadCache       func(context.Context, string) (api.CacheReloadResponse, error)
+	reloadConfig      func(context.Context) (api.ConfigReloadResponse, error)
 }
 
 var _ mutations.Service = (*fakeMutations)(nil)
@@ -180,6 +188,30 @@ func (f *fakeMutations) SetTaskSession(
 	ctx context.Context, vault, taskID string, req api.UpdateSessionRequest,
 ) (api.SessionSetResponse, error) {
 	return f.setTaskSession(ctx, vault, taskID, req)
+}
+
+func (f *fakeMutations) UpdateTopicStatus(
+	ctx context.Context, vault, topicID string, req api.UpdateStatusRequest,
+) (api.StatusUpdateResponse, error) {
+	return f.updateTopicStatus(ctx, vault, topicID, req)
+}
+
+func (f *fakeMutations) ExecuteTopicCommand(
+	ctx context.Context, vault, topicID string, req api.ExecuteCommandRequest,
+) (api.TopicCommandResponse, error) {
+	return f.executeTopicCommand(ctx, vault, topicID, req)
+}
+
+func (f *fakeMutations) AssignTopicToMe(
+	ctx context.Context, vault, topicID string,
+) (api.AssignResponse, error) {
+	return f.assignTopicToMe(ctx, vault, topicID)
+}
+
+func (f *fakeMutations) ClearTopicSession(
+	ctx context.Context, vault, topicID string,
+) (api.SessionClearResponse, error) {
+	return f.clearTopicSession(ctx, vault, topicID)
 }
 
 func (f *fakeMutations) ReloadConfig(ctx context.Context) (api.ConfigReloadResponse, error) {

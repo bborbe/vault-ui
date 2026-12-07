@@ -40,4 +40,6 @@ type OpSet struct {
 	TopicSet         ops.EntitySetOperation
 	TopicClear       ops.EntityClearOperation
 	TopicWorkOn      ops.TopicWorkOnOperation
+	TopicDefer       ops.TopicDeferOperation
+	TopicComplete    ops.TopicCompleteOperation
 }

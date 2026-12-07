@@ -568,6 +568,85 @@ func NewClearGoalSessionHandler(m mutations.Service) http.Handler {
 	})
 }
 
+// NewTopicStatusHandler returns the PATCH /api/topics/{topic_id}/status handler.
+func NewTopicStatusHandler(m mutations.Service) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		vault, ok := requireVault(resp, req)
+		if !ok {
+			return
+		}
+		var body api.UpdateStatusRequest
+		if !decodeBody(resp, req, &body) {
+			return
+		}
+		if !validStatus(body.Status) {
+			writeStatusEnumError(resp, body.Status)
+			return
+		}
+		result, err := m.UpdateTopicStatus(req.Context(), vault, pathVar(req, "topic_id"), body)
+		if err != nil {
+			writeMutationError(resp, err)
+			return
+		}
+		writeJSON(resp, http.StatusAccepted, result)
+	})
+}
+
+// NewExecuteTopicCommandHandler returns the POST /api/topics/{topic_id}/execute-command handler.
+func NewExecuteTopicCommandHandler(m mutations.Service) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		vault, ok := requireVault(resp, req)
+		if !ok {
+			return
+		}
+		var body api.ExecuteCommandRequest
+		if !decodeBody(resp, req, &body) {
+			return
+		}
+		result, err := m.ExecuteTopicCommand(req.Context(), vault, pathVar(req, "topic_id"), body)
+		if err != nil {
+			writeMutationError(resp, err)
+			return
+		}
+		writeJSON(resp, http.StatusOK, result)
+	})
+}
+
+// NewAssignTopicHandler returns the PATCH /api/topics/{topic_id}/assign-to-me
+// handler. The write is queued, so the handler answers 202 with the requested
+// assignee.
+func NewAssignTopicHandler(m mutations.Service) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		vault, ok := requireVault(resp, req)
+		if !ok {
+			return
+		}
+		result, err := m.AssignTopicToMe(req.Context(), vault, pathVar(req, "topic_id"))
+		if err != nil {
+			writeMutationError(resp, err)
+			return
+		}
+		writeJSON(resp, http.StatusAccepted, result)
+	})
+}
+
+// NewClearTopicSessionHandler returns the DELETE /api/topics/{topic_id}/session
+// handler. The write is queued, so the handler answers 202.
+func NewClearTopicSessionHandler(m mutations.Service) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		vault, ok := requireVault(resp, req)
+		if !ok {
+			return
+		}
+		result, err := m.ClearTopicSession(req.Context(), vault, pathVar(req, "topic_id"))
+		if err != nil {
+			writeMutationError(resp, err)
+			return
+		}
+		writeJSON(resp, http.StatusAccepted, result)
+	})
+}
+
 // NewSetTaskSessionHandler returns the PATCH /api/tasks/{task_id}/session
 // handler. The write is queued, so the handler answers 202 with the requested
 // session id.

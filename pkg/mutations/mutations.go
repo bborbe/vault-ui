@@ -167,6 +167,14 @@ type Service interface {
 	AssignGoalToMe(ctx context.Context, vault, goalID string) (api.AssignResponse, error)
 	ClearTaskSession(ctx context.Context, vault, taskID string) (api.SessionClearResponse, error)
 	ClearGoalSession(ctx context.Context, vault, goalID string) (api.SessionClearResponse, error)
+	UpdateTopicStatus(
+		ctx context.Context, vault, topicID string, req api.UpdateStatusRequest,
+	) (api.StatusUpdateResponse, error)
+	ExecuteTopicCommand(
+		ctx context.Context, vault, topicID string, req api.ExecuteCommandRequest,
+	) (api.TopicCommandResponse, error)
+	AssignTopicToMe(ctx context.Context, vault, topicID string) (api.AssignResponse, error)
+	ClearTopicSession(ctx context.Context, vault, topicID string) (api.SessionClearResponse, error)
 	SetTaskSession(
 		ctx context.Context, vault, taskID string, req api.UpdateSessionRequest,
 	) (api.SessionSetResponse, error)
