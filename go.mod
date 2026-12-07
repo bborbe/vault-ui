@@ -8,7 +8,7 @@ require (
 	github.com/bborbe/log v1.7.9
 	github.com/bborbe/run v1.11.12
 	github.com/bborbe/time v1.27.28
-	github.com/bborbe/vault-cli v0.203.1
+	github.com/bborbe/vault-cli v0.205.1
 	github.com/bborbe/vault-markdown v0.1.2
 	github.com/golang/glog v1.2.5
 	github.com/google/uuid v1.6.0

@@ -390,11 +390,12 @@ var _ = Describe("CreateOpSet", func() {
 var _ = Describe("CreateOpSet manager gate", func() {
 	const approveFile = "Tasks/Approve Me.md"
 
-	// approveFixture writes a goal-less todo task and returns its vault dir.
+	// approveFixture writes a todo task naming a parent goal — the manager gate
+	// applies only to a task that names a subject — and returns its vault dir.
 	approveFixture := func() string {
 		vaultDir := tempVault()
 		writeFile(vaultDir, approveFile,
-			"---\nstatus: todo\nphase: todo\n---\n# Approve Me\n")
+			"---\nstatus: todo\nphase: todo\ngoals:\n  - '[[Gate Goal]]'\n---\n# Approve Me\n")
 		return vaultDir
 	}
 
@@ -439,6 +440,31 @@ var _ = Describe("CreateOpSet manager gate", func() {
 			To(Equal("Goal Manager"))
 		Expect(frontmatterValue(vaultDir, approveFile, "approved_by")).
 			To(Equal("operator"))
+	})
+
+	It("approves a goal-less task without consulting the manager resolver", func() {
+		vaultDir := tempVault()
+		writeFile(vaultDir, approveFile,
+			"---\nstatus: todo\nphase: todo\n---\n# Approve Me\n")
+		vault := mustVault(vaultDir)
+		resolver := &mocks.ManagerResolver{}
+		resolver.LiveManagerForGoalReturns("", false, nil)
+		set := createOpSetWithListStore(
+			vaultDir,
+			storage.NewPageStorage(storage.NewConfigFromVault(vault)),
+			resolver,
+		)
+
+		_, err := set.Approve.Execute(
+			ctx, vaultDir, "Approve Me", vault.Name, "operator", "", "operator",
+		)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolver.LiveManagerForGoalCallCount()).To(Equal(0))
+		Expect(frontmatterValue(vaultDir, approveFile, "approved_by")).
+			To(Equal("operator"))
+		Expect(frontmatterValue(vaultDir, approveFile, "manager_at_approval")).
+			To(BeEmpty())
 	})
 })
 

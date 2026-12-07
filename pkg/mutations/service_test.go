@@ -1989,8 +1989,11 @@ var _ = Describe("UpdateTaskPhase manager gate on the board approval", func() {
 		return reason
 	}
 
-	It("refuses a goal-less todo task when no manager resolves", func() {
-		h.writeTodoTask("TaskTodo", "status: todo\nphase: todo\nassignee: alice")
+	It("refuses a goal-backed todo task when no manager resolves", func() {
+		h.writeTodoTask(
+			"TaskTodo",
+			"status: todo\nphase: todo\nassignee: alice\ngoals:\n  - \"[[GoalOne]]\"",
+		)
 		resolver := &vcmocks.ManagerResolver{}
 		resolver.LiveManagerForGoalReturns("", false, nil)
 
@@ -2028,7 +2031,10 @@ var _ = Describe("UpdateTaskPhase manager gate on the board approval", func() {
 	})
 
 	It("refuses when the fleet read fails, writing nothing", func() {
-		h.writeTodoTask("TaskTodo", "status: todo\nphase: todo\nassignee: alice")
+		h.writeTodoTask(
+			"TaskTodo",
+			"status: todo\nphase: todo\nassignee: alice\ngoals:\n  - \"[[GoalOne]]\"",
+		)
 		resolver := &vcmocks.ManagerResolver{}
 		resolver.LiveManagerForGoalReturns("", false, errors.New("fleet unreadable"))
 
