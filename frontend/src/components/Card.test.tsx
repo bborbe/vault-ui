@@ -13,6 +13,7 @@ const actions: CardActions = {
   onDetail: vi.fn(),
   onBlocker: vi.fn(),
   onTakeOver: vi.fn(),
+  onStop: vi.fn(),
 };
 
 function makeCard(overrides: Record<string, unknown> = {}): TaskResponse {
