@@ -91,6 +91,13 @@ type VaultOps interface {
 // VaultOpsFactory builds the ops for one vault.
 type VaultOpsFactory func(vault Vault) VaultOps
 
+// PassConfig is one pass's resolved vault set together with the ops factory
+// built from that same config.
+type PassConfig struct {
+	Vaults []Vault
+	OpsFor VaultOpsFactory
+}
+
 // Vault is the per-vault config the sweep iterates.
 type Vault struct {
 	Name              string
@@ -102,8 +109,14 @@ type Vault struct {
 // SweepParams carries every injectable dependency and every frozen value. None
 // of the durations is read from a wall clock inside the logic.
 type SweepParams struct {
-	Vaults         []Vault
-	OpsFor         VaultOpsFactory
+	Vaults []Vault
+	OpsFor VaultOpsFactory
+	// VaultsFor resolves the vault set and ops factory for one pass. RunLoop
+	// reuses one SweepParams for the process lifetime, so a frozen Vaults/OpsFor
+	// pair would keep a config edit out of the sweep until a restart. Nil keeps
+	// the static pair and exists only for the existing tests in this package;
+	// production always sets it.
+	VaultsFor      func(ctx context.Context) (PassConfig, error)
 	HomeDir        string
 	CurrentUser    string
 	LaunchRegistry launchregistry.Registry
@@ -145,12 +158,47 @@ type sweep struct {
 	// lastFilesRead is the FilesRead total at the end of the previous pass, so
 	// each pass logs only the reads it caused.
 	lastFilesRead int64
+	// lastPassConfig is the last config that resolved successfully (or the
+	// static seed), reused when a reload fails.
+	lastPassConfig PassConfig
+	// passConfigSeeded records whether lastPassConfig was seeded from the static
+	// Vaults/OpsFor pair. The seed happens on first use so a first-pass reload
+	// failure still has a usable config.
+	passConfigSeeded bool
+}
+
+// resolvePassConfig returns this pass's config. A nil VaultsFor keeps the static
+// pair (the package's own tests build SweepParams without it). A failed reload
+// logs a warning and reuses the last good pair, seeded from the static pair on
+// first use; a successful reload becomes the new last good pair.
+func (s *sweep) resolvePassConfig(ctx context.Context) PassConfig {
+	if s.params.VaultsFor == nil {
+		return PassConfig{Vaults: s.params.Vaults, OpsFor: s.params.OpsFor}
+	}
+	if !s.passConfigSeeded {
+		s.lastPassConfig = PassConfig{Vaults: s.params.Vaults, OpsFor: s.params.OpsFor}
+		s.passConfigSeeded = true
+	}
+	passCfg, err := s.params.VaultsFor(ctx)
+	if err != nil {
+		glog.Warningf(
+			"[Cleanup] vault config reload failed, keeping previous config: %v",
+			err,
+		)
+		return s.lastPassConfig
+	}
+	s.lastPassConfig = passCfg
+	return passCfg
 }
 
 // Run executes one cleanup pass across every vault. A vault-level failure is
 // caught and logged so it cannot abort the remaining vaults; the returned error
 // is non-nil only when ctx is cancelled.
 func (s *sweep) Run(ctx context.Context) (int, error) {
+	// Resolve the vault set BEFORE the live-name scan and the vault loop: the
+	// reload must reach both this pass's vaults and this pass's ops.
+	passCfg := s.resolvePassConfig(ctx)
+
 	// The live name -> session-id map, computed ONCE per sweep: it is a cached
 	// ps scan, and the re-bind pass asks it about every unbound task.
 	var liveNames map[string]string
@@ -159,11 +207,11 @@ func (s *sweep) Run(ctx context.Context) (int, error) {
 	}
 
 	cleared := 0
-	for _, vault := range s.params.Vaults {
+	for _, vault := range passCfg.Vaults {
 		if err := ctx.Err(); err != nil {
 			return cleared, errors.Wrap(ctx, err, "cleanup cancelled")
 		}
-		cleared += s.runVault(ctx, vault, liveNames)
+		cleared += s.runVault(ctx, vault, passCfg.OpsFor(vault), liveNames)
 	}
 
 	glog.Infof("[Cleanup] registry size=%d", s.params.LaunchRegistry.Size())
@@ -203,9 +251,12 @@ func (s *sweep) RunLoop(ctx context.Context) error {
 // goal pass for one vault. A vault-level list failure is caught and logged; the
 // goal pass carries its own catch so a goal-list failure never aborts the task
 // pass that already completed.
-func (s *sweep) runVault(ctx context.Context, vault Vault, liveNames map[string]string) int {
-	ops := s.params.OpsFor(vault)
-
+func (s *sweep) runVault(
+	ctx context.Context,
+	vault Vault,
+	ops VaultOps,
+	liveNames map[string]string,
+) int {
 	tasks, err := s.listTasks(ctx, ops)
 	if err != nil {
 		glog.Errorf("[Cleanup] Exception processing vault %s: %v", vault.Name, err)
@@ -213,6 +264,7 @@ func (s *sweep) runVault(ctx context.Context, vault Vault, liveNames map[string]
 	}
 
 	projectDir := DeriveClaudeProjectDir(s.params.HomeDir, vault.Path, vault.SessionProjectDir)
+	glog.Infof("[Cleanup] vault %s project dir %s", vault.Name, projectDir)
 
 	cleared := 0
 	cleared += s.clearStaleTaskSessions(ctx, vault, ops, tasks, projectDir, liveNames)
