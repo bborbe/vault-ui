@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.136.0
 
 - feat: Stop button on live task, goal and topic cards — `POST /api/{tasks,goals,topics}/{id}/stop?vault=` proxies claude-wrapper's `POST /api/1.0/stop` (same `CLAUDE_WRAPPER_URL` as the openable read) and returns its JSON; an unreachable wrapper answers 502 `{"detail"}`. `closed` / `stopped` drops the live state and refreshes the card; `refused:<token>` leaves a stopped chip with the token in words and a Close button that asks again (the wrapper's stop is idempotent). The openable `stopped` hold reason now badges as `⏹ stopped`. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
 
