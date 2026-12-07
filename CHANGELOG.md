@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.135.0
 
 - feat: remove the manager resolver and the board's manager requirement from approvals — a `todo` → `planning` move no longer consults `require_manager_on_approve` and writes no `manager_at_approval`, only `approved_by` and `approved_at`
 
