@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
+	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -395,15 +396,16 @@ func pageWithFrontmatter(
 // fake and rebuild.
 func (h *harness) build() {
 	h.board = board.New(board.Deps{
-		Vaults:   fakeVaults{vaults: h.vaults},
-		Ops:      fakeOps{list: *h.list, show: *h.show},
-		Launch:   h.launch,
-		Clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-		Signals:  h.signals,
-		Sessions: h.sessions,
-		Index:    h.index,
-		Source:   h.source,
-		Holds:    h.holds,
+		Vaults:    fakeVaults{vaults: h.vaults},
+		Ops:       fakeOps{list: *h.list, show: *h.show},
+		Launch:    h.launch,
+		Clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+		Signals:   h.signals,
+		Sessions:  h.sessions,
+		Index:     h.index,
+		Source:    h.source,
+		Holds:     h.holds,
+		StandDown: standdown.NewOrder(),
 	})
 }
 

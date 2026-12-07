@@ -36,6 +36,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 	"github.com/bborbe/vault-ui/pkg/sessionstate"
+	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/stop"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
@@ -206,10 +207,13 @@ func CreateAPIHandler(
 		// board uses it to stamp each live card's jump_pane. Left nil, the field is
 		// always null, the frontend renders no jump control on any card, and every
 		// test still passes — so this line is what makes the feature real.
-		Panes:   paneResolver,
-		Source:  vaultSource,
-		HomeDir: homeDir,
-		Holds:   holds,
+		Panes:  paneResolver,
+		Source: vaultSource,
+		// Left nil, every card reads not stopped and every test still passes —
+		// this line is what makes a stopped-but-live card show after a reload.
+		StandDown: standdown.NewOrder(),
+		HomeDir:   homeDir,
+		Holds:     holds,
 		// A warm read no longer blocks on its rebuild, so a background rebuild
 		// that publishes new rows must wake the open board itself. It goes
 		// through the same broadcast as the vault-api source-change callback, so
