@@ -250,11 +250,11 @@ func taskBodyBoundary(
 				// body cache short-lived — and with a spread of freshly re-indexed
 				// undated rows it would expire the cache within minutes for a body
 				// nothing visible changed.
-				completedAt := parseFlexibleDate(row.item.CompletedDate)
-				if completedAt == nil {
+				until := completedUntil(row.item.CompletedDate)
+				if until == nil {
 					continue
 				}
-				consider(completedAt.Add(LookbackHours * time.Hour))
+				consider(*until)
 				continue
 			}
 			if row.item.DeferDate == "" {

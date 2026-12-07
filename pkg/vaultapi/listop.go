@@ -149,7 +149,10 @@ func (l *listOperation) goals(
 			Vault:           g.Vault,
 			ClaudeSessionID: deref(g.ClaudeSessionID),
 			DeferDate:       deref(g.DeferDate),
-			Flag:            g.Flag,
+			// A goal's finish date lives under `completed:`; carried in the
+			// item's CompletedDate so the board windows every kind by one field.
+			CompletedDate: g.Completed,
+			Flag:          g.Flag,
 		})
 	}
 	return items
@@ -184,6 +187,7 @@ func (l *listOperation) topics(
 			Vault:           t.Vault,
 			ClaudeSessionID: deref(t.ClaudeSessionID),
 			DeferDate:       deref(t.DeferDate),
+			CompletedDate:   t.Completed,
 			Goals:           t.Goals,
 			Flag:            t.Flag,
 		})

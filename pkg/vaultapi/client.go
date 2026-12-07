@@ -167,6 +167,11 @@ type Goal struct {
 	// none. The service emits the raw string, so an unquoted YAML date
 	// arrives in Go's time.Time form rather than RFC3339.
 	DeferDate *string `json:"defer_date"`
+	// Completed is the page's frontmatter `completed:` — the date `vault-cli
+	// goal complete` stamps — empty when absent. Goals and topics store their
+	// finish date under this key, not the task key completed_date; the board's
+	// Done window reads it.
+	Completed string `json:"completed"`
 	// Jira is the page's own `jira:` value, nil when it carries none. It is
 	// what the goal card badges from; without it the card can only guess the
 	// key from the title, so a goal whose filename does not lead with the key
@@ -194,6 +199,8 @@ type Topic struct {
 	// DeferDate is the page's frontmatter defer_date, nil when it carries
 	// none, on the same terms as Goal.DeferDate.
 	DeferDate *string `json:"defer_date"`
+	// Completed is the page's `completed:`, on the same terms as Goal.Completed.
+	Completed string `json:"completed"`
 	// Jira is the page's own `jira:` value, on the same terms as Goal.Jira.
 	// No topic page declares one today, so it reads nil everywhere — the field
 	// is carried anyway, because the card's slot is wired to it.
