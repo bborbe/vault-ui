@@ -8,6 +8,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/golang/glog"
 
@@ -21,6 +22,12 @@ import (
 // that cannot be reached answers 502.
 func NewStopHandler(client stop.Client, kind, idVar string) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		// The API server's WriteTimeout is the library's 30 s, but a stop waits on
+		// close-worker.py, which the wrapper bounds at 4 minutes. Extend this one
+		// response's deadline past the client's own timeout, the way events.go
+		// lifts it for the SSE stream, instead of raising it for every route.
+		_ = http.NewResponseController(resp).SetWriteDeadline(
+			time.Now().Add(stop.DefaultTimeout + 10*time.Second))
 		if !sameOrigin(req) {
 			writeDetail(resp, http.StatusForbidden, "cross-origin stop request rejected")
 			return
