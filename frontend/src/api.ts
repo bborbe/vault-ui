@@ -207,6 +207,23 @@ export function jumpToPane(kind: "tasks" | "goals" | "topics", id: string, vault
   return sendJSON<void>("POST", sessionURL(kind, id, "jump", vault));
 }
 
+// StopResponse is claude-wrapper's answer to a stop, proxied by the vault-ui
+// stop routes. result is `closed`, `stopped` (no live session) or
+// `refused:<token>`.
+export interface StopResponse {
+  vault: string;
+  kind: string;
+  name: string;
+  session_id: string;
+  result: string;
+  detail?: string;
+  steps?: { step: string; ok: boolean; output: string }[];
+}
+
+export function stopSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
+  return sendJSON<StopResponse>("POST", sessionURL(kind, id, "stop", vault));
+}
+
 export function clearSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<unknown>("DELETE", sessionURL(kind, id, "session", vault));
 }

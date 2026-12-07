@@ -1,0 +1,111 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { StopResponse } from "../api";
+import StopControl, { refusalLabel, refusalToken } from "./StopControl";
+
+function answer(result: string, detail = ""): StopResponse {
+  return { vault: "v", kind: "task", name: "T", session_id: "s1", result, detail, steps: [] };
+}
+
+describe("StopControl", () => {
+  it("shows Stop while the session is live", () => {
+    render(<StopControl onStop={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("disappears once the session is closed", async () => {
+    const onStop = vi.fn().mockResolvedValue(answer("closed"));
+    const { container } = render(<StopControl onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("disappears when there was no live session (stopped)", async () => {
+    const { container } = render(<StopControl onStop={vi.fn().mockResolvedValue(answer("stopped"))} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+    await waitFor(() => expect(container.textContent).toBe(""));
+  });
+
+  it("shows the refusal token in words and a Close button that asks again", async () => {
+    const onStop = vi
+      .fn()
+      .mockResolvedValueOnce(answer("refused:dirty-worktree", "3 files modified"))
+      .mockResolvedValueOnce(answer("closed"));
+    const { container } = render(<StopControl onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+
+    await screen.findByText(/worktree has uncommitted changes/);
+    expect(screen.getByText(/⏹ not closed:/)).toBeTruthy();
+    expect(screen.queryByText(/⏹ stopped/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^⏹ Stop$/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(onStop).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a disabled Stopping… button while pending and ignores a second click", async () => {
+    let resolve: (value: StopResponse) => void = () => {};
+    const onStop = vi.fn().mockReturnValue(
+      new Promise<StopResponse>((r) => {
+        resolve = r;
+      }),
+    );
+    const { container } = render(<StopControl onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+
+    const busy = await screen.findByRole("button", { name: "Stopping…" });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(busy);
+    fireEvent.click(busy);
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    resolve(answer("closed"));
+    await waitFor(() => expect(container.textContent).toBe(""));
+  });
+
+  it("disables Close while a retry is pending", async () => {
+    let resolve: (value: StopResponse) => void = () => {};
+    const onStop = vi
+      .fn()
+      .mockResolvedValueOnce(answer("refused:busy-target"))
+      .mockReturnValueOnce(
+        new Promise<StopResponse>((r) => {
+          resolve = r;
+        }),
+      );
+    const { container } = render(<StopControl onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+
+    const busy = await screen.findByRole("button", { name: "Stopping…" });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    fireEvent.click(busy);
+    expect(onStop).toHaveBeenCalledTimes(2);
+
+    resolve(answer("closed"));
+    await waitFor(() => expect(container.textContent).toBe(""));
+  });
+
+  it("keeps the refusal state and offers Close again when the call fails", async () => {
+    const onStop = vi.fn().mockRejectedValue(new Error("claude-wrapper unreachable"));
+    render(<StopControl onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
+    await screen.findByText(/claude-wrapper unreachable/);
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  });
+});
+
+describe("refusal helpers", () => {
+  it("extracts the token only from a refusal", () => {
+    expect(refusalToken("refused:held-session")).toBe("held-session");
+    expect(refusalToken("closed")).toBeNull();
+  });
+
+  it("falls back to a spaced token for an unknown refusal", () => {
+    expect(refusalLabel("new-thing")).toBe("new thing");
+  });
+});

@@ -24,6 +24,7 @@ var reasonLabels = map[string]string{
 	"foreign-vault":              "↗ other vault",
 	"flag-provenance-unrecorded": "❔ flag provenance unrecorded",
 	"spawn-refused":              "🚫 spawn refused",
+	"stopped":                    "⏹ stopped",
 }
 
 // Label returns the badge text for a reason code. For parked-until with a

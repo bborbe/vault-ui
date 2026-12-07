@@ -233,7 +233,7 @@ func newQueuedFixture() *queuedFixture {
 		"style.css":  {Data: []byte("body{}")},
 	}
 	f.router = handler.CreateHTTPRouter(
-		&fakeBoard{}, service, staticFS, events.NewHub(), newStubPageService(),
+		&fakeBoard{}, service, staticFS, events.NewHub(), newStubPageService(), nil,
 	)
 	return f
 }
