@@ -138,7 +138,7 @@ func newPageTestRouter(t *testing.T, vaultDir string) http.Handler {
 		"index.html": {Data: []byte("<html>index</html>")},
 	}
 	return handler.CreateHTTPRouter(
-		&fakeBoard{}, &fakeMutations{}, staticFS, events.NewHub(), pages,
+		&fakeBoard{}, &fakeMutations{}, staticFS, events.NewHub(), pages, nil,
 	)
 }
 

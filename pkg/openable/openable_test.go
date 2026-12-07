@@ -94,6 +94,7 @@ var _ = Describe("Label", func() {
 		Entry("parked until today", "parked-until", "2026-11-27T14:00:00Z", "⏰ parked until 14:00"),
 		Entry("parked until another day", "parked-until", "2026-11-28T09:30:00Z", "⏰ parked until Nov 28 09:30"),
 		Entry("parked, unparseable until", "parked-until", "tomorrow", "⏰ parked"),
+		Entry("stopped", "stopped", "", "⏹ stopped"),
 		Entry("unknown code", "something-new", "", "⏸ held: something-new"),
 		Entry("empty code", "", "", "⏸ held"),
 	)

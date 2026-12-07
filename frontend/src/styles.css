@@ -2015,3 +2015,48 @@ a.obsidian-handoff:hover {
     border-radius: 4px;
     padding: 0.25rem 0.4rem;
 }
+
+/* Stop control — a sibling of the live badge on a live card. Ends the session
+   through claude-wrapper. A refused stop leaves the amber refusal chip and a
+   Close button that asks again. */
+.stop-btn,
+.stop-close-btn {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    color: #fecaca;             /* red-200 */
+    background: transparent;
+    border: 1px solid #b91c1c;  /* red-700 */
+    padding: 0 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.stop-btn:hover:not(:disabled),
+.stop-close-btn:hover {
+    background: #b91c1c;        /* red-700 */
+}
+
+.stop-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.stop-refused {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    color: #fde68a;             /* amber-200 */
+    background: #78350f;        /* amber-900 */
+    padding: 1px 7px;
+    border-radius: 999px;
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
