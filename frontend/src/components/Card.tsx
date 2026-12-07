@@ -350,7 +350,10 @@ function SessionControl({
             ↗
           </span>
         )}
-        <StopControl onStop={() => actions.onStop(kind, card)} />
+        <StopControl
+          stopKey={`${card.vault}|${kind}|${card.title}`}
+          onStop={() => actions.onStop(kind, card)}
+        />
       </>
     );
   }
