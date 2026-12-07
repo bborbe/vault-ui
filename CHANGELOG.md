@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: remove the manager resolver and the board's manager requirement from approvals — a `todo` → `planning` move no longer consults `require_manager_on_approve` and writes no `manager_at_approval`, only `approved_by` and `approved_at`
+
 ## v0.133.0
 
 - fix: board writes (flag, status, phase, assign) on a card addressed by its `task_identifier` no longer fail with `find task file: <uuid>: file not found` — bump `github.com/bborbe/vault-cli` v0.203.1 → v0.205.1, whose task lookup falls back to an exact `task_identifier` match when no filename matches
