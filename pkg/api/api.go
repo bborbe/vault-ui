@@ -230,6 +230,9 @@ type TopicResponse struct {
 	// same terms as TaskResponse.DeferDate: always emitted, null when the page
 	// carries none. It is the value a deferred card shows as its date.
 	DeferDate *string `json:"defer_date"`
+	// CompletedDate is the topic page's `completed:` value, on the same terms as
+	// GoalResponse.CompletedDate: always emitted, null when the page carries none.
+	CompletedDate *string `json:"completed_date"`
 	// Upcoming is true when the topic's `defer_date` falls inside the upcoming
 	// window, on the same terms as TaskResponse.Upcoming: always emitted, false
 	// when the topic is not deferred or its defer is in the past. A topic
