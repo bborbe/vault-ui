@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: bump `github.com/bborbe/vault-cli` to v0.206.2 so a Start whose request is cancelled (browser tab closed or reloaded mid-turn) no longer clears the live session's `claude_session_id` — the detached session keeps its id and the flagged-tick opens no second session. Task: b1dfd4a5-2a78-470a-bec5-c41f1ea9fc4d
+
 ## v0.136.1
 
 - fix: a refused Stop's chip and its Close button now wrap inside the card instead of running past its right edge — the live card's action row (`.card-actions`) wraps, and `.stop-refused` wraps its text rather than clipping it with an ellipsis, so the whole refusal reason (e.g. "a gate is held") and the Close button stay visible. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
