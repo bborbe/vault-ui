@@ -7,6 +7,7 @@ package board
 import (
 	"time"
 
+	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -60,6 +61,17 @@ var _ = Describe("completedInWindow", func() {
 		Expect(until).NotTo(BeNil())
 		Expect(*until).To(Equal(time.Date(2026, time.December, 8, 0, 0, 0, 0, time.Local)))
 	})
+
+	DescribeTable("isDateOnly agrees with libtime.DateOrDateTime's rendering",
+		func(t time.Time) {
+			rendersAsDate := len(libtime.DateOrDateTime(t).String()) == len(time.DateOnly)
+			Expect(isDateOnly(t)).To(Equal(rendersAsDate))
+		},
+		Entry("midnight UTC", time.Date(2026, time.December, 7, 0, 0, 0, 0, time.UTC)),
+		Entry("midnight local", time.Date(2026, time.December, 7, 0, 0, 0, 0, time.FixedZone("CET", 3600))),
+		Entry("afternoon UTC", time.Date(2026, time.December, 7, 15, 4, 5, 0, time.UTC)),
+		Entry("one nanosecond past midnight UTC", time.Date(2026, time.December, 7, 0, 0, 0, 1, time.UTC)),
+	)
 
 	It("ends a timestamp LookbackHours after it", func() {
 		completed := time.Date(2026, time.December, 7, 10, 30, 0, 0, time.UTC)

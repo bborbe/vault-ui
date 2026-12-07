@@ -221,8 +221,12 @@ func completedInWindow(value string, now time.Time) bool {
 	return until != nil && !now.After(*until)
 }
 
-// isDateOnly reports whether t is a date rather than a timestamp, by
-// libtime.DateOrDateTime's rendering: a date renders as 2006-01-02.
+// isDateOnly reports whether t is a date rather than a timestamp. It applies
+// libtime.DateOrDateTime's own rule — exactly midnight UTC is a date, which is
+// why DateOrDateTime renders it as 2006-01-02 — directly on the fields rather
+// than by formatting a string: it runs once per completed row on every board
+// read, and the speed guard lists 100,000 rows. A test pins the two to agree.
 func isDateOnly(t time.Time) bool {
-	return len(libtime.DateOrDateTime(t).String()) == len(time.DateOnly)
+	u := t.UTC()
+	return u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0
 }
