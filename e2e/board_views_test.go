@@ -74,6 +74,24 @@ var _ = Describe("Scenario 001: the three views, their filters, and the URL", fu
 		}
 	})
 
+	It("offers the same mutating menu on topic cards", func() {
+		page := newPage("/?view=topics")
+		defer func() { _ = page.Close() }()
+
+		Eventually(func() int { return countOf(page, ".topic-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0))
+		Expect(page.Locator(".topic-card .menu-btn").First().Click()).To(Succeed())
+
+		menu := page.Locator(".task-menu")
+		Eventually(func() int { return countOf(page, ".task-menu") }, "5s", "200ms").
+			Should(Equal(1))
+		text, err := menu.InnerText()
+		Expect(err).NotTo(HaveOccurred())
+		for _, label := range []string{"Complete Topic", "Defer Topic", "Abort Topic", "Hold Topic"} {
+			Expect(text).To(ContainSubstring(label))
+		}
+	})
+
 	It("applies the assignee filter to the Topics view too", func() {
 		page := newPage("/?view=topics")
 		defer func() { _ = page.Close() }()

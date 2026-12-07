@@ -237,7 +237,7 @@ export default function Card({
                 <span>{assignee}</span>
               </span>
             )
-          ) : kind !== "topic" ? (
+          ) : (
             <a
               className="assign-to-me-link"
               onClick={() => actions.onAssign(kind, card)}
@@ -245,7 +245,7 @@ export default function Card({
             >
               + Assign to me
             </a>
-          ) : null}
+          )}
           {role && (
             <span className={`role-badge role-${role}`} title={roleTitle(role)}>
               {roleLabel(role)}

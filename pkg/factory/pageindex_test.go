@@ -56,7 +56,7 @@ var _ = Describe("CreatePageIndex", func() {
 
 		diskSet := createOpSet(vaultDir)
 		indexSet := createOpSetWithListStore(
-			vaultDir, createTestPageIndex(factory.NewPageIndexMetrics()), nil,
+			vaultDir, createTestPageIndex(factory.NewPageIndexMetrics()),
 		)
 
 		diskItems, err := diskSet.List.Execute(ctx, vaultDir, "test", "Tasks", nil, true, "", "")
@@ -76,7 +76,7 @@ var _ = Describe("CreatePageIndex", func() {
 	It("reflects a changed file once the index refreshes", func() {
 		vaultDir := tempVault()
 		pageIndex := createTestPageIndex(factory.NewPageIndexMetrics())
-		set := createOpSetWithListStore(vaultDir, pageIndex, nil)
+		set := createOpSetWithListStore(vaultDir, pageIndex)
 
 		items, err := set.List.Execute(ctx, vaultDir, "test", "Tasks", nil, true, "", "")
 		Expect(err).NotTo(HaveOccurred())

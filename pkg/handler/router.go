@@ -87,6 +87,14 @@ func CreateHTTPRouter(
 		Handler(NewClearTaskSessionHandler(m))
 	router.Methods(http.MethodDelete).Path("/api/goals/{goal_id}/session").
 		Handler(NewClearGoalSessionHandler(m))
+	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/status").
+		Handler(NewTopicStatusHandler(m))
+	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/execute-command").
+		Handler(NewExecuteTopicCommandHandler(m))
+	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/assign-to-me").
+		Handler(NewAssignTopicHandler(m))
+	router.Methods(http.MethodDelete).Path("/api/topics/{topic_id}/session").
+		Handler(NewClearTopicSessionHandler(m))
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/session").
 		Handler(NewSetTaskSessionHandler(m))
 	router.Methods(http.MethodPost).Path("/api/config/reload").Handler(NewConfigReloadHandler(m))

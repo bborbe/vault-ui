@@ -21,7 +21,7 @@ import Toolbar from "./components/Toolbar";
 import { addWaiting, fail, LINGER_MS, prune, settle, timeOut, type SyncEntry } from "./syncLog";
 import { caughtUp, expirePending } from "./pendingWrites";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, itemKey, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
+import { cardKey, cardTitle, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -598,9 +598,8 @@ export default function App() {
 
   const assign = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
-      if (viewKind === "topic") return;
       try {
-        const result = await api.assignToMe(routeFor(viewKind) as "tasks" | "goals", (card as { id: string }).id, vaultOf(card));
+        const result = await api.assignToMe(routeFor(viewKind), (card as { id: string }).id, vaultOf(card));
         optimistic(viewKind, card, { assignee: result.assignee });
       } catch (err) {
         addToast((err as Error).message, true);
@@ -664,7 +663,7 @@ export default function App() {
 
   const patchStatus = useCallback(
     async (
-      viewKind: "task" | "goal",
+      viewKind: CardKind,
       card: CardModel,
       status: string,
       message: string,
@@ -672,7 +671,7 @@ export default function App() {
     ) => {
       try {
         const result = await api.updateStatus(
-          routeFor(viewKind) as "tasks" | "goals",
+          routeFor(viewKind),
           (card as { id: string }).id,
           status,
           vaultOf(card),
@@ -720,9 +719,8 @@ export default function App() {
       setMenu(null);
       switch (action) {
         case "clear_session": {
-          if (viewKind === "topic") return;
           try {
-            await api.clearSession(routeFor(viewKind) as "tasks" | "goals", (card as { id: string }).id, vaultOf(card));
+            await api.clearSession(routeFor(viewKind), (card as { id: string }).id, vaultOf(card));
             optimistic(viewKind, card, { claude_session_id: null, claude_session_started: null });
           } catch (err) {
             addToast((err as Error).message, true);
@@ -745,16 +743,33 @@ export default function App() {
           }
           return;
         }
+        case "complete_topic":
+        case "defer_topic": {
+          try {
+            await api.executeCommand(
+              "topics",
+              (card as { id: string }).id,
+              action === "complete_topic" ? "complete-topic" : "defer-topic",
+              vaultOf(card),
+            );
+            addToast(action === "complete_topic" ? "Topic completed" : "Topic deferred to tomorrow");
+            void loadRef.current();
+          } catch (err) {
+            addToast((err as Error).message, true);
+          }
+          return;
+        }
         case "abort_goal":
+        case "abort_topic":
         case "abort_task": {
-          const verbKind = action === "abort_goal" ? "goal" : "task";
+          const verbKind = action === "abort_goal" ? "goal" : action === "abort_topic" ? "topic" : "task";
           const closeOut = await ask<ReasonResult | null>({ type: "reason", kind: verbKind, verb: "abort" });
           if (closeOut === null) return;
           await patchStatus(
             verbKind,
             card,
             "aborted",
-            verbKind === "goal" ? "Goal aborted" : "Task aborted",
+            `${kindLabel(verbKind)} aborted`,
             closeOut,
           );
           return;
@@ -764,6 +779,12 @@ export default function App() {
           return;
         case "resume_goal":
           await patchStatus("goal", card, "in_progress", "Goal resumed");
+          return;
+        case "hold_topic":
+          await patchStatus("topic", card, "hold", "Topic on hold");
+          return;
+        case "resume_topic":
+          await patchStatus("topic", card, "in_progress", "Topic resumed");
           return;
         case "hold_task":
           await patchStatus("task", card, "hold", "Task on hold");

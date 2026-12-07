@@ -98,7 +98,11 @@ func (b *board) goalsForVault(
 		}
 		row := goalRow{item: item}
 		if item.Status == "completed" {
-			rows = append(rows, row)
+			// The same Done window as tasks, on the goal's `completed:` date
+			// (carried as CompletedDate). An undated completed goal is hidden.
+			if completedInWindow(item.CompletedDate, now) {
+				rows = append(rows, row)
+			}
 			continue
 		}
 		visible, upcoming, deferred, err := deferVisibility(ctx, item.DeferDate, now, cutoff)

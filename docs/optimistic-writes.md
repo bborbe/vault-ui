@@ -92,12 +92,6 @@ The file keeps its previous value, so the next read returns it; a partial write
 is picked up by the watcher on its own. There is no retry — the operator acts
 again.
 
-The manager gate on a `todo` → `planning` approval runs inside the queued
-approve operation, not on the request path. A task whose goal resolves no live
-manager — or whose fleet read fails — is refused there: the file keeps its
-previous value and the refusal surfaces as an asynchronous `write_failed` frame.
-It is not one of the request-path checks listed above.
-
 ## Board overlay
 
 The 202 body is applied to the card immediately and held as pending, per item.

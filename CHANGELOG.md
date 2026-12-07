@@ -9,6 +9,24 @@ All notable changes to this project will be documented in this file.
 - feat: flagged, non-terminal cards render a `flagged-state` marker from the wrapper's `flagged_state` — `broken`, `waiting` and `waiting-on-operator` each get their own glyph and colour, a missing verdict reads `state unknown`, and `running`, `excluded` and unflagged cards show nothing; the marker sits inside the hold chip when one renders and in its own `.card-flagged-state` row otherwise
 - test: add the Scenario 003 Playwright board spec that drives the real binary with a stubbed claude-wrapper `flagged-states` endpoint, proving each flagged card renders its own marker, running/excluded/unflagged cards render none, and a `503` or unticked family falls back to `state unknown`; the e2e harness seeds one fixture page per state, points `CLAUDE_WRAPPER_URL` at the stub, and restores the stub defaults after each spec
 
+## v0.135.0
+
+- feat: remove the manager resolver and the board's manager requirement from approvals — a `todo` → `planning` move no longer consults `require_manager_on_approve` and writes no `manager_at_approval`, only `approved_by` and `approved_at`
+
+## v0.134.0
+
+- fix: **completed goals and topics leave the Done column like completed tasks, instead of staying forever.** Goals and topics had no completed bound at all — measured 2026-12-07, the board served 207 completed goals and 9 completed topics, every one older than the window. Tasks, goals and topics now share one rule, `completedInWindow` (`pkg/board/helpers.go`): a bare date stays for its whole local calendar day, a timestamp stays `LookbackHours` (8h), and a row with no parseable date is hidden (still no `ModifiedDate` fallback). The date/timestamp split follows `libtime.DateOrDateTime`'s convention (midnight UTC is a date) — without it, the bare date `vault-cli goal complete` stamps parses to midnight UTC and a goal closed in the afternoon would leave Done the moment it closed. Goals and topics are windowed on their `completed:` key, read from vault-api's new `completed` field and carried as the item's `CompletedDate`; `TopicResponse` now serves `completed_date`. The completed-task poll reaches back to local midnight when that is earlier than now−8h, so a date-only task is not dropped before the board would. Requires vault-api with goal/topic `completed`; on an older vault-api every completed goal and topic is hidden. Tests: `completedwindow_internal_test.go`, `board_test.go`, `source_filter_internal_test.go`.
+
+## v0.133.0
+
+- fix: board writes (flag, status, phase, assign) on a card addressed by its `task_identifier` no longer fail with `find task file: <uuid>: file not found` — bump `github.com/bborbe/vault-cli` v0.203.1 → v0.205.1, whose task lookup falls back to an exact `task_identifier` match when no filename matches
+- fix: approving a task with no parent goal from the board no longer requires a live manager (vault-cli v0.204.1 applies the approve manager gate only to a task that names a goal); the gate specs now use goal-backed fixtures and a new spec covers the goal-less approval
+- feat: flagging a `next`/`backlog` task or goal from the board now also moves it to `in_progress` in the same write (vault-cli v0.205.0); a closed or held row keeps its status, and topics keep theirs
+
+## v0.132.0
+
+- feat: topic cards get the same controls as task and goal cards — a `⋮` menu (Complete / Defer / Abort / Hold-or-Resume Topic, plus Reset Session when a session is recorded) and the "+ Assign to me" link. New routes `PATCH /api/topics/{id}/status`, `POST /api/topics/{id}/execute-command` (`complete-topic` via vault-cli's topic closure gate, `defer-topic` to tomorrow), `PATCH /api/topics/{id}/assign-to-me` and `DELETE /api/topics/{id}/session` mirror the goal routes
+
 ## v0.131.4
 
 - fix: the vault-api row cache replaces a task's row when the event's id changes shape instead of appending a second row — `ApplyRowChange` now matches a task by its vault-relative path (falling back to the envelope id, the item id and the title), because vault-api reports the same file under the page slug at create and under its `task_identifier` UUID once stamped, so `/api/tasks` served two rows for one file and the board rendered two cards

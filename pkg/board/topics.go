@@ -89,6 +89,12 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		statuses := b.taskStatuses(vault.VaultName)
 
 		for _, item := range items {
+			// The same Done window as tasks and goals, on the topic's
+			// `completed:` date (carried as CompletedDate). An undated completed
+			// topic is hidden.
+			if item.Status == "completed" && !completedInWindow(item.CompletedDate, now) {
+				continue
+			}
 			visible, upcoming, deferred, deferErr := deferVisibility(
 				ctx, item.DeferDate, now, cutoff,
 			)
@@ -119,6 +125,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Assignee:             strPtr(item.Assignee),
 				Priority:             priorityValue(item.Priority),
 				DeferDate:            strPtr(item.DeferDate),
+				CompletedDate:        strPtr(item.CompletedDate),
 				ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 					ctx,
 					b.transcriptProbe(),

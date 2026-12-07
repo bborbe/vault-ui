@@ -64,7 +64,6 @@ func CreateOpSet(
 	interactionCounter ops.InteractionCounter,
 	uuidGenerator func() string,
 	launcherFactory ops.LauncherFactory,
-	managerResolver ops.ManagerResolver,
 ) vaultui.OpSet {
 	storageConfig := storage.NewConfigFromVault(vault)
 	taskStore := storage.NewTaskStorage(storageConfig)
@@ -81,7 +80,7 @@ func CreateOpSet(
 		FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, currentDateTime, publisher, vault.Name, vault.GetTasksDir()),
 		FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.GetTasksDir()),
 		WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
-		Approve:          ops.NewTaskApproveOperation(taskStore, currentDateTime, managerResolver),
+		Approve:          ops.NewTaskApproveOperation(taskStore, currentDateTime),
 		GoalApprove:      ops.NewGoalApproveOperation(goalStore, currentDateTime),
 		TopicApprove:     ops.NewTopicApproveOperation(topicStore, currentDateTime),
 		Answer:           ops.NewTaskAnswerOperation(taskStore),
@@ -97,6 +96,8 @@ func CreateOpSet(
 		TopicSet:         ops.NewTopicSetOperation(topicStore, currentDateTime),
 		TopicClear:       ops.NewTopicClearOperation(topicStore),
 		TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
+		TopicDefer:       ops.NewTopicDeferOperation(topicStore, currentDateTime),
+		TopicComplete:    topicComplete,
 	}
 }
 

@@ -122,9 +122,7 @@ func cleanupSweepParams(
 func cleanupOpsFor(vault vaultconfig.Vault, listStore storage.PageStorage) cleanup.VaultOps {
 	return newCleanupVaultOps(
 		vaultCLIConfig(vault),
-		// The cleanup sweep never approves, so it passes no manager gate: a nil
-		// resolver keeps it from reading the gate config.
-		vaultOpsFactory(vault, listStore, nil),
+		vaultOpsFactory(vault, listStore),
 	)
 }
 

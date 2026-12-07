@@ -187,11 +187,8 @@ func CreateStaticFS(dist fs.FS) fs.FS {
 // CreateAPIHandler builds the :8000 API router. locks is the process-wide
 // per-(vault, item) session-lock registry; it is passed in rather than created
 // here so the cleanup sweep's re-bind write joins the API's own critical
-// section. managerResolver is the manager gate the board's approvals use; it is
-// resolved once at startup, so a change to require_manager_on_approve takes
-// effect on restart. holds supplies each flagged card's hold reason and
-// flaggedStates its wrapper verdict; both are nil-safe (a nil lookup leaves the
-// field null).
+// section. holds supplies each flagged card's hold reason and flaggedStates its
+// wrapper verdict; both are nil-safe (a nil lookup leaves the field null).
 func CreateAPIHandler(
 	loader config.Loader,
 	configPath string,
@@ -208,7 +205,6 @@ func CreateAPIHandler(
 	holds openable.Lookup,
 	flaggedStates flaggedstate.Lookup,
 	dist fs.FS,
-	managerResolver ops.ManagerResolver,
 ) http.Handler {
 	// The startup serving proof: the board reads from this origin. Required by
 	// DoD2, so it is logged at Info (visible in the launchd StandardErrorPath),
@@ -242,7 +238,7 @@ func CreateAPIHandler(
 	mutationsService := CreateMutationService(
 		loader, configPath, launches, locks, homeDir,
 		paneResolver, CreateMutationPublisher(manager, hub), writeQueue,
-		vaultSource, vaultSource, managerResolver,
+		vaultSource, vaultSource,
 	)
 	pages := pageview.NewServiceWithHolds(vaults, vaultSource.Client(), holds)
 	return handler.CreateHTTPRouter(

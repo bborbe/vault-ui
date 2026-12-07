@@ -1120,10 +1120,10 @@ var _ = Describe("ListGoals", func() {
 		Entry("non-empty status passes through unchanged", "in_progress", "in_progress"),
 	)
 
-	It("keeps completed and undated goals visible and marks far ones deferred", func() {
+	It("keeps recently completed and undated goals visible and marks far ones deferred", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{
-			{Name: "Done", Status: "completed"},
+			{Name: "Done", Status: "completed", CompletedDate: "2026-10-04"},
 			{Name: "Undated", Status: "in_progress"},
 			{Name: "Past", Status: "in_progress", DeferDate: "2020-01-01"},
 			{Name: "Soon", Status: "in_progress", DeferDate: "2026-10-05"},
@@ -1142,6 +1142,45 @@ var _ = Describe("ListGoals", func() {
 		Expect(upcoming["Past"]).To(BeFalse())
 		Expect(deferred["Far"]).To(BeTrue())
 		Expect(deferred["Soon"]).To(BeFalse())
+	})
+
+	// The Done window is the task rule: today's dated completion shows, an older
+	// one and an undated one do not. baseTime is 2026-10-04 12:00 UTC.
+	It("shows a completed goal only inside the Done window", func() {
+		h := newHarness()
+		h.list.items["23 Goals"] = []ops.TaskListItem{
+			{Name: "Today", Status: "completed", CompletedDate: "2026-10-04"},
+			{Name: "LastWeek", Status: "completed", CompletedDate: "2026-09-27"},
+			{Name: "Undated", Status: "completed"},
+		}
+		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		ids := make([]string, 0, len(responses))
+		for _, response := range responses {
+			ids = append(ids, response.ID)
+		}
+		Expect(ids).To(ConsistOf("Today"))
+	})
+
+	It("shows a completed topic only inside the Done window, carrying its date", func() {
+		h := newHarness()
+		h.list.items["23 Topics"] = []ops.TaskListItem{
+			{Name: "Today", Status: "completed", CompletedDate: "2026-10-04"},
+			{Name: "LastWeek", Status: "completed", CompletedDate: "2026-09-27"},
+			{Name: "Undated", Status: "completed"},
+			{Name: "Open", Status: "in_progress"},
+		}
+		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
+		Expect(err).NotTo(HaveOccurred())
+		byID := map[string]api.TopicResponse{}
+		for _, response := range responses {
+			byID[response.ID] = response
+		}
+		Expect(byID).To(HaveLen(2))
+		Expect(byID).To(HaveKey("Open"))
+		Expect(byID).To(HaveKey("Today"))
+		Expect(byID["Today"].CompletedDate).NotTo(BeNil())
+		Expect(*byID["Today"].CompletedDate).To(Equal("2026-10-04"))
 	})
 
 	DescribeTable("applies the defer/upcoming window to goals",
@@ -1584,6 +1623,7 @@ var _ = Describe("ListTopics", func() {
 			"blockers",
 			"claude_session_id",
 			"claude_session_started",
+			"completed_date",
 			"defer_date",
 			"deferred",
 			"flag",

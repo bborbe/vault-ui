@@ -339,7 +339,13 @@ describe("CARD_CONFIG draggable", () => {
   });
 
   it("keeps the per-kind affordances that are not the drag gesture", () => {
-    expect(CARD_CONFIG.topic.menu).toBe(false);
     expect(CARD_CONFIG.topic.detail).toBe(true);
+  });
+
+  it("gives a topic card the same lifecycle menu and assignee affordances as task and goal cards", () => {
+    for (const kind of ["task", "goal", "topic"] as const) {
+      expect(CARD_CONFIG[kind].menu).toBe(true);
+      expect(CARD_CONFIG[kind].assigneeClickable).toBe(true);
+    }
   });
 });

@@ -97,15 +97,13 @@ func createOpSet(vaultDir string) vaultui.OpSet {
 	return createOpSetWithListStore(
 		vaultDir,
 		storage.NewPageStorage(storage.NewConfigFromVault(vault)),
-		nil,
 	)
 }
 
 // createOpSetWithListStore builds the real op set with the given list store, so
-// a test can route the list operation through the page index. resolver is the
-// manager gate the approval operation uses; most specs pass nil.
+// a test can route the list operation through the page index.
 func createOpSetWithListStore(
-	vaultDir string, listStore storage.PageStorage, resolver ops.ManagerResolver,
+	vaultDir string, listStore storage.PageStorage,
 ) vaultui.OpSet {
 	vault := mustVault(vaultDir)
 
@@ -128,7 +126,6 @@ func createOpSetWithListStore(
 		func(string) (ops.ClaudeSessionStarter, ops.ClaudeResumer) {
 			return starter, resumer
 		},
-		resolver,
 	)
 }
 
@@ -270,7 +267,6 @@ var _ = Describe("CreateOpSet", func() {
 					gotScript = script
 					return starter, resumer
 				},
-				nil,
 			)
 
 			result, err := set.WorkOn.Execute(
@@ -384,61 +380,6 @@ var _ = Describe("CreateOpSet", func() {
 			_, statErr := os.Stat(filepath.Join(vaultDir, "Tasks", "Does Not Exist.md"))
 			Expect(os.IsNotExist(statErr)).To(BeTrue())
 		})
-	})
-})
-
-var _ = Describe("CreateOpSet manager gate", func() {
-	const approveFile = "Tasks/Approve Me.md"
-
-	// approveFixture writes a goal-less todo task and returns its vault dir.
-	approveFixture := func() string {
-		vaultDir := tempVault()
-		writeFile(vaultDir, approveFile,
-			"---\nstatus: todo\nphase: todo\n---\n# Approve Me\n")
-		return vaultDir
-	}
-
-	It("refuses an approval when no manager resolves", func() {
-		vaultDir := approveFixture()
-		vault := mustVault(vaultDir)
-		resolver := &mocks.ManagerResolver{}
-		resolver.LiveManagerForGoalReturns("", false, nil)
-		set := createOpSetWithListStore(
-			vaultDir,
-			storage.NewPageStorage(storage.NewConfigFromVault(vault)),
-			resolver,
-		)
-		before := snapshotVault(vaultDir)
-
-		_, err := set.Approve.Execute(
-			ctx, vaultDir, "Approve Me", vault.Name, "operator", "", "operator",
-		)
-
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("resolves no manager"))
-		Expect(snapshotVault(vaultDir)).To(Equal(before))
-	})
-
-	It("writes manager_at_approval when a manager resolves", func() {
-		vaultDir := approveFixture()
-		vault := mustVault(vaultDir)
-		resolver := &mocks.ManagerResolver{}
-		resolver.LiveManagerForGoalReturns("Goal Manager", true, nil)
-		set := createOpSetWithListStore(
-			vaultDir,
-			storage.NewPageStorage(storage.NewConfigFromVault(vault)),
-			resolver,
-		)
-
-		_, err := set.Approve.Execute(
-			ctx, vaultDir, "Approve Me", vault.Name, "operator", "", "operator",
-		)
-
-		Expect(err).NotTo(HaveOccurred())
-		Expect(frontmatterValue(vaultDir, approveFile, "manager_at_approval")).
-			To(Equal("Goal Manager"))
-		Expect(frontmatterValue(vaultDir, approveFile, "approved_by")).
-			To(Equal("operator"))
 	})
 })
 

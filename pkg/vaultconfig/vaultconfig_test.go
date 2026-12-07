@@ -39,14 +39,6 @@ func (f *fakeLoader) GetAllVaults(ctx context.Context) ([]*vaultcliconfig.Vault,
 	return f.vaults, nil
 }
 
-func (f *fakeLoader) ManagerResolverScript(ctx context.Context) (string, error) {
-	return "", nil
-}
-
-func (f *fakeLoader) RequireManagerOnApprove(ctx context.Context) (bool, error) {
-	return false, nil
-}
-
 func (f *fakeLoader) GetCurrentUser(ctx context.Context) (string, error) {
 	return f.currentUser, nil
 }

@@ -78,7 +78,6 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 
 	now := b.clock.Now().UTC().Time()
 	cutoff := now.Add(time.Duration(query.UpcomingHours) * time.Hour)
-	lookback := now.Add(-LookbackHours * time.Hour)
 
 	responses := make([]api.TaskResponse, 0, len(selected))
 	for _, vault := range selected {
@@ -110,7 +109,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			if !goalMatches(goalsValue(row.item.Goals), goalFilter) {
 				continue
 			}
-			visibleTask, visible, visibleErr := b.visibleRow(ctx, row.item, now, cutoff, lookback)
+			visibleTask, visible, visibleErr := b.visibleRow(ctx, row.item, now, cutoff)
 			if visibleErr != nil {
 				return nil, errors.Wrapf(ctx, visibleErr, "resolve visibility for %s", row.item.Name)
 			}
@@ -785,7 +784,7 @@ func deferVisibility(
 func (b *board) visibleRow(
 	ctx context.Context,
 	item ops.TaskListItem,
-	now, cutoff, lookback time.Time,
+	now, cutoff time.Time,
 ) (taskRow, bool, error) {
 	row := taskRow{item: item}
 	if item.Status == "completed" {
@@ -794,9 +793,9 @@ func (b *board) visibleRow(
 		// completion time: ModifiedDate moves whenever a page is re-read, so every
 		// completed row read as freshly completed and the window admitted the whole
 		// history — 3,873 rows where the recent set belongs. A row whose page
-		// carries no completed_date is hidden rather than guessed at.
-		completedAt := parseFlexibleDate(item.CompletedDate)
-		if completedAt != nil && !completedAt.Before(lookback) {
+		// carries no completed_date is hidden rather than guessed at. The window
+		// itself is completedInWindow's — one rule for tasks, goals and topics.
+		if completedInWindow(item.CompletedDate, now) {
 			row.recentlyCompleted = true
 			done := "done"
 			row.phaseOverride = &done
