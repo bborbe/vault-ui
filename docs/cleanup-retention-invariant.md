@@ -23,6 +23,15 @@ site re-checks the launch registry after its await and writes the marker back
 when the record is IN_FLIGHT, so a relaunch that began while the clear was
 awaited keeps its fresh marker.
 
+The sweep reloads the vault config at the start of every pass, rebuilding both
+the vault set and the ops from that same config, so a `session_project_dir` edit
+reaches the sweep on its next pass instead of at the next restart. When a reload
+fails the sweep keeps the last good config — the static startup seed on the
+first pass — and logs a warning rather than dropping the vault set. A startup
+load failure stays fatal: the sweep never starts. Every pass logs the project
+directory it derives for each vault (`[Cleanup] vault <name> project dir <dir>`),
+so a pass's effective config is observable from the log.
+
 ## The retention invariant
 
 A valid UUID `claude_session_id` is cleared only when **both** hold:

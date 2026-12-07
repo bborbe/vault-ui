@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 - feat: flagged, non-terminal cards render a `flagged-state` marker from the wrapper's `flagged_state` — `broken`, `waiting` and `waiting-on-operator` each get their own glyph and colour, a missing verdict reads `state unknown`, and `running`, `excluded` and unflagged cards show nothing; the marker sits inside the hold chip when one renders and in its own `.card-flagged-state` row otherwise
 - test: add the Scenario 003 Playwright board spec that drives the real binary with a stubbed claude-wrapper `flagged-states` endpoint, proving each flagged card renders its own marker, running/excluded/unflagged cards render none, and a `503` or unticked family falls back to `state unknown`; the e2e harness seeds one fixture page per state, points `CLAUDE_WRAPPER_URL` at the stub, and restores the stub defaults after each spec
 
+## v0.135.1
+
+- fix: the cleanup sweep now reloads the vault config on every pass, so a `session_project_dir` edit takes effect on the next pass instead of at the next restart — the stale copy cleared a live goal's `claude_session_id` 3m46s after the config had been corrected
+
 ## v0.135.0
 
 - feat: remove the manager resolver and the board's manager requirement from approvals — a `todo` → `planning` move no longer consults `require_manager_on_approve` and writes no `manager_at_approval`, only `approved_by` and `approved_at`
