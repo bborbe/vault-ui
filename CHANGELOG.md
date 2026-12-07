@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: a refused Stop's chip and its Close button now wrap inside the card instead of running past its right edge — the live card's action row (`.card-actions`) wraps, and `.stop-refused` wraps its text rather than clipping it with an ellipsis, so the whole refusal reason (e.g. "a gate is held") and the Close button stay visible. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
+
 ## v0.136.0
 
 - feat: Stop button on live task, goal and topic cards — `POST /api/{tasks,goals,topics}/{id}/stop?vault=` proxies claude-wrapper's `POST /api/1.0/stop` (same `CLAUDE_WRAPPER_URL` as the openable read) and returns its JSON; an unreachable wrapper answers 502 `{"detail"}`. `closed` / `stopped` drops the live state and refreshes the card; `refused:<token>` leaves a stopped chip with the token in words and a Close button that asks again (the wrapper's stop is idempotent). The openable `stopped` hold reason now badges as `⏹ stopped`. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
