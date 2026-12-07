@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- fix: a just-resumed headless worker now shows `● Live` with `⏹ Stop` within about 45 s of its resume, instead of `▶ Resume` for up to two minutes (or for its whole life when its turn was short). The session-state watcher now syncs the store's live set into the session snapshot (`SyncRegistry`, no `ps` scan) before it pushes the refresh frame, so the read the frame triggers no longer classifies from a snapshot up to 60 s older — where a resumed id the store had seen not-live read `quiet` and the snapshot's later catch-up pushed no frame. The store poll (`DefaultRescanInterval`) drops from 60 s to 15 s (one localhost GET); the cleanup sweep's `ps` cache keeps the 60 s `ps` cadence. Task: 514cf790-2e9c-48be-aaef-7fe7c41a3cc7
+
 - feat: **a live card whose page is stopped shows "⏹ stopped" and Close after a page reload.** Task and goal cards now carry `stopped`, read from the page's `stopped:` / `stop_date:` and applying claude-supervisor's stand-down ordering (an operator flag strictly newer than the stop lifts it; an agent-set or unattributed flag, or a missing stamp, does not). The refusal chip from vault-ui#324 lived only in browser memory, so after a reload a stopped-but-still-live card looked like any other live one. Bumps `github.com/bborbe/vault-cli` to v0.207.0 for `ops.TaskListItem.Stopped`/`StopDate`, and reads `stopped`, `stop_date`, `flag_set_by` and `flag_set_at` from vault-api (needs bborbe/vault-api#115 deployed; an older vault-api serves none of them and every card reads not stopped). Topics are unchanged (their stop is a marker file, not a page field). Task: 086e1553-ca6f-4c92-892f-749c0fc0513d
 
 ## v0.136.2

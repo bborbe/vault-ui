@@ -341,10 +341,17 @@ func CreateSessionSnapshot(state sessionstate.State) sessionsnapshot.Snapshot {
 // interval is the poll period between two reads; a non-positive value falls back
 // to sessionstate.DefaultRescanInterval. It is a parameter so a test can drive
 // the poll without waiting a minute.
+//
+// snapshot is the session snapshot the board classifies from. A change syncs
+// the store listing into it before the frame is pushed: the frame makes the
+// browser re-read, and a read served from a snapshot that still predates the
+// change renders a just-resumed session as quiet (`▶ Resume`) — with no later
+// frame to correct it once the snapshot's own timer catches up.
 func CreateSessionStateWatcher(
 	loader config.Loader,
 	manager websocket.ConnectionManager,
 	state sessionstate.State,
+	snapshot sessionsnapshot.Snapshot,
 	store heartbeat.Store,
 	interval time.Duration,
 ) run.Func {
@@ -355,10 +362,14 @@ func CreateSessionStateWatcher(
 		}
 		names := sessionStateVaultNames(vaults)
 		glog.V(2).Infof("starting session state watcher for %d vaults", len(names))
+		broadcast := sessionRefreshBroadcaster(manager, names)
 		return sessionstate.NewWatcher(sessionstate.WatchParams{
-			State:    state,
-			Read:     store.LiveSessions,
-			Changed:  sessionRefreshBroadcaster(manager, names),
+			State: state,
+			Read:  store.LiveSessions,
+			Changed: func() {
+				snapshot.SyncRegistry(ctx)
+				broadcast()
+			},
 			Interval: interval,
 		}).Run(ctx)
 	}
