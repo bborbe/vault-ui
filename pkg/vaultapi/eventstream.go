@@ -14,10 +14,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/bborbe/run"
 	"github.com/golang/glog"
 )
 
@@ -132,15 +132,13 @@ func (e *EventStream) Run(ctx context.Context) error {
 	// Retry a failed full load while the stream stays connected. Without this,
 	// only a stream drop re-runs the load, so a transient failure (a timed-out
 	// post-write Refresh, say) leaves the banner up until the stream reconnects.
-	var loadRetry sync.WaitGroup
-	loadRetry.Add(1)
-	go func() {
-		defer loadRetry.Done()
-		e.retryFailedLoad(ctx)
-	}()
-	defer loadRetry.Wait()
+	return run.CancelOnFirstFinish(ctx, e.reconnectLoop, e.retryFailedLoad)
+}
 
-	backoff = initialBackoff
+// reconnectLoop reopens the event stream from the last applied sequence with a
+// bounded backoff until ctx is done.
+func (e *EventStream) reconnectLoop(ctx context.Context) error {
+	backoff := initialBackoff
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -178,11 +176,11 @@ func (e *EventStream) Run(ctx context.Context) error {
 // recovers. It runs for ctx's lifetime and backs off from initialBackoff to
 // maxBackoff, the same delays a dropped stream uses. A healthy board makes no
 // extra requests: it only calls Refresh when loadFailed() is true.
-func (e *EventStream) retryFailedLoad(ctx context.Context) {
+func (e *EventStream) retryFailedLoad(ctx context.Context) error {
 	backoff := initialBackoff
 	for {
 		if !sleepContext(ctx, backoff) {
-			return
+			return nil
 		}
 		if !e.source.loadFailed() {
 			// Reset so the first check after a new failure fires within
