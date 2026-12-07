@@ -6,7 +6,6 @@ package mutations
 
 import (
 	"context"
-	"time"
 
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -240,7 +239,7 @@ func (s *service) ExecuteTopicCommand(
 	set := s.opsForVault(resolved)
 	var runErr error
 	if req.Command == "defer-topic" {
-		tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+		tomorrow := s.deps.Clock.Now().AddDate(0, 0, 1).Time().Format("2006-01-02")
 		_, runErr = set.TopicDefer.Execute(ctx, resolved.Path, topicID, tomorrow, resolved.Name)
 	} else {
 		_, runErr = set.TopicComplete.Execute(ctx, resolved.Path, topicID, resolved.Name)
