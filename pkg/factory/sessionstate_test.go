@@ -168,8 +168,8 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		DeferCleanup(cancel)
 
-		// The transcript is fresh: the resumed worker is writing it.
-		now := libtime.DateTime(time.Now())
+		// The transcript is fresh: the resumed worker is writing it at "now".
+		now := libtime.DateTime(time.Date(2026, 12, 7, 22, 48, 51, 0, time.UTC))
 		fresh := func(context.Context, string, string, string) *libtime.DateTime {
 			return now.Ptr()
 		}
