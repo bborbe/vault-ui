@@ -22,6 +22,7 @@ import (
 // storage and the given metrics adapter.
 func createTestPageIndex(metrics *factory.PageIndexMetrics) index.PageIndex {
 	return factory.CreatePageIndex(
+		ctx,
 		storage.NewPageStorage(storage.DefaultConfig()),
 		libtime.NewCurrentDateTime(),
 		libtime.NewWaiterDuration(),
@@ -98,5 +99,41 @@ var _ = Describe("CreatePageIndex", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items).To(HaveLen(1))
 		Expect(items[0].Status).To(Equal("in_progress"))
+	})
+
+	It("hydrates a restart from the store instead of re-reading every file", func() {
+		vaultDir := tempVault()
+		storePath := filepath.Join(GinkgoT().TempDir(), "page-index.bolt")
+		logf := func(format string, args ...any) { GinkgoT().Logf(format, args...) }
+
+		cold := factory.NewPageIndexMetrics()
+		coldStore := index.NewBoltStore(
+			ctx, storePath, index.CurrentWriterIdentity(ctx), logf, logf,
+		)
+		coldIndex := factory.CreatePageIndexWithStore(
+			storage.NewPageStorage(storage.DefaultConfig()),
+			libtime.NewCurrentDateTime(),
+			libtime.NewWaiterDuration(),
+			cold,
+			coldStore,
+		)
+		coldPages, err := coldIndex.ListPages(ctx, vaultDir, "Tasks")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(coldPages).NotTo(BeEmpty())
+		Expect(cold.FileReads()).To(BeNumerically(">", 0))
+		Expect(coldStore.Close()).To(Succeed())
+
+		warm := factory.NewPageIndexMetrics()
+		warmIndex := factory.CreatePageIndexWithStore(
+			storage.NewPageStorage(storage.DefaultConfig()),
+			libtime.NewCurrentDateTime(),
+			libtime.NewWaiterDuration(),
+			warm,
+			index.NewBoltStore(ctx, storePath, index.CurrentWriterIdentity(ctx), logf, logf),
+		)
+		warmPages, err := warmIndex.ListPages(ctx, vaultDir, "Tasks")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warmPages).To(HaveLen(len(coldPages)))
+		Expect(warm.FileReads()).To(Equal(int64(0)))
 	})
 })

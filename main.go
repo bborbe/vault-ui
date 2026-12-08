@@ -108,6 +108,7 @@ func execute(ctx context.Context) error {
 	// here, not in CreateOpSet, which runs per vault per pass and per mutation.
 	pageIndexMetrics := factory.NewPageIndexMetrics()
 	pageIndex := factory.CreatePageIndex(
+		ctx,
 		storage.NewPageStorage(storage.DefaultConfig()),
 		libtime.NewCurrentDateTime(),
 		libtime.NewWaiterDuration(),
