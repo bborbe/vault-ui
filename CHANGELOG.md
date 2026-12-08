@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: Jump, Resume, Close and Take over on a **stopped goal or topic card** no longer fail with 404 `Goal not found` / `Topic not found`. `findGoal` / `findTopic` scanned vault-cli's list, which omits a row stopped after its flag even with showAll, while the board still rendered the card. They now read the row by exact name through the single-row `GoalShow` / `TopicShow` op (a substring fallback match or a name with a path separator is still not found). Tasks already resolved by name and are unchanged. Task: 95a97dbe-92c8-4836-b056-d36db947b8ba
+
 ## v0.137.1
 
 - fix: a failed full load is retried while the event stream stays connected, so the "vault-api unavailable" banner clears once vault-api recovers instead of sticking until the stream drops Task: FB29AD4E-3636-430A-B5E7-F2B1B7984E73
