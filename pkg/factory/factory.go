@@ -7,7 +7,6 @@ package factory
 import (
 	"context"
 	"net/http"
-	"net/http/pprof"
 	"time"
 
 	libhttp "github.com/bborbe/http"
@@ -109,16 +108,19 @@ func CreateVaultDiscovery(loader config.Loader, readiness vaultui.Readiness) run
 	}
 }
 
-// registerPprof mounts the Go profiling endpoints on the admin router only.
-func registerPprof(router *mux.Router) {
-	router.Path("/debug/pprof/").HandlerFunc(pprof.Index)
-	router.Path("/debug/pprof/cmdline").HandlerFunc(pprof.Cmdline)
-	router.Path("/debug/pprof/profile").HandlerFunc(pprof.Profile)
-	router.Path("/debug/pprof/symbol").HandlerFunc(pprof.Symbol)
-	router.Path("/debug/pprof/trace").HandlerFunc(pprof.Trace)
-	for _, name := range []string{"heap", "goroutine", "allocs", "block", "mutex", "threadcreate"} {
-		router.Path("/debug/pprof/" + name).Handler(pprof.Handler(name))
-	}
+// CreateAdminRouter returns the admin router carrying the canonical bborbe
+// block. The profiling endpoints are mounted with a per-request loopback gate,
+// so they answer 404 to every caller that is not connected from loopback.
+func CreateAdminRouter(ctx context.Context, readiness vaultui.Readiness) *mux.Router {
+	router := mux.NewRouter()
+	router.Path("/healthz").Handler(CreateHealthzHandler())
+	router.Path("/readiness").Handler(CreateReadinessHandler(readiness))
+	router.Path("/metrics").Handler(promhttp.Handler())
+	router.Path("/setloglevel/{level}").
+		Handler(log.NewSetLoglevelHandler(ctx, log.NewLogLevelSetter(2, 5*time.Minute)))
+	router.Path("/gc").Handler(libhttp.NewGarbageCollectorHandler())
+	libhttp.RegisterPprofIfLoopbackRequest(router)
+	return router
 }
 
 // CreateHTTPServer returns a run.Func serving the canonical bborbe admin block.
@@ -127,14 +129,7 @@ func CreateHTTPServer(listen string, readiness vaultui.Readiness) run.Func {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
-		router := mux.NewRouter()
-		router.Path("/healthz").Handler(CreateHealthzHandler())
-		router.Path("/readiness").Handler(CreateReadinessHandler(readiness))
-		router.Path("/metrics").Handler(promhttp.Handler())
-		router.Path("/setloglevel/{level}").
-			Handler(log.NewSetLoglevelHandler(ctx, log.NewLogLevelSetter(2, 5*time.Minute)))
-		router.Path("/gc").Handler(libhttp.NewGarbageCollectorHandler())
-		registerPprof(router)
+		router := CreateAdminRouter(ctx, readiness)
 
 		glog.V(2).Infof("starting http server listen on %s", listen)
 		// pprof profile and trace run for seconds=30 by default and must finish
