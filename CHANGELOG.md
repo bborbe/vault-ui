@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: Jump, Resume, Close and Take over on a **stopped goal or topic card** no longer fail with 404 `Goal not found` / `Topic not found`. `findGoal` / `findTopic` scanned vault-cli's list, which omits a row stopped after its flag even with showAll, while the board still rendered the card. They now read the row by exact name through the single-row `GoalShow` / `TopicShow` op (a substring fallback match or a name with a path separator is still not found). Tasks already resolved by name and are unchanged. Task: 95a97dbe-92c8-4836-b056-d36db947b8ba
+
 ## v0.137.2
 
 - fix: the cleanup sweep no longer writes one log line per retained item. On a populated vault a pass retains tens of thousands of items and logged each one, which dominated the glog file — 1 938 967 lines and 469 MB in ten hours (≈1.1 GB/day) for passes that read only 22–134 files. The per-item reason is now `V(2)` and the pass logs a single `[Cleanup] Retained N item(s) this pass` total. Clearing decisions and the `cleared` count are unchanged. Task: 878f9eec-17cb-4fd8-9ec2-8a16d6662088
