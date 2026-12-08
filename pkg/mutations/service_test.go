@@ -969,6 +969,64 @@ var _ = Describe("Mutation service", func() {
 		})
 	})
 
+	// vault-cli's list omits a row stopped after its flag (no later
+	// flag_set_at), even with showAll. The board still renders that card, so
+	// its buttons must resolve the row by name, not through the filtered list.
+	Describe("a stopped goal or topic", func() {
+		const stoppedGoalID = "Stopped Goal"
+		const stoppedTopicID = "Stopped Topic"
+		stoppedPage := "---\nstatus: in_progress\nphase: execution\nclaude_session_id: " + uuidOne +
+			"\nstopped: \"true\"\nstop_date: \"2026-12-08T09:43:46+01:00\"\n---\n\n# Stopped\n"
+
+		BeforeEach(func() {
+			writeFile(filepath.Join(h.dir, "23 Goals", stoppedGoalID+".md"), stoppedPage)
+			writeFile(filepath.Join(h.dir, "23 Topics", stoppedTopicID+".md"), stoppedPage)
+		})
+
+		It("jumps to a stopped goal's session", func() {
+			Expect(h.service.JumpGoal(ctx, "personal", stoppedGoalID, true)).To(Succeed())
+		})
+
+		It("takes over a stopped goal's session", func() {
+			result, err := h.service.TakeOverGoal(ctx, "personal", stoppedGoalID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.SessionID).To(Equal(uuidOne))
+		})
+
+		It("jumps to a stopped topic's session", func() {
+			Expect(h.service.JumpTopic(ctx, "personal", stoppedTopicID, true)).To(Succeed())
+		})
+
+		It("takes over a stopped topic's session", func() {
+			result, err := h.service.TakeOverTopic(ctx, "personal", stoppedTopicID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.SessionID).To(Equal(uuidOne))
+		})
+
+		It("still 404s an unknown goal", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "Missing", true))).To(Equal(404))
+		})
+
+		It("still 404s an unknown topic", func() {
+			Expect(httpStatus(h.service.JumpTopic(ctx, "personal", "Missing", true))).To(Equal(404))
+		})
+
+		// vault-cli's show falls back to a substring match; only an exact name
+		// is the row, so "Stopped" must not resolve to "Stopped Goal".
+		It("404s a goal name that only matches as a substring", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "Stopped", true))).To(Equal(404))
+		})
+
+		It("404s a topic name that only matches as a substring", func() {
+			Expect(httpStatus(h.service.JumpTopic(ctx, "personal", "Stopped", true))).To(Equal(404))
+		})
+
+		It("404s a goal name that reaches outside the goals folder", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "../24 Tasks/"+taskTwoID, true))).
+				To(Equal(404))
+		})
+	})
+
 	Describe("JumpTask", func() {
 		It("403s a cross-origin request", func() {
 			err := h.service.JumpTask(ctx, "personal", taskTwoID, false)
