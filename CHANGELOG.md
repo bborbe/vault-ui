@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.138.0
 
 - feat: gate the admin server's `/debug/pprof/` endpoints on the request remote address, so they answer 200 on loopback and 404 to every other caller instead of publishing the process argv to any interface
 
