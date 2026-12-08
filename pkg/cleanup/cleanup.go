@@ -165,6 +165,18 @@ type sweep struct {
 	// Vaults/OpsFor pair. The seed happens on first use so a first-pass reload
 	// failure still has a usable config.
 	passConfigSeeded bool
+	// retainedThisPass counts the items this pass deliberately left alone. The
+	// per-item reason is logged at V(2) and the total once per pass: a populated
+	// vault retains tens of thousands of items every pass, and one line each
+	// dominated the log (~38 000 lines, ~10 MB per pass; 469 MB in 10 h).
+	retainedThisPass int
+}
+
+// retain counts one item the pass left alone and logs the reason at V(2). Call
+// it instead of glog.Infof so a populated vault cannot bury the log.
+func (s *sweep) retain(format string, args ...interface{}) {
+	s.retainedThisPass++
+	glog.V(2).Infof("[Cleanup] Retaining "+format, args...)
 }
 
 // resolvePassConfig returns this pass's config. A nil VaultsFor keeps the static
@@ -207,6 +219,7 @@ func (s *sweep) Run(ctx context.Context) (int, error) {
 	}
 
 	cleared := 0
+	s.retainedThisPass = 0
 	for _, vault := range passCfg.Vaults {
 		if err := ctx.Err(); err != nil {
 			return cleared, errors.Wrap(ctx, err, "cleanup cancelled")
@@ -215,6 +228,10 @@ func (s *sweep) Run(ctx context.Context) (int, error) {
 	}
 
 	glog.Infof("[Cleanup] registry size=%d", s.params.LaunchRegistry.Size())
+	glog.Infof(
+		"[Cleanup] Retained %d item(s) this pass (reasons at -v=2)",
+		s.retainedThisPass,
+	)
 	glog.Infof("[Cleanup] Pass complete: cleared %d stale session(s)", cleared)
 	if s.params.FilesRead != nil {
 		total := s.params.FilesRead()
@@ -453,8 +470,8 @@ func (s *sweep) repairDisplayName(
 			)
 			return true
 		}
-		glog.Infof(
-			"[Cleanup] Retaining unresolved display-name session '%s' from task %s in vault %s",
+		s.retain(
+			"unresolved display-name session '%s' from task %s in vault %s",
 			sessionID,
 			item.ID,
 			vault.Name,
@@ -499,8 +516,8 @@ func (s *sweep) repairDisplayName(
 // the clear block, and otherwise the session is retained as non-local.
 func (s *sweep) shouldClearUUID(vault Vault, item Item, sessionID, projectDir string, isGoal bool) bool {
 	if item.Assignee != "" && item.Assignee != s.params.CurrentUser {
-		glog.Infof(
-			"[Cleanup] Retaining foreign-assignee session %s on %s %s: assignee %s, current user %s",
+		s.retain(
+			"foreign-assignee session %s on %s %s: assignee %s, current user %s",
 			sessionID,
 			kindName(isGoal),
 			item.ID,
@@ -517,8 +534,8 @@ func (s *sweep) shouldClearUUID(vault Vault, item Item, sessionID, projectDir st
 		// session — fall through to the clear block.
 		return true
 	}
-	glog.Infof(
-		"[Cleanup] Retaining non-local session %s on %s %s in vault %s",
+	s.retain(
+		"non-local session %s on %s %s in vault %s",
 		sessionID,
 		kindName(isGoal),
 		item.ID,
