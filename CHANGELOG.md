@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.137.3
 
 - fix: Jump, Resume, Close and Take over on a **stopped goal or topic card** no longer fail with 404 `Goal not found` / `Topic not found`. `findGoal` / `findTopic` scanned vault-cli's list, which omits a row stopped after its flag even with showAll, while the board still rendered the card. They now read the row by exact name through the single-row `GoalShow` / `TopicShow` op (a substring fallback match or a name with a path separator is still not found). Tasks already resolved by name and are unchanged. Task: 95a97dbe-92c8-4836-b056-d36db947b8ba
 
