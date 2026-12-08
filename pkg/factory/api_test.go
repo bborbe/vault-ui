@@ -81,6 +81,7 @@ func newTestAPIHandlerWithManager(
 		startWriteQueue(),
 		source,
 		nil,
+		nil,
 		testDist(),
 	)
 }

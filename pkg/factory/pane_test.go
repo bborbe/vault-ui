@@ -116,7 +116,7 @@ func paneHandler(
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), homeDir, readiness,
 		websocket.NewConnectionManager(websocket.NewMetrics()),
 		events.NewHub(),
-		sessionSnapshot, startWriteQueue(), source, nil,
+		sessionSnapshot, startWriteQueue(), source, nil, nil,
 		fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<!doctype html><html></html>")}},
 	)
 }

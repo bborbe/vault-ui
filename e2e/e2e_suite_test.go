@@ -71,6 +71,10 @@ var _ = AfterEach(func(ctx SpecContext) {
 	// a permanently unavailable source. Unblocking here makes a stream-only
 	// outage spec-local, the same way restartStub makes a stopped stub local.
 	unblockStreams()
+	// A spec that left the flagged-states stub answering 503 or an unticked
+	// family would strand every spec after it with no verdicts. Restoring the
+	// healthy defaults makes that outage spec-local too.
+	resetFlaggedStatesStub()
 	if stubServer == nil {
 		Expect(restartStub(ctx)).To(Succeed(), "restore the fixture stub for the next spec")
 	}

@@ -23,6 +23,7 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/board"
+	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
@@ -334,6 +335,9 @@ type harness struct {
 	vaults []board.Vault
 	// holds is the claude-wrapper hold lookup; nil leaves every hold_reason null.
 	holds openable.Lookup
+	// flaggedStates is the claude-wrapper verdict lookup; nil leaves every
+	// flagged_state null.
+	flaggedStates flaggedstate.Lookup
 }
 
 func newHarness(entries ...ops.TaskListItem) *harness {
@@ -396,16 +400,17 @@ func pageWithFrontmatter(
 // fake and rebuild.
 func (h *harness) build() {
 	h.board = board.New(board.Deps{
-		Vaults:    fakeVaults{vaults: h.vaults},
-		Ops:       fakeOps{list: *h.list, show: *h.show},
-		Launch:    h.launch,
-		Clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-		Signals:   h.signals,
-		Sessions:  h.sessions,
-		Index:     h.index,
-		Source:    h.source,
-		Holds:     h.holds,
-		StandDown: standdown.NewOrder(),
+		Vaults:        fakeVaults{vaults: h.vaults},
+		Ops:           fakeOps{list: *h.list, show: *h.show},
+		Launch:        h.launch,
+		Clock:         libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+		Signals:       h.signals,
+		Sessions:      h.sessions,
+		Index:         h.index,
+		Source:        h.source,
+		Holds:         h.holds,
+		FlaggedStates: h.flaggedStates,
+		StandDown:     standdown.NewOrder(),
 	})
 }
 
@@ -1624,6 +1629,7 @@ var _ = Describe("ListTopics", func() {
 			"defer_date",
 			"deferred",
 			"flag",
+			"flagged_state",
 			"hold_reason",
 			"id",
 			"jira",

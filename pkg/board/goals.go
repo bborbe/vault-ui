@@ -139,6 +139,11 @@ func (b *board) goalsForVault(
 			pageFieldsByGoal[row.item.Name],
 		)
 		response.HoldReason = b.holdFor(vault, holdKindGoal, row.item.Name)
+		if response.Flag {
+			response.FlaggedState = b.flaggedStateFor(
+				vault, holdKindGoal, row.item.Name, row.item.ClaudeSessionID,
+			)
+		}
 		responses = append(responses, response)
 	}
 	b.attachGoalJumpPanes(ctx, responses)

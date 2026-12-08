@@ -76,6 +76,40 @@ var (
 	stubCancel context.CancelFunc
 )
 
+var (
+	// stubFlaggedStatesMu guards the two mutable flagged-states stub values, so
+	// a handler never reads a torn status/body pair while a spec switches them.
+	stubFlaggedStatesMu sync.Mutex
+	// stubFlaggedStatesStatus is the HTTP status the stub answers for
+	// claude-wrapper's flagged-states endpoint.
+	stubFlaggedStatesStatus = http.StatusOK
+	// stubFlaggedStatesBody is the JSON body the stub answers. The default is the
+	// one-row-per-state payload the flagged-state marker specs drive.
+	stubFlaggedStatesBody = defaultFlaggedStatesBody
+)
+
+// defaultFlaggedStatesBody is the healthy wrapper payload the flagged-state
+// specs assert against: one row per state the wrapper can report, plus an
+// unflagged row the wrapper still classifies. The unflagged row proves the
+// card's own flag gate — a classified row with no flag must render no marker.
+// The vault-cli name in the fixture is "fixture".
+const defaultFlaggedStatesBody = `{"families":[{"family":"fixture","ticked":true,"ticked_at":"2026-12-06T18:00:00Z","counts":{"running":1,"waiting":1,"waiting_on_operator":1,"broken":2,"excluded":1},"total":6,"rows":[{"key":"fixture/task/Broken Fixture Task","state":"broken","reason":"progress-stalled"},{"key":"fixture/task/Waiting Fixture Task","state":"waiting","reason":"parked-until"},{"key":"fixture/task/Waiting On Operator Fixture Task","state":"waiting-on-operator","reason":"parked-on-pr"},{"key":"fixture/task/Running Fixture Task","state":"running","reason":""},{"key":"fixture/task/Excluded Fixture Task","state":"excluded","reason":""},{"key":"fixture/task/Unflagged Fixture Task","state":"broken","reason":"progress-stalled"}]}]}`
+
+// setFlaggedStatesStub replaces the status and body the stub answers with,
+// under the same guard the handler reads under.
+func setFlaggedStatesStub(status int, body string) {
+	stubFlaggedStatesMu.Lock()
+	defer stubFlaggedStatesMu.Unlock()
+	stubFlaggedStatesStatus = status
+	stubFlaggedStatesBody = body
+}
+
+// resetFlaggedStatesStub restores the healthy defaults, so a spec that
+// simulated a down wrapper cannot strand the specs scheduled after it.
+func resetFlaggedStatesStub() {
+	setFlaggedStatesStub(http.StatusOK, defaultFlaggedStatesBody)
+}
+
 // stubSubscriber is one live event-stream connection: frames carries the rows
 // the broadcaster fans out, and done is closed by blockStreams to end the
 // handler (and with it the HTTP connection).
@@ -263,6 +297,10 @@ func stubItemFor(dir, name string) stubItem {
 		Role:      front["role"],
 		Vault:     "fixture",
 		DeferDate: front["defer_date"],
+		// The board joins claude-wrapper's flagged-state verdicts to a flagged
+		// row only. The stub's list item must carry the same flag the real
+		// vault-api emits, or the marker specs could not fail.
+		Flag: front["flag"] == "true",
 	}
 }
 
@@ -286,6 +324,17 @@ func stubHandler() http.Handler {
 	})
 	mux.HandleFunc("/api/v1/assignees", func(w http.ResponseWriter, _ *http.Request) {
 		writeStubJSON(w, stubAssignees())
+	})
+	// claude-wrapper's flagged-states endpoint. The status and body are mutable
+	// so a spec can simulate the wrapper being down or a family that has not
+	// ticked. Both are read under the same guard the setters write under.
+	mux.HandleFunc("/api/1.0/flagged-states", func(w http.ResponseWriter, _ *http.Request) {
+		stubFlaggedStatesMu.Lock()
+		status, body := stubFlaggedStatesStatus, stubFlaggedStatesBody
+		stubFlaggedStatesMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
 	})
 	// The event-stream routes sit above the /api/v1/pages/ prefix handler so a
 	// greedy page pattern cannot swallow them.
@@ -442,6 +491,10 @@ type stubItem struct {
 	// the stub silently dropped the field and the deferred-visibility specs
 	// could not fail.
 	DeferDate string `json:"defer_date,omitempty"`
+	// Flag mirrors the vault-api's `flag` projection. The board only joins a
+	// wrapper verdict to a flagged row, so without it the flagged-state marker
+	// specs could not fail.
+	Flag bool `json:"flag,omitempty"`
 }
 
 // stubList renders the pages in the fixture's dir as list items, narrowed to the
@@ -715,18 +768,27 @@ func seedFixture(ctx context.Context, root string) error {
 		}
 	}
 	files := map[string]string{
-		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"):        taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
-		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):         roleTaskBody("Human Role Fixture Task", "human"),
-		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):         roleTaskBody("Agent Role Fixture Task", "agent"),
-		filepath.Join("25 Tasks", "Held Fixture Task.md"):               taskBody("Held Fixture Task", "hold", "todo", ""),
-		filepath.Join("25 Tasks", "Aborted Fixture Task.md"):            taskBody("Aborted Fixture Task", "aborted", "todo", ""),
-		filepath.Join("25 Tasks", "Card Page Fixture.md"):               cardPageBody(),
-		filepath.Join("25 Tasks", "Link Target Fixture.md"):             linkTargetBody(),
-		filepath.Join("24 Goals", "Cross Folder Fixture.md"):            crossFolderGoalBody(),
-		filepath.Join("50 Knowledge Base", "No Frontmatter Fixture.md"): noFrontmatterBody(),
-		filepath.Join("24 Goals", "Fixture Goal.md"):                    pageBody("goal", "Fixture Goal", ""),
-		filepath.Join("23 Topics", "Fixture Topic.md"):                  pageBody("topic", "Fixture Topic", ""),
-		filepath.Join("23 Topics", "Assigned Fixture Topic.md"):         pageBody("topic", "Assigned Fixture Topic", "e2e"),
+		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"): taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):  roleTaskBody("Human Role Fixture Task", "human"),
+		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):  roleTaskBody("Agent Role Fixture Task", "agent"),
+		filepath.Join("25 Tasks", "Held Fixture Task.md"):        taskBody("Held Fixture Task", "hold", "todo", ""),
+		filepath.Join("25 Tasks", "Aborted Fixture Task.md"):     taskBody("Aborted Fixture Task", "aborted", "todo", ""),
+		filepath.Join("25 Tasks", "Card Page Fixture.md"):        cardPageBody(),
+		filepath.Join("25 Tasks", "Link Target Fixture.md"):      linkTargetBody(),
+		// Flagged-state fixtures: one page per wrapper state, five flagged and
+		// one unflagged. The unflagged page is classified by the stub too, which
+		// proves the card's flag gate rather than the wrapper's classification.
+		filepath.Join("25 Tasks", "Broken Fixture Task.md"):              flaggedTaskBody("Broken Fixture Task", true),
+		filepath.Join("25 Tasks", "Waiting Fixture Task.md"):             flaggedTaskBody("Waiting Fixture Task", true),
+		filepath.Join("25 Tasks", "Waiting On Operator Fixture Task.md"): flaggedTaskBody("Waiting On Operator Fixture Task", true),
+		filepath.Join("25 Tasks", "Running Fixture Task.md"):             flaggedTaskBody("Running Fixture Task", true),
+		filepath.Join("25 Tasks", "Excluded Fixture Task.md"):            flaggedTaskBody("Excluded Fixture Task", true),
+		filepath.Join("25 Tasks", "Unflagged Fixture Task.md"):           flaggedTaskBody("Unflagged Fixture Task", false),
+		filepath.Join("24 Goals", "Cross Folder Fixture.md"):             crossFolderGoalBody(),
+		filepath.Join("50 Knowledge Base", "No Frontmatter Fixture.md"):  noFrontmatterBody(),
+		filepath.Join("24 Goals", "Fixture Goal.md"):                     pageBody("goal", "Fixture Goal", ""),
+		filepath.Join("23 Topics", "Fixture Topic.md"):                   pageBody("topic", "Fixture Topic", ""),
+		filepath.Join("23 Topics", "Assigned Fixture Topic.md"):          pageBody("topic", "Assigned Fixture Topic", "e2e"),
 	}
 	for rel, body := range files {
 		select {
@@ -853,6 +915,30 @@ Tags: [[Task]]
 
 %s, written by the e2e fixture.
 `, status, phase, assigneeLine(assignee), title)
+}
+
+// flaggedTaskBody renders an in-progress execution task page that carries a
+// `flag: true` frontmatter line when flag is true. The stub derives the list
+// item's flag from that line, and the board joins a wrapper verdict only to a
+// flagged row — so the line is what makes a card eligible for a marker.
+func flaggedTaskBody(title string, flag bool) string {
+	flagLine := ""
+	if flag {
+		flagLine = "\nflag: true"
+	}
+	return fmt.Sprintf(`---
+page_type: task
+status: in_progress
+phase: execution
+priority: 2
+created_date: "2026-11-13"%s
+---
+Tags: [[Task]]
+
+---
+
+%s, written by the e2e fixture.
+`, flagLine, title)
 }
 
 // roleTaskBody renders a task page that declares an owner role, so the role
@@ -1037,6 +1123,10 @@ func startBinary(ctx context.Context, port int) error {
 		fmt.Sprintf("VAULT_UI_ADMIN_LISTEN=127.0.0.1:%d", adminPort),
 		"HOME="+homeDir,
 		"VAULT_API_URL="+stubURL,
+		// Point both wrapper reads — the flagged-state verdicts and the
+		// openable hold reasons — at the stub instead of the operator's live
+		// wrapper, so the marker specs drive a hermetic source.
+		"CLAUDE_WRAPPER_URL="+stubURL,
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

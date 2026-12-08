@@ -110,7 +110,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			if state == session.SessionStateLive {
 				location = liveLocationPtr(state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID))
 			}
-			responses = append(responses, api.TopicResponse{
+			response := api.TopicResponse{
 				ID:                   item.Name,
 				Title:                item.Name,
 				Status:               item.Status,
@@ -141,7 +141,13 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Upcoming:   upcoming,
 				Deferred:   deferred,
 				HoldReason: b.holdFor(vault, holdKindTopic, item.Name),
-			})
+			}
+			if response.Flag {
+				response.FlaggedState = b.flaggedStateFor(
+					vault, holdKindTopic, item.Name, item.ClaudeSessionID,
+				)
+			}
+			responses = append(responses, response)
 		}
 	}
 

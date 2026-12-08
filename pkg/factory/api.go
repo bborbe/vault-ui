@@ -24,6 +24,7 @@ import (
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/board"
 	"github.com/bborbe/vault-ui/pkg/events"
+	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/handler"
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
@@ -133,6 +134,21 @@ func CreateHolds(manager websocket.ConnectionManager) openable.Holds {
 	})
 }
 
+// CreateFlaggedStates returns the claude-wrapper flagged-state store the board
+// reads each flagged card's verdict from. The base URL comes from
+// CLAUDE_WRAPPER_URL, defaulting to flaggedstate.DefaultBaseURL
+// (http://localhost:18090). Interval stays zero so the store uses
+// flaggedstate.DefaultInterval, the same period as openable's read. A change in
+// the state set pushes a source_changed frame so an open board re-reads. Its Run
+// must run in main's run group; a wrapper that is down yields no states, never
+// an error.
+func CreateFlaggedStates(manager websocket.ConnectionManager) flaggedstate.States {
+	return flaggedstate.NewStates(flaggedstate.StatesParams{
+		Client:  flaggedstate.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
+		Changed: func() { manager.Broadcast(websocket.SourceChangedFrame()) },
+	})
+}
+
 // CreateVaultUIConfigPath resolves vault-ui's config.yaml path, XDG-first.
 func CreateVaultUIConfigPath(homeDir string) string {
 	xdg := filepath.Join(homeDir, ".config", "vault-ui", "config.yaml")
@@ -173,7 +189,8 @@ func CreateStaticFS(dist fs.FS) fs.FS {
 // CreateAPIHandler builds the :8000 API router. locks is the process-wide
 // per-(vault, item) session-lock registry; it is passed in rather than created
 // here so the cleanup sweep's re-bind write joins the API's own critical
-// section.
+// section. holds supplies each flagged card's hold reason and flaggedStates its
+// wrapper verdict; both are nil-safe (a nil lookup leaves the field null).
 func CreateAPIHandler(
 	loader config.Loader,
 	configPath string,
@@ -188,6 +205,7 @@ func CreateAPIHandler(
 	writeQueue queue.Queue,
 	vaultSource *vaultapi.Source,
 	holds openable.Lookup,
+	flaggedStates flaggedstate.Lookup,
 	dist fs.FS,
 ) http.Handler {
 	// The startup serving proof: the board reads from this origin. Required by
@@ -211,9 +229,10 @@ func CreateAPIHandler(
 		Source: vaultSource,
 		// Left nil, every card reads not stopped and every test still passes —
 		// this line is what makes a stopped-but-live card show after a reload.
-		StandDown: standdown.NewOrder(),
-		HomeDir:   homeDir,
-		Holds:     holds,
+		StandDown:     standdown.NewOrder(),
+		HomeDir:       homeDir,
+		Holds:         holds,
+		FlaggedStates: flaggedStates,
 		// A warm read no longer blocks on its rebuild, so a background rebuild
 		// that publishes new rows must wake the open board itself. It goes
 		// through the same broadcast as the vault-api source-change callback, so
