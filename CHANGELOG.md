@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: a restart no longer re-reads every vault file. The page index was built with vault-cli's `NewPageIndex`, which passes a nil store and so disables persistence, leaving the on-disk cache in `pkg/index/store.go` unused. It now builds through `NewPageIndexWithStore` over a Bolt store at `~/.cache/vault-ui/page-index.bolt`, so a restart hydrates each key instead of re-parsing. Measured 2026-12-08 on the live service: the first pass after a restart read **91 553** files over **6 h 08 m**, while every later pass read 22–134. The store is a cache by contract — vault-cli discards one that is missing, damaged or written by a different parser and falls back to a full parse, so a store failure costs a cold start and never a wrong answer. Task: 878f9eec-17cb-4fd8-9ec2-8a16d6662088
+
 ## v0.137.2
 
 - fix: the cleanup sweep no longer writes one log line per retained item. On a populated vault a pass retains tens of thousands of items and logged each one, which dominated the glog file — 1 938 967 lines and 469 MB in ten hours (≈1.1 GB/day) for passes that read only 22–134 files. The per-item reason is now `V(2)` and the pass logs a single `[Cleanup] Retained N item(s) this pass` total. Clearing decisions and the `cleared` count are unchanged. Task: 878f9eec-17cb-4fd8-9ec2-8a16d6662088
