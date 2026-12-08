@@ -74,7 +74,8 @@ var _ = Describe("CreatePageIndex", func() {
 		Expect(indexItems[1].Name).To(Equal("Task A"))
 	})
 
-	It("reflects a changed file once the index refreshes", func() {		vaultDir := tempVault()
+	It("reflects a changed file once the index refreshes", func() {
+		vaultDir := tempVault()
 		pageIndex := createTestPageIndex(factory.NewPageIndexMetrics())
 		set := createOpSetWithListStore(vaultDir, pageIndex)
 
