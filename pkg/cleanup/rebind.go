@@ -51,8 +51,8 @@ func (s *sweep) rebindEmptySessionIDs(
 		// The locality gate's first rule is never write a field on a task owned
 		// by another user — a write prohibition, not only a clear prohibition.
 		if task.Assignee != "" && task.Assignee != s.params.CurrentUser {
-			glog.Infof(
-				"[Cleanup] Retaining unbound task %s in vault %s: assignee %s, current user %s",
+			s.retain(
+				"unbound task %s in vault %s: assignee %s, current user %s",
 				task.ID,
 				vault.Name,
 				task.Assignee,
