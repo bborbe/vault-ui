@@ -2,9 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## v0.137.3
+## Unreleased
 
 - fix: a restart no longer re-reads every vault file. The page index was built with vault-cli's `NewPageIndex`, which passes a nil store and so disables persistence, leaving the on-disk cache in `pkg/index/store.go` unused. It now builds through `NewPageIndexWithStore` over a Bolt store at `~/.cache/vault-ui/page-index.bolt`, so a restart hydrates each key instead of re-parsing. Measured 2026-12-08 on the live service: the first pass after a restart read **91 553** files over **6 h 08 m**, while every later pass read 22–134. The store is a cache by contract — vault-cli discards one that is missing, damaged or written by a different parser and falls back to a full parse, so a store failure costs a cold start and never a wrong answer. Task: 878f9eec-17cb-4fd8-9ec2-8a16d6662088
+
+## v0.137.3
 
 - fix: Jump, Resume, Close and Take over on a **stopped goal or topic card** no longer fail with 404 `Goal not found` / `Topic not found`. `findGoal` / `findTopic` scanned vault-cli's list, which omits a row stopped after its flag even with showAll, while the board still rendered the card. They now read the row by exact name through the single-row `GoalShow` / `TopicShow` op (a substring fallback match or a name with a path separator is still not found). Tasks already resolved by name and are unchanged. Task: 95a97dbe-92c8-4836-b056-d36db947b8ba
 
