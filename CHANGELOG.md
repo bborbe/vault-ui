@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: gate the admin server's `/debug/pprof/` endpoints on the request remote address, so they answer 200 on loopback and 404 to every other caller instead of publishing the process argv to any interface
+
 ## v0.137.4
 
 - fix: a restart no longer re-reads every vault file. The page index was built with vault-cli's `NewPageIndex`, which passes a nil store and so disables persistence, leaving the on-disk cache in `pkg/index/store.go` unused. It now builds through `NewPageIndexWithStore` over a Bolt store at `~/.cache/vault-ui/page-index.bolt`, so a restart hydrates each key instead of re-parsing. Measured 2026-12-08 on the live service: the first pass after a restart read **91 553** files over **6 h 08 m**, while every later pass read 22–134. The store is a cache by contract — vault-cli discards one that is missing, damaged or written by a different parser and falls back to a full parse, so a store failure costs a cold start and never a wrong answer. Task: 878f9eec-17cb-4fd8-9ec2-8a16d6662088

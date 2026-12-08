@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 
@@ -163,6 +164,27 @@ var _ = Describe("CreateHTTPServer", func() {
 			Expect(metrics).To(MatchRegexp(`(?m)^go_`))
 		})
 
+	})
+})
+
+var _ = Describe("CreateAdminRouter", func() {
+	It("gates the pprof endpoints on the request remote address", func() {
+		router := factory.CreateAdminRouter(ctx, readiness)
+
+		request := func(remoteAddr string, forwardedFor string) int {
+			req := httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil)
+			req.RemoteAddr = remoteAddr
+			if forwardedFor != "" {
+				req.Header.Set("X-Forwarded-For", forwardedFor)
+			}
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+			return recorder.Code
+		}
+
+		Expect(request("127.0.0.1:1234", "")).To(Equal(http.StatusOK))
+		Expect(request("203.0.113.5:1234", "")).To(Equal(http.StatusNotFound))
+		Expect(request("203.0.113.5:1234", "127.0.0.1")).To(Equal(http.StatusNotFound))
 	})
 })
 
