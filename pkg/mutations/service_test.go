@@ -1010,6 +1010,21 @@ var _ = Describe("Mutation service", func() {
 		It("still 404s an unknown topic", func() {
 			Expect(httpStatus(h.service.JumpTopic(ctx, "personal", "Missing", true))).To(Equal(404))
 		})
+
+		// vault-cli's show falls back to a substring match; only an exact name
+		// is the row, so "Stopped" must not resolve to "Stopped Goal".
+		It("404s a goal name that only matches as a substring", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "Stopped", true))).To(Equal(404))
+		})
+
+		It("404s a topic name that only matches as a substring", func() {
+			Expect(httpStatus(h.service.JumpTopic(ctx, "personal", "Stopped", true))).To(Equal(404))
+		})
+
+		It("404s a goal name that reaches outside the goals folder", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "../24 Tasks/"+taskTwoID, true))).
+				To(Equal(404))
+		})
 	})
 
 	Describe("JumpTask", func() {
