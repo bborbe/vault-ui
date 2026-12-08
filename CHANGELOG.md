@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: task, goal and topic cards gain a `flagged_state` object carrying claude-wrapper's coarse `state` and whether it is a `known` verdict, read server-side from the flagged-states lookup and attached only to flagged rows; an unresolved flagged row carries an empty state with `known:false` (unknown), an excluded row carries `state:"excluded"` with `known:false`, and an unflagged row carries `null`; the task-list body cache invalidates when the wrapper's state set changes
+- feat: add `pkg/flaggedstate`, a fail-open, briefly cached client and store for claude-wrapper's `GET /api/1.0/flagged-states`; `States.State(sessionID, vault, kind, name)` returns a row's coarse `state` and whether it is a known verdict, resolving a `vault/kind/name` key or a session-id key without parsing; an unreachable, non-200 or unparseable wrapper yields no verdicts and never an error, only families the wrapper has ticked are indexed, an `excluded` row carries `state:"excluded"` with `known:false`, and an unrecognised state reads as unknown
+- feat: flagged, non-terminal cards render a `flagged-state` marker from the wrapper's `flagged_state` — `broken`, `waiting` and `waiting-on-operator` each get their own glyph and colour, a missing verdict reads `state unknown`, and `running`, `excluded` and unflagged cards show nothing; the marker sits inside the hold chip when one renders and in its own `.card-flagged-state` row otherwise
+- test: add the Scenario 003 Playwright board spec that drives the real binary with a stubbed claude-wrapper `flagged-states` endpoint, proving each flagged card renders its own marker, running/excluded/unflagged cards render none, and a `503` or unticked family falls back to `state unknown`; the e2e harness seeds one fixture page per state, points `CLAUDE_WRAPPER_URL` at the stub, and restores the stub defaults after each spec
+
 ## v0.138.0
 
 - feat: gate the admin server's `/debug/pprof/` endpoints on the request remote address, so they answer 200 on loopback and 404 to every other caller instead of publishing the process argv to any interface
@@ -39,10 +46,6 @@ All notable changes to this project will be documented in this file.
 
 ## v0.136.0
 
-- feat: task, goal and topic cards gain a `flagged_state` object carrying claude-wrapper's coarse `state` and whether it is a `known` verdict, read server-side from the flagged-states lookup and attached only to flagged rows; an unresolved flagged row carries an empty state with `known:false` (unknown), an excluded row carries `state:"excluded"` with `known:false`, and an unflagged row carries `null`; the task-list body cache invalidates when the wrapper's state set changes
-- feat: add `pkg/flaggedstate`, a fail-open, briefly cached client and store for claude-wrapper's `GET /api/1.0/flagged-states`; `States.State(sessionID, vault, kind, name)` returns a row's coarse `state` and whether it is a known verdict, resolving a `vault/kind/name` key or a session-id key without parsing; an unreachable, non-200 or unparseable wrapper yields no verdicts and never an error, only families the wrapper has ticked are indexed, an `excluded` row carries `state:"excluded"` with `known:false`, and an unrecognised state reads as unknown
-- feat: flagged, non-terminal cards render a `flagged-state` marker from the wrapper's `flagged_state` — `broken`, `waiting` and `waiting-on-operator` each get their own glyph and colour, a missing verdict reads `state unknown`, and `running`, `excluded` and unflagged cards show nothing; the marker sits inside the hold chip when one renders and in its own `.card-flagged-state` row otherwise
-- test: add the Scenario 003 Playwright board spec that drives the real binary with a stubbed claude-wrapper `flagged-states` endpoint, proving each flagged card renders its own marker, running/excluded/unflagged cards render none, and a `503` or unticked family falls back to `state unknown`; the e2e harness seeds one fixture page per state, points `CLAUDE_WRAPPER_URL` at the stub, and restores the stub defaults after each spec
 - feat: Stop button on live task, goal and topic cards — `POST /api/{tasks,goals,topics}/{id}/stop?vault=` proxies claude-wrapper's `POST /api/1.0/stop` (same `CLAUDE_WRAPPER_URL` as the openable read) and returns its JSON; an unreachable wrapper answers 502 `{"detail"}`. `closed` / `stopped` drops the live state and refreshes the card; `refused:<token>` leaves a stopped chip with the token in words and a Close button that asks again (the wrapper's stop is idempotent). The openable `stopped` hold reason now badges as `⏹ stopped`. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
 
 ## v0.135.1
