@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: the cleanup sweep no longer writes one log line per retained item. On a populated vault a pass retains tens of thousands of items and logged each one, which dominated the glog file — 1 938 967 lines and 469 MB in ten hours (≈1.1 GB/day) for passes that read only 22–134 files. The per-item reason is now `V(2)` and the pass logs a single `[Cleanup] Retained N item(s) this pass` total. Clearing decisions and the `cleared` count are unchanged. Task: 878f9eec-17cb-4fd8-9ec2-8a16d6662088
+
 ## v0.137.1
 
 - fix: a failed full load is retried while the event stream stays connected, so the "vault-api unavailable" banner clears once vault-api recovers instead of sticking until the stream drops Task: FB29AD4E-3636-430A-B5E7-F2B1B7984E73
