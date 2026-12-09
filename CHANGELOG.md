@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- test: pin the in-process page view to the released renderer's output over the same link and embed mapping, and cover the embed negative control, exact backlink names plus an edit visible on the next render, zero vault reads for a rejected path, and raw HTML being dropped — the fixture `PageSource` now re-reads its directory on every call so the no-cache behavior is exercised
+
 ## v0.139.0
 
 - feat: task, goal and topic cards gain a `flagged_state` object carrying claude-wrapper's coarse `state` and whether it is a `known` verdict, read server-side from the flagged-states lookup and attached only to flagged rows; an unresolved flagged row carries an empty state with `known:false` (unknown), an excluded row carries `state:"excluded"` with `known:false`, and an unflagged row carries `null`; the task-list body cache invalidates when the wrapper's state set changes
