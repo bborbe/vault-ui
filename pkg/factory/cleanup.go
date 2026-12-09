@@ -6,14 +6,12 @@ package factory
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
-	"github.com/bborbe/vault-cli/pkg/index"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/cleanup"
@@ -21,6 +19,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
@@ -37,21 +36,30 @@ import (
 // closes is observed through the same launch registry the launch path writes,
 // and the re-bind write joins the API's per-item critical section.
 //
-// pageIndex serves the sweep's task, goal and topic lists. filesRead reports the
-// page index's running file-read count so each pass can log its delta; a nil
-// filesRead disables that line.
+// cleanupLister is the slice of vault-api the cleanup sweep reads: the three
+// list endpoints. Declaring it here rather than taking the whole client keeps
+// the sweep's dependency legible and lets a test drive the lists without a
+// running service.
+type cleanupLister interface {
+	ListTasks(ctx context.Context, query url.Values) ([]vaultapi.Task, error)
+	ListGoals(ctx context.Context) ([]vaultapi.Goal, error)
+	ListTopics(ctx context.Context) ([]vaultapi.Topic, error)
+}
+
+// client is the vault-api reader the sweep lists tasks, goals and topics
+// through: vault-api is the process that indexes the vault, so the sweep does
+// not carry an index of its own.
 func CreateCleanupSweep(
 	loader config.Loader,
 	configPath string,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
 	homeDir string,
-	pageIndex index.PageIndex,
-	filesRead func() int64,
+	client cleanupLister,
 ) run.Func {
 	return func(ctx context.Context) error {
 		params, err := createCleanupSweepParams(
-			ctx, loader, configPath, launches, locks, homeDir, pageIndex, filesRead,
+			ctx, loader, configPath, launches, locks, homeDir, client,
 			cleanupOpsFor,
 		)
 		if err != nil {
@@ -67,8 +75,8 @@ func CreateCleanupSweep(
 // test can drive the reload without a real vault.
 func cleanupPassConfig(
 	cfg *vaultconfig.Config,
-	pageIndex index.PageIndex,
-	opsFor func(vault vaultconfig.Vault, pageIndex storage.PageStorage) cleanup.VaultOps,
+	client cleanupLister,
+	opsFor func(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps,
 ) cleanup.PassConfig {
 	byName := make(map[string]vaultconfig.Vault, len(cfg.Vaults))
 	vaults := make([]cleanup.Vault, 0, len(cfg.Vaults))
@@ -85,7 +93,7 @@ func cleanupPassConfig(
 	return cleanup.PassConfig{
 		Vaults: vaults,
 		OpsFor: func(vault cleanup.Vault) cleanup.VaultOps {
-			return opsFor(byName[vault.Name], pageIndex)
+			return opsFor(byName[vault.Name], client)
 		},
 	}
 }
@@ -102,15 +110,14 @@ func createCleanupSweepParams(
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
 	homeDir string,
-	pageIndex index.PageIndex,
-	filesRead func() int64,
-	opsFor func(vault vaultconfig.Vault, pageIndex storage.PageStorage) cleanup.VaultOps,
+	client cleanupLister,
+	opsFor func(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps,
 ) (cleanup.SweepParams, error) {
 	cfg, err := vaultconfig.Load(ctx, loader, configPath)
 	if err != nil {
 		return cleanup.SweepParams{}, errors.Wrap(ctx, err, "load vault config for cleanup sweep")
 	}
-	seed := cleanupPassConfig(cfg, pageIndex, opsFor)
+	seed := cleanupPassConfig(cfg, client, opsFor)
 
 	// The process scanner is the same `ps -axww -o args=` read the rest of the
 	// process uses; the table caches one scan per `ps` refresh interval. It is
@@ -129,7 +136,7 @@ func createCleanupSweepParams(
 			if err != nil {
 				return cleanup.PassConfig{}, err
 			}
-			return cleanupPassConfig(cfg, pageIndex, opsFor), nil
+			return cleanupPassConfig(cfg, client, opsFor), nil
 		},
 		HomeDir:        homeDir,
 		CurrentUser:    cfg.CurrentUser,
@@ -146,17 +153,18 @@ func createCleanupSweepParams(
 		SetFieldTimeout:    cleanup.DefaultSetFieldTimeout,
 		LockAcquireTimeout: cleanup.DefaultLockAcquireTimeout,
 		CleanupInterval:    cleanup.DefaultCleanupInterval,
-		FilesRead:          filesRead,
 	}, nil
 }
 
 // cleanupOpsFor builds the vault-cli ops the cleanup sweep needs for one vault.
-// Its list operation reads through listStore — the process-wide page index — so
-// a warm pass opens no vault file; every other operation keeps its own storage.
-func cleanupOpsFor(vault vaultconfig.Vault, listStore storage.PageStorage) cleanup.VaultOps {
+// The three list reads go through vault-api; every other operation keeps its own
+// storage, because the sweep's writes and its per-item reads are vault-cli's
+// (they take the vault path and name and are outside this task's scope).
+func cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps {
 	return newCleanupVaultOps(
 		vaultCLIConfig(vault),
-		vaultOpsFactory(vault, listStore),
+		vaultOpsFactory(vault, nil),
+		client,
 	)
 }
 
@@ -165,33 +173,57 @@ func cleanupOpsFor(vault vaultconfig.Vault, listStore storage.PageStorage) clean
 // ops, which take the vault's path and name — the sweep never reads or writes a
 // vault file itself.
 type cleanupVaultOps struct {
-	vault *config.Vault
-	set   vaultui.OpSet
+	vault  *config.Vault
+	set    vaultui.OpSet
+	client cleanupLister
 }
 
 // newCleanupVaultOps wraps an OpSet as the sweep's VaultOps.
-func newCleanupVaultOps(vault *config.Vault, set vaultui.OpSet) cleanup.VaultOps {
-	return &cleanupVaultOps{vault: vault, set: set}
+func newCleanupVaultOps(
+	vault *config.Vault,
+	set vaultui.OpSet,
+	client cleanupLister,
+) cleanup.VaultOps {
+	return &cleanupVaultOps{vault: vault, set: set, client: client}
 }
 
 func (o *cleanupVaultOps) ListTasks(ctx context.Context) ([]cleanup.Item, error) {
-	items, err := o.set.List.Execute(
-		ctx, o.vault.Path, o.vault.Name, o.vault.GetTasksDir(), nil, true, "", "",
-	)
+	tasks, err := o.client.ListTasks(ctx, url.Values{"vault": []string{o.vault.Name}})
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list tasks")
 	}
-	return cleanupItems(items), nil
+	items := make([]cleanup.Item, 0, len(tasks))
+	for _, task := range tasks {
+		items = append(items, cleanup.Item{
+			ID:              task.Title,
+			Title:           task.Title,
+			Status:          task.Status,
+			Assignee:        task.Assignee,
+			ClaudeSessionID: derefString(task.ClaudeSessionID),
+		})
+	}
+	return items, nil
 }
 
 func (o *cleanupVaultOps) ListGoals(ctx context.Context) ([]cleanup.Item, error) {
-	items, err := o.set.List.Execute(
-		ctx, o.vault.Path, o.vault.Name, o.vault.GetGoalsDir(), nil, true, "", "",
-	)
+	goals, err := o.client.ListGoals(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list goals")
 	}
-	return cleanupItems(items), nil
+	items := make([]cleanup.Item, 0, len(goals))
+	for _, goal := range goals {
+		if goal.Vault != "" && goal.Vault != o.vault.Name {
+			continue
+		}
+		items = append(items, cleanup.Item{
+			ID:              goal.Title,
+			Title:           goal.Title,
+			Status:          goal.Status,
+			Assignee:        goal.Assignee,
+			ClaudeSessionID: derefString(goal.ClaudeSessionID),
+		})
+	}
+	return items, nil
 }
 
 func (o *cleanupVaultOps) ShowTask(ctx context.Context, itemID string) (cleanup.Item, error) {
@@ -227,13 +259,24 @@ func (o *cleanupVaultOps) ClearGoalField(ctx context.Context, itemID, key string
 }
 
 func (o *cleanupVaultOps) ListTopics(ctx context.Context) ([]cleanup.Item, error) {
-	items, err := o.set.List.Execute(
-		ctx, o.vault.Path, o.vault.Name, o.vault.GetTopicsDir(), nil, true, "", "",
-	)
+	topics, err := o.client.ListTopics(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list topics")
 	}
-	return cleanupItems(items), nil
+	items := make([]cleanup.Item, 0, len(topics))
+	for _, topic := range topics {
+		if topic.Vault != "" && topic.Vault != o.vault.Name {
+			continue
+		}
+		items = append(items, cleanup.Item{
+			ID:              topic.Title,
+			Title:           topic.Title,
+			Status:          topic.Status,
+			Assignee:        topic.Assignee,
+			ClaudeSessionID: derefString(topic.ClaudeSessionID),
+		})
+	}
+	return items, nil
 }
 
 // ShowTopic reads a topic's page, including claude_session_started — the field
@@ -261,19 +304,12 @@ func (o *cleanupVaultOps) ClearTopicField(ctx context.Context, itemID, key strin
 	return o.set.TopicClear.Execute(ctx, o.vault.Path, itemID, key)
 }
 
-// cleanupItems maps vault-cli list items to the sweep's item view. The list item
-// carries no title of its own; the board uses its name as the title, and the
-// sweep's live-name lookup needs the same value.
-func cleanupItems(items []ops.TaskListItem) []cleanup.Item {
-	result := make([]cleanup.Item, 0, len(items))
-	for _, item := range items {
-		result = append(result, cleanup.Item{
-			ID:              item.Name,
-			Title:           item.Name,
-			Status:          item.Status,
-			Assignee:        item.Assignee,
-			ClaudeSessionID: item.ClaudeSessionID,
-		})
+// derefString reads a vault-api row's optional string field. The sweep's item
+// view carries the empty string for "no value", which is what the vault-cli list
+// item it replaces produced.
+func derefString(value *string) string {
+	if value == nil {
+		return ""
 	}
-	return result
+	return *value
 }

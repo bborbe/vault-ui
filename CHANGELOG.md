@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- refactor: **drop vault-ui's own page index and hierarchy scan; the cleanup sweep and the Goals folder name now read from vault-api.** The process no longer builds a `vault-cli` page index (`main.go`), runs its rescan, or exports `vault_ui_page_index_files_read_total`; the cleanup sweep's task, goal and topic lists come from `GET /api/v1/tasks|goals|topics`, and the board's Goals folder name comes from `GET /api/v1/folders`. `pkg/hierarchy` and `pkg/factory/pageindex.go` are deleted. One process now indexes the vault instead of two, which is what the goal's SC5 asks for. Tests: `pkg/factory/cleanup_internal_test.go` (lists go through the client, tasks scoped to the vault, other vaults' goals and topics filtered out). Task: 03586e67-7d76-4976-892c-b3e227468f82
+
 ## v0.139.0
 
 - feat: task, goal and topic cards gain a `flagged_state` object carrying claude-wrapper's coarse `state` and whether it is a `known` verdict, read server-side from the flagged-states lookup and attached only to flagged rows; an unresolved flagged row carries an empty state with `known:false` (unknown), an excluded row carries `state:"excluded"` with `known:false`, and an unflagged row carries `null`; the task-list body cache invalidates when the wrapper's state set changes

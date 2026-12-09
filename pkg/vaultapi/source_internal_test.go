@@ -62,6 +62,10 @@ func (f *fakeClient) ListGoals(_ context.Context) ([]Goal, error) { return f.goa
 
 func (f *fakeClient) ListTopics(_ context.Context) ([]Topic, error) { return f.topics, nil }
 
+func (f *fakeClient) Folders(_ context.Context, _ string) (Folders, error) {
+	return Folders{}, nil
+}
+
 func (f *fakeClient) Page(_ context.Context, _ string, _ string) (*Page, error) {
 	return nil, nil
 }
@@ -93,6 +97,10 @@ func (f *failingClient) ListGoals(_ context.Context) ([]Goal, error) {
 
 func (f *failingClient) ListTopics(_ context.Context) ([]Topic, error) {
 	return nil, stderrors.New("vault-api unreachable")
+}
+
+func (f *failingClient) Folders(_ context.Context, _ string) (Folders, error) {
+	return Folders{}, stderrors.New("vault-api unreachable")
 }
 
 func (f *failingClient) Page(_ context.Context, _ string, _ string) (*Page, error) {

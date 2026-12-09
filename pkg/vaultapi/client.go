@@ -65,6 +65,10 @@ type Client interface {
 	Page(ctx context.Context, vaultName string, pagePath string) (*Page, error)
 	// Backlinks reads the pages that link to pagePath.
 	Backlinks(ctx context.Context, vaultName string, pagePath string) ([]Backlink, error)
+	// Folders reads GET /api/v1/folders: the vault's Themes/Objectives/Goals/
+	// Tasks directories. vaultName is the vault-cli name; empty selects the
+	// service's primary vault.
+	Folders(ctx context.Context, vaultName string) (Folders, error)
 }
 
 // Page is one vault-api page read: its body plus the resolver inputs the
