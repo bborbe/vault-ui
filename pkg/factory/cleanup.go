@@ -7,6 +7,7 @@ package factory
 import (
 	"context"
 	"net/url"
+	"strings"
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
@@ -226,7 +227,7 @@ func (o *cleanupVaultOps) ListGoals(ctx context.Context) ([]cleanup.Item, error)
 	}
 	items := make([]cleanup.Item, 0, len(goals))
 	for _, goal := range goals {
-		if goal.Vault != "" && goal.Vault != o.apiName {
+		if !sameVault(goal.Vault, o.apiName) {
 			continue
 		}
 		items = append(items, cleanup.Item{
@@ -279,7 +280,7 @@ func (o *cleanupVaultOps) ListTopics(ctx context.Context) ([]cleanup.Item, error
 	}
 	items := make([]cleanup.Item, 0, len(topics))
 	for _, topic := range topics {
-		if topic.Vault != "" && topic.Vault != o.apiName {
+		if !sameVault(topic.Vault, o.apiName) {
 			continue
 		}
 		items = append(items, cleanup.Item{
@@ -316,6 +317,18 @@ func (o *cleanupVaultOps) SetTopicField(ctx context.Context, itemID, key, value 
 
 func (o *cleanupVaultOps) ClearTopicField(ctx context.Context, itemID, key string) error {
 	return o.set.TopicClear.Execute(ctx, o.vault.Path, itemID, key)
+}
+
+// sameVault reports whether a vault-api row belongs to the given vault. An
+// empty row vault means the row carries no identity and matches. The comparison
+// is case-insensitive because the board's own vault filter is (see
+// board.selectVaults): a case-sensitive compare here would silently drop every
+// goal and topic row for a vault whose config key differs only in case.
+func sameVault(rowVault, apiName string) bool {
+	if rowVault == "" {
+		return true
+	}
+	return strings.EqualFold(rowVault, apiName)
 }
 
 // derefString reads a vault-api row's optional string field. The sweep's item

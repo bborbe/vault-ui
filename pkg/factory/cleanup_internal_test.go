@@ -49,6 +49,23 @@ var _ = Describe("cleanup ops through vault-api", func() {
 		Expect(client.taskQry[0].Get("vault")).To(Equal("api-name"))
 	})
 
+	It("matches a row's vault case-insensitively, like the board filter", func() {
+		client := &listClient{
+			goals:  []vaultapi.Goal{{Title: "Goal A", Vault: "Private-Personal"}},
+			topics: []vaultapi.Topic{{Title: "Topic A", Vault: "PRIVATE-PERSONAL"}},
+		}
+		ops := cleanupOpsFor(
+			vaultconfig.Vault{Name: "k", VaultName: "private-personal", Path: GinkgoT().TempDir()},
+			client,
+		)
+		goals, err := ops.ListGoals(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(goals).To(HaveLen(1))
+		topics, err := ops.ListTopics(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(topics).To(HaveLen(1))
+	})
+
 	It("lists the vault's tasks, goals and topics through the client", func() {
 		sessionID := "11111111-1111-1111-1111-111111111111"
 		client := &listClient{
