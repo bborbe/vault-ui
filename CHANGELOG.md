@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## v0.140.0
 
+- refactor: **the topic-detail read goes through vault-api too.** `ShowTopic` now reads the topic page with `GET /api/v1/pages/{path}` and takes the goal/task name sets from the source the board already holds, instead of resolving the page and both folder lists through vault-cli ops. That was the last vault-path read on the topic-detail path, so the board no longer opens a vault file for it. Tests: `board_test.go` `ShowTopic` specs drive a real client against an httptest vault-api. Task: 03586e67-7d76-4976-892c-b3e227468f82
 - refactor: **drop vault-ui's own page index and hierarchy scan; the cleanup sweep and the Goals folder name now read from vault-api.** The process no longer builds a `vault-cli` page index (`main.go`), runs its rescan, or exports `vault_ui_page_index_files_read_total`; the cleanup sweep's task, goal and topic lists come from `GET /api/v1/tasks|goals|topics`, and the board's Goals folder name comes from `GET /api/v1/folders`. `pkg/hierarchy` and `pkg/factory/pageindex.go` are deleted. One process now indexes the vault instead of two, which is what the goal's SC5 asks for. Tests: `pkg/factory/cleanup_internal_test.go` (lists go through the client, the query carries the vault's vault-api name rather than its config key, other vaults' goals and topics filtered out). Task: 03586e67-7d76-4976-892c-b3e227468f82
 
 ## v0.139.1
