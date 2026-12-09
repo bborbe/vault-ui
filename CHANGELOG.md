@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.139.1
 
 - fix: a board write now confirms on its own 202 instead of waiting for vault-api's echo, and every mutation route carries the page's file name rather than the id the row happens to hold. The 202 already means "accepted and queued", so the card renders the value and the sync badge clears at once; the optimistic overlay survives only as a value guard until a read or an agreeing `row_changed` ends it, and a `row_changed` that disagrees with an unsettled write no longer reverts what the operator just set. A `row_changed` patch overwrites a row's `id` (the file name the fetch sets) with vault-api's `task_identifier` UUID, so from the first echo onwards every write missed vault-cli's one-stat lookup and read every file in the folder — 1.3 s over the 15 000-file tasks dir, measured 2026-12-09. `writeID` derives the name from the card's own `obsidian_url`, so a write resolves with one stat whatever id space the row carries, and a `write_failed` frame is resolved back against both.
 
