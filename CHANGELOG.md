@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: add `pkg/wrapperapi`, the client for claude-wrapper's session endpoints (`GET /api/1.0/sessions`, a single session, its activity, its pane and its jump, plus the liveness set), with a typed `no-pane` 404 reason so a caller can tell a session with no pane apart from an unknown session; the package is added and tested only, no existing package is rewired yet
+
 ## v0.140.0
 
 - refactor: **drop vault-ui's own page index and hierarchy scan; the cleanup sweep and the Goals folder name now read from vault-api.** The process no longer builds a `vault-cli` page index (`main.go`), runs its rescan, or exports `vault_ui_page_index_files_read_total`; the cleanup sweep's task, goal and topic lists come from `GET /api/v1/tasks|goals|topics`, and the board's Goals folder name comes from `GET /api/v1/folders`. `pkg/hierarchy` and `pkg/factory/pageindex.go` are deleted. One process now indexes the vault instead of two, which is what the goal's SC5 asks for. Tests: `pkg/factory/cleanup_internal_test.go` (lists go through the client, the query carries the vault's vault-api name rather than its config key, other vaults' goals and topics filtered out). Task: 03586e67-7d76-4976-892c-b3e227468f82
