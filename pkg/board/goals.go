@@ -7,7 +7,6 @@ package board
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -17,7 +16,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/cleanup"
-	"github.com/bborbe/vault-ui/pkg/hierarchy"
 	"github.com/bborbe/vault-ui/pkg/session"
 )
 
@@ -116,7 +114,7 @@ func (b *board) goalsForVault(
 		}
 	}
 
-	goalsFolder := goalsFolderName(vault.Path)
+	goalsFolder := b.goalsFolderName(ctx, vault)
 	projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
 	projectsRoot := filepath.Join(b.homeDir, ".claude", "projects")
 
@@ -318,18 +316,22 @@ func classifySessionID(
 	return session.ClassifySessionState(ctx, params)
 }
 
-// goalsFolderName returns the first discovered *Goals folder name, or the
-// Python fallback. Only the folder's base name is used.
-func goalsFolderName(vaultPath string) string {
-	folders, err := hierarchy.DiscoverHierarchyFolders(vaultPath)
+// goalsFolderName returns the vault's first Goals folder name as vault-api
+// reports it, falling back to the Python constant when the service cannot
+// answer. The board reads it from vault-api rather than listing the vault root
+// itself: vault-api is the one process that indexes the vault, and a second
+// directory read here was the board's only remaining reason to touch the tree.
+func (b *board) goalsFolderName(ctx context.Context, vault Vault) string {
+	if b.source == nil {
+		return fallbackGoalsFolder
+	}
+	client := b.source.Client()
+	if client == nil {
+		return fallbackGoalsFolder
+	}
+	folders, err := client.Folders(ctx, vault.VaultName)
 	if err != nil {
 		return fallbackGoalsFolder
 	}
-	for _, folder := range folders {
-		name := filepath.Base(folder)
-		if strings.HasSuffix(name, "Goals") {
-			return name
-		}
-	}
-	return fallbackGoalsFolder
+	return folders.GoalsFolder(fallbackGoalsFolder)
 }
