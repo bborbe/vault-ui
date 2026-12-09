@@ -1810,18 +1810,61 @@ var _ = Describe("ListTopics", func() {
 	})
 })
 
+// topicAPIServer serves the four vault-api endpoints ShowTopic reads, so the
+// spec exercises the real client rather than a fake: the page body, the topic
+// row's status, and the goal/task name sets.
+func topicAPIServer(content, status string) *httptest.Server {
+	mux := http.NewServeMux()
+	writeJSON := func(w http.ResponseWriter, body any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	mux.HandleFunc("GET /api/v1/pages/23 Topics/TopicOne.md", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{
+			"vault": "personal", "path": "23 Topics/TopicOne.md", "name": "TopicOne",
+			"content": content, "links": map[string]string{}, "embeds": map[string]string{},
+		})
+	})
+	mux.HandleFunc("GET /api/v1/topics", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"items": []map[string]any{
+			{"id": "TopicOne", "title": "TopicOne", "status": status, "vault": "personal"},
+		}})
+	})
+	mux.HandleFunc("GET /api/v1/goals", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"items": []map[string]any{
+			{"id": "GoalOne", "title": "GoalOne", "status": "in_progress", "vault": "personal"},
+		}})
+	})
+	mux.HandleFunc("GET /api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"items": []map[string]any{
+			{"id": "TaskOne", "title": "TaskOne", "status": "todo", "vault": "personal"},
+		}})
+	})
+	return httptest.NewServer(mux)
+}
+
+// useTopicAPI points the board at a real vault-api client backed by srv and
+// loads the source from it, so ShowTopic reads the page and the name sets the
+// same way it does in production.
+func useTopicAPI(h *harness, srv *httptest.Server) {
+	h.source = vaultapi.NewSource(
+		vaultapi.New(vaultapi.Config{BaseURL: srv.URL}),
+		libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+	)
+	h.build()
+	Expect(h.source.Refresh(context.Background())).To(Succeed())
+}
+
 var _ = Describe("ShowTopic", func() {
 	It("classifies the ## Goals entries against goals and tasks", func() {
+		srv := topicAPIServer(
+			"# T\n\n## Goals\n- [[GoalOne]]\n- [[TaskOne]]\n- [[Missing]]\n\n## Notes\n- [[Ignored]]\n",
+			"in_progress",
+		)
+		defer srv.Close()
 		h := newHarness()
-		h.show.result = ops.EntityShowResult{
-			Name:    "TopicOne",
-			Vault:   "personal",
-			Fields:  map[string]string{"status": "in_progress"},
-			Content: "# T\n\n## Goals\n- [[GoalOne]]\n- [[TaskOne]]\n- [[Missing]]\n\n## Notes\n- [[Ignored]]\n",
-		}
-		h.list.items["23 Goals"] = []ops.TaskListItem{{Name: "GoalOne", Status: "in_progress"}}
-		h.list.items["24 Tasks"] = []ops.TaskListItem{{Name: "TaskOne", Status: "todo"}}
-		h.build()
+		useTopicAPI(h, srv)
+
 		response, err := h.board.ShowTopic(context.Background(), "personal", "TopicOne")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.Goals).To(Equal([]string{"GoalOne"}))
@@ -1831,9 +1874,11 @@ var _ = Describe("ShowTopic", func() {
 	})
 
 	It("defaults the status to unknown", func() {
+		srv := topicAPIServer("", "")
+		defer srv.Close()
 		h := newHarness()
-		h.show.result = ops.EntityShowResult{Name: "TopicOne", Content: ""}
-		h.build()
+		useTopicAPI(h, srv)
+
 		response, err := h.board.ShowTopic(context.Background(), "personal", "TopicOne")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.Status).To(Equal("unknown"))
