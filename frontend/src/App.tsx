@@ -18,10 +18,10 @@ import {
 import type { CardActions } from "./components/Card";
 import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
-import { addWaiting, fail, LINGER_MS, prune, settle, timeOut, type SyncEntry } from "./syncLog";
+import { fail, LINGER_MS, prune, settle, timeOut, type SyncEntry } from "./syncLog";
 import { caughtUp, expirePending } from "./pendingWrites";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
+import { cardKey, cardTitle, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -360,12 +360,17 @@ export default function App() {
       },
       setConnected,
       (failure) => {
-        const key = itemKey(failure.item_kind, failure.vault, failure.task_id);
+        // A mutation route carries the file name (writeID), not the row's UUID,
+        // so the refusal names the file. Resolve it back to the card's key.
+        const named = cardsRef.current?.find(
+          (candidate) =>
+            cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id,
+        );
+        const key = named ? cardKey(failure.item_kind, named) : itemKey(failure.item_kind, failure.vault, failure.task_id);
         // A refusal for a write whose overlay already expired is that write's
         // answer, not one racing ahead of a 202 — never park it in `refused`.
         if (!pending.current.delete(key) && !expired.current.delete(key)) refused.current.set(key, Date.now());
-        const failedCard = cardsRef.current?.find((candidate) => cardKey(failure.item_kind, candidate) === key);
-        const failedTitle = failedCard ? cardTitle(failedCard) : failure.task_id;
+        const failedTitle = named ? cardTitle(named) : failure.task_id;
         setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
         addToast(`Write failed: ${failure.reason}`, true);
         void loadRef.current();
@@ -387,10 +392,29 @@ export default function App() {
         }
 
         if (row) {
+          const changedKey = cardKey(change.kind, row);
+          // A frame that disagrees with an unsettled write is that write's own
+          // echo arriving late or out of order (the 202 is applied before the
+          // file is written, so two quick toggles can be answered out of
+          // sequence). Applying it would revert the value the operator just
+          // set, so the overlay's fields win and the entry stays until an
+          // agreeing frame or its TTL ends it. An `expired` entry is not
+          // protected: its overlay already ran out, and the frame is the newer
+          // truth.
+          const overlay = pending.current.get(changedKey);
+          let updated = applyRowChange([row], change)[0];
+          if (overlay && !caughtUp(updated, overlay.fields)) {
+            updated = { ...updated, ...overlay.fields } as CardModel;
+          } else {
+            if (overlay) {
+              pending.current.delete(changedKey);
+              setSyncLog((log) => settle(log, changedKey));
+            }
+            expired.current.delete(changedKey);
+          }
           // Gate the row the frame would produce through the same predicate the
           // fetch uses. A row that no longer matches must leave the store, not
           // stay on screen stale.
-          const updated = applyRowChange([row], change)[0];
           if (!matchesBoardFilters(updated, filters)) {
             setCards((current) =>
               current
@@ -399,13 +423,11 @@ export default function App() {
             );
             return;
           }
-          // The server's row is the truth now: drop the pending overlay and
-          // apply the frame.
-          const changedKey = cardKey(change.kind, row);
-          pending.current.delete(changedKey);
-          expired.current.delete(changedKey);
-          setSyncLog((log) => settle(log, changedKey));
-          setCards((current) => (current ? applyRowChange(current, change) : current));
+          setCards((current) =>
+            current
+              ? current.map((candidate) => (cardKey(change.kind, candidate) === changedKey ? updated : candidate))
+              : current,
+          );
           return;
         }
 
@@ -431,7 +453,7 @@ export default function App() {
   }, []);
 
   // optimistic renders a queued write at once and holds it as a pending
-  // overlay until a read confirms it.
+  // overlay until a read or frame agrees with it.
   const optimistic = useCallback((viewKind: CardKind, card: CardModel, fields: Record<string, unknown>) => {
     const key = cardKey(viewKind, card);
     const refusedAt = refused.current.get(key);
@@ -440,8 +462,12 @@ export default function App() {
     // keeps the value the file still holds.
     if (refusedAt !== undefined && Date.now() - refusedAt < REFUSAL_RACE_MS) return;
     pending.current.set(key, { fields, until: Date.now() + 30000 });
+    // The 202 is the confirmation: the write is accepted and queued, so the
+    // badge must not sit waiting on vault-api's echo (measured 0.8-14.9s, and
+    // twice past 60s). The overlay still holds the value until a read or frame
+    // agrees with it, and a refusal still reverts the card and shows `failed`.
     if (Object.keys(fields).some((field) => WRITE_FIELDS.has(field))) {
-      setSyncLog((log) => addWaiting(log, key, cardTitle(card), fields, Date.now()));
+      setSyncLog((log) => settle(log, key));
     }
     setCards((current) =>
       current
@@ -493,7 +519,7 @@ export default function App() {
       if (item.claude_session_id) {
         try {
           if (viewKind === "task") {
-            const data = await api.resumeCommand(id, vault);
+            const data = await api.resumeCommand(writeID(card), vault);
             setSession(data);
             return;
           }
@@ -515,7 +541,10 @@ export default function App() {
       if (viewKind === "task") setLoading(true);
       markStarting(id, true);
       try {
-        const data = await api.runSession(route, id, vault);
+        // The route resolves the page by name, so the launch does not pay the
+        // UUID's directory walk. `id` stays the card's own identity for the
+        // Starting badge and the local state above.
+        const data = await api.runSession(route, writeID(card), vault);
         markStarting(id, false);
         setLoading(false);
         optimistic(viewKind, card, {
@@ -549,7 +578,7 @@ export default function App() {
       const confirmed = await ask<boolean>({ type: "takeover" });
       if (!confirmed) return;
       try {
-        const data = await api.takeOverSession(routeFor(viewKind), id, vaultOf(card));
+        const data = await api.takeOverSession(routeFor(viewKind), writeID(card), vaultOf(card));
         setSession(data);
         addToast(
           data.terminated === false
@@ -607,7 +636,7 @@ export default function App() {
     async (viewKind: CardKind, card: CardModel) => {
       const current = Boolean((card as { flag?: boolean }).flag);
       try {
-        const result = await api.updateFlag(routeFor(viewKind), (card as { id: string }).id, !current, vaultOf(card));
+        const result = await api.updateFlag(routeFor(viewKind), writeID(card), !current, vaultOf(card));
         optimistic(viewKind, card, { flag: result.flag });
       } catch (err) {
         addToast((err as Error).message, true);
@@ -619,7 +648,7 @@ export default function App() {
   const assign = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       try {
-        const result = await api.assignToMe(routeFor(viewKind), (card as { id: string }).id, vaultOf(card));
+        const result = await api.assignToMe(routeFor(viewKind), writeID(card), vaultOf(card));
         optimistic(viewKind, card, { assignee: result.assignee });
       } catch (err) {
         addToast((err as Error).message, true);
@@ -692,7 +721,7 @@ export default function App() {
       try {
         const result = await api.updateStatus(
           routeFor(viewKind),
-          (card as { id: string }).id,
+          writeID(card),
           status,
           vaultOf(card),
           closeOut ? { reason: closeOut.reason, gate_successor: closeOut.gate_successor } : undefined,
@@ -712,7 +741,7 @@ export default function App() {
       try {
         const data = await api.executeCommand(
           "tasks",
-          (card as { id: string }).id,
+          writeID(card),
           action === "complete_task" ? "complete-task" : "defer-task",
           vaultOf(card),
         );
@@ -740,7 +769,7 @@ export default function App() {
       switch (action) {
         case "clear_session": {
           try {
-            await api.clearSession(routeFor(viewKind), (card as { id: string }).id, vaultOf(card));
+            await api.clearSession(routeFor(viewKind), writeID(card), vaultOf(card));
             optimistic(viewKind, card, { claude_session_id: null, claude_session_started: null });
           } catch (err) {
             addToast((err as Error).message, true);
@@ -752,7 +781,7 @@ export default function App() {
           try {
             await api.executeCommand(
               "goals",
-              (card as { id: string }).id,
+              writeID(card),
               action === "complete_goal" ? "complete-goal" : "defer-goal",
               vaultOf(card),
             );
@@ -768,7 +797,7 @@ export default function App() {
           try {
             await api.executeCommand(
               "topics",
-              (card as { id: string }).id,
+              writeID(card),
               action === "complete_topic" ? "complete-topic" : "defer-topic",
               vaultOf(card),
             );
@@ -843,7 +872,7 @@ export default function App() {
         answers = approval.answers;
       }
       try {
-        const result = await api.updatePhase(routeFor(kind), itemID, phase, vaultOf(card), answers);
+        const result = await api.updatePhase(routeFor(kind), writeID(card), phase, vaultOf(card), answers);
         optimistic(kind, card, { phase: result.phase });
       } catch (err) {
         addToast((err as Error).message, true);

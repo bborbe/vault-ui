@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: a board write now confirms on its own 202 instead of waiting for vault-api's echo, and every mutation route carries the page's file name rather than the id the row happens to hold. The 202 already means "accepted and queued", so the card renders the value and the sync badge clears at once; the optimistic overlay survives only as a value guard until a read or an agreeing `row_changed` ends it, and a `row_changed` that disagrees with an unsettled write no longer reverts what the operator just set. A `row_changed` patch overwrites a row's `id` (the file name the fetch sets) with vault-api's `task_identifier` UUID, so from the first echo onwards every write missed vault-cli's one-stat lookup and read every file in the folder — 1.3 s over the 15 000-file tasks dir, measured 2026-12-09. `writeID` derives the name from the card's own `obsidian_url`, so a write resolves with one stat whatever id space the row carries, and a `write_failed` frame is resolved back against both.
+
 ## v0.139.0
 
 - feat: task, goal and topic cards gain a `flagged_state` object carrying claude-wrapper's coarse `state` and whether it is a `known` verdict, read server-side from the flagged-states lookup and attached only to flagged rows; an unresolved flagged row carries an empty state with `known:false` (unknown), an excluded row carries `state:"excluded"` with `known:false`, and an unflagged row carries `null`; the task-list body cache invalidates when the wrapper's state set changes
