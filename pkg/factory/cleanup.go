@@ -161,10 +161,19 @@ func createCleanupSweepParams(
 // storage, because the sweep's writes and its per-item reads are vault-cli's
 // (they take the vault path and name and are outside this task's scope).
 func cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps {
+	// vault-api addresses a vault by its registered vault-cli name (VaultName),
+	// not by the config key the sweep keys its vault set on. The two differ
+	// whenever a vault is registered under a name other than its config entry,
+	// and a query sent with the wrong one silently returns nothing.
+	apiName := vault.VaultName
+	if apiName == "" {
+		apiName = vault.Name
+	}
 	return newCleanupVaultOps(
 		vaultCLIConfig(vault),
 		vaultOpsFactory(vault, nil),
 		client,
+		apiName,
 	)
 }
 
@@ -173,9 +182,13 @@ func cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultO
 // ops, which take the vault's path and name — the sweep never reads or writes a
 // vault file itself.
 type cleanupVaultOps struct {
-	vault  *config.Vault
-	set    vaultui.OpSet
-	client cleanupLister
+	vault *config.Vault
+	set   vaultui.OpSet
+	// apiName is the vault's vault-api identity, which the list queries and the
+	// goal/topic row filter use. It is not vault.Name: that is the sweep's own
+	// config key.
+	apiName string
+	client  cleanupLister
 }
 
 // newCleanupVaultOps wraps an OpSet as the sweep's VaultOps.
@@ -183,12 +196,13 @@ func newCleanupVaultOps(
 	vault *config.Vault,
 	set vaultui.OpSet,
 	client cleanupLister,
+	apiName string,
 ) cleanup.VaultOps {
-	return &cleanupVaultOps{vault: vault, set: set, client: client}
+	return &cleanupVaultOps{vault: vault, set: set, client: client, apiName: apiName}
 }
 
 func (o *cleanupVaultOps) ListTasks(ctx context.Context) ([]cleanup.Item, error) {
-	tasks, err := o.client.ListTasks(ctx, url.Values{"vault": []string{o.vault.Name}})
+	tasks, err := o.client.ListTasks(ctx, url.Values{"vault": []string{o.apiName}})
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list tasks")
 	}
@@ -212,7 +226,7 @@ func (o *cleanupVaultOps) ListGoals(ctx context.Context) ([]cleanup.Item, error)
 	}
 	items := make([]cleanup.Item, 0, len(goals))
 	for _, goal := range goals {
-		if goal.Vault != "" && goal.Vault != o.vault.Name {
+		if goal.Vault != "" && goal.Vault != o.apiName {
 			continue
 		}
 		items = append(items, cleanup.Item{
@@ -265,7 +279,7 @@ func (o *cleanupVaultOps) ListTopics(ctx context.Context) ([]cleanup.Item, error
 	}
 	items := make([]cleanup.Item, 0, len(topics))
 	for _, topic := range topics {
-		if topic.Vault != "" && topic.Vault != o.vault.Name {
+		if topic.Vault != "" && topic.Vault != o.apiName {
 			continue
 		}
 		items = append(items, cleanup.Item{

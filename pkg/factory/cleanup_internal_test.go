@@ -38,6 +38,17 @@ func (c *listClient) ListTopics(_ context.Context) ([]vaultapi.Topic, error) {
 var _ cleanupLister = &listClient{}
 
 var _ = Describe("cleanup ops through vault-api", func() {
+	It("addresses the vault by its vault-api name, not the config key", func() {
+		client := &listClient{}
+		ops := cleanupOpsFor(
+			vaultconfig.Vault{Name: "config-key", VaultName: "api-name", Path: GinkgoT().TempDir()},
+			client,
+		)
+		_, err := ops.ListTasks(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(client.taskQry[0].Get("vault")).To(Equal("api-name"))
+	})
+
 	It("lists the vault's tasks, goals and topics through the client", func() {
 		sessionID := "11111111-1111-1111-1111-111111111111"
 		client := &listClient{
@@ -55,7 +66,7 @@ var _ = Describe("cleanup ops through vault-api", func() {
 		}
 
 		ops := cleanupOpsFor(
-			vaultconfig.Vault{Name: "test", Path: GinkgoT().TempDir()},
+			vaultconfig.Vault{Name: "test-key", VaultName: "test", Path: GinkgoT().TempDir()},
 			client,
 		)
 
