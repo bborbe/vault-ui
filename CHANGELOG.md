@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.139.0
 
 - feat: task, goal and topic cards gain a `flagged_state` object carrying claude-wrapper's coarse `state` and whether it is a `known` verdict, read server-side from the flagged-states lookup and attached only to flagged rows; an unresolved flagged row carries an empty state with `known:false` (unknown), an excluded row carries `state:"excluded"` with `known:false`, and an unflagged row carries `null`; the task-list body cache invalidates when the wrapper's state set changes
 - feat: add `pkg/flaggedstate`, a fail-open, briefly cached client and store for claude-wrapper's `GET /api/1.0/flagged-states`; `States.State(sessionID, vault, kind, name)` returns a row's coarse `state` and whether it is a known verdict, resolving a `vault/kind/name` key or a session-id key without parsing; an unreachable, non-200 or unparseable wrapper yields no verdicts and never an error, only families the wrapper has ticked are indexed, an `excluded` row carries `state:"excluded"` with `known:false`, and an unrecognised state reads as unknown
