@@ -3,6 +3,11 @@
 // badly. A write that lands simply leaves the log; a refused or timed-out write
 // stays for LINGER_MS so the operator sees it instead of the card silently
 // snapping back.
+//
+// Since a write settles on its own 202 (docs/optimistic-writes.md), App no
+// longer creates a `waiting` entry: the badge shows only writes that ended
+// badly. The state stays in the machine because it is what `fail` and `timeOut`
+// transition out of, and addWaiting is how the tests build such an entry.
 
 export type SyncState = "waiting" | "failed" | "timed_out";
 

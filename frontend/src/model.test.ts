@@ -14,6 +14,7 @@ import {
   priorityValue,
   sortCards,
   urgencyTier,
+  writeID,
 } from "./model";
 import { buildSearch, parseSearch } from "./state";
 
@@ -328,6 +329,31 @@ describe("itemKey", () => {
 
   it("keeps topics vault-qualified", () => {
     expect(itemKey("topic", "a", "T")).not.toBe(itemKey("topic", "b", "T"));
+  });
+});
+
+describe("writeID", () => {
+  const card = (obsidian_url?: string) =>
+    ({ id: "9f2c-uuid", obsidian_url }) as unknown as Card;
+
+  it("names the file, so a write resolves with one stat instead of a folder walk", () => {
+    expect(
+      writeID(card("obsidian://open?vault=private-personal&file=25%20Tasks%2FConfirm%20a%20Write.md")),
+    ).toBe("Confirm a Write");
+  });
+
+  it("reads the Go-built link too, which leaves the folder slash unencoded", () => {
+    expect(writeID(card("obsidian://open?vault=private-personal&file=24 Goals/Ship It.md"))).toBe("Ship It");
+  });
+
+  it("takes the last segment when the folder is nested", () => {
+    expect(writeID(card("obsidian://open?vault=v&file=a/b/Nested.md"))).toBe("Nested");
+  });
+
+  it("falls back to the id when the link is missing or unparseable", () => {
+    expect(writeID(card(undefined))).toBe("9f2c-uuid");
+    expect(writeID(card("not a url"))).toBe("9f2c-uuid");
+    expect(writeID(card("obsidian://open?vault=v"))).toBe("9f2c-uuid");
   });
 });
 

@@ -338,6 +338,33 @@ export function itemKey(kind: CardKind, vault: string, id: string): string {
   return cardKey(kind, { id, vault } as unknown as Card);
 }
 
+// writeID is the id a mutation route should carry: the vault file's own name,
+// which vault-cli resolves with one stat. A fetched card's `id` is already that
+// name (`pkg/board/tasks.go` sets `ID: item.Name`), but a `row_changed` patch
+// overwrites it with vault-api's own id — the page's `task_identifier` UUID —
+// so from the first echo onwards every write misses the stat and falls back to
+// reading every file in the folder (1.3s over a 15k-file tasks dir, measured
+// 2026-12-09). Deriving the name from the card's own `obsidian_url`
+// ("<folder>/<name>.md") makes the write independent of whichever id space the
+// row happens to be carrying, and costs no read of its own.
+//
+// A card with no parseable obsidian_url keeps its id: a slow write beats a
+// write against the wrong page.
+export function writeID(card: Card): string {
+  const id = (card as { id: string }).id;
+  const url = (card as { obsidian_url?: string }).obsidian_url;
+  if (!url) return id;
+  let file = "";
+  try {
+    file = new URL(url).searchParams.get("file") ?? "";
+  } catch {
+    return id;
+  }
+  const name = file.split("/").pop() ?? "";
+  const stem = name.endsWith(".md") ? name.slice(0, -".md".length) : name;
+  return stem === "" ? id : stem;
+}
+
 export function cardTitle(card: Card): string {
   return (card as TaskResponse).title;
 }
