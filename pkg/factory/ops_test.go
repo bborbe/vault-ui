@@ -5,6 +5,7 @@
 package factory_test
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -126,7 +127,111 @@ func createOpSetWithListStore(
 		func(string) (ops.ClaudeSessionStarter, ops.ClaudeResumer) {
 			return starter, resumer
 		},
+		newDiskWriter(vault),
 	)
+}
+
+// diskWriter applies a vault-api write to the temp vault's own file. It stands in
+// for the HTTP client so a spec can assert the frontmatter a write produces
+// without a live vault-api — the storage wrapper's diff and its dispatch to the
+// writer still run, which is the seam under test.
+type diskWriter struct {
+	vault  *config.Vault
+	tasks  storage.TaskStorage
+	goals  storage.GoalStorage
+	topics storage.TopicStorage
+}
+
+func newDiskWriter(vault *config.Vault) *diskWriter {
+	storageConfig := storage.NewConfigFromVault(vault)
+	return &diskWriter{
+		vault:  vault,
+		tasks:  storage.NewTaskStorage(storageConfig),
+		goals:  storage.NewGoalStorage(storageConfig),
+		topics: storage.NewTopicStorage(storageConfig),
+	}
+}
+
+func (d *diskWriter) PatchTask(ctx context.Context, id string, fields map[string]any) error {
+	task, err := d.tasks.FindTaskByName(ctx, d.vault.Path, id)
+	if err != nil {
+		return err
+	}
+	applyFields(task, fields)
+	return d.tasks.WriteTask(ctx, task)
+}
+
+func (d *diskWriter) ApproveTask(ctx context.Context, id, approvedBy string) error {
+	return d.PatchTask(ctx, id, map[string]any{
+		"approved_by": approvedBy,
+		"phase":       "planning",
+	})
+}
+
+func (d *diskWriter) DeleteTaskField(ctx context.Context, id, key string) error {
+	task, err := d.tasks.FindTaskByName(ctx, d.vault.Path, id)
+	if err != nil {
+		return err
+	}
+	task.Set(key, nil)
+	return d.tasks.WriteTask(ctx, task)
+}
+
+func (d *diskWriter) PatchGoal(ctx context.Context, id string, fields map[string]any) error {
+	goal, err := d.goals.FindGoalByName(ctx, d.vault.Path, id)
+	if err != nil {
+		return err
+	}
+	applyFields(goal, fields)
+	return d.goals.WriteGoal(ctx, goal)
+}
+
+func (d *diskWriter) ApproveGoal(ctx context.Context, id, approvedBy string) error {
+	return d.PatchGoal(ctx, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
+}
+
+func (d *diskWriter) DeleteGoalField(ctx context.Context, id, key string) error {
+	goal, err := d.goals.FindGoalByName(ctx, d.vault.Path, id)
+	if err != nil {
+		return err
+	}
+	goal.Set(key, nil)
+	return d.goals.WriteGoal(ctx, goal)
+}
+
+func (d *diskWriter) PatchTopic(ctx context.Context, id string, fields map[string]any) error {
+	topic, err := d.topics.FindTopicByName(ctx, d.vault.Path, id)
+	if err != nil {
+		return err
+	}
+	applyFields(topic, fields)
+	return d.topics.WriteTopic(ctx, topic)
+}
+
+func (d *diskWriter) ApproveTopic(ctx context.Context, id, approvedBy string) error {
+	return d.PatchTopic(ctx, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
+}
+
+func (d *diskWriter) DeleteTopicField(ctx context.Context, id, key string) error {
+	topic, err := d.topics.FindTopicByName(ctx, d.vault.Path, id)
+	if err != nil {
+		return err
+	}
+	topic.Set(key, nil)
+	return d.topics.WriteTopic(ctx, topic)
+}
+
+// applyFields writes a patch's frontmatter onto a page, skipping the "body" key:
+// the body is not frontmatter, and no factory spec here moves it.
+func applyFields(page interface {
+	Set(key string, value any)
+}, fields map[string]any) {
+	for key, value := range fields {
+		if key == "body" {
+			continue
+		}
+		page.Set(key, value)
+	}
 }
 
 var _ = Describe("CreateOpSet", func() {
@@ -267,6 +372,7 @@ var _ = Describe("CreateOpSet", func() {
 					gotScript = script
 					return starter, resumer
 				},
+				newDiskWriter(vault),
 			)
 
 			result, err := set.WorkOn.Execute(

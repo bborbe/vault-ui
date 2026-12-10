@@ -22,6 +22,7 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/handler"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // CreateReadiness returns the service readiness gate, which starts not-ready.
@@ -63,11 +64,22 @@ func CreateOpSet(
 	interactionCounter ops.InteractionCounter,
 	uuidGenerator func() string,
 	launcherFactory ops.LauncherFactory,
+	writer vaultapi.Writer,
 ) vaultui.OpSet {
 	storageConfig := storage.NewConfigFromVault(vault)
-	taskStore := storage.NewTaskStorage(storageConfig)
-	goalStore := storage.NewGoalStorage(storageConfig)
-	topicStore := storage.NewTopicStorage(storageConfig)
+	// The three page storages are wrapped so a write persists through vault-api —
+	// the single writer for a vault — while their reads keep delegating to disk.
+	// Every vault-cli operation below is unchanged: it computes the write, and
+	// the storage wrapper is what sends it.
+	taskStore := vaultapi.NewTaskStorage(
+		storage.NewTaskStorage(storageConfig), writer, vault.Path,
+	)
+	goalStore := vaultapi.NewGoalStorage(
+		storage.NewGoalStorage(storageConfig), writer, vault.Path,
+	)
+	topicStore := vaultapi.NewTopicStorage(
+		storage.NewTopicStorage(storageConfig), writer, vault.Path,
+	)
 	dailyStore := storage.NewDailyNoteStorage(storageConfig)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)

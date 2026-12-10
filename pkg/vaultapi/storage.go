@@ -180,7 +180,7 @@ func previousMap(previous any) map[string]any {
 func changedFields(previous, next map[string]any) map[string]any {
 	fields := map[string]any{}
 	for key, value := range next {
-		if key == "task_identifier" || key == "goal_identifier" || key == "topic_identifier" {
+		if identityField(key) {
 			continue
 		}
 		if before, ok := previous[key]; ok && reflect.DeepEqual(before, value) {
@@ -188,7 +188,29 @@ func changedFields(previous, next map[string]any) map[string]any {
 		}
 		fields[key] = value
 	}
+	// A key the previous page carried and this one does not is a clear. It must
+	// be sent as an explicit null: an absent key in the patch reads as "leave it
+	// alone", so a clear would otherwise be silently dropped.
+	for key := range previous {
+		if identityField(key) {
+			continue
+		}
+		if _, ok := next[key]; !ok {
+			fields[key] = nil
+		}
+	}
 	return fields
+}
+
+// identityField reports a page's own identity keys, which a PATCH must never
+// name: vault-api refuses task_identifier, and an identity change is not a field
+// write.
+func identityField(key string) bool {
+	switch key {
+	case "task_identifier", "goal_identifier", "topic_identifier":
+		return true
+	}
+	return false
 }
 
 // changedBody reports whether the markdown body differs, and returns the new
