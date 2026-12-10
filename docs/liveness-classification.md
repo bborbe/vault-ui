@@ -58,7 +58,7 @@ fires decides the outcome.
    `GET /api/1.0/sessions/{id}/activity` (`transcript_mtime`), with a local
    fallback (`activity.TranscriptMtime`) for a session the wrapper cannot
    resolve — it stats the project directory first, then every project directory
-   under `~/.claude/projects`. A nil or empty `transcript_mtime` with no local
+   under the harness projects root. A nil or empty `transcript_mtime` with no local
    transcript is "no transcript on this host". Only the recency half of this
    signal —
    the `live` return for a transcript written within the window — is skipped

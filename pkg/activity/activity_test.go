@@ -274,5 +274,15 @@ var _ = Describe("Activity", func() {
 
 			Expect(activity.TranscriptMtime(ctx, sessionID, "", projects)).To(BeNil())
 		})
+
+		It("refuses a path-shaped session id instead of walking out of the projects root", func() {
+			projects := GinkgoT().TempDir()
+			outside := filepath.Join(filepath.Dir(projects), sessionID+".jsonl")
+			Expect(os.WriteFile(outside, []byte("{}\n"), 0o600)).To(Succeed())
+			DeferCleanup(func() { _ = os.Remove(outside) })
+
+			Expect(activity.TranscriptMtime(ctx, "../"+sessionID, "", projects)).To(BeNil())
+			Expect(activity.TranscriptMtime(ctx, "sub/"+sessionID, "", projects)).To(BeNil())
+		})
 	})
 })

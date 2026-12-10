@@ -13,6 +13,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -110,6 +111,11 @@ func NewFallbackProbe(
 // projectsRoot. It returns nil for a missing/blank session id and for a
 // transcript that cannot be found or read (an expected absence, never an error).
 //
+// A session id carrying a path separator or a `..` segment is refused: the id
+// comes from a page's frontmatter and is interpolated into both the stat and the
+// glob, so a path-shaped value would walk out of the projects root instead of
+// naming a transcript inside it.
+//
 // It is the fallback half of NewFallbackProbe, for a session claude-wrapper's
 // activity endpoint cannot resolve. Deliberately uncached: the caller reads it
 // once per refresh and a cache would keep a dead session looking fresh.
@@ -117,7 +123,7 @@ func TranscriptMtime(
 	ctx context.Context,
 	sessionID, projectDir, projectsRoot string,
 ) *libtime.DateTime {
-	if sessionID == "" {
+	if !isPlainSessionID(sessionID) {
 		return nil
 	}
 
@@ -151,7 +157,7 @@ func TranscriptMtime(
 	return nil
 }
 
-// DefaultProjectsRoot returns the transcript projects root (`~/.claude/projects`).
+// DefaultProjectsRoot returns the harness transcript projects root.
 func DefaultProjectsRoot() string {
 	return filepath.Join(homeDir(), ".claude", "projects")
 }
@@ -162,6 +168,19 @@ func homeDir() string {
 		return ""
 	}
 	return home
+}
+
+// isPlainSessionID reports whether sessionID names a transcript file inside a
+// project directory rather than a path that walks out of it. An empty id is not
+// plain.
+func isPlainSessionID(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	if strings.ContainsAny(sessionID, `/\`) {
+		return false
+	}
+	return !strings.Contains(sessionID, "..")
 }
 
 func mtimeOrNone(path string) *libtime.DateTime {
