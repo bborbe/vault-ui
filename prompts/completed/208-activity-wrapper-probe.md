@@ -1,9 +1,13 @@
 ---
-status: failed
+status: completed
+summary: Added activity.NewWrapperProbe, a claude-wrapper-backed TranscriptMtimeGetter that degrades every absence/failure to nil, with httptest-based tests and a changelog entry
+execution_id: vault-ui-wrapper-session-state-exec-208-activity-wrapper-probe
+dark-factory-version: v0.201.3
 created: "2026-12-10T00:45:00Z"
 queued: "2026-12-10T07:59:14Z"
-completed: "2026-12-10T07:59:59Z"
-lastFailReason: 'setup workflow: sync with remote: git merge origin default branch: merge origin/master: : git merge origin/master failed: exit status 1'
+started: "2026-12-10T08:13:37Z"
+completed: "2026-12-10T08:17:03Z"
+branch: dark-factory/208-activity-wrapper-probe
 ---
 
 # Serve the transcript mtime from claude-wrapper

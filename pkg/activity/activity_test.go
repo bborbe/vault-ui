@@ -7,6 +7,8 @@ package activity_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 const sessionID = "e0930886-0843-4ca9-adfa-58819443c032"
@@ -314,6 +317,84 @@ var _ = Describe("Activity", func() {
 			).To(Equal(activity.ComputeActivityDateWith(
 				ctx, activity.TranscriptMtime, modified.Ptr(), sessionID, projectDir, transcripts,
 			)))
+		})
+	})
+
+	Describe("NewWrapperProbe", func() {
+		// probeFor serves one canned response and returns a probe wired to it.
+		// The request counter lets a spec prove that an empty session id never
+		// reaches the wrapper.
+		probeFor := func(
+			status int,
+			body string,
+		) (activity.TranscriptMtimeGetter, *int) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(body))
+			}))
+			DeferCleanup(server.Close)
+			return activity.NewWrapperProbe(wrapperapi.NewClient(server.URL, server.Client())), &requests
+		}
+
+		It("returns the instant carried by transcript_mtime", func() {
+			probe, _ := probeFor(http.StatusOK, `{
+				"session_id": "`+sessionID+`",
+				"transcript_mtime": "2026-12-09T23:31:05+01:00",
+				"registry_location": null,
+				"last_activity": null
+			}`)
+
+			result := probe(ctx, sessionID, projectDir, transcripts)
+
+			Expect(result).NotTo(BeNil())
+			expected, err := time.Parse(time.RFC3339, "2026-12-09T23:31:05+01:00")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Equal(libtime.DateTime(expected).UTC())).To(BeTrue())
+		})
+
+		It("returns nil for a null transcript_mtime", func() {
+			probe, _ := probeFor(http.StatusOK, `{
+				"session_id": "`+sessionID+`",
+				"transcript_mtime": null,
+				"registry_location": null,
+				"last_activity": null
+			}`)
+
+			Expect(probe(ctx, sessionID, projectDir, transcripts)).To(BeNil())
+		})
+
+		It("returns nil for an unknown session without treating it as a failure", func() {
+			probe, _ := probeFor(http.StatusNotFound,
+				`{"error":{"code":"Not Found","message":"session \"x\" not found"}}`)
+
+			Expect(probe(ctx, sessionID, projectDir, transcripts)).To(BeNil())
+		})
+
+		It("returns nil for an unparseable transcript_mtime", func() {
+			probe, _ := probeFor(http.StatusOK, `{
+				"session_id": "`+sessionID+`",
+				"transcript_mtime": "not-a-timestamp",
+				"registry_location": null,
+				"last_activity": null
+			}`)
+
+			Expect(probe(ctx, sessionID, projectDir, transcripts)).To(BeNil())
+		})
+
+		It("returns nil when the wrapper fails, so the board keeps rendering", func() {
+			probe, _ := probeFor(http.StatusInternalServerError, `{"error":{"code":"Internal"}}`)
+
+			Expect(probe(ctx, sessionID, projectDir, transcripts)).To(BeNil())
+		})
+
+		It("makes no request for an empty session id", func() {
+			probe, requests := probeFor(http.StatusOK, `{}`)
+
+			Expect(probe(ctx, "", projectDir, transcripts)).To(BeNil())
+			Expect(*requests).To(Equal(0))
 		})
 	})
 

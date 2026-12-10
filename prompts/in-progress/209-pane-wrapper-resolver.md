@@ -1,6 +1,7 @@
 ---
-status: draft
+status: approved
 created: "2026-12-10T00:50:00Z"
+queued: "2026-12-10T08:14:11Z"
 ---
 
 # Resolve panes and jump through claude-wrapper
