@@ -1,6 +1,9 @@
 ---
-status: draft
+status: failed
 created: "2026-12-10T00:45:00Z"
+queued: "2026-12-10T07:59:14Z"
+completed: "2026-12-10T07:59:59Z"
+lastFailReason: 'setup workflow: sync with remote: git merge origin default branch: merge origin/master: : git merge origin/master failed: exit status 1'
 ---
 
 # Serve the transcript mtime from claude-wrapper
@@ -19,6 +22,7 @@ Add a claude-wrapper-backed implementation of the transcript-mtime probe, so the
 
 <context>
 Read `docs/dod.md` for the Definition of Done.
+Read `docs/liveness-classification.md` — it defines the transcript-mtime / activity-date contract this probe feeds, and the wrapper's role as the authoritative source.
 
 Read `pkg/activity/activity.go` — `TranscriptMtimeGetter` is the seam every caller already injects:
 ```go
@@ -37,7 +41,7 @@ The `projectDir` and `projectsRoot` arguments stay in the signature — callers 
 2. The returned probe must:
    - return nil immediately when `sessionID` is empty;
    - call `client.Activity(ctx, sessionID)`;
-   - return nil when the call fails with `IsNotFound` — an unknown session is an expected absence, not an error;
+   - return nil when `wrapperapi.IsNotFound(err)` reports true (it returns `(string, bool)`: `if _, ok := wrapperapi.IsNotFound(err); ok`) — an unknown session is an expected absence, not an error;
    - return nil and log at `glog.V(4)` when the call fails for any other reason (the seam's signature carries no error, so a wrapper outage must degrade to "no activity" rather than break the board);
    - return nil when `TranscriptMtime` is nil or empty;
    - otherwise parse the timestamp with `time.Parse(time.RFC3339, …)`, and on a parse failure log at `glog.V(4)` and return nil;

@@ -47,9 +47,9 @@ The mutation service already holds the session id before it resolves a pane, so 
 
 2. `Resolve` must call `client.Pane(ctx, sessionID)` and return `(pane.PaneID, true)` on success. It returns `("", false)` — never an error — for: an empty session id, a `no-pane` answer, a `not_found` answer, and any other failure (logged at `glog.V(4)`). This matches the existing `Resolver` contract, which has no error return.
 
-3. `ResolveAll` must call `Resolve` once per id and put only the successful answers in the returned map. Document in the method comment that this is N requests where the old implementation was one `wezterm cli list` — the trade is the removed subprocess and registry read. An empty input returns an empty non-nil map; a cancelled context stops the loop and returns what it has.
+3. `ResolveAll` must call `Resolve` once per id and put only the successful answers in the returned map. Document in the method comment that this is N requests where the legacy `resolver` made one `wezterm cli list` — the trade is the removed subprocess and registry read. An empty input returns an empty non-nil map; a cancelled context stops the loop and returns what it has. Also amend the `Resolver` interface doc in `pkg/pane/resolver.go` (~lines 52-57): its "reads the registry once and runs `wezterm cli list` once for the whole batch" sentence describes the legacy `resolver`, not the interface contract.
 
-4. In `pkg/pane/pane.go`, add `NewWrapperJumper(client wrapperapi.Client) Jumper` where `Jumper` is a new interface with `Jump(ctx context.Context, sessionID string) error`. `Jump` calls `client.Jump(ctx, sessionID)` and returns nil when the wrapper answers `activated: true`. A `no-pane` answer returns a sentinel error `ErrNoPane` (declare it with `errors.New` from `github.com/bborbe/errors`, and make `errors.Is(err, ErrNoPane)` work by wrapping it) so the handler can map it to `404`. Any other failure is wrapped and returned.
+4. In `pkg/pane/pane.go`, add `NewWrapperJumper(client wrapperapi.Client) Jumper` where `Jumper` is a new interface with `Jump(ctx context.Context, sessionID string) error`. `Jump` calls `client.Jump(ctx, sessionID)` and returns nil when the wrapper answers `activated: true`. A `no-pane` answer returns a sentinel error `ErrNoPane`, declared as `var ErrNoPane = stderrors.New("no pane")` with `stderrors "errors"` imported — the package-level sentinel convention (`github.com/bborbe/errors.New` takes a `ctx` and cannot declare a package var). Detect the answer with `wrapperapi.IsNotFound(err)` returning `("no-pane", true)`, and return the sentinel wrapped so `errors.Is(err, ErrNoPane)` works: `errors.Wrapf(ctx, ErrNoPane, "jump session %s", sessionID)`. An answer with `activated: false` is a failure and returns a wrapped error, not nil. Any other failure is wrapped and returned.
 
 5. Do NOT delete or change `PerformJump`, `ReadJumpToken`, `JumpTokenPath`, `WeztermBinDir`, `BuildSubprocessEnv`, `NewResolver` or the existing `resolver` type in this prompt. They still have callers.
 
@@ -60,6 +60,7 @@ The mutation service already holds the session id before it resolves a pane, so 
    - `ResolveAll` with an empty slice makes zero requests;
    - `Jump` returns nil for `{"activated":true}`;
    - `Jump` returns an error for which `errors.Is(err, ErrNoPane)` is true on a `404` `no-pane` body;
+   - `Jump` returns a non-nil error for `{"activated":false}`;
    - `Jump` returns a non-nil error that is NOT `ErrNoPane` on a `502` `jump-failed` body.
 </requirements>
 
