@@ -46,6 +46,12 @@ type taskStorage struct {
 func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
 	prev, _ := s.disk.FindTaskByName(ctx, s.vaultPath, task.Name)
 	fields := changedFields(previousMap(prev), task.RawMap())
+	// vault-cli records the flag's provenance alongside it, but vault-api writes
+	// flag_set_by and flag_set_at itself from the flag value and refuses them as
+	// named fields — a 400 unknown_field. They are never sent, whether or not the
+	// flag value itself moved (a re-toggle writes only the timestamp).
+	delete(fields, "flag_set_by")
+	delete(fields, "flag_set_at")
 	if body, changed := changedBody(prev, string(task.Content)); changed {
 		fields["body"] = body
 	}
