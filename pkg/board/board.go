@@ -165,6 +165,9 @@ type Board interface {
 	// SourceUnavailable reports whether the vault-api source's last poll failed;
 	// the board keeps serving last-good rows and the frontend shows a banner.
 	SourceUnavailable() bool
+	// SourceStarting reports whether the source is unavailable only because
+	// vault-api is still building its first index.
+	SourceStarting() bool
 }
 
 // SourceUnavailable reports the vault-api source's reachability.
@@ -173,6 +176,14 @@ func (b *board) SourceUnavailable() bool {
 		return false
 	}
 	return b.source.Unavailable()
+}
+
+// SourceStarting reports whether vault-api is still booting.
+func (b *board) SourceStarting() bool {
+	if b.source == nil {
+		return false
+	}
+	return b.source.Starting()
 }
 
 type board struct {

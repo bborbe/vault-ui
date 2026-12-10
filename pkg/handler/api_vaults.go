@@ -27,10 +27,14 @@ func NewVaultsHandler(b board.Board) http.Handler {
 
 // NewSourceStatusHandler returns the GET /api/source-status handler: whether the
 // vault-api source's last poll failed, which the frontend renders as the
-// "vault-api unavailable" banner.
+// "vault-api unavailable" banner — or as "vault-api starting" when the failure
+// was vault-api answering its boot status.
 func NewSourceStatusHandler(b board.Board) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, _ *http.Request) {
-		writeJSON(resp, http.StatusOK, map[string]bool{"unavailable": b.SourceUnavailable()})
+		writeJSON(resp, http.StatusOK, map[string]bool{
+			"unavailable": b.SourceUnavailable(),
+			"starting":    b.SourceStarting(),
+		})
 	})
 }
 

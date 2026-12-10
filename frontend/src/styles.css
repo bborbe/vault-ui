@@ -1628,6 +1628,12 @@ a.obsidian-handoff:hover {
 /* Every other `.hidden` in this sheet is compound (`.x-dropdown.hidden`), so the
    banner needs its own rule — without it the class does nothing and the banner
    is permanently on screen. */
+/* vault-api is up and still building its first index: amber, not the
+   outage red. */
+.banner.banner-starting {
+    background: #8a5a00;
+}
+
 .banner.hidden {
     display: none;
 }
