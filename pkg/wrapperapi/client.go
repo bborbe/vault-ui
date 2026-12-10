@@ -7,8 +7,8 @@
 // wrapper's liveness set.
 //
 // It is the single place vault-ui will read session state from once the board
-// stops reading the harness registry under ~/.claude and running its own `ps`
-// and `wezterm` subprocesses. The answers it returns are the wrapper's, not
+// stops reading the harness registry directly and running its own `ps` and
+// `wezterm` subprocesses. The answers it returns are the wrapper's, not
 // reinterpreted: a session that has no pane is reported as a typed "no pane"
 // answer, and every other failure is an ordinary error the caller can log and
 // fall back from.
