@@ -167,9 +167,10 @@ var _ = Describe("Lazy pane resolution", func() {
 		Expect(recorder.resolveCalls).To(BeEmpty())
 
 		// A jump is addressed by session id and goes through the wrapper jumper,
-		// not the board's pane resolver: the resolver's single-session path stays
-		// unused. The status is not asserted because the stub wrapper does not
-		// activate a pane.
+		// not the board's pane resolver. The stub wrapper answers activated:false,
+		// so the jumper reports a failure and the handler maps it to 502 — the
+		// old pane-id path would have answered 409 "no pane resolves". Asserting
+		// the 502 is what proves the wrapper jumper is the code that ran.
 		jumpRecorder := httptest.NewRecorder()
 		handler.ServeHTTP(
 			jumpRecorder,
@@ -177,6 +178,7 @@ var _ = Describe("Lazy pane resolution", func() {
 				http.MethodPost, "/api/tasks/LiveTask/jump?vault=personal", nil,
 			),
 		)
+		Expect(jumpRecorder.Code).To(Equal(http.StatusBadGateway))
 		Expect(recorder.resolveCalls).To(BeEmpty())
 	})
 

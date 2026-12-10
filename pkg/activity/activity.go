@@ -49,7 +49,9 @@ func NewWrapperProbe(client wrapperapi.Client) TranscriptMtimeGetter {
 			if _, notFound := wrapperapi.IsNotFound(err); notFound {
 				return nil
 			}
-			glog.V(4).Infof("[Activity] Cannot read activity for %s: %v", sessionID, err)
+			// A wrapper failure is an outage of the whole activity signal, not a
+			// per-session miss — surface it rather than hiding it at V(4).
+			glog.Warningf("[Activity] Cannot read activity for %s: %v", sessionID, err)
 			return nil
 		}
 		if answer.TranscriptMtime == nil || *answer.TranscriptMtime == "" {

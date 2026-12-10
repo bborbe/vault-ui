@@ -49,7 +49,9 @@ type wrapperLiveIDs struct {
 func (w *wrapperLiveIDs) LiveSessionIDs(ctx context.Context) ([]string, bool) {
 	entries, err := w.client.Liveness(ctx)
 	if err != nil {
-		glog.V(4).Infof("[Session] Cannot read wrapper liveness: %v", err)
+		// A wrapper outage is the whole liveness signal going unknown, which the
+		// board reports as "cannot tell" — worth a warning, not a debug line.
+		glog.Warningf("[Session] Cannot read wrapper liveness: %v", err)
 		return []string{}, false
 	}
 	ids := []string{}

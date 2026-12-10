@@ -854,6 +854,13 @@ func (s *service) SetTaskSession(
 			); found {
 				storedValue = resolvedID
 			}
+		} else {
+			// Without a home dir the name→UUID lookup cannot run, so the display
+			// name is stored verbatim. Say so rather than dropping it silently.
+			glog.Warningf(
+				"[Mutations] Cannot resolve home dir for the session-name lookup: %v",
+				homeErr,
+			)
 		}
 	}
 	// The different-session conflict read stays on the request path, without

@@ -6,11 +6,18 @@ package pane
 
 import (
 	"context"
+	"time"
 
 	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
+
+// DefaultBatchTimeout bounds one whole ResolveAll call. Each request already
+// carries the client's per-request timeout; without a batch budget a board with
+// N live sessions could hold the request for N×that. A batch that exhausts the
+// budget returns what it resolved and leaves the rest unresolved.
+const DefaultBatchTimeout = 10 * time.Second
 
 // Resolver resolves a live session id to its WezTerm pane id.
 type Resolver interface {
@@ -68,13 +75,19 @@ func (r *wrapperResolver) ResolveAll(
 	sessionIDs []string,
 ) map[string]string {
 	resolved := map[string]string{}
+	batchCtx, cancel := context.WithTimeout(ctx, DefaultBatchTimeout)
+	defer cancel()
 	for _, sessionID := range sessionIDs {
 		select {
-		case <-ctx.Done():
+		case <-batchCtx.Done():
+			glog.V(4).Infof(
+				"[PaneResolver] batch budget exhausted after %d of %d session(s)",
+				len(resolved), len(sessionIDs),
+			)
 			return resolved
 		default:
 		}
-		if paneID, ok := r.Resolve(ctx, sessionID); ok {
+		if paneID, ok := r.Resolve(batchCtx, sessionID); ok {
 			resolved[sessionID] = paneID
 		}
 	}
