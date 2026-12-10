@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.145.0
 
 - feat: **the board says "vault-api starting" while vault-api builds its first index, instead of "unavailable".** vault-api now answers `503 {"status":"starting"}` during boot; the client records it on `StatusError.Starting`, the source exposes `Starting()`, `GET /api/source-status` adds `starting`, and the frontend shows an amber `vault-api-starting` banner in place of the red outage banner. Any other failure still reads as unavailable. Tests: `starting_internal_test.go`, `App.test.tsx`. Task: 0c7ad531-c67a-4003-bf28-f56b11ca70d1
 
