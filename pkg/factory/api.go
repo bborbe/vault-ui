@@ -333,7 +333,10 @@ func CreateSessionState() sessionstate.State {
 // reads session-derived fields from. Its Run must run in main's run group.
 //
 // Both session-state inputs come from claude-wrapper: the live ids from its
-// liveness endpoint and the transcript mtime from its activity endpoint.
+// liveness endpoint and the transcript mtime from its activity endpoint. The
+// transcript probe falls back to the local transcript scan because the wrapper
+// resolves a transcript from the session's own cwd and answers nothing for a
+// session whose transcript lives in another project directory.
 func CreateSessionSnapshot(
 	state sessionstate.State,
 	client wrapperapi.Client,
@@ -346,9 +349,12 @@ func CreateSessionSnapshot(
 			}, state.LiveIDsKnown()
 		},
 		LiveIDs: session.NewWrapperLiveIDs(client),
-		Probe:   activity.NewWrapperProbe(client),
-		Clock:   libtime.NewCurrentDateTime(),
-		Waiter:  libtime.NewWaiterDuration(),
+		Probe: activity.NewFallbackProbe(
+			activity.NewWrapperProbe(client),
+			activity.TranscriptMtime,
+		),
+		Clock:  libtime.NewCurrentDateTime(),
+		Waiter: libtime.NewWaiterDuration(),
 	})
 }
 

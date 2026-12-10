@@ -40,12 +40,27 @@ fires decides the outcome.
    read also carries each live row's `location` (e.g. `local`, `pod`), which the
    wall's live badge displays and which is **never** a classification signal —
    the four outcomes and the signal order above are unchanged.
-3. **Transcript recency within the five-minute window → live, for a session the
+3. **claude-wrapper liveness → live.** claude-wrapper's
+   `GET /api/1.0/liveness` reports whether the session id is running; a
+   `liveness: "live"` entry makes the session `live` before any transcript is
+   read. This replaces the old `ps` cross-check for a live `--resume` /
+   `--session-id` process. The wrapper does not distinguish a resumed process
+   from a launched one, and that distinction was deliberately dropped.
+   It is checked **before** the transcript on purpose: a running session is
+   proof of life whatever its transcript says, and the wrapper's activity
+   endpoint answers `transcript_mtime: null` for a session whose transcript sits
+   in a project directory other than the session's own cwd — so reading the
+   transcript first made a live session `indeterminate` and the wall offered a
+   Resume on it. This signal stays unconditional, including for a session the
+   store has reported not live.
+4. **Transcript recency within the five-minute window → live, for a session the
    store has not reported.** The transcript mtime comes from claude-wrapper's
-   `GET /api/1.0/sessions/{id}/activity` (`transcript_mtime`), which resolves the
-   transcript itself; vault-ui no longer scans the harness projects directory.
-   A nil or empty `transcript_mtime` is "no transcript on this host". Only the
-   recency half of this signal —
+   `GET /api/1.0/sessions/{id}/activity` (`transcript_mtime`), with a local
+   fallback (`activity.TranscriptMtime`) for a session the wrapper cannot
+   resolve — it stats the project directory first, then every project directory
+   under the harness projects root. A nil or empty `transcript_mtime` with no local
+   transcript is "no transcript on this host". Only the recency half of this
+   signal —
    the `live` return for a transcript written within the window — is skipped
    when the store has reported the session (its id is in the store's seen set)
    and is not listing it live: the store is authoritative in both directions
@@ -55,20 +70,9 @@ fires decides the outcome.
    session that posted a heartbeat but has no transcript on this host cannot be
    honoured by a local `claude --resume`, so it reads `indeterminate`, never
    `quiet`. A store-reported session with a stale transcript falls through to
-   the `ps` cross-check and then `quiet`. For a session the store has never
-   seen, recency remains the only signal and applies exactly as before.
-4. **claude-wrapper liveness cross-check → live, else quiet.** For a stale
-   transcript, claude-wrapper's `GET /api/1.0/liveness` reports whether the
-   session id is running; a `liveness: "live"` entry keeps the session `live`.
-   This replaces the old `ps` cross-check for a live `--resume` / `--session-id`
-   process. The wrapper does not distinguish a resumed process from a launched
-   one, and that distinction was deliberately dropped: it covers the same gap
-   where a launcher-wrapped or headless session keeps running while its
-   transcript stops being written, so recency alone would wrongly read `quiet`
-   and the wall would offer a corrupting Resume. This signal stays
-   unconditional, including for a session the store has reported not live. When
-   the wrapper does not report the session running, the state is `quiet` —
-   **unless the store could not be reached** (see below).
+   `quiet` — **unless the store could not be reached** (see below). For a
+   session the store has never seen, recency remains the only signal and applies
+   exactly as before.
 
 ## The session id on a card
 
@@ -82,8 +86,8 @@ way. A page that records no `claude_session_id` — a human task, or a page the
 migration has not reached yet — is `none`, and the card serialises `null`.
 
 `location` comes from the id when its outcome is `live`. If it is live but the store
-reports no location — because it was classified live by transcript recency or
-the `ps` cross-check rather than by the store — `location` is null.
+reports no location — because it was classified live by the wrapper liveness read
+or by transcript recency rather than by the store — `location` is null.
 
 `claude_session_started` still reads its own page marker, and `activity_date`
 derives from `claude_session_id` alone.
@@ -121,10 +125,10 @@ least 60 s (`SessionRefreshInterval`). A cached verdict never outlives its
 refresh window: once a later refresh has been published, the cached value is
 discarded and probed again.
 
-The wrapper liveness read stays signal #4 in the fixed order above; the four
-outcomes and the five-minute window are unchanged. Only the source of the
-inputs changes; the signal-order and outcome tables are authoritative as
-written.
+The wrapper liveness read is signal #3 in the fixed order above, ahead of the
+transcript probe; the four outcomes and the five-minute window are unchanged.
+Only the source of the inputs changes; the signal-order and outcome tables are
+authoritative as written.
 
 ## The task-file mtime is never a liveness signal
 
