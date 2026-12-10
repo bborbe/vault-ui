@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **a take-over terminates the session it replaces through claude-wrapper's `POST /api/1.0/terminate`, so the board runs no `exec.Command` at all.** `pkg/terminate` no longer resolves a pid from a fresh `ps` scan and signals it: it asks the wrapper, which owns the harness session registry and the pid-identity check that makes a signal safe, and reports `terminated` / `already-gone` / a `refused:` token. Resolution is still two-step — the card's session id, else the one session registered under the card's title — so a launch that pinned a fresh uuid still resolves and its id is still bound back to the card. `pkg/session/process.go` (`NewPSScanner`, `ParseLiveProcesses`, `ParseLaunchProcesses`, `ParseLaunchNames`, `ProcessTable`) and `pkg/sigterm` are deleted; `pkg/session/live.go` already replaced their live-id read. ⚠️ The launch-vs-resume distinction is gone on purpose: the retired scan signalled only a `--session-id` launch row and left an interactive `--resume` row alone, while the registry is keyed by session id and cannot tell the two apart — so a take-over can now stop a resume of the same id. That is the price of the wrapper owning the resolution, and it is the last residual `exec.Command` in non-test code. Tests: `pkg/terminate/terminate_test.go` drives the real client against a fake wrapper and asserts the POST, `pkg/wrapperapi/terminate_test.go` pins the request shape and every result token. Task: e4af39fb-16a1-4cdf-9920-a8bad2bf34d0
+
 ## v0.145.0
 
 - feat: **the board says "vault-api starting" while vault-api builds its first index, instead of "unavailable".** vault-api now answers `503 {"status":"starting"}` during boot; the client records it on `StatusError.Starting`, the source exposes `Starting()`, `GET /api/source-status` adds `starting`, and the frontend shows an amber `vault-api-starting` banner in place of the red outage banner. Any other failure still reads as unavailable. Tests: `starting_internal_test.go`, `App.test.tsx`. Task: 0c7ad531-c67a-4003-bf28-f56b11ca70d1

@@ -35,9 +35,8 @@ import (
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/queue"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sigterm"
+	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
@@ -122,8 +121,7 @@ type Deps struct {
 	Pending      PendingRecorder
 	Queue        WriteQueue
 	Clock        libtime.CurrentDateTimeGetter
-	Scanner      session.ProcessScanner
-	Signaler     sigterm.Signaler
+	Terminator   terminate.Terminator
 	Jump         JumpClient
 	WatcherNames func(ctx context.Context) []string
 }

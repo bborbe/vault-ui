@@ -17,9 +17,8 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/pane"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sigterm"
+	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
@@ -108,16 +107,15 @@ func CreateMutationService(
 		Ops: func(vault vaultconfig.Vault) vaultui.OpSet {
 			return mutationOpsFactory(vault)
 		},
-		Launch:    launches,
-		Locks:     locks,
-		Publisher: publisher,
-		Refresher: refresher,
-		Pending:   pending,
-		Queue:     writeQueue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.NewPSScanner("-axww", "-o", "args="),
-		Signaler:  sigterm.NewProcessSignaler(),
-		Jump:      pane.NewWrapperJumper(client),
+		Launch:     launches,
+		Locks:      locks,
+		Publisher:  publisher,
+		Refresher:  refresher,
+		Pending:    pending,
+		Queue:      writeQueue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: terminate.NewWrapperTerminator(client),
+		Jump:       pane.NewWrapperJumper(client),
 		WatcherNames: func(ctx context.Context) []string {
 			cfg, err := vaultconfig.Load(ctx, loader, configPath)
 			if err != nil {

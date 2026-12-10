@@ -26,7 +26,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/mutations/mocks"
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/queue"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
@@ -57,28 +56,32 @@ func (j *fakeJump) Jump(_ context.Context, sessionID string) error {
 	return j.err
 }
 
-// fakeSignaler records the signaled pids.
-type fakeSignaler struct{ pids []int }
-
-func (s *fakeSignaler) Signal(pid int) error {
-	s.pids = append(s.pids, pid)
-	return nil
+// fakeTerminator records the session ids a take-over asked to terminate and
+// answers with a fixed verdict.
+type fakeTerminator struct {
+	calls      []string
+	resolved   string
+	terminated bool
 }
 
-// noScanner is a ps scanner that reports no processes.
-func noScanner(context.Context) (string, error) { return "", nil }
+func (t *fakeTerminator) Terminate(
+	_ context.Context, sessionID, _ string,
+) (string, bool) {
+	t.calls = append(t.calls, sessionID)
+	return t.resolved, t.terminated
+}
 
 type harness struct {
-	dir       string
-	service   mutations.Service
-	publisher *mocks.EventPublisher
-	refresher *mocks.Refresher
-	launch    launchregistry.Registry
-	jump      *fakeJump
-	signaler  *fakeSignaler
-	config    vaultconfig.Config
-	cfgPtr    *vaultconfig.Config
-	queue     queue.Queue
+	dir        string
+	service    mutations.Service
+	publisher  *mocks.EventPublisher
+	refresher  *mocks.Refresher
+	launch     launchregistry.Registry
+	jump       *fakeJump
+	terminator *fakeTerminator
+	config     vaultconfig.Config
+	cfgPtr     *vaultconfig.Config
+	queue      queue.Queue
 }
 
 // startWriteQueue returns a real per-vault queue whose Consume runs until the
@@ -168,37 +171,36 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 	publisher := &mocks.EventPublisher{}
 	refresher := &mocks.Refresher{}
 	jump := &fakeJump{}
-	signaler := &fakeSignaler{}
+	terminator := &fakeTerminator{}
 
 	cfgPtr := &cfg
 	writeQueue := startWriteQueue()
 	service := mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: cfgPtr},
-		Ops:       opsFactory(vault),
-		Launch:    launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: publisher,
-		Refresher: refresher,
-		Queue:     writeQueue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  signaler,
-		Jump:      jump,
+		Config:     configProvider{cfg: cfgPtr},
+		Ops:        opsFactory(vault),
+		Launch:     launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  publisher,
+		Refresher:  refresher,
+		Queue:      writeQueue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: terminator,
+		Jump:       jump,
 		WatcherNames: func(context.Context) []string {
 			return []string{"personal"}
 		},
 	})
 	return &harness{
-		dir:       dir,
-		service:   service,
-		publisher: publisher,
-		refresher: refresher,
-		launch:    launch,
-		jump:      jump,
-		signaler:  signaler,
-		config:    cfg,
-		cfgPtr:    cfgPtr,
-		queue:     writeQueue,
+		dir:        dir,
+		service:    service,
+		publisher:  publisher,
+		refresher:  refresher,
+		launch:     launch,
+		jump:       jump,
+		terminator: terminator,
+		config:     cfg,
+		cfgPtr:     cfgPtr,
+		queue:      writeQueue,
 	}
 }
 
@@ -316,16 +318,15 @@ func newStarterHarnessWith(
 	h := newHarnessWith(nil)
 	vault := h.config.Vaults[0]
 	h.service = mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactoryWithStarter(vault, starter, resumer),
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     h.queue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  &fakeSignaler{},
-		Jump:      h.jump,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        opsFactoryWithStarter(vault, starter, resumer),
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      h.queue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: &fakeTerminator{},
+		Jump:       h.jump,
 	})
 	return h
 }
@@ -334,16 +335,15 @@ func newStarterHarnessWith(
 // spec can drive the enqueue-failure path.
 func (h *harness) withQueue(q mutations.WriteQueue) mutations.Service {
 	return mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactory(h.config.Vaults[0]),
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     q,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  &fakeSignaler{},
-		Jump:      h.jump,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        opsFactory(h.config.Vaults[0]),
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      q,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: &fakeTerminator{},
+		Jump:       h.jump,
 	})
 }
 
@@ -379,39 +379,36 @@ func (h *harness) writeLauncherTask(name string, extra ...string) {
 	)
 }
 
-// withSignalingScanner rebuilds the harness's service with a ps scanner that
-// reports a live --resume row pinning uuidOne, so a take-over that reaches the
-// termination step actually signals a pid.
-func (h *harness) withSignalingScanner() mutations.Service {
+// withTerminatingSession rebuilds the harness's service with a terminator that
+// reports uuidOne stopped, so a take-over that reaches the termination step
+// actually terminates a session.
+func (h *harness) withTerminatingSession() mutations.Service {
+	h.terminator = &fakeTerminator{resolved: uuidOne, terminated: true}
 	return mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactory(h.config.Vaults[0]),
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     h.queue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner: session.ProcessScanner(func(context.Context) (string, error) {
-			return "40794 claude --settings {} --model x --resume " + uuidOne + "\n", nil
-		}),
-		Signaler: h.signaler,
-		Jump:     h.jump,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        opsFactory(h.config.Vaults[0]),
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      h.queue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: h.terminator,
+		Jump:       h.jump,
 	})
 }
 
 // withOps rebuilds the harness's service with the given ops factory.
 func (h *harness) withOps(ops mutations.OpsFactory) mutations.Service {
 	return mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       ops,
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     h.queue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  h.signaler,
-		Jump:      h.jump,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        ops,
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      h.queue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: h.terminator,
+		Jump:       h.jump,
 	})
 }
 
@@ -2202,22 +2199,22 @@ var _ = Describe("Mutation service launcher resolution", func() {
 
 	It("400s a take-over with an invalid launcher and never signals the session", func() {
 		h.writeLauncherTask("LaunchBadTakeOver", `launcher: "cc private"`)
-		service := h.withSignalingScanner()
+		service := h.withTerminatingSession()
 
 		_, err := service.TakeOverTask(ctx, "personal", "LaunchBadTakeOver")
 
 		Expect(httpStatus(err)).To(Equal(400))
-		Expect(h.signaler.pids).To(BeEmpty())
+		Expect(h.terminator.calls).To(BeEmpty())
 	})
 
 	It("signals the session on a take-over whose launcher resolves", func() {
 		h.writeLauncherTask("LaunchGoodTakeOver", "launcher: cc-private-claude")
-		service := h.withSignalingScanner()
+		service := h.withTerminatingSession()
 
 		_, err := service.TakeOverTask(ctx, "personal", "LaunchGoodTakeOver")
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.signaler.pids).To(Equal([]int{40794}))
+		Expect(h.terminator.calls).To(Equal([]string{uuidOne}))
 	})
 
 	It("threads the resolved launcher through RunTask", func() {
