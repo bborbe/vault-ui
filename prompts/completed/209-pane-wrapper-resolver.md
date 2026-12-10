@@ -1,7 +1,13 @@
 ---
-status: approved
+status: completed
+summary: Added claude-wrapper-backed pane.NewWrapperResolver and pane.NewWrapperJumper with httptest coverage, leaving the legacy wezterm/jump-token implementations and their callers untouched
+execution_id: vault-ui-wrapper-session-state-exec-209-pane-wrapper-resolver
+dark-factory-version: v0.201.3
 created: "2026-12-10T00:50:00Z"
 queued: "2026-12-10T08:14:11Z"
+started: "2026-12-10T08:17:14Z"
+completed: "2026-12-10T08:20:58Z"
+branch: dark-factory/209-pane-wrapper-resolver
 ---
 
 # Resolve panes and jump through claude-wrapper

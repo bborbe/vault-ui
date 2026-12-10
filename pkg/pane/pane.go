@@ -22,6 +22,7 @@ package pane
 
 import (
 	"context"
+	stderrors "errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -34,8 +35,52 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 	"github.com/golang/glog"
 )
+
+// ErrNoPane reports that the wrapper answered that the session has no pane.
+// It is a package-level sentinel because github.com/bborbe/errors.New takes a
+// ctx and so cannot declare a package var.
+var ErrNoPane = stderrors.New("no pane")
+
+// Jumper activates the WezTerm pane a session runs in.
+type Jumper interface {
+	// Jump asks the wrapper to activate sessionID's pane. It returns nil only
+	// when the wrapper reports the pane activated; a session with no pane
+	// yields an error that satisfies errors.Is(err, ErrNoPane).
+	Jump(ctx context.Context, sessionID string) error
+}
+
+// wrapperJumper performs a jump through claude-wrapper, which holds no token:
+// the wrapper activates the pane from the session id.
+type wrapperJumper struct {
+	client wrapperapi.Client
+}
+
+// NewWrapperJumper creates a Jumper backed by claude-wrapper's jump endpoint. It
+// only stores the client — no jump work happens here.
+func NewWrapperJumper(client wrapperapi.Client) Jumper {
+	return &wrapperJumper{client: client}
+}
+
+// Jump asks the wrapper to activate sessionID's pane and returns nil when the
+// wrapper answers `activated: true`. A `no-pane` answer returns ErrNoPane
+// wrapped so errors.Is(err, ErrNoPane) holds; `activated: false` and any other
+// failure return a wrapped error.
+func (j *wrapperJumper) Jump(ctx context.Context, sessionID string) error {
+	jump, err := j.client.Jump(ctx, sessionID)
+	if err != nil {
+		if reason, ok := wrapperapi.IsNotFound(err); ok && reason == wrapperapi.ReasonNoPane {
+			return errors.Wrapf(ctx, ErrNoPane, "jump session %s", sessionID)
+		}
+		return errors.Wrapf(ctx, err, "jump session %s", sessionID)
+	}
+	if !jump.Activated {
+		return errors.Errorf(ctx, "jump session %s was not activated", sessionID)
+	}
+	return nil
+}
 
 // Defaults carried by value, mirroring the Python module constants.
 const (

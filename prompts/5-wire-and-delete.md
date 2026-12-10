@@ -25,7 +25,7 @@ Read `pkg/factory/api.go` and `pkg/factory/mutations.go` — every dependency th
 
 Read `pkg/mutations/mutations.go` — `PaneResolver` (`Resolve(ctx, sessionID) (string, bool)`) and `JumpClient` (`ReadToken() (string, bool)`, `Perform(ctx, paneID, token string) error`). The mutation service resolves the pane from the session id before it jumps, so it holds the session id at the call site.
 
-The new implementations already exist and are tested:
+The new implementations are added by `prompts/4-session-wrapper-liveness.md` and `prompts/in-progress/209-pane-wrapper-resolver.md`; this prompt assumes both have landed:
 - `activity.NewWrapperProbe(client wrapperapi.Client) activity.TranscriptMtimeGetter`
 - `session.NewWrapperLiveIDs(client wrapperapi.Client) session.LiveIDs`
 - `pane.NewWrapperResolver(client wrapperapi.Client) pane.Resolver`
@@ -41,16 +41,24 @@ The new implementations already exist and are tested:
        Jump(ctx context.Context, sessionID string) error
    }
    ```
-   Update every call site in `pkg/mutations/` to pass the session id it already has. Where the service previously mapped a jump failure to a status code, map `pane.ErrNoPane` to `404` and any other error to `502`, preserving the existing response shape.
+   Update every call site in `pkg/mutations/` to pass the session id it already has. Where the service previously mapped a jump failure to a status code, map `pane.ErrNoPane` to `409` with the existing `"no pane resolves for this session"` detail — a deliberate 409→404 change is not in scope — and any other error to `502`, preserving the existing response shape.
 
 2. In `pkg/factory/api.go`, construct one `wrapperapi.Client` and pass it to the new implementations in place of the old ones:
    - the board's transcript probe becomes `activity.NewWrapperProbe(client)`;
-   - the board's live-id source becomes `session.NewWrapperLiveIDs(client)` (map its `known` result onto `LiveIDsUnknown`);
+   - the board's live-id source becomes `session.NewWrapperLiveIDs(client)`: add a `LiveIDs` field to `sessionsnapshot.Params`, use `LiveSessionIDs(ctx)` in place of the `Scanner` call in `RefreshOnce`, and on `known == false` keep the previous ids — the same behaviour `RefreshOnce` already has when its scanner errors. Do NOT map `known` onto `ClassifyParams.LiveIDsUnknown`; that flag belongs to the attention-store read. Remove `Scanner` from `Params` and from the factory;
    - the pane resolver becomes `pane.NewWrapperResolver(client)`.
 
 3. In `pkg/factory/mutations.go`, replace `paneJumpClient` with `pane.NewWrapperJumper(client)` and delete the `paneJumpClient` type.
 
-4. Delete the code that existed only for the direct reads, once nothing references it:
+4. **Rewire every remaining caller before deleting anything.** The delete list below is unsafe until each of these is done:
+   - `pkg/sessionsnapshot/snapshot.go`: set `Params.Probe` to `activity.NewWrapperProbe(client)` and delete the snapshot's own transcript-index set (`transcriptIndexSet`, the `byRoot map[string]*activity.TranscriptIndex` field, and the `activity.DefaultProjectsRoot()` / `activity.NewTranscriptIndex` calls in the refresh).
+   - `pkg/board/board.go`: `transcriptProbe()`'s nil-snapshot fallback currently returns `activity.TranscriptMtime` — make it return a probe that answers nil instead.
+   - `pkg/cleanup`: replace the `session.ProcessScanner` / `ProcessTable` use (`LiveNames: processTable.LiveSessionNames`) with `session.NewWrapperLiveIDs`, wired through `pkg/factory/cleanup.go`.
+   - `pkg/factory/api.go`: `CreatePaneResolver(homeDir)` drops its `homeDir` parameter (it only built the registry dir); update `main.go`'s call.
+   - `pkg/mutations`: drop `Deps.Scanner` and `Deps.HomeDir` and their wiring in `pkg/factory/mutations.go`.
+   - `pkg/session/classify.go`: `probe = activity.TranscriptMtime` becomes a nil probe meaning "no transcript signal" (see req 5).
+
+   Then delete the code that existed only for the direct reads, once nothing references it:
    - `pkg/activity/activity.go`: `TranscriptMtime`, `DefaultProjectsRoot`, `DefaultRegistryRoot`, `ReadRegistrySessionIDs`, `TranscriptIndex`, `NewTranscriptIndex`, `homeDir`, `mtimeOrNone`, `transcriptSuffix`.
    - `pkg/pane/pane.go`: `PerformJump`, `ReadJumpToken`, `JumpTokenPath`, `WeztermBinDir`, `WeztermGuiSocket`, `BuildSubprocessEnv`, `PidAlive`, `guiSocketDir`, `prependPath`, `setEnv`, `envValue`, `isASCIIDigits`, `DefaultJumpServerURL`, `DefaultWeztermBundleDir`.
    - `pkg/pane/resolver.go`: `NewResolver`, the `resolver` type, `weztermPane`, `listPanes`, `weztermBinary`, `runCommand`, `readRegistryNames`, `candidateName`, `candidateNameFrom`, `matchPaneID`, `stripStatusGlyph`, `isNameRune`, `ExecFunc`, `RegistryNamesFunc`, `ResolverParams`.

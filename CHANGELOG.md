@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- feat: add `pane.NewWrapperResolver` and `pane.NewWrapperJumper`, claude-wrapper-backed implementations of pane resolution and the jump, so the board can stop running `wezterm` and stop holding the fleet-jump credential; `ResolveAll` makes one request per session and a `no-pane` jump answer surfaces as the `pane.ErrNoPane` sentinel; the implementations and their `httptest` tests are added only, no caller is rewired yet
 - feat: add `activity.NewWrapperProbe`, a transcript-mtime probe backed by claude-wrapper's activity endpoint that ignores `projectDir`/`projectsRoot` and answers "no activity" for an empty session id, an unknown session, a null or empty `transcript_mtime`, an unparseable timestamp, and any other wrapper failure, so a wrapper outage never breaks the board; the probe is added and tested only, no caller is rewired yet
 - feat: add `pkg/wrapperapi`, the client for claude-wrapper's session endpoints (`GET /api/1.0/sessions`, a single session, its activity, its pane and its jump, plus the liveness set), with a typed `no-pane` 404 reason so a caller can tell a session with no pane apart from an unknown session; the package is added and tested only, no existing package is rewired yet
 

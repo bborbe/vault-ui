@@ -8,7 +8,7 @@ created: "2026-12-10T01:05:00Z"
 <summary>
 - vault-ui can ask claude-wrapper which sessions are live instead of scanning `ps`
 - The answer carries the ids the board needs to decide whether a session is running
-- The `ps` parse is no longer on the read path
+- The `ps` parse stays on the read path until the wiring prompt replaces it
 - A wrapper that cannot be reached reports "cannot tell", never "nothing is live"
 - The board's classifier keeps its existing three-signal behaviour
 - The old scanner stays in place in this prompt; it is removed once its last caller moves
@@ -31,11 +31,11 @@ Read `pkg/wrapperapi/client.go` — `Liveness(ctx)` returns every entry the wrap
 </context>
 
 <requirements>
-1. In `pkg/session/`, add a `LiveIDs` interface with one method:
+1. In `pkg/session/live.go`, add a `LiveIDs` interface with one method:
    ```go
    LiveSessionIDs(ctx context.Context) (ids []string, known bool)
    ```
-   `known` is false when the wrapper could not be reached or answered non-2xx — the caller maps it onto `LiveIDsUnknown`. Never return a nil slice; an unknown source returns an empty, non-nil slice with `known == false`.
+   `known` is false when the wrapper could not be reached or answered non-2xx. Never return a nil slice; an unknown source returns an empty, non-nil slice with `known == false`. A caller must NOT map `known` onto `ClassifyParams.LiveIDsUnknown` — that flag belongs to the attention-store read and gates the store-authority branch in `ClassifySessionState`; on `known == false` the caller keeps the previous live ids, as `sessionsnapshot.RefreshOnce` already does when its scanner errors.
 
 2. Add `NewWrapperLiveIDs(client wrapperapi.Client) LiveIDs`. It calls `client.Liveness(ctx)`, keeps only entries whose `Liveness` equals `wrapperapi.LivenessLive`, and returns their `SessionID`s. On error it logs at `glog.V(4)` and returns `(empty, false)`.
 
@@ -43,7 +43,7 @@ Read `pkg/wrapperapi/client.go` — `Liveness(ctx)` returns every entry the wrap
 
 4. Do NOT delete or change `ProcessScanner`, `NewPSScanner`, `ParseLiveSessionIDs`, `ParseLiveSessionNames`, `ParseLiveProcesses`, `ParseLaunchProcesses`, `ParseLaunchNames`, `ProcessTable` or `NewProcessTable` in this prompt. They still have callers; removing them is a later prompt.
 
-5. Add tests in `pkg/session/` using `httptest.NewServer`. Cover:
+5. Add tests in `pkg/session/live_test.go` in the existing Ginkgo/Gomega suite, using `httptest.NewServer`. Cover:
    - a `/liveness` body with three entries (`live`, `not-live`, `live`) yields exactly the two live ids and `known == true`;
    - an entry with `liveness: "live"` but no `pid` and no `heartbeat_live` is still included — the verdict is `liveness`, not the side fields;
    - a `500` yields an empty non-nil slice and `known == false`;
