@@ -504,6 +504,28 @@ describe("App", () => {
       render(<App />);
       await screen.findByRole("link", { name: /Migrate the board/ });
       expect(screen.getByTestId("vault-api-unavailable")).not.toHaveClass("hidden");
+      expect(screen.getByTestId("vault-api-starting")).toHaveClass("hidden");
+    });
+  });
+
+  describe("with vault-api starting", () => {
+    beforeEach(() => {
+      vi.stubGlobal(
+        "fetch",
+        routeMock({
+          "/api/tasks": tasks,
+          "/api/source-status": { unavailable: true, starting: true },
+          "/api/vaults": [{ name: "private-personal", source: true }],
+          "/api/assignees": { named: [], has_unassigned: false },
+        }),
+      );
+    });
+
+    it("shows the starting banner instead of the outage banner", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      expect(screen.getByTestId("vault-api-starting")).not.toHaveClass("hidden");
+      expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
     });
   });
 });

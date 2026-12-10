@@ -102,6 +102,7 @@ export default function App() {
   const [cards, setCards] = useState<CardModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
+  const [sourceStarting, setSourceStarting] = useState(false);
   const [connected, setConnected] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -271,6 +272,7 @@ export default function App() {
         const status = await api.fetchSourceStatus(signal);
         if (seq !== loadSeq.current) return;
         setSourceUnavailable(status.unavailable);
+        setSourceStarting(Boolean(status.starting));
       } catch {
         // A failing status endpoint is itself an outage; leave the banner as-is.
       }
@@ -943,10 +945,17 @@ export default function App() {
     <>
       <div
         id="vault-api-unavailable"
-        className={`banner${sourceUnavailable ? "" : " hidden"}`}
+        className={`banner${sourceUnavailable && !sourceStarting ? "" : " hidden"}`}
         data-testid="vault-api-unavailable"
       >
         vault-api unavailable — showing last-known data
+      </div>
+      <div
+        id="vault-api-starting"
+        className={`banner banner-starting${sourceUnavailable && sourceStarting ? "" : " hidden"}`}
+        data-testid="vault-api-starting"
+      >
+        vault-api starting — building its index, showing last-known data
       </div>
       <div id="vault-no-source" className={`banner${noSource ? "" : " hidden"}`} data-testid="vault-no-source">
         {unserved.length === 1
