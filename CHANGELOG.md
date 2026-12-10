@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - feat: add `activity.NewWrapperProbe`, a transcript-mtime probe backed by claude-wrapper's activity endpoint that ignores `projectDir`/`projectsRoot` and answers "no activity" for an empty session id, an unknown session, a null or empty `transcript_mtime`, an unparseable timestamp, and any other wrapper failure, so a wrapper outage never breaks the board; the probe is added and tested only, no caller is rewired yet
 - feat: add `pkg/wrapperapi`, the client for claude-wrapper's session endpoints (`GET /api/1.0/sessions`, a single session, its activity, its pane and its jump, plus the liveness set), with a typed `no-pane` 404 reason so a caller can tell a session with no pane apart from an unknown session; the package is added and tested only, no existing package is rewired yet
 
+## v0.142.0
+
+- feat: **Stop on a flagged card says it will reopen.** The Stop control carries "Stop reopens this flagged row on the next tick" whenever the card is flagged; an unflagged card keeps the plain Stop. Goal design point 3. Change set: `frontend/src/components/Card.tsx`, `frontend/src/components/StopControl.tsx`, `frontend/src/components/StopControl.test.tsx`, `frontend/src/styles.css`, `CHANGELOG.md`. Task: eec846de-6c55-426e-8a89-603230833fdc
+
 ## v0.141.0
 
 - feat: **Start sets the page's `running` field on tasks, goals and topics.** `RunTask`, `RunGoal` and `RunTopic` write `running: true` once the session is minted and never touch the flag, so the tick reopens the session after a crash or daemon restart. `github.com/bborbe/vault-cli` is bumped to v0.211.0: the field becomes settable, and the board's `stopped` read (`isStopped`) includes an explicit `running: false`, so the `⏹ stopped` chip follows the same field the Stop endpoint clears. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/goals.go`, `pkg/mutations/topics.go`, `pkg/mutations/service_test.go`, `go.mod`, `go.sum`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: eec846de-6c55-426e-8a89-603230833fdc

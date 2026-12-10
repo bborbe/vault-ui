@@ -2098,6 +2098,16 @@ a.obsidian-handoff:hover {
     cursor: default;
 }
 
+/* Design point 3: a Stop on a flagged row says it will reopen — the tick sets
+   running again and reopens the row, unlike an unflagged row which stays
+   closed. */
+.stop-reopen-hint {
+    font-size: 0.7rem;
+    line-height: 1rem;
+    color: #fca5a5;             /* red-300 */
+    white-space: nowrap;
+}
+
 .stop-refused {
     display: inline-flex;
     align-items: center;
