@@ -16,8 +16,11 @@ func TestChangedFieldsSkipsUnchangedAndIdentifiers(t *testing.T) {
 	previous := map[string]any{"flag": false, "status": "in_progress", "task_identifier": "a"}
 	next := map[string]any{"flag": true, "status": "in_progress", "task_identifier": "b"}
 
-	fields := changedFields(previous, next)
+	fields, cleared := changedFields(previous, next)
 
+	if len(cleared) != 0 {
+		t.Fatalf("want no cleared keys, got %v", cleared)
+	}
 	if len(fields) != 1 {
 		t.Fatalf("want 1 changed field, got %v", fields)
 	}
@@ -26,6 +29,20 @@ func TestChangedFieldsSkipsUnchangedAndIdentifiers(t *testing.T) {
 	}
 	if _, ok := fields["task_identifier"]; ok {
 		t.Fatal("task_identifier must never be sent")
+	}
+}
+
+func TestChangedFieldsReportsClearsSeparately(t *testing.T) {
+	previous := map[string]any{"claude_session_id": "abc", "status": "in_progress"}
+	next := map[string]any{"status": "in_progress"}
+
+	fields, cleared := changedFields(previous, next)
+
+	if len(fields) != 0 {
+		t.Fatalf("a clear is not a field write, got %v", fields)
+	}
+	if len(cleared) != 1 || cleared[0] != "claude_session_id" {
+		t.Fatalf("want claude_session_id reported as cleared, got %v", cleared)
 	}
 }
 

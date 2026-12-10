@@ -7,6 +7,7 @@ package vaultapi
 import (
 	"context"
 	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/bborbe/vault-cli/pkg/domain"
@@ -45,7 +46,7 @@ type taskStorage struct {
 // the phase and the owner exactly as vault-cli's approve does.
 func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
 	prev, _ := s.disk.FindTaskByName(ctx, s.vaultPath, task.Name)
-	fields := changedFields(previousMap(prev), task.RawMap())
+	fields, cleared := changedFields(previousMap(prev), task.RawMap())
 	// vault-cli records the flag's provenance alongside it, but vault-api writes
 	// flag_set_by and flag_set_at itself from the flag value and refuses them as
 	// named fields — a 400 unknown_field. They are never sent, whether or not the
@@ -55,12 +56,17 @@ func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
 	if body, changed := changedBody(prev, string(task.Content)); changed {
 		fields["body"] = body
 	}
-	if len(fields) == 0 {
-		return nil
-	}
 	id := rowID(task.TaskIdentifier(), task.Name)
 	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
 		return s.writer.ApproveTask(ctx, id, approvedBy)
+	}
+	for _, key := range cleared {
+		if err := s.writer.DeleteTaskField(ctx, id, key); err != nil {
+			return err
+		}
+	}
+	if len(fields) == 0 {
+		return nil
 	}
 	return s.writer.PatchTask(ctx, id, fields)
 }
@@ -105,13 +111,18 @@ type goalStorage struct {
 // WriteGoal sends the changed frontmatter to vault-api.
 func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	prev, _ := s.disk.FindGoalByName(ctx, s.vaultPath, goal.Name)
-	fields := changedFields(previousMap(prev), goal.RawMap())
-	if len(fields) == 0 {
-		return nil
-	}
+	fields, cleared := changedFields(previousMap(prev), goal.RawMap())
 	id := rowID(identifierOf(goal.RawMap(), "goal_identifier"), goal.Name)
 	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
 		return s.writer.ApproveGoal(ctx, id, approvedBy)
+	}
+	for _, key := range cleared {
+		if err := s.writer.DeleteGoalField(ctx, id, key); err != nil {
+			return err
+		}
+	}
+	if len(fields) == 0 {
+		return nil
 	}
 	return s.writer.PatchGoal(ctx, id, fields)
 }
@@ -137,11 +148,17 @@ type topicStorage struct {
 // WriteTopic sends the changed frontmatter to vault-api.
 func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) error {
 	prev, _ := s.disk.FindTopicByName(ctx, s.vaultPath, topic.Name)
-	fields := changedFields(previousMap(prev), topic.RawMap())
+	fields, cleared := changedFields(previousMap(prev), topic.RawMap())
+	id := rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name)
+	for _, key := range cleared {
+		if err := s.writer.DeleteTopicField(ctx, id, key); err != nil {
+			return err
+		}
+	}
 	if len(fields) == 0 {
 		return nil
 	}
-	return s.writer.PatchTopic(ctx, rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name), fields)
+	return s.writer.PatchTopic(ctx, id, fields)
 }
 
 // FindTopicByName reads from the disk storage.
@@ -179,11 +196,14 @@ func previousMap(previous any) map[string]any {
 	return map[string]any{}
 }
 
-// changedFields returns the keys whose value differs between previous and next.
-// task_identifier and the page's own identity fields are never sent: vault-api
-// refuses task_identifier through PATCH, and an identity change is not a field
-// write.
-func changedFields(previous, next map[string]any) map[string]any {
+// changedFields returns the keys whose value differs between previous and next,
+// and separately the keys the write removed. A removal is not a field write:
+// vault-api clears a key through DELETE …/fields/{key}, and a null in a PATCH
+// leaves the key alone, so folding the two together would silently drop every
+// clear. task_identifier and the page's own identity fields are never sent:
+// vault-api refuses task_identifier through PATCH, and an identity change is not
+// a field write.
+func changedFields(previous, next map[string]any) (map[string]any, []string) {
 	fields := map[string]any{}
 	for key, value := range next {
 		if identityField(key) {
@@ -194,18 +214,17 @@ func changedFields(previous, next map[string]any) map[string]any {
 		}
 		fields[key] = value
 	}
-	// A key the previous page carried and this one does not is a clear. It must
-	// be sent as an explicit null: an absent key in the patch reads as "leave it
-	// alone", so a clear would otherwise be silently dropped.
+	var cleared []string
 	for key := range previous {
 		if identityField(key) {
 			continue
 		}
 		if _, ok := next[key]; !ok {
-			fields[key] = nil
+			cleared = append(cleared, key)
 		}
 	}
-	return fields
+	sort.Strings(cleared)
+	return fields, cleared
 }
 
 // identityField reports a page's own identity keys, which a PATCH must never
