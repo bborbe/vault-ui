@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.144.1
 
 - fix: **a live session no longer renders a disabled Resume because its transcript is unresolvable.** `ClassifySessionState` now consults claude-wrapper's live session set before the transcript probe, so a session the wrapper reports `live` reads `live` even when `GET /api/1.0/sessions/{id}/activity` answers `transcript_mtime: null` — the answer the wrapper gives for a session whose transcript sits in a project directory other than its own cwd. Measured 2026-12-10: a running session (`liveness: live`, pid 54761) read `indeterminate`, and 474 of 490 session-bearing rows across all vaults read `indeterminate` on a board serving v0.144.0.
 - fix: the transcript probe falls back to a local scan when claude-wrapper cannot resolve the session. `activity.TranscriptMtime` (stat the project directory, then glob every project directory under the harness projects root) is restored and composed through the new `activity.NewFallbackProbe`, wired in `pkg/factory` as wrapper-probe-then-local-fallback, so a session the wrapper cannot resolve classifies `quiet`/`live` instead of `indeterminate`. The local lookup refuses a session id carrying a path separator or `..`, so a path-shaped id cannot walk out of the projects root.
