@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.141.0
 
 - feat: **Start sets the page's `running` field on tasks, goals and topics.** `RunTask`, `RunGoal` and `RunTopic` write `running: true` once the session is minted and never touch the flag, so the tick reopens the session after a crash or daemon restart. `github.com/bborbe/vault-cli` is bumped to v0.211.0: the field becomes settable, and the board's `stopped` read (`isStopped`) includes an explicit `running: false`, so the `⏹ stopped` chip follows the same field the Stop endpoint clears. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/goals.go`, `pkg/mutations/topics.go`, `pkg/mutations/service_test.go`, `go.mod`, `go.sum`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: eec846de-6c55-426e-8a89-603230833fdc
 
