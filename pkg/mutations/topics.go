@@ -71,6 +71,14 @@ func (s *service) RunTopic(ctx context.Context, vault, topicID string) (api.Sess
 			500, "vault-cli topic work-on did not start a claude session: no warnings reported",
 		)
 	}
+	// Start sets `running`: the field the tick reads to decide a session should be
+	// alive here, so a crash or a daemon restart reopens this session. The flag is
+	// deliberately untouched.
+	if setErr := set.TopicSet.Execute(
+		ctx, resolved.Path, topicID, "running", "true", "", "", "",
+	); setErr != nil {
+		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
+	}
 	return sessionResponse(resolved, resolved.ClaudeScript, result.SessionID, topic.Name), nil
 }
 

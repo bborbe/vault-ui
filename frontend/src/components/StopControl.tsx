@@ -38,7 +38,7 @@ type StopState =
   | { phase: "done" };
 
 // settled holds each card's last Stop refusal, keyed by the caller's stopKey.
-// A Stop writes the page (stopped, flag), and that write makes the board
+// A Stop writes the page's `running` field, and that write makes the board
 // re-render the card — which used to remount this control and drop a refusal
 // a second after it arrived. Keeping the settled answer outside the component
 // lets the chip and its Close button survive that refresh (until a page reload).

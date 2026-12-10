@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **Start sets the page's `running` field on tasks, goals and topics.** `RunTask`, `RunGoal` and `RunTopic` write `running: true` once the session is minted and never touch the flag, so the tick reopens the session after a crash or daemon restart. `github.com/bborbe/vault-cli` is bumped to v0.211.0: the field becomes settable, and the board's `stopped` read (`isStopped`) includes an explicit `running: false`, so the `⏹ stopped` chip follows the same field the Stop endpoint clears. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/goals.go`, `pkg/mutations/topics.go`, `pkg/mutations/service_test.go`, `go.mod`, `go.sum`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: eec846de-6c55-426e-8a89-603230833fdc
+
 ## v0.140.1
 
 - refactor: **the topic-detail read goes through vault-api too.** `ShowTopic` now reads the topic page with `GET /api/v1/pages/{path}` and takes the goal/task name sets from the source the board already holds, instead of resolving the page and both folder lists through vault-cli ops. That was the last vault-path read on the topic-detail path, so the board no longer opens a vault file for it. Tests: `board_test.go` `ShowTopic` specs drive a real client against an httptest vault-api. Task: 03586e67-7d76-4976-892c-b3e227468f82
