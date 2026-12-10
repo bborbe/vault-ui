@@ -1,0 +1,264 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package wrapperapi_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
+)
+
+const sessionID = "e0930886-0843-4ca9-adfa-58819443c032"
+
+// server returns a test server that answers every request with status and body
+// and records the escaped path it received.
+func server(status int, body string, received *string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if received != nil {
+			*received = r.URL.EscapedPath()
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+var _ = Describe("Client", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	It("decodes the session list", func() {
+		body := `[{"id":"s1","state":"idle","model":"opus","permission_mode":"default",` +
+			`"cwd":"/work","mode":"worker","role":"manager","started_at":"2026-12-09T10:00:00Z",` +
+			`"exit_code":null,"last_event_age_seconds":12,"pending_turns":2,"assistant_turns":7}]`
+		srv := server(http.StatusOK, body, nil)
+		defer srv.Close()
+
+		sessions, err := wrapperapi.NewClient(srv.URL, nil).Sessions(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sessions).To(HaveLen(1))
+		Expect(sessions[0].ID).To(Equal("s1"))
+		Expect(sessions[0].State).To(Equal("idle"))
+		Expect(sessions[0].Model).To(Equal("opus"))
+		Expect(sessions[0].PermissionMode).To(Equal("default"))
+		Expect(sessions[0].Cwd).To(Equal("/work"))
+		Expect(sessions[0].Mode).To(Equal("worker"))
+		Expect(sessions[0].Role).To(Equal("manager"))
+		Expect(sessions[0].StartedAt).To(Equal("2026-12-09T10:00:00Z"))
+		Expect(sessions[0].ExitCode).To(BeNil())
+		Expect(sessions[0].LastEventAgeSeconds).NotTo(BeNil())
+		Expect(*sessions[0].LastEventAgeSeconds).To(Equal(12))
+		Expect(sessions[0].PendingTurns).To(Equal(2))
+		Expect(sessions[0].AssistantTurns).To(Equal(7))
+	})
+
+	It("decodes one session", func() {
+		body := `{"id":"s1","state":"generating","exit_code":3,"last_event_age_seconds":0,` +
+			`"pending_turns":1,"assistant_turns":4}`
+		srv := server(http.StatusOK, body, nil)
+		defer srv.Close()
+
+		session, err := wrapperapi.NewClient(srv.URL, nil).Session(ctx, sessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(session.ID).To(Equal("s1"))
+		Expect(session.State).To(Equal("generating"))
+		Expect(session.ExitCode).NotTo(BeNil())
+		Expect(*session.ExitCode).To(Equal(3))
+		Expect(session.LastEventAgeSeconds).NotTo(BeNil())
+		Expect(*session.LastEventAgeSeconds).To(Equal(0))
+		Expect(session.PendingTurns).To(Equal(1))
+		Expect(session.AssistantTurns).To(Equal(4))
+	})
+
+	It("decodes activity with timestamps", func() {
+		body := `{"session_id":"s1","transcript_mtime":"2026-12-09T10:00:00Z",` +
+			`"registry_location":"local","last_activity":"2026-12-09T11:00:00Z"}`
+		srv := server(http.StatusOK, body, nil)
+		defer srv.Close()
+
+		activity, err := wrapperapi.NewClient(srv.URL, nil).Activity(ctx, sessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(activity.SessionID).To(Equal("s1"))
+		Expect(activity.TranscriptMtime).NotTo(BeNil())
+		Expect(*activity.TranscriptMtime).To(Equal("2026-12-09T10:00:00Z"))
+		Expect(activity.RegistryLocation).To(Equal("local"))
+		Expect(activity.LastActivity).NotTo(BeNil())
+		Expect(*activity.LastActivity).To(Equal("2026-12-09T11:00:00Z"))
+	})
+
+	It("decodes activity with all three timestamps null to nil pointers", func() {
+		body := `{"session_id":"s1","transcript_mtime":null,` +
+			`"registry_location":"","last_activity":null}`
+		srv := server(http.StatusOK, body, nil)
+		defer srv.Close()
+
+		activity, err := wrapperapi.NewClient(srv.URL, nil).Activity(ctx, sessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(activity.TranscriptMtime).To(BeNil())
+		Expect(activity.LastActivity).To(BeNil())
+		Expect(activity.RegistryLocation).To(BeEmpty())
+	})
+
+	It("decodes a pane", func() {
+		body := `{"session_id":"s1","pane_id":"7","window_id":2,"tab_name":"work"}`
+		srv := server(http.StatusOK, body, nil)
+		defer srv.Close()
+
+		pane, err := wrapperapi.NewClient(srv.URL, nil).Pane(ctx, sessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pane.SessionID).To(Equal("s1"))
+		Expect(pane.PaneID).To(Equal("7"))
+		Expect(pane.WindowID).NotTo(BeNil())
+		Expect(*pane.WindowID).To(Equal(2))
+		Expect(pane.TabName).To(Equal("work"))
+	})
+
+	It("decodes a jump", func() {
+		body := `{"session_id":"s1","pane_id":"7","activated":true}`
+		srv := server(http.StatusOK, body, nil)
+		defer srv.Close()
+
+		jump, err := wrapperapi.NewClient(srv.URL, nil).Jump(ctx, sessionID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jump.SessionID).To(Equal("s1"))
+		Expect(jump.PaneID).To(Equal("7"))
+		Expect(jump.Activated).To(BeTrue())
+	})
+
+	It("decodes the liveness set, leaving omitted fields at their zero value", func() {
+		body := `[{"session_id":"s1","liveness":"live","source":"store",` +
+			`"pid":4242,"heartbeat_live":true,"name":"Fleet"},` +
+			`{"session_id":"s2","liveness":"not-live","source":"ps"}]`
+		srv := server(http.StatusOK, body, nil)
+		defer srv.Close()
+
+		liveness, err := wrapperapi.NewClient(srv.URL, nil).Liveness(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(liveness).To(HaveLen(2))
+		Expect(liveness[0].SessionID).To(Equal("s1"))
+		Expect(liveness[0].Liveness).To(Equal(wrapperapi.LivenessLive))
+		Expect(liveness[0].Source).To(Equal("store"))
+		Expect(liveness[0].PID).To(Equal(4242))
+		Expect(liveness[0].Heartbeat).NotTo(BeNil())
+		Expect(*liveness[0].Heartbeat).To(BeTrue())
+		Expect(liveness[0].Name).To(Equal("Fleet"))
+		Expect(liveness[1].Heartbeat).To(BeNil())
+		Expect(liveness[1].PID).To(Equal(0))
+		Expect(liveness[1].Name).To(BeEmpty())
+	})
+
+	It("reports a no-pane 404 from Pane as no-pane", func() {
+		body := `{"error":{"code":"Not Found","message":"no-pane: session \"x\" has no pane"}}`
+		srv := server(http.StatusNotFound, body, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).Pane(ctx, "x")
+		Expect(err).To(HaveOccurred())
+		reason, ok := wrapperapi.IsNotFound(err)
+		Expect(ok).To(BeTrue())
+		Expect(reason).To(Equal("no-pane"))
+	})
+
+	It("reports a no-pane 404 from Jump as no-pane", func() {
+		body := `{"error":{"code":"Not Found","message":"no-pane: session \"x\" has no pane"}}`
+		srv := server(http.StatusNotFound, body, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).Jump(ctx, "x")
+		Expect(err).To(HaveOccurred())
+		reason, ok := wrapperapi.IsNotFound(err)
+		Expect(ok).To(BeTrue())
+		Expect(reason).To(Equal("no-pane"))
+	})
+
+	It("reports an unknown-session 404 from Session as not_found", func() {
+		body := `{"error":{"code":"Not Found","message":"session \"x\" not found"}}`
+		srv := server(http.StatusNotFound, body, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).Session(ctx, "x")
+		Expect(err).To(HaveOccurred())
+		reason, ok := wrapperapi.IsNotFound(err)
+		Expect(ok).To(BeTrue())
+		Expect(reason).To(Equal("not_found"))
+	})
+
+	It("defaults to not_found when a 404 body does not parse", func() {
+		srv := server(http.StatusNotFound, "not json", nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).Session(ctx, "x")
+		Expect(err).To(HaveOccurred())
+		reason, ok := wrapperapi.IsNotFound(err)
+		Expect(ok).To(BeTrue())
+		Expect(reason).To(Equal("not_found"))
+	})
+
+	It("returns a plain error and no NotFoundError for a 500", func() {
+		srv := server(http.StatusInternalServerError, `oops`, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).Sessions(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("HTTP 500"))
+		_, ok := wrapperapi.IsNotFound(err)
+		Expect(ok).To(BeFalse())
+	})
+
+	It("names the path and status in a non-2xx error", func() {
+		body := `{"error":{"code":"Bad Gateway","message":"jump-failed: activation failed"}}`
+		srv := server(http.StatusBadGateway, body, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).Jump(ctx, "x")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("/api/1.0/sessions/x/jump"))
+		Expect(err.Error()).To(ContainSubstring("502"))
+		Expect(err.Error()).To(ContainSubstring("Bad Gateway"))
+	})
+
+	It("escapes a session id so it stays one path segment", func() {
+		var received string
+		srv := server(http.StatusOK, `{"session_id":"a/b"}`, &received)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).Session(ctx, "a/b")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(received).To(Equal("/api/1.0/sessions/a%2Fb"))
+	})
+
+	It("falls back to the default base URL for a blank base URL", func() {
+		Expect(wrapperapi.NewClient("", nil).BaseURL()).To(Equal(wrapperapi.DefaultBaseURL))
+	})
+
+	It("trims a trailing slash from the base URL", func() {
+		Expect(wrapperapi.NewClient("http://example.test/", nil).BaseURL()).
+			To(Equal("http://example.test"))
+	})
+
+	It("returns the configured base URL", func() {
+		Expect(wrapperapi.NewClient("http://example.test", nil).BaseURL()).
+			To(Equal("http://example.test"))
+	})
+})
+
+var _ = Describe("ConfigFromEnv", func() {
+	It("returns the default when CLAUDE_WRAPPER_URL is unset", func() {
+		GinkgoT().Setenv("CLAUDE_WRAPPER_URL", "")
+		Expect(wrapperapi.ConfigFromEnv()).To(Equal(wrapperapi.DefaultBaseURL))
+	})
+
+	It("returns CLAUDE_WRAPPER_URL when set", func() {
+		GinkgoT().Setenv("CLAUDE_WRAPPER_URL", "http://wrapper.test:9999")
+		Expect(wrapperapi.ConfigFromEnv()).To(Equal("http://wrapper.test:9999"))
+	})
+})
