@@ -125,6 +125,19 @@ describe("StopControl", () => {
   });
 });
 
+describe("StopControl on a flagged card", () => {
+  it("says a Stop will reopen the row on the next tick", () => {
+    render(<StopControl stopKey="v|task|T" flagged onStop={vi.fn()} />);
+    expect(screen.getByText(/Stop reopens this flagged row on the next tick/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^⏹ Stop$/ })).toBeTruthy();
+  });
+
+  it("omits the reopen hint on an unflagged card", () => {
+    render(<StopControl stopKey="v|task|T" onStop={vi.fn()} />);
+    expect(screen.queryByText(/Stop reopens this flagged row/)).toBeNull();
+  });
+});
+
 describe("refusal helpers", () => {
   it("extracts the token only from a refusal", () => {
     expect(refusalToken("refused:held-session")).toBe("held-session");

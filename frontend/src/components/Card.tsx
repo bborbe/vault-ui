@@ -364,6 +364,7 @@ function SessionControl({
         <StopControl
           stopKey={`${card.vault}|${kind}|${card.title}`}
           stopped={(card as { stopped?: boolean }).stopped === true}
+          flagged={flag}
           onStop={() => actions.onStop(kind, card)}
         />
       </>
