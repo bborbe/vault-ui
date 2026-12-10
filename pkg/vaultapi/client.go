@@ -273,6 +273,12 @@ type client struct {
 // refuses a target on a different host, so a redirect cannot carry the query to
 // a host other than the configured vault-api origin.
 func New(cfg Config) Client {
+	return newClient(cfg)
+}
+
+// newClient builds the shared client the read and write surfaces both use, so
+// the write endpoints inherit the same timeout and cross-host redirect refusal.
+func newClient(cfg Config) *client {
 	base, parseErr := url.Parse(cfg.BaseURL)
 	return &client{
 		baseURL: cfg.BaseURL,

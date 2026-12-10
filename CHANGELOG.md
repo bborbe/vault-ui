@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **add `pkg/vaultapi`'s write surface, the first half of routing every board write through vault-api.** `Writer` wraps the typed mutation endpoints (`PATCH /api/v1/{tasks,goals,topics}/{id}`, `POST …/approve`, `DELETE …/fields/{key}` with the `?reset=true` marker on `claude_session_id`) and turns a non-2xx into a `WriteError` carrying vault-api's own refusal body. `NewTaskStorage`/`NewGoalStorage`/`NewTopicStorage` wrap the disk storages so a `WriteTask`/`WriteGoal`/`WriteTopic` sends only the changed frontmatter (and the body, when it moved) to vault-api while reads keep delegating to disk. Added and tested only — no existing package is rewired yet, so the board still writes to disk. Change set: `pkg/vaultapi/write.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapi/client.go`, `pkg/vaultapi/write_internal_test.go`, `CHANGELOG.md`. Task: 66d2552b-a71b-4702-a2f4-359d3d01d864
+
 ## v0.143.0
 
 - feat: add `pkg/wrapperapi`, the client for claude-wrapper's session endpoints (`GET /api/1.0/sessions`, a single session, its activity, its pane and its jump, plus the liveness set), with a typed `no-pane` 404 reason so a caller can tell a session with no pane apart from an unknown session; the package is added and tested only, no existing package is rewired yet

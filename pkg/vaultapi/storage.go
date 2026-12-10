@@ -1,0 +1,237 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package vaultapi
+
+import (
+	"context"
+	"reflect"
+	"strings"
+
+	"github.com/bborbe/vault-cli/pkg/domain"
+	"github.com/bborbe/vault-cli/pkg/storage"
+)
+
+// The wrappers below put vault-api on the persistence boundary. vault-cli's
+// operations keep computing a write — the guards, the phase advance, the
+// assignee matrix, the session spawn — and then call WriteTask/WriteGoal/
+// WriteTopic with the resulting page. That call is where the page would have hit
+// the disk; here it is turned into the equivalent vault-api request instead, so
+// vault-api stays the single writer and the write lands through git-rest with a
+// change event.
+//
+// Reads delegate to the disk storage. The board already reads through vault-api's
+// list endpoints; the reads a write operation needs (find the page it is about to
+// change, diff it) stay local because they must see the file the operation just
+// read, not a cached index row.
+
+// NewTaskStorage returns a storage.TaskStorage whose writes go through w.
+// vaultPath is the vault the storage is configured for; it is the path the
+// diffing read uses.
+func NewTaskStorage(disk storage.TaskStorage, w Writer, vaultPath string) storage.TaskStorage {
+	return &taskStorage{disk: disk, writer: w, vaultPath: vaultPath}
+}
+
+type taskStorage struct {
+	disk      storage.TaskStorage
+	writer    Writer
+	vaultPath string
+}
+
+// WriteTask sends the changed frontmatter to vault-api instead of writing the
+// file. A change carrying approved_by is the approve verb — vault-api refuses
+// that key through PATCH — so it goes to POST …/approve, which writes the record,
+// the phase and the owner exactly as vault-cli's approve does.
+func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
+	prev, _ := s.disk.FindTaskByName(ctx, s.vaultPath, task.Name)
+	fields := changedFields(previousMap(prev), task.RawMap())
+	if body, changed := changedBody(prev, string(task.Content)); changed {
+		fields["body"] = body
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	id := rowID(task.TaskIdentifier(), task.Name)
+	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
+		return s.writer.ApproveTask(ctx, id, approvedBy)
+	}
+	return s.writer.PatchTask(ctx, id, fields)
+}
+
+// FindTaskByName reads from the disk storage.
+func (s *taskStorage) FindTaskByName(
+	ctx context.Context, vaultPath string, name string,
+) (*domain.Task, error) {
+	return s.disk.FindTaskByName(ctx, vaultPath, name)
+}
+
+// ListTasks reads from the disk storage.
+func (s *taskStorage) ListTasks(ctx context.Context, vaultPath string) ([]*domain.Task, error) {
+	return s.disk.ListTasks(ctx, vaultPath)
+}
+
+// ListTasksStrict reads from the disk storage.
+func (s *taskStorage) ListTasksStrict(
+	ctx context.Context, vaultPath string,
+) ([]*domain.Task, error) {
+	return s.disk.ListTasksStrict(ctx, vaultPath)
+}
+
+// ListTasksTolerant reads from the disk storage.
+func (s *taskStorage) ListTasksTolerant(
+	ctx context.Context, vaultPath string,
+) ([]*domain.Task, []string, error) {
+	return s.disk.ListTasksTolerant(ctx, vaultPath)
+}
+
+// NewGoalStorage returns a storage.GoalStorage whose writes go through w.
+func NewGoalStorage(disk storage.GoalStorage, w Writer, vaultPath string) storage.GoalStorage {
+	return &goalStorage{disk: disk, writer: w, vaultPath: vaultPath}
+}
+
+type goalStorage struct {
+	disk      storage.GoalStorage
+	writer    Writer
+	vaultPath string
+}
+
+// WriteGoal sends the changed frontmatter to vault-api.
+func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
+	prev, _ := s.disk.FindGoalByName(ctx, s.vaultPath, goal.Name)
+	fields := changedFields(previousMap(prev), goal.RawMap())
+	if len(fields) == 0 {
+		return nil
+	}
+	id := rowID(identifierOf(goal.RawMap(), "goal_identifier"), goal.Name)
+	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
+		return s.writer.ApproveGoal(ctx, id, approvedBy)
+	}
+	return s.writer.PatchGoal(ctx, id, fields)
+}
+
+// FindGoalByName reads from the disk storage.
+func (s *goalStorage) FindGoalByName(
+	ctx context.Context, vaultPath string, name string,
+) (*domain.Goal, error) {
+	return s.disk.FindGoalByName(ctx, vaultPath, name)
+}
+
+// NewTopicStorage returns a storage.TopicStorage whose writes go through w.
+func NewTopicStorage(disk storage.TopicStorage, w Writer, vaultPath string) storage.TopicStorage {
+	return &topicStorage{disk: disk, writer: w, vaultPath: vaultPath}
+}
+
+type topicStorage struct {
+	disk      storage.TopicStorage
+	writer    Writer
+	vaultPath string
+}
+
+// WriteTopic sends the changed frontmatter to vault-api.
+func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) error {
+	prev, _ := s.disk.FindTopicByName(ctx, s.vaultPath, topic.Name)
+	fields := changedFields(previousMap(prev), topic.RawMap())
+	if len(fields) == 0 {
+		return nil
+	}
+	return s.writer.PatchTopic(ctx, rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name), fields)
+}
+
+// FindTopicByName reads from the disk storage.
+func (s *topicStorage) FindTopicByName(
+	ctx context.Context, vaultPath string, name string,
+) (*domain.Topic, error) {
+	return s.disk.FindTopicByName(ctx, vaultPath, name)
+}
+
+// ListTopics reads from the disk storage.
+func (s *topicStorage) ListTopics(
+	ctx context.Context, vaultPath string,
+) ([]*domain.Topic, error) {
+	return s.disk.ListTopics(ctx, vaultPath)
+}
+
+// previousMap returns the previous page's frontmatter, or an empty map when the
+// page could not be read. An unreadable previous state makes every key look new,
+// which sends the whole map — a create-shaped write the endpoints accept.
+func previousMap(previous any) map[string]any {
+	switch page := previous.(type) {
+	case *domain.Task:
+		if page != nil {
+			return page.RawMap()
+		}
+	case *domain.Goal:
+		if page != nil {
+			return page.RawMap()
+		}
+	case *domain.Topic:
+		if page != nil {
+			return page.RawMap()
+		}
+	}
+	return map[string]any{}
+}
+
+// changedFields returns the keys whose value differs between previous and next.
+// task_identifier and the page's own identity fields are never sent: vault-api
+// refuses task_identifier through PATCH, and an identity change is not a field
+// write.
+func changedFields(previous, next map[string]any) map[string]any {
+	fields := map[string]any{}
+	for key, value := range next {
+		if key == "task_identifier" || key == "goal_identifier" || key == "topic_identifier" {
+			continue
+		}
+		if before, ok := previous[key]; ok && reflect.DeepEqual(before, value) {
+			continue
+		}
+		fields[key] = value
+	}
+	return fields
+}
+
+// changedBody reports whether the markdown body differs, and returns the new
+// body when it does. Content carries the whole file (frontmatter block
+// included); the body is everything after the closing delimiter.
+func changedBody(prev any, nextContent string) (string, bool) {
+	var previousContent string
+	switch page := prev.(type) {
+	case *domain.Task:
+		if page != nil {
+			previousContent = string(page.Content)
+		}
+	}
+	if previousContent == nextContent {
+		return "", false
+	}
+	return bodyOf(nextContent), true
+}
+
+// bodyOf returns the markdown after the frontmatter block. A file with no
+// frontmatter block is all body.
+func bodyOf(content string) string {
+	trimmed := strings.TrimPrefix(content, "---\n")
+	if trimmed == content {
+		return content
+	}
+	if end := strings.Index(trimmed, "\n---\n"); end >= 0 {
+		return trimmed[end+len("\n---\n"):]
+	}
+	return ""
+}
+
+// rowID is the id a write endpoint resolves: the stable identifier when the page
+// carries one, else the page name.
+func rowID(identifier, name string) string {
+	if identifier != "" {
+		return identifier
+	}
+	return name
+}
+
+// identifierOf reads a page's stable identifier from its raw frontmatter.
+func identifierOf(raw map[string]any, key string) string {
+	value, _ := raw[key].(string)
+	return value
+}
