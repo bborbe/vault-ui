@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.144.0
 
 - refactor: **the board, the mutation service and the cleanup sweep now read session state from claude-wrapper.** The board's transcript probe is `activity.NewWrapperProbe`, its live ids come from `session.NewWrapperLiveIDs`, the pane resolver is `pane.NewWrapperResolver`, and the mutation service jumps by session id through `pane.NewWrapperJumper` (a `no-pane` answer maps to `409`, any other failure to `502`); the cleanup sweep's live-name source is the wrapper's liveness endpoint. The legacy direct reads are deleted — `activity.TranscriptMtime`/`TranscriptIndex`, the pane registry/`wezterm` resolver and jump token, and `session.ParseLiveSessionIDs`/`ParseLiveSessionNames`/`ProcessTable`/`NewProcessTable`. A nil transcript probe now means "no transcript signal" and classifies `indeterminate`. `session.NewPSScanner` and the `ParseLiveProcesses`/`ParseLaunch*` parsers stay because process termination still uses them.
 - feat: add `session.LiveIDs` and `session.NewWrapperLiveIDs`, a claude-wrapper-backed live-session source that returns the wrapper's `live` ids with a `known` flag, so the board can stop running `ps` to decide whether a session is live; an unreachable or non-2xx wrapper reports "cannot tell" with an empty non-nil slice rather than "nothing is live"; the source and its `httptest` tests are added only, no caller is rewired yet
