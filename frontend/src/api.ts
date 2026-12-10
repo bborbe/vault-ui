@@ -137,6 +137,8 @@ export function fetchAssignees(vaults: string[], signal?: AbortSignal) {
 // SourceStatus is the vault-api availability verdict the outage banner reads.
 export interface SourceStatus {
   unavailable: boolean;
+  // starting: vault-api answered its boot status — up, still indexing.
+  starting?: boolean;
 }
 
 export function fetchSourceStatus(signal?: AbortSignal) {

@@ -108,11 +108,11 @@ func paneHandler(
 		Live:    []heartbeat.Session{{ID: liveSessionID}},
 		SeenIDs: []string{liveSessionID},
 	})
-	sessionSnapshot := factory.CreateSessionSnapshot(sessionState)
+	sessionSnapshot := factory.CreateSessionSnapshot(sessionState, stubWrapperClient{})
 	Expect(sessionSnapshot.RefreshOnce(context.Background())).To(Succeed())
 
 	return factory.CreateAPIHandler(
-		loader, configPath, paneResolver,
+		loader, configPath, stubWrapperClient{}, paneResolver,
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), homeDir, readiness,
 		websocket.NewConnectionManager(websocket.NewMetrics()),
 		events.NewHub(),
@@ -143,7 +143,7 @@ func listElements(body string) []map[string]any {
 }
 
 var _ = Describe("Lazy pane resolution", func() {
-	It("resolves panes in one batch on a list read and one session on a jump", func() {
+	It("resolves panes in one batch on a list read and none on a jump", func() {
 		loader, configPath, homeDir, vaultDir := paneFixture()
 		recorder := &recordingPaneResolver{
 			panes: map[string]string{liveSessionID: "7"},
@@ -166,10 +166,11 @@ var _ = Describe("Lazy pane resolution", func() {
 		Expect(recorder.allCalls[0]).To(Equal([]string{liveSessionID}))
 		Expect(recorder.resolveCalls).To(BeEmpty())
 
-		// Positive control: the same resolver fires once on a real jump, so the
-		// assertions above cannot pass with a dead double. The status is
-		// deliberately not asserted: the pane resolves before the jump credential
-		// is read, and no credential exists under the temp home.
+		// A jump is addressed by session id and goes through the wrapper jumper,
+		// not the board's pane resolver. The stub wrapper answers activated:false,
+		// so the jumper reports a failure and the handler maps it to 502 — the
+		// old pane-id path would have answered 409 "no pane resolves". Asserting
+		// the 502 is what proves the wrapper jumper is the code that ran.
 		jumpRecorder := httptest.NewRecorder()
 		handler.ServeHTTP(
 			jumpRecorder,
@@ -177,8 +178,8 @@ var _ = Describe("Lazy pane resolution", func() {
 				http.MethodPost, "/api/tasks/LiveTask/jump?vault=personal", nil,
 			),
 		)
-		Expect(recorder.resolveCalls).To(HaveLen(1))
-		Expect(recorder.resolveCalls[0]).To(Equal(liveSessionID))
+		Expect(jumpRecorder.Code).To(Equal(http.StatusBadGateway))
+		Expect(recorder.resolveCalls).To(BeEmpty())
 	})
 
 	It("carries jump_pane on a live task only when a pane resolves", func() {

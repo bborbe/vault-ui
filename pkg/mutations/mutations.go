@@ -104,15 +104,11 @@ type ConfigProvider interface {
 // OpsFactory builds the vault-cli operation set for one vault.
 type OpsFactory func(vault vaultconfig.Vault) vaultui.OpSet
 
-// PaneResolver resolves a live session id to its WezTerm pane id.
-type PaneResolver interface {
-	Resolve(ctx context.Context, sessionID string) (string, bool)
-}
-
-// JumpClient reads the shared jump credential and performs the pane jump.
+// JumpClient activates the pane a session runs in. It is addressed by session
+// id, not by pane id: the wrapper resolves the pane itself and holds any
+// credential.
 type JumpClient interface {
-	ReadToken() (string, bool)
-	Perform(ctx context.Context, paneID, token string) error
+	Jump(ctx context.Context, sessionID string) error
 }
 
 // Deps are the mutation service's injected dependencies.
@@ -128,9 +124,7 @@ type Deps struct {
 	Clock        libtime.CurrentDateTimeGetter
 	Scanner      session.ProcessScanner
 	Signaler     sigterm.Signaler
-	Pane         PaneResolver
 	Jump         JumpClient
-	HomeDir      string
 	WatcherNames func(ctx context.Context) []string
 }
 

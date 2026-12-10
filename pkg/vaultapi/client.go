@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -109,7 +110,12 @@ func (e NotFoundError) Error() string { return e.Message }
 // StatusError reports a non-200, non-404 response. It is returned as a value so
 // a caller can tell a 4xx rejection (an endpoint refusing a parameter) from a
 // timeout or 5xx by classifying it with stderrors.As.
-type StatusError struct{ Code int }
+type StatusError struct {
+	Code int
+	// Starting is set when the response is vault-api's boot answer, a 503
+	// carrying {"status":"starting"}.
+	Starting bool
+}
 
 // Error implements error.
 func (e StatusError) Error() string { return "status " + strconv.Itoa(e.Code) }
@@ -436,10 +442,35 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 		return NotFoundError{Message: "get " + path + ": not found"}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return StatusError{Code: resp.StatusCode}
+		return StatusError{Code: resp.StatusCode, Starting: isStartingBody(resp)}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return errors.Wrapf(ctx, err, "decode %s", path)
 	}
 	return nil
+}
+
+// isStartingBody reports whether a 503 carries vault-api's boot answer,
+// {"status":"starting"}: the process is up and still building its first index.
+func isStartingBody(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		return false
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&body); err != nil {
+		return false
+	}
+	return body.Status == startingStatus
+}
+
+// startingStatus is the status vault-api answers with while it boots.
+const startingStatus = "starting"
+
+// IsStarting reports whether err is vault-api's boot answer rather than an
+// outage, so the board can say "starting" instead of "unavailable".
+func IsStarting(err error) bool {
+	var statusErr StatusError
+	return stderrors.As(err, &statusErr) && statusErr.Starting
 }

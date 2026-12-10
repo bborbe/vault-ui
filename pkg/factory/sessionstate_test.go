@@ -105,7 +105,7 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 		go func() {
 			defer GinkgoRecover()
 			_ = factory.CreateSessionStateWatcher(
-				loader, manager, state, factory.CreateSessionSnapshot(state), store, pollInterval,
+				loader, manager, state, factory.CreateSessionSnapshot(state, stubWrapperClient{}), store, pollInterval,
 			)(ctx)
 		}()
 
@@ -161,7 +161,7 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 		}}, nil)
 
 		state := factory.CreateSessionState()
-		snapshot := factory.CreateSessionSnapshot(state)
+		snapshot := factory.CreateSessionSnapshot(state, stubWrapperClient{})
 		store := newFakeStore()
 		store.setNotLive("resumed")
 
@@ -225,7 +225,7 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 		state := factory.CreateSessionState()
 		err := factory.CreateSessionStateWatcher(
 			loader, &websocketmocks.WebsocketConnectionManager{},
-			state, factory.CreateSessionSnapshot(state), newFakeStore("seed"), pollInterval,
+			state, factory.CreateSessionSnapshot(state, stubWrapperClient{}), newFakeStore("seed"), pollInterval,
 		)(context.Background())
 		Expect(err).To(HaveOccurred())
 	})

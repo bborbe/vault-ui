@@ -6,7 +6,7 @@
 // store's own record of which Claude sessions are live.
 //
 // The store is the liveness source the board classifies from. It is not the
-// harness session registry under `~/.claude/sessions` the board used to read:
+// harness session registry the board used to read directly:
 // that directory only sees sessions started on this host, while the store also
 // carries the heartbeats a cluster session posts, and it computes the liveness
 // window itself (`live`) rather than leaving each reader to recompute it from

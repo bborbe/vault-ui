@@ -165,6 +165,9 @@ type Board interface {
 	// SourceUnavailable reports whether the vault-api source's last poll failed;
 	// the board keeps serving last-good rows and the frontend shows a banner.
 	SourceUnavailable() bool
+	// SourceStarting reports whether the source is unavailable only because
+	// vault-api is still building its first index.
+	SourceStarting() bool
 }
 
 // SourceUnavailable reports the vault-api source's reachability.
@@ -173,6 +176,14 @@ func (b *board) SourceUnavailable() bool {
 		return false
 	}
 	return b.source.Unavailable()
+}
+
+// SourceStarting reports whether vault-api is still booting.
+func (b *board) SourceStarting() bool {
+	if b.source == nil {
+		return false
+	}
+	return b.source.Starting()
 }
 
 type board struct {
@@ -228,11 +239,13 @@ func New(deps Deps) Board {
 }
 
 // transcriptProbe returns the transcript probe the board classifies with. A nil
-// Sessions dependency keeps the direct-probe behaviour, so a board built
-// without a snapshot still works.
+// Sessions dependency answers nil — "no transcript signal" — so a board built
+// without a snapshot still works and no request reaches for a deleted default.
 func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
 	if b.sessions == nil {
-		return activity.TranscriptMtime
+		return func(context.Context, string, string, string) *libtime.DateTime {
+			return nil
+		}
 	}
 	return b.sessions.TranscriptMtime
 }

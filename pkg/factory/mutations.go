@@ -23,6 +23,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/sigterm"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // mutationConfigProvider resolves the merged vault config for the mutation
@@ -100,30 +101,13 @@ var defaultWriter = sync.OnceValue(func() vaultapi.Writer {
 	return vaultapi.NewWriter(vaultapi.ConfigFromEnv())
 })
 
-// paneJumpClient reads the shared jump credential and performs the jump through
-// the pane package.
-type paneJumpClient struct {
-	homeDir string
-}
-
-func (c paneJumpClient) ReadToken() (string, bool) {
-	return pane.ReadJumpToken(pane.JumpTokenPath(c.homeDir))
-}
-
-func (c paneJumpClient) Perform(ctx context.Context, paneID, token string) error {
-	return pane.PerformJump(
-		ctx, pane.DefaultJumpServerURL, paneID, token, pane.DefaultJumpTimeout,
-	)
-}
-
 // CreateMutationService builds the mutating board service.
 func CreateMutationService(
 	loader config.Loader,
 	configPath string,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
-	homeDir string,
-	paneResolver mutations.PaneResolver,
+	client wrapperapi.Client,
 	publisher mutations.EventPublisher,
 	writeQueue mutations.WriteQueue,
 	refresher mutations.Refresher,
@@ -143,9 +127,7 @@ func CreateMutationService(
 		Clock:     libtime.NewCurrentDateTime(),
 		Scanner:   session.NewPSScanner("-axww", "-o", "args="),
 		Signaler:  sigterm.NewProcessSignaler(),
-		Pane:      paneResolver,
-		Jump:      paneJumpClient{homeDir: homeDir},
-		HomeDir:   homeDir,
+		Jump:      pane.NewWrapperJumper(client),
 		WatcherNames: func(ctx context.Context) []string {
 			cfg, err := vaultconfig.Load(ctx, loader, configPath)
 			if err != nil {

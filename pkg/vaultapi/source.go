@@ -68,6 +68,7 @@ type Source struct {
 	// either, so a stream reconnect cannot clear the banner while the cache
 	// still holds a failed load's last-good rows.
 	unavailable bool
+	starting    bool
 	streamDown  bool
 
 	// pending lays board writes vault-api has not reflected yet over the
@@ -393,7 +394,7 @@ func (s *Source) poll(ctx context.Context) error {
 	envelope, err := s.client.ListTaskEnvelope(ctx, reqURL)
 	if err != nil {
 		glog.Warningf("vault-api poll tasks: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll tasks")
 	}
 
@@ -405,7 +406,7 @@ func (s *Source) poll(ctx context.Context) error {
 	completed, err := s.client.ListTaskEnvelope(ctx, completedURL)
 	if err != nil {
 		glog.Warningf("vault-api poll completed tasks: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll completed tasks")
 	}
 
@@ -414,13 +415,13 @@ func (s *Source) poll(ctx context.Context) error {
 	goals, err := s.client.ListGoals(ctx)
 	if err != nil {
 		glog.Warningf("vault-api poll goals: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll goals")
 	}
 	topics, err := s.client.ListTopics(ctx)
 	if err != nil {
 		glog.Warningf("vault-api poll topics: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll topics")
 	}
 	hashes := hashVaults(tasks, goals, topics)
@@ -430,6 +431,7 @@ func (s *Source) poll(ctx context.Context) error {
 	s.vaults = vaults
 	s.loaded = true
 	s.unavailable = false
+	s.starting = false
 	s.advanceRevisionsLocked(hashes)
 	s.mu.Unlock()
 	return nil
@@ -440,6 +442,24 @@ func (s *Source) setUnavailable(unavailable bool) {
 	s.mu.Lock()
 	s.unavailable = unavailable
 	s.mu.Unlock()
+}
+
+// setLoadFailed records a failed full load, and whether the failure was
+// vault-api still booting rather than an outage.
+func (s *Source) setLoadFailed(err error) {
+	s.mu.Lock()
+	s.unavailable = true
+	s.starting = IsStarting(err)
+	s.mu.Unlock()
+}
+
+// Starting reports whether the source is unavailable only because vault-api is
+// still building its first index — the frontend then shows "starting", not
+// "unavailable".
+func (s *Source) Starting() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unavailable && s.starting
 }
 
 // setStreamDown records whether the event stream is currently disconnected.
