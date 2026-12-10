@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.142.0
 
 - feat: **Stop on a flagged card says it will reopen.** The Stop control carries "Stop reopens this flagged row on the next tick" whenever the card is flagged; an unflagged card keeps the plain Stop. Goal design point 3. Change set: `frontend/src/components/Card.tsx`, `frontend/src/components/StopControl.tsx`, `frontend/src/components/StopControl.test.tsx`, `frontend/src/styles.css`, `CHANGELOG.md`. Task: eec846de-6c55-426e-8a89-603230833fdc
 
