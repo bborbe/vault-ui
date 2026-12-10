@@ -67,19 +67,19 @@ func CreateOpSet(
 	writer vaultapi.Writer,
 ) vaultui.OpSet {
 	storageConfig := storage.NewConfigFromVault(vault)
-	// The three page storages are wrapped so a write persists through vault-api —
-	// the single writer for a vault — while their reads keep delegating to disk.
-	// Every vault-cli operation below is unchanged: it computes the write, and
-	// the storage wrapper is what sends it.
-	taskStore := vaultapi.NewTaskStorage(
-		storage.NewTaskStorage(storageConfig), writer, vault.Path,
-	)
-	goalStore := vaultapi.NewGoalStorage(
-		storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsDir,
-	)
-	topicStore := vaultapi.NewTopicStorage(
-		storage.NewTopicStorage(storageConfig), writer, vault.Path,
-	)
+	// The vault-api storage wrappers are deliberately NOT wired here yet. A write
+	// through vault-api cannot faithfully complete or abort a running row: the
+	// board's completion clears `running` (and, on a recurring row, `phase`,
+	// `planned_date` and `metrics_*`), and vault-api's DELETE …/fields/{key}
+	// accepts only `claude_session_id` and `claude_session_started`
+	// (`pkg/handler/delete_field.go` clearableField), so those keys would be
+	// refused with `400 field_not_clearable` after an earlier delete had already
+	// landed. The board therefore keeps writing to disk until vault-api accepts
+	// the clear; the wrappers, the writer and their tests ship unused.
+	_ = writer
+	taskStore := storage.NewTaskStorage(storageConfig)
+	goalStore := storage.NewGoalStorage(storageConfig)
+	topicStore := storage.NewTopicStorage(storageConfig)
 	dailyStore := storage.NewDailyNoteStorage(storageConfig)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
