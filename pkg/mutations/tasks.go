@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
@@ -24,6 +26,17 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
+
+// clearFailure maps a clear error to the response the caller sees: 404 only when
+// the task genuinely does not exist, otherwise 500 carrying the real cause. The
+// distinction is what makes a failed clear diagnosable — a blanket 404 hid every
+// cause behind "Task not found".
+func clearFailure(err error, taskID string) error {
+	if errors.Is(err, storage.ErrNotFound) {
+		return newHTTPError(404, taskNotFound(taskID))
+	}
+	return newHTTPError(500, err.Error())
+}
 
 // taskNotFound is the Python FileNotFoundError text for a missing task.
 func taskNotFound(taskID string) string { return "Task not found: " + taskID }
@@ -807,15 +820,19 @@ func (s *service) ClearTaskSession(
 	}
 	write := func(ctx context.Context) error {
 		set := s.opsForVault(resolved)
+		// A clear can fail for many reasons — a refused field, an unreachable
+		// writer, a guard. Only a genuine miss is a 404; everything else carries
+		// its own message. Replacing every cause with "Task not found" is what
+		// made a live clear failure undiagnosable.
 		if clearErr := set.FrontmatterClear.Execute(
 			ctx, resolved.Path, taskID, "claude_session_id",
 		); clearErr != nil {
-			return newHTTPError(404, taskNotFound(taskID))
+			return clearFailure(clearErr, taskID)
 		}
 		if clearErr := set.FrontmatterClear.Execute(
 			ctx, resolved.Path, taskID, "claude_session_started",
 		); clearErr != nil {
-			return newHTTPError(500, clearErr.Error())
+			return clearFailure(clearErr, taskID)
 		}
 		s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
 			ClaudeSessionID: strPtr(""),
