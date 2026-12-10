@@ -35,7 +35,6 @@ import (
 	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 )
@@ -122,7 +121,6 @@ type SweepParams struct {
 	LaunchRegistry launchregistry.Registry
 	SessionLock    sessionlock.Registry
 	LiveNames      func(ctx context.Context) map[string]string
-	ProcessScanner session.ProcessScanner
 	// Now is a clock, read at each consumer (never a snapshot taken at
 	// construction): RunLoop reuses one SweepParams for the process lifetime, so
 	// a frozen instant would give every marker written after startup a negative

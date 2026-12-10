@@ -6,8 +6,8 @@
 // answer a read without calling the attention store.
 //
 // The sessions come from the attention-controller's session-heartbeat endpoint
-// (pkg/heartbeat), not from the harness session registry under
-// `~/.claude/sessions`: the store is the single source every liveness reader
+// (pkg/heartbeat), not from the harness session registry the board used to read
+// directly: the store is the single source every liveness reader
 // shares, and it carries the heartbeats a cluster session posts, which that
 // directory never sees.
 //

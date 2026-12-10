@@ -40,6 +40,26 @@ func nowUTC() libtime.DateTime {
 	return libtime.DateTime(baseTime).UTC()
 }
 
+// diskProbe reproduces the deleted filesystem transcript lookup so the
+// classification outcomes stay covered now that a nil probe means "no
+// transcript signal". The production probe is the wrapper-backed one.
+func diskProbe(_ context.Context, sessionID, projectDir, projectsRoot string) *libtime.DateTime {
+	if sessionID == "" {
+		return nil
+	}
+	name := sessionID + ".jsonl"
+	if info, err := os.Stat(filepath.Join(projectDir, name)); err == nil {
+		return libtime.DateTime(info.ModTime()).UTC().Ptr()
+	}
+	matches, _ := filepath.Glob(filepath.Join(projectsRoot, "*", name))
+	for _, path := range matches {
+		if info, err := os.Stat(path); err == nil {
+			return libtime.DateTime(info.ModTime()).UTC().Ptr()
+		}
+	}
+	return nil
+}
+
 var _ = Describe("ClassifySessionState", func() {
 	var (
 		ctx        context.Context
@@ -62,6 +82,7 @@ var _ = Describe("ClassifySessionState", func() {
 		Entry("empty-id-is-None-despite-registry",
 			func() session.ClassifyParams {
 				return session.ClassifyParams{
+					TranscriptMtime:    diskProbe,
 					SessionID:          "",
 					ProjectDir:         projectDir,
 					ProjectsRoot:       projects,
@@ -76,6 +97,7 @@ var _ = Describe("ClassifySessionState", func() {
 			func() session.ClassifyParams {
 				writeTranscript(projectDir, sessionID, 3*time.Hour)
 				return session.ClassifyParams{
+					TranscriptMtime:  diskProbe,
 					SessionID:        sessionID,
 					ProjectDir:       projectDir,
 					ProjectsRoot:     projects,
@@ -93,12 +115,13 @@ var _ = Describe("ClassifySessionState", func() {
 				// instant must not hold the card live.
 				writeTranscript(projectDir, sessionID, 0)
 				return session.ClassifyParams{
-					SessionID:      sessionID,
-					ProjectDir:     projectDir,
-					ProjectsRoot:   projects,
-					Now:            nowUTC(),
-					LiveWindow:     session.DefaultLiveWindow,
-					SeenSessionIDs: []string{sessionID},
+					TranscriptMtime: diskProbe,
+					SessionID:       sessionID,
+					ProjectDir:      projectDir,
+					ProjectsRoot:    projects,
+					Now:             nowUTC(),
+					LiveWindow:      session.DefaultLiveWindow,
+					SeenSessionIDs:  []string{sessionID},
 				}
 			},
 			session.SessionStateQuiet,
@@ -109,12 +132,13 @@ var _ = Describe("ClassifySessionState", func() {
 				// never answered about.
 				writeTranscript(projectDir, sessionID, 0)
 				return session.ClassifyParams{
-					SessionID:      sessionID,
-					ProjectDir:     projectDir,
-					ProjectsRoot:   projects,
-					Now:            nowUTC(),
-					LiveWindow:     session.DefaultLiveWindow,
-					SeenSessionIDs: []string{"some-other-session"},
+					TranscriptMtime: diskProbe,
+					SessionID:       sessionID,
+					ProjectDir:      projectDir,
+					ProjectsRoot:    projects,
+					Now:             nowUTC(),
+					LiveWindow:      session.DefaultLiveWindow,
+					SeenSessionIDs:  []string{"some-other-session"},
 				}
 			},
 			session.SessionStateLive,
@@ -124,12 +148,13 @@ var _ = Describe("ClassifySessionState", func() {
 				// An unreachable store is "cannot tell", not "dead".
 				writeTranscript(projectDir, sessionID, 0)
 				return session.ClassifyParams{
-					SessionID:      sessionID,
-					ProjectDir:     projectDir,
-					ProjectsRoot:   projects,
-					Now:            nowUTC(),
-					LiveWindow:     session.DefaultLiveWindow,
-					LiveIDsUnknown: true,
+					TranscriptMtime: diskProbe,
+					SessionID:       sessionID,
+					ProjectDir:      projectDir,
+					ProjectsRoot:    projects,
+					Now:             nowUTC(),
+					LiveWindow:      session.DefaultLiveWindow,
+					LiveIDsUnknown:  true,
 				}
 			},
 			session.SessionStateLive,
@@ -140,13 +165,14 @@ var _ = Describe("ClassifySessionState", func() {
 				// LiveIDsUnknown branch still answers "cannot tell".
 				writeTranscript(projectDir, sessionID, 3*time.Hour)
 				return session.ClassifyParams{
-					SessionID:      sessionID,
-					ProjectDir:     projectDir,
-					ProjectsRoot:   projects,
-					Now:            nowUTC(),
-					LiveWindow:     session.DefaultLiveWindow,
-					SeenSessionIDs: []string{sessionID},
-					LiveIDsUnknown: true,
+					TranscriptMtime: diskProbe,
+					SessionID:       sessionID,
+					ProjectDir:      projectDir,
+					ProjectsRoot:    projects,
+					Now:             nowUTC(),
+					LiveWindow:      session.DefaultLiveWindow,
+					SeenSessionIDs:  []string{sessionID},
+					LiveIDsUnknown:  true,
 				}
 			},
 			session.SessionStateIndeterminate,
@@ -157,6 +183,7 @@ var _ = Describe("ClassifySessionState", func() {
 				// an open-but-idle session.
 				writeTranscript(projectDir, sessionID, 3*time.Hour)
 				return session.ClassifyParams{
+					TranscriptMtime:  diskProbe,
 					SessionID:        sessionID,
 					ProjectDir:       projectDir,
 					ProjectsRoot:     projects,
@@ -174,12 +201,13 @@ var _ = Describe("ClassifySessionState", func() {
 				// on this host: it must still read indeterminate, not quiet.
 				Expect(os.MkdirAll(projects, 0o750)).To(Succeed())
 				return session.ClassifyParams{
-					SessionID:      sessionID,
-					ProjectDir:     filepath.Join(projects, "-vault"),
-					ProjectsRoot:   projects,
-					Now:            nowUTC(),
-					LiveWindow:     session.DefaultLiveWindow,
-					SeenSessionIDs: []string{sessionID},
+					TranscriptMtime: diskProbe,
+					SessionID:       sessionID,
+					ProjectDir:      filepath.Join(projects, "-vault"),
+					ProjectsRoot:    projects,
+					Now:             nowUTC(),
+					LiveWindow:      session.DefaultLiveWindow,
+					SeenSessionIDs:  []string{sessionID},
 				}
 			},
 			session.SessionStateIndeterminate,
@@ -190,11 +218,12 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 30*time.Second)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
-			SessionID:    sessionID,
-			ProjectDir:   projectDir,
-			ProjectsRoot: projects,
-			Now:          nowUTC(),
-			LiveWindow:   session.DefaultLiveWindow,
+			TranscriptMtime: diskProbe,
+			SessionID:       sessionID,
+			ProjectDir:      projectDir,
+			ProjectsRoot:    projects,
+			Now:             nowUTC(),
+			LiveWindow:      session.DefaultLiveWindow,
 		})).To(Equal(session.SessionStateLive))
 	})
 
@@ -202,6 +231,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 3*time.Hour)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:  diskProbe,
 			SessionID:        sessionID,
 			ProjectDir:       projectDir,
 			ProjectsRoot:     projects,
@@ -218,14 +248,16 @@ var _ = Describe("ClassifySessionState", func() {
 		mtime := libtime.DateTime(info.ModTime()).UTC()
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
-			SessionID:    sessionID,
-			ProjectDir:   projectDir,
-			ProjectsRoot: projects,
-			Now:          mtime.Add(libtime.Duration(session.DefaultLiveWindow)),
-			LiveWindow:   session.DefaultLiveWindow,
+			TranscriptMtime: diskProbe,
+			SessionID:       sessionID,
+			ProjectDir:      projectDir,
+			ProjectsRoot:    projects,
+			Now:             mtime.Add(libtime.Duration(session.DefaultLiveWindow)),
+			LiveWindow:      session.DefaultLiveWindow,
 		})).To(Equal(session.SessionStateLive))
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:  diskProbe,
 			SessionID:        sessionID,
 			ProjectDir:       projectDir,
 			ProjectsRoot:     projects,
@@ -281,7 +313,7 @@ var _ = Describe("ClassifySessionState", func() {
 			})).To(Equal(session.SessionStateIndeterminate))
 		})
 
-		It("keeps today's behaviour when no probe is injected", func() {
+		It("reads a nil probe as no transcript signal, not as quiet", func() {
 			writeTranscript(projectDir, sessionID, 30*time.Second)
 
 			Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
@@ -290,7 +322,7 @@ var _ = Describe("ClassifySessionState", func() {
 				ProjectsRoot: projects,
 				Now:          nowUTC(),
 				LiveWindow:   session.DefaultLiveWindow,
-			})).To(Equal(session.SessionStateLive))
+			})).To(Equal(session.SessionStateIndeterminate))
 		})
 	})
 
@@ -298,11 +330,12 @@ var _ = Describe("ClassifySessionState", func() {
 		Expect(os.MkdirAll(projects, 0o750)).To(Succeed())
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
-			SessionID:    sessionID,
-			ProjectDir:   filepath.Join(projects, "-vault"),
-			ProjectsRoot: projects,
-			Now:          nowUTC(),
-			LiveWindow:   session.DefaultLiveWindow,
+			TranscriptMtime: diskProbe,
+			SessionID:       sessionID,
+			ProjectDir:      filepath.Join(projects, "-vault"),
+			ProjectsRoot:    projects,
+			Now:             nowUTC(),
+			LiveWindow:      session.DefaultLiveWindow,
 		})).To(Equal(session.SessionStateIndeterminate))
 	})
 
@@ -310,6 +343,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 3*time.Hour)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:    diskProbe,
 			SessionID:          sessionID,
 			ProjectDir:         projectDir,
 			ProjectsRoot:       projects,
@@ -324,6 +358,7 @@ var _ = Describe("ClassifySessionState", func() {
 		Expect(os.MkdirAll(projects, 0o750)).To(Succeed())
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:    diskProbe,
 			SessionID:          sessionID,
 			ProjectDir:         filepath.Join(projects, "-vault"),
 			ProjectsRoot:       projects,
@@ -337,6 +372,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 3*time.Hour)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:    diskProbe,
 			SessionID:          sessionID,
 			ProjectDir:         projectDir,
 			ProjectsRoot:       projects,
@@ -351,6 +387,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 3*time.Hour)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:    diskProbe,
 			SessionID:          sessionID,
 			ProjectDir:         projectDir,
 			ProjectsRoot:       projects,
@@ -366,6 +403,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 30*time.Second)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:    diskProbe,
 			SessionID:          sessionID,
 			ProjectDir:         projectDir,
 			ProjectsRoot:       projects,
@@ -381,6 +419,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 3*time.Hour)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:    diskProbe,
 			SessionID:          sessionID,
 			ProjectDir:         projectDir,
 			ProjectsRoot:       projects,
@@ -397,6 +436,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, freshID, 30*time.Second)
 
 		base := session.ClassifyParams{
+			TranscriptMtime:    diskProbe,
 			ProjectDir:         projectDir,
 			ProjectsRoot:       projects,
 			Now:                nowUTC(),
@@ -417,6 +457,7 @@ var _ = Describe("ClassifySessionState", func() {
 		writeTranscript(projectDir, sessionID, 3*time.Hour)
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:  diskProbe,
 			SessionID:        sessionID,
 			ProjectDir:       projectDir,
 			ProjectsRoot:     projects,
@@ -428,9 +469,10 @@ var _ = Describe("ClassifySessionState", func() {
 
 	It("keeps a headless --session-id process live", func() {
 		writeTranscript(projectDir, freshID, 3*time.Hour)
-		liveIDs := session.ParseLiveSessionIDs(psHeadless)
+		liveIDs := []string{freshID}
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
+			TranscriptMtime:  diskProbe,
 			SessionID:        freshID,
 			ProjectDir:       projectDir,
 			ProjectsRoot:     projects,
@@ -444,11 +486,12 @@ var _ = Describe("ClassifySessionState", func() {
 		Expect(os.MkdirAll(projects, 0o750)).To(Succeed())
 
 		Expect(session.ClassifySessionState(ctx, session.ClassifyParams{
-			SessionID:    sessionID,
-			ProjectDir:   filepath.Join(projects, "-vault"),
-			ProjectsRoot: projects,
-			Now:          nowUTC(),
-			LiveWindow:   session.DefaultLiveWindow,
+			TranscriptMtime: diskProbe,
+			SessionID:       sessionID,
+			ProjectDir:      filepath.Join(projects, "-vault"),
+			ProjectsRoot:    projects,
+			Now:             nowUTC(),
+			LiveWindow:      session.DefaultLiveWindow,
 		})).To(Equal(session.SessionStateIndeterminate))
 	})
 })

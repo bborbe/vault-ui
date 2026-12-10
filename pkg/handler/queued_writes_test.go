@@ -224,7 +224,6 @@ func newQueuedFixture() *queuedFixture {
 		Publisher: websocket.NewMutationPublisher(f.manager),
 		Queue:     f.queue,
 		Clock:     libtime.NewCurrentDateTime(),
-		HomeDir:   GinkgoT().TempDir(),
 	})
 
 	staticFS := fstest.MapFS{

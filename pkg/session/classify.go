@@ -42,9 +42,10 @@ type ClassifyParams struct {
 	// about the session, and recency then remains the only signal.
 	SeenSessionIDs []string
 
-	// TranscriptMtime probes the session transcript; nil means
-	// activity.TranscriptMtime. The board passes its cached probe so a request
-	// never touches the filesystem.
+	// TranscriptMtime probes the session transcript. A nil probe means "no
+	// transcript signal": the classification is indeterminate rather than quiet,
+	// because a missing probe cannot prove the session ended. The board passes
+	// its cached probe so a request never touches the filesystem.
 	TranscriptMtime activity.TranscriptMtimeGetter
 }
 
@@ -76,7 +77,8 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 
 	probe := params.TranscriptMtime
 	if probe == nil {
-		probe = activity.TranscriptMtime
+		// No transcript signal: neither "live" nor "quiet" can be concluded.
+		return SessionStateIndeterminate
 	}
 	mtime := probe(ctx, params.SessionID, params.ProjectDir, params.ProjectsRoot)
 	if mtime == nil {

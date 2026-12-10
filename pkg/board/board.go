@@ -228,11 +228,13 @@ func New(deps Deps) Board {
 }
 
 // transcriptProbe returns the transcript probe the board classifies with. A nil
-// Sessions dependency keeps the direct-probe behaviour, so a board built
-// without a snapshot still works.
+// Sessions dependency answers nil — "no transcript signal" — so a board built
+// without a snapshot still works and no request reaches for a deleted default.
 func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
 	if b.sessions == nil {
-		return activity.TranscriptMtime
+		return func(context.Context, string, string, string) *libtime.DateTime {
+			return nil
+		}
 	}
 	return b.sessions.TranscriptMtime
 }

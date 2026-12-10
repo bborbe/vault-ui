@@ -6,16 +6,11 @@ package sessionsnapshot_test
 
 import (
 	"context"
-	"errors"
-	"io"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/golang/glog"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -38,30 +33,26 @@ const (
 // the wall clock.
 var baseTime = time.Date(2026, time.October, 4, 12, 0, 0, 0, time.UTC)
 
-// psLine renders a `ps` row for a live claude process pinned to sessionID.
-func psLine(sessionID string) string {
-	return "claude --resume " + sessionID
+// countingLiveIDs counts live-id reads and returns a settable set. An unknown
+// read is "cannot tell": the wrapper could not be reached.
+type countingLiveIDs struct {
+	mu      sync.Mutex
+	calls   int
+	ids     []string
+	unknown bool
 }
 
-// countingScanner counts `ps` scans and returns a settable output/error.
-type countingScanner struct {
-	mu     sync.Mutex
-	calls  int
-	output string
-	err    error
+func (l *countingLiveIDs) LiveSessionIDs(_ context.Context) ([]string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls++
+	return append([]string{}, l.ids...), !l.unknown
 }
 
-func (s *countingScanner) Scan(_ context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.calls++
-	return s.output, s.err
-}
-
-func (s *countingScanner) callCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.calls
+func (l *countingLiveIDs) callCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.calls
 }
 
 // countingRegistry counts live-session reads and returns a settable set. A set
@@ -107,7 +98,7 @@ func (c *mutableClock) Now() libtime.DateTime { return c.now }
 
 // newSnapshot builds a snapshot over the given fakes with a fixed clock.
 func newSnapshot(
-	scanner *countingScanner,
+	liveIDs *countingLiveIDs,
 	registry *countingRegistry,
 	probe *countingProbe,
 	clock libtime.CurrentDateTimeGetter,
@@ -115,7 +106,7 @@ func newSnapshot(
 ) sessionsnapshot.Snapshot {
 	return sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
 		Registry: registry.Get,
-		Scanner:  scanner.Scan,
+		LiveIDs:  liveIDs,
 		Probe:    probe.Probe,
 		Clock:    clock,
 		Waiter:   waiter,
@@ -128,30 +119,10 @@ func fixedClock() libtime.CurrentDateTimeGetter {
 	})
 }
 
-// captureStderr runs fn with os.Stderr redirected into a pipe and returns what
-// was written. glog's stderr sink resolves os.Stderr at write time, so an
-// error-level line lands in the pipe.
-func captureStderr(fn func()) string {
-	old := os.Stderr
-	reader, writer, err := os.Pipe()
-	Expect(err).NotTo(HaveOccurred())
-	os.Stderr = writer
-
-	fn()
-	glog.Flush()
-	Expect(writer.Close()).To(Succeed())
-	os.Stderr = old
-
-	data, err := io.ReadAll(reader)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(reader.Close()).To(Succeed())
-	return string(data)
-}
-
 var _ = Describe("SessionSnapshot", func() {
 	var (
 		ctx      context.Context
-		scanner  *countingScanner
+		liveIDs  *countingLiveIDs
 		registry *countingRegistry
 		probe    *countingProbe
 		snapshot sessionsnapshot.Snapshot
@@ -159,16 +130,16 @@ var _ = Describe("SessionSnapshot", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		scanner = &countingScanner{output: psLine(liveSessionID)}
+		liveIDs = &countingLiveIDs{ids: []string{liveSessionID}}
 		registry = &countingRegistry{sessions: []heartbeat.Session{{ID: otherID}}}
 		probe = &countingProbe{}
-		snapshot = newSnapshot(scanner, registry, probe, fixedClock(), nil)
+		snapshot = newSnapshot(liveIDs, registry, probe, fixedClock(), nil)
 	})
 
-	It("reads the registry and the process table once per refresh", func() {
+	It("reads the registry and the live ids once per refresh", func() {
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 
-		Expect(scanner.callCount()).To(Equal(1))
+		Expect(liveIDs.callCount()).To(Equal(1))
 		Expect(registry.calls).To(Equal(1))
 		Expect(snapshot.ResumeSessionIDs(ctx)).To(Equal([]string{liveSessionID}))
 		Expect(snapshot.RegistrySessionIDs(ctx)).To(Equal([]string{otherID}))
@@ -192,6 +163,18 @@ var _ = Describe("SessionSnapshot", func() {
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 		Expect(snapshot.LiveIDsKnown()).To(BeTrue())
 		Expect(snapshot.RegistrySessionIDs(ctx)).To(ConsistOf(otherID, liveSessionID))
+	})
+
+	It("keeps the previous live ids when the wrapper cannot be reached", func() {
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+		Expect(snapshot.ResumeSessionIDs(ctx)).To(Equal([]string{liveSessionID}))
+
+		liveIDs.unknown = true
+		liveIDs.ids = []string{}
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+
+		// A wrapper outage is "cannot tell", not "nothing is live".
+		Expect(snapshot.ResumeSessionIDs(ctx)).To(Equal([]string{liveSessionID}))
 	})
 
 	It("returns non-nil, non-aliasing slices", func() {
@@ -260,20 +243,20 @@ var _ = Describe("SessionSnapshot", func() {
 		Expect(snapshot.Generation()).To(Equal(uint64(0)))
 	})
 
-	// AC2: a request path read spawns no `ps`. N reads between refreshes add
-	// exactly zero scans; the count rises only across a refresh.
-	It("spawns no ps scan on the read path (AC2)", func() {
+	// AC2: a request path read does no live-id read. N reads between refreshes
+	// add exactly zero reads; the count rises only across a refresh.
+	It("does no live-id read on the read path (AC2)", func() {
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
-		Expect(scanner.callCount()).To(Equal(1))
+		Expect(liveIDs.callCount()).To(Equal(1))
 
 		for range 50 {
 			snapshot.ResumeSessionIDs(ctx)
 			snapshot.RegistrySessionIDs(ctx)
 		}
-		Expect(scanner.callCount()).To(Equal(1))
+		Expect(liveIDs.callCount()).To(Equal(1))
 
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
-		Expect(scanner.callCount()).To(Equal(2))
+		Expect(liveIDs.callCount()).To(Equal(2))
 	})
 
 	It("refreshes only when the snapshot has been read since the last refresh (AC4)", func() {
@@ -301,9 +284,9 @@ var _ = Describe("SessionSnapshot", func() {
 			// refreshing forever, which these catch.
 			switch next {
 			case 3: // about to perform the phase-2 read
-				Expect(scanner.callCount()).To(Equal(1))
+				Expect(liveIDs.callCount()).To(Equal(1))
 			case 6: // about to perform the phase-3 read
-				Expect(scanner.callCount()).To(Equal(2))
+				Expect(liveIDs.callCount()).To(Equal(2))
 			}
 			if step := steps[next]; step != nil {
 				step()
@@ -312,9 +295,9 @@ var _ = Describe("SessionSnapshot", func() {
 			return nil
 		})
 
-		running = newSnapshot(scanner, registry, probe, fixedClock(), waiter)
+		running = newSnapshot(liveIDs, registry, probe, fixedClock(), waiter)
 		Expect(running.Run(ctx)).To(Succeed())
-		Expect(scanner.callCount()).To(Equal(3))
+		Expect(liveIDs.callCount()).To(Equal(3))
 
 		Expect(durations).To(HaveLen(len(steps) + 1))
 		for _, duration := range durations {
@@ -322,8 +305,8 @@ var _ = Describe("SessionSnapshot", func() {
 		}
 	})
 
-	// AC5: the demand gate did not move the `ps` spawn onto the read path.
-	It("spawns no ps scan on the board read path (AC5)", func() {
+	// AC5: the demand gate did not move the live-id read onto the read path.
+	It("does no live-id read on the board read path (AC5)", func() {
 		service := newSnapshotBoard(snapshot)
 
 		_, err := service.ListTasks(ctx, board.TaskQuery{UpcomingHours: 8})
@@ -331,52 +314,24 @@ var _ = Describe("SessionSnapshot", func() {
 		_, err = service.ListGoals(ctx, board.GoalQuery{})
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(scanner.callCount()).To(Equal(0))
+		Expect(liveIDs.callCount()).To(Equal(0))
 
 		// Positive control: the same recorder is non-zero after an explicit
-		// refresh, proving it can see a scan at all.
+		// refresh, proving it can see a read at all.
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
-		Expect(scanner.callCount()).To(Equal(1))
+		Expect(liveIDs.callCount()).To(Equal(1))
 	})
 
-	It("keeps the previous values when a refresh fails", func() {
-		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
-		before := snapshot.Generation()
-
-		cause := errors.New("ps exploded")
-		scanner.err = cause
-
-		var returned error
-		output := captureStderr(func() {
-			returned = snapshot.RefreshOnce(ctx)
-		})
-
-		Expect(returned).To(HaveOccurred())
-		Expect(errors.Is(returned, cause)).To(BeTrue())
-		Expect(output).To(ContainSubstring("refresh failed"))
-		Expect(output).To(ContainSubstring(sessionsnapshot.SessionRefreshInterval.String()))
-		Expect(output).To(ContainSubstring("ps exploded"))
-
-		// The previous values stay served and Generation does not advance.
-		Expect(snapshot.RegistrySessionIDs(ctx)).To(Equal([]string{otherID}))
-		Expect(snapshot.ResumeSessionIDs(ctx)).To(Equal([]string{liveSessionID}))
-		Expect(snapshot.Generation()).To(Equal(before))
-	})
-
-	It("advances Generation by one per successful refresh only", func() {
+	It("advances Generation by one per refresh", func() {
 		Expect(snapshot.Generation()).To(Equal(uint64(0)))
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 		Expect(snapshot.Generation()).To(Equal(uint64(1)))
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 		Expect(snapshot.Generation()).To(Equal(uint64(2)))
-
-		scanner.err = errors.New("boom")
-		Expect(snapshot.RefreshOnce(ctx)).NotTo(Succeed())
-		Expect(snapshot.Generation()).To(Equal(uint64(2)))
 	})
 
 	Describe("SyncRegistry", func() {
-		It("swaps in the store listing and advances Generation without a ps scan", func() {
+		It("swaps in the store listing and advances Generation without a live-id read", func() {
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 			before := snapshot.Generation()
 
@@ -384,12 +339,12 @@ var _ = Describe("SessionSnapshot", func() {
 			registry.seen = []string{"resumed", otherID}
 			snapshot.SyncRegistry(ctx)
 
-			Expect(scanner.callCount()).To(Equal(1))
+			Expect(liveIDs.callCount()).To(Equal(1))
 			Expect(snapshot.Generation()).To(Equal(before + 1))
 			Expect(snapshot.RegistrySessionIDs(ctx)).To(Equal([]string{"resumed"}))
 			Expect(snapshot.RegistryLocation(ctx, "resumed")).To(Equal("headless"))
 			Expect(snapshot.SeenSessionIDs(ctx)).To(Equal([]string{"resumed", otherID}))
-			// The resume ids belong to the last ps scan and are kept.
+			// The live ids belong to the last refresh and are kept.
 			Expect(snapshot.ResumeSessionIDs(ctx)).To(Equal([]string{liveSessionID}))
 		})
 
@@ -412,16 +367,16 @@ var _ = Describe("SessionSnapshot", func() {
 					return context.Canceled
 				}
 				// A board read demands a refresh; a sync in between must not
-				// consume it, or the resume ids would go stale.
+				// consume it, or the live ids would go stale.
 				_ = running.RegistrySessionIDs(ctx)
 				running.SyncRegistry(ctx)
 				return nil
 			})
 
-			running = newSnapshot(scanner, registry, probe, fixedClock(), waiter)
+			running = newSnapshot(liveIDs, registry, probe, fixedClock(), waiter)
 			Expect(running.Run(ctx)).To(Succeed())
 			// The startup refresh, then the demanded tick.
-			Expect(scanner.callCount()).To(Equal(2))
+			Expect(liveIDs.callCount()).To(Equal(2))
 		})
 	})
 
@@ -439,6 +394,16 @@ var _ = Describe("SessionSnapshot", func() {
 		It("returns nil for a blank session id without probing", func() {
 			Expect(snapshot.TranscriptMtime(ctx, "", projectDir, projectsRoot)).To(BeNil())
 			Expect(probe.callCount()).To(Equal(0))
+		})
+
+		It("returns nil when no probe is configured", func() {
+			bare := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
+				Registry: registry.Get,
+				LiveIDs:  liveIDs,
+				Clock:    fixedClock(),
+			})
+			Expect(bare.RefreshOnce(ctx)).To(Succeed())
+			Expect(bare.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)).To(BeNil())
 		})
 
 		It("probes a missing transcript once per refresh window and caches the nil", func() {
@@ -469,7 +434,7 @@ var _ = Describe("SessionSnapshot", func() {
 
 		It("probes again after a refresh publishes a new window", func() {
 			clock := &mutableClock{now: libtime.DateTime(baseTime).UTC()}
-			snapshot = newSnapshot(scanner, registry, probe, clock, nil)
+			snapshot = newSnapshot(liveIDs, registry, probe, clock, nil)
 			probe.value = libtime.DateTime(baseTime.Add(-time.Minute)).UTC().Ptr()
 
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
@@ -480,96 +445,6 @@ var _ = Describe("SessionSnapshot", func() {
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 			snapshot.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)
 			Expect(probe.callCount()).To(Equal(2))
-		})
-
-		It("resolves through the projects-root listing when no probe is injected", func() {
-			tmp := GinkgoT().TempDir()
-			root := filepath.Join(tmp, "projects")
-			Expect(os.MkdirAll(filepath.Join(root, "-vault"), 0o750)).To(Succeed())
-			path := filepath.Join(root, "-vault", liveSessionID+".jsonl")
-			Expect(os.WriteFile(path, []byte("{}\n"), 0o600)).To(Succeed())
-
-			bare := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
-				Registry: registry.Get,
-				Scanner:  scanner.Scan,
-				Clock:    fixedClock(),
-			})
-			Expect(bare.RefreshOnce(ctx)).To(Succeed())
-
-			// A projectDir holding no transcript, so the lookup falls through to
-			// the epoch's listing rather than resolving on the direct stat —
-			// the branch that would otherwise never run here.
-			missing := filepath.Join(tmp, "no-such-project")
-			Expect(bare.TranscriptMtime(ctx, liveSessionID, missing, root)).NotTo(BeNil())
-			Expect(bare.TranscriptMtime(ctx, "no-such-session", missing, root)).To(BeNil())
-		})
-
-		It("reuses the epoch's listing and drops it on the next refresh", func() {
-			tmp := GinkgoT().TempDir()
-			root := filepath.Join(tmp, "projects")
-			Expect(os.MkdirAll(filepath.Join(root, "-vault"), 0o750)).To(Succeed())
-			missing := filepath.Join(tmp, "no-such-project")
-
-			// A clock the spec advances: the per-session verdict cache expires
-			// against refreshedAt, so a fixed clock would keep one epoch open
-			// for the whole spec and hide the refresh.
-			clock := &mutableClock{now: libtime.DateTime(baseTime).UTC()}
-			bare := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
-				Registry: registry.Get,
-				Scanner:  scanner.Scan,
-				Clock:    clock,
-			})
-			Expect(bare.RefreshOnce(ctx)).To(Succeed())
-
-			// Build the epoch's listing first: it is taken lazily on the first
-			// lookup, so a file written before that point is legitimately in it.
-			Expect(bare.TranscriptMtime(ctx, "no-such-session", missing, root)).To(BeNil())
-
-			// A transcript written after the listing was taken is not seen: one
-			// listing serves the whole epoch, which is what makes the lookup
-			// cheap rather than a re-read of the projects root per session.
-			Expect(os.WriteFile(
-				filepath.Join(root, "-vault", otherID+".jsonl"), []byte("{}\n"), 0o600,
-			)).To(Succeed())
-			Expect(bare.TranscriptMtime(ctx, otherID, missing, root)).To(BeNil())
-
-			// A refresh drops the listing with the epoch, so the same lookup
-			// finds it now — the freshness half of the same contract, and the
-			// guard against trading a dead session's verdict for speed.
-			clock.now = libtime.DateTime(baseTime.Add(time.Minute)).UTC()
-			Expect(bare.RefreshOnce(ctx)).To(Succeed())
-			Expect(bare.TranscriptMtime(ctx, otherID, missing, root)).NotTo(BeNil())
-		})
-
-		It("does not cache a listing abandoned by a cancelled request", func() {
-			tmp := GinkgoT().TempDir()
-			root := filepath.Join(tmp, "projects")
-			Expect(os.MkdirAll(filepath.Join(root, "-vault"), 0o750)).To(Succeed())
-			Expect(os.WriteFile(
-				filepath.Join(root, "-vault", liveSessionID+".jsonl"), []byte("{}\n"), 0o600,
-			)).To(Succeed())
-			missing := filepath.Join(tmp, "no-such-project")
-
-			bare := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
-				Registry: registry.Get,
-				Scanner:  scanner.Scan,
-				Clock:    fixedClock(),
-			})
-			Expect(bare.RefreshOnce(ctx)).To(Succeed())
-
-			// A request cancelled while the listing is being built. This is
-			// reachable in production: /api/goals passes a cancellable
-			// per-request context straight down to the probe, unlike /api/tasks,
-			// whose build detaches cancellation.
-			cancelled, cancel := context.WithCancel(ctx)
-			cancel()
-			Expect(bare.TranscriptMtime(cancelled, otherID, missing, root)).To(BeNil())
-
-			// A later live request must still resolve. A different session id,
-			// so the per-session verdict cache cannot mask the index: if the
-			// truncated listing had been published for the epoch, this lookup
-			// would take the cached path and report a present session absent.
-			Expect(bare.TranscriptMtime(ctx, liveSessionID, missing, root)).NotTo(BeNil())
 		})
 	})
 
@@ -587,9 +462,9 @@ var _ = Describe("SessionSnapshot", func() {
 			service := newSnapshotBoard(snapshot)
 			Expect(classifyFirstTask(ctx, service)).To(Equal("live"))
 
-			// The session ends: it leaves the registry and the process table.
+			// The session ends: it leaves the registry and the live set.
 			registry.sessions = []heartbeat.Session{}
-			scanner.output = ""
+			liveIDs.ids = nil
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 
 			Expect(snapshot.RegistrySessionIDs(ctx)).To(BeEmpty())

@@ -60,3 +60,34 @@ func (w *wrapperLiveIDs) LiveSessionIDs(ctx context.Context) ([]string, bool) {
 	}
 	return ids, true
 }
+
+// NewWrapperLiveNames returns a live-name source backed by claude-wrapper's
+// liveness endpoint. It maps a live session's name to its id, which is what the
+// cleanup sweep's title-based re-bind needs; the ids-only LiveIDs source cannot
+// answer that question. A name carried by more than one live session is omitted,
+// because an ambiguous title must never bind a card to one of them. A wrapper
+// error yields an empty, non-nil map — "nothing is live", which the sweep reads
+// as "do not re-bind".
+func NewWrapperLiveNames(client wrapperapi.Client) func(ctx context.Context) map[string]string {
+	return func(ctx context.Context) map[string]string {
+		entries, err := client.Liveness(ctx)
+		if err != nil {
+			glog.V(4).Infof("[Session] Cannot read wrapper liveness: %v", err)
+			return map[string]string{}
+		}
+		byName := map[string][]string{}
+		for _, entry := range entries {
+			if entry.Liveness != wrapperapi.LivenessLive || entry.Name == "" {
+				continue
+			}
+			byName[entry.Name] = append(byName[entry.Name], entry.SessionID)
+		}
+		names := make(map[string]string, len(byName))
+		for name, ids := range byName {
+			if len(ids) == 1 {
+				names[name] = ids[0]
+			}
+		}
+		return names
+	}
+}

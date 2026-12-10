@@ -69,7 +69,8 @@ func execute(ctx context.Context) error {
 	}
 	configPath := factory.CreateVaultUIConfigPath(homeDir)
 
-	paneResolver := factory.CreatePaneResolver(homeDir)
+	wrapperClient := factory.CreateWrapperClient()
+	paneResolver := factory.CreatePaneResolver(wrapperClient)
 	launches := launchregistry.NewRegistry()
 	// One session-lock registry for the process: the API's set_task_session and
 	// the cleanup sweep's re-bind write must share it to share the critical
@@ -80,7 +81,7 @@ func execute(ctx context.Context) error {
 	// is handed to anything that publishes.
 	manager := factory.CreateNotifyingManager(factory.CreateConnectionManager(), hub)
 	sessionState := factory.CreateSessionState()
-	sessionSnapshot := factory.CreateSessionSnapshot(sessionState)
+	sessionSnapshot := factory.CreateSessionSnapshot(sessionState, wrapperClient)
 	heartbeatStore := factory.CreateHeartbeatStore()
 	writeQueue := factory.CreateWriteQueue()
 	client := vaultapi.New(vaultapi.ConfigFromEnv())
@@ -98,8 +99,8 @@ func execute(ctx context.Context) error {
 		return errors.Wrap(ctx, err, "root frontend dist")
 	}
 	apiHandler := factory.CreateAPIHandler(
-		loader, configPath, paneResolver, launches, locks, homeDir, readiness, manager,
-		hub, sessionSnapshot, writeQueue, vaultSource, holds, flaggedStates, dist,
+		loader, configPath, wrapperClient, paneResolver, launches, locks, homeDir, readiness,
+		manager, hub, sessionSnapshot, writeQueue, vaultSource, holds, flaggedStates, dist,
 	)
 
 	limit, err := fdlimit.Raise(ctx)
@@ -133,7 +134,7 @@ func execute(ctx context.Context) error {
 		holds.Run,
 		flaggedStates.Run,
 		factory.CreateCleanupSweep(
-			loader, configPath, launches, locks, homeDir, client,
+			loader, configPath, launches, locks, homeDir, client, wrapperClient,
 		),
 		writeQueue.Consume,
 		factory.CreateHTTPServer(factory.CreateAdminListen(), readiness),

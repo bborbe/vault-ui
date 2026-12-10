@@ -24,6 +24,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/mutations/mocks"
+	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
@@ -45,25 +46,14 @@ const (
 	uuidTwo      = "22222222-2222-2222-2222-222222222222"
 )
 
-// fakePane resolves every session to a fixed pane.
-type fakePane struct {
-	paneID string
-	found  bool
-}
-
-func (p fakePane) Resolve(context.Context, string) (string, bool) { return p.paneID, p.found }
-
 // fakeJump records the jump.
 type fakeJump struct {
-	token     string
-	hasToken  bool
-	performed string
+	sessionID string
 	err       error
 }
 
-func (j *fakeJump) ReadToken() (string, bool) { return j.token, j.hasToken }
-func (j *fakeJump) Perform(_ context.Context, paneID, _ string) error {
-	j.performed = paneID
+func (j *fakeJump) Jump(_ context.Context, sessionID string) error {
+	j.sessionID = sessionID
 	return j.err
 }
 
@@ -84,7 +74,6 @@ type harness struct {
 	publisher *mocks.EventPublisher
 	refresher *mocks.Refresher
 	launch    launchregistry.Registry
-	pane      *fakePane
 	jump      *fakeJump
 	signaler  *fakeSignaler
 	config    vaultconfig.Config
@@ -178,8 +167,7 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 	launch := launchregistry.NewRegistry()
 	publisher := &mocks.EventPublisher{}
 	refresher := &mocks.Refresher{}
-	pane := &fakePane{paneID: "pane-1", found: true}
-	jump := &fakeJump{token: "tok", hasToken: true}
+	jump := &fakeJump{}
 	signaler := &fakeSignaler{}
 
 	cfgPtr := &cfg
@@ -195,9 +183,7 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 		Clock:     libtime.NewCurrentDateTime(),
 		Scanner:   session.ProcessScanner(noScanner),
 		Signaler:  signaler,
-		Pane:      pane,
 		Jump:      jump,
-		HomeDir:   dir,
 		WatcherNames: func(context.Context) []string {
 			return []string{"personal"}
 		},
@@ -208,7 +194,6 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 		publisher: publisher,
 		refresher: refresher,
 		launch:    launch,
-		pane:      pane,
 		jump:      jump,
 		signaler:  signaler,
 		config:    cfg,
@@ -340,9 +325,7 @@ func newStarterHarnessWith(
 		Clock:     libtime.NewCurrentDateTime(),
 		Scanner:   session.ProcessScanner(noScanner),
 		Signaler:  &fakeSignaler{},
-		Pane:      h.pane,
 		Jump:      h.jump,
-		HomeDir:   h.dir,
 	})
 	return h
 }
@@ -360,9 +343,7 @@ func (h *harness) withQueue(q mutations.WriteQueue) mutations.Service {
 		Clock:     libtime.NewCurrentDateTime(),
 		Scanner:   session.ProcessScanner(noScanner),
 		Signaler:  &fakeSignaler{},
-		Pane:      h.pane,
 		Jump:      h.jump,
-		HomeDir:   h.dir,
 	})
 }
 
@@ -414,9 +395,7 @@ func (h *harness) withSignalingScanner() mutations.Service {
 			return "40794 claude --settings {} --model x --resume " + uuidOne + "\n", nil
 		}),
 		Signaler: h.signaler,
-		Pane:     h.pane,
 		Jump:     h.jump,
-		HomeDir:  h.dir,
 	})
 }
 
@@ -432,9 +411,7 @@ func (h *harness) withOps(ops mutations.OpsFactory) mutations.Service {
 		Clock:     libtime.NewCurrentDateTime(),
 		Scanner:   session.ProcessScanner(noScanner),
 		Signaler:  h.signaler,
-		Pane:      h.pane,
 		Jump:      h.jump,
-		HomeDir:   h.dir,
 	})
 }
 
@@ -1084,14 +1061,9 @@ var _ = Describe("Mutation service edge branches", func() {
 			Expect(httpStatus(h.service.JumpTask(ctx, "personal", "Missing", true))).To(Equal(404))
 		})
 
-		It("409s when no pane resolves", func() {
-			h.pane.found = false
+		It("409s when the session has no pane", func() {
+			h.jump.err = pane.ErrNoPane
 			Expect(httpStatus(h.service.JumpTask(ctx, "personal", taskTwoID, true))).To(Equal(409))
-		})
-
-		It("503s when the jump credential is unreadable", func() {
-			h.jump.hasToken = false
-			Expect(httpStatus(h.service.JumpTask(ctx, "personal", taskTwoID, true))).To(Equal(503))
 		})
 
 		It("502s when the jump server is unreachable", func() {
@@ -1689,7 +1661,6 @@ var _ = Describe("SetTaskSession queued write failures", func() {
 			Publisher: h.publisher,
 			Queue:     h.queue,
 			Clock:     libtime.NewCurrentDateTime(),
-			HomeDir:   h.dir,
 		})
 	}
 
@@ -2037,7 +2008,6 @@ var _ = Describe("UpdateTaskPhase answer ordering", func() {
 			Publisher: h.publisher,
 			Queue:     h.queue,
 			Clock:     libtime.NewCurrentDateTime(),
-			HomeDir:   h.dir,
 		})
 	}
 
