@@ -62,11 +62,12 @@ type EventPublisher func(name string, data []byte)
 // reconnect from the last applied sequence, so a dropped stream never loses a
 // row it had already applied.
 type EventStream struct {
-	source  *Source
-	publish EventPublisher
-	baseURL string
-	http    *http.Client
-	lastSeq int64
+	source        *Source
+	publish       EventPublisher
+	baseURL       string
+	http          *http.Client
+	gatewaySecret string
+	lastSeq       int64
 }
 
 // NewEventStream returns an EventStream reading from cfg.BaseURL. Its HTTP
@@ -75,9 +76,10 @@ type EventStream struct {
 func NewEventStream(source *Source, publish EventPublisher, cfg Config) *EventStream {
 	base, parseErr := url.Parse(cfg.BaseURL)
 	return &EventStream{
-		source:  source,
-		publish: publish,
-		baseURL: cfg.BaseURL,
+		source:        source,
+		publish:       publish,
+		baseURL:       cfg.BaseURL,
+		gatewaySecret: cfg.GatewaySecret,
 		http: &http.Client{
 			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 				if parseErr != nil || base == nil || req.URL.Host != base.Host {
@@ -203,6 +205,15 @@ func (e *EventStream) retryFailedLoad(ctx context.Context) error {
 	}
 }
 
+// authorize attaches the gateway secret to a request. The stream builds its own
+// requests rather than going through client, so it repeats the step — without it
+// vault-api answers 401 and the stream drops every reconnect.
+func (e *EventStream) authorize(req *http.Request) {
+	if e.gatewaySecret != "" {
+		req.Header.Set(GatewaySecretHeader, e.gatewaySecret)
+	}
+}
+
 // fetchSeq reads GET /api/v1/events/seq under a short timeout.
 func (e *EventStream) fetchSeq(ctx context.Context) (int64, error) {
 	seqCtx, cancel := context.WithTimeout(ctx, seqTimeout)
@@ -211,6 +222,7 @@ func (e *EventStream) fetchSeq(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, errors.Wrapf(ctx, err, "build seq request")
 	}
+	e.authorize(req)
 	resp, err := e.http.Do(req)
 	if err != nil {
 		return 0, errors.Wrapf(ctx, err, "read seq")
@@ -238,6 +250,7 @@ func (e *EventStream) stream(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, errors.Wrapf(ctx, err, "build events request")
 	}
+	e.authorize(req)
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := e.http.Do(req)
 	if err != nil {

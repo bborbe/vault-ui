@@ -345,6 +345,31 @@ var _ = Describe("EventStream", func() {
 		Expect(stream.lastSeq).To(Equal(int64(4)))
 	})
 
+	It("sends the gateway secret on both the seq and the stream request", func() {
+		var seqSecret, streamSecret string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/events/seq") {
+				seqSecret = r.Header.Get(GatewaySecretHeader)
+				_, _ = w.Write([]byte(`{"seq":1}`))
+				return
+			}
+			streamSecret = r.Header.Get(GatewaySecretHeader)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+		stream := NewEventStream(
+			nil, func(string, []byte) {}, Config{BaseURL: srv.URL, GatewaySecret: "shared-secret"},
+		)
+
+		// Without the header vault-api answers 401 on both calls and the stream
+		// drops every reconnect, which the board renders as "unavailable".
+		_, err := stream.fetchSeq(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		_, _ = stream.stream(context.Background())
+		Expect(seqSecret).To(Equal("shared-secret"))
+		Expect(streamSecret).To(Equal("shared-secret"))
+	})
+
 	It("refuses a cross-host redirect", func() {
 		stream := NewEventStream(nil, func(string, []byte) {}, Config{BaseURL: "http://a.example"})
 		other := httptest.NewRequest(http.MethodGet, "http://b.example/x", nil)
