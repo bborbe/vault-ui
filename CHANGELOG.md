@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.147.0
 
 - feat: **the flagged Stop warning is the Stop button's tooltip, not a line beside it.** A flagged card's Stop button carries "Stop reopens this flagged row on the next tick" as its `title`; the visible `.stop-reopen-hint` span and its CSS rule are gone, and an unflagged card keeps the plain "Stop this session and close it" tooltip. Change set: `frontend/src/components/StopControl.tsx`, `frontend/src/components/StopControl.test.tsx`, `frontend/src/styles.css`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: 8ad3e98e-e0df-44d2-a3d1-fb90b7b4b2b2
 
