@@ -75,7 +75,7 @@ func CreateOpSet(
 		storage.NewTaskStorage(storageConfig), writer, vault.Path,
 	)
 	goalStore := vaultapi.NewGoalStorage(
-		storage.NewGoalStorage(storageConfig), writer, vault.Path,
+		storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsDir,
 	)
 	topicStore := vaultapi.NewTopicStorage(
 		storage.NewTopicStorage(storageConfig), writer, vault.Path,

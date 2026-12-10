@@ -98,14 +98,19 @@ func (s *taskStorage) ListTasksTolerant(
 }
 
 // NewGoalStorage returns a storage.GoalStorage whose writes go through w.
-func NewGoalStorage(disk storage.GoalStorage, w Writer, vaultPath string) storage.GoalStorage {
-	return &goalStorage{disk: disk, writer: w, vaultPath: vaultPath}
+// goalsDir is the vault's goals directory, used to resolve a slug to the page
+// name when the caller addressed the goal by slug.
+func NewGoalStorage(
+	disk storage.GoalStorage, w Writer, vaultPath, goalsDir string,
+) storage.GoalStorage {
+	return &goalStorage{disk: disk, writer: w, vaultPath: vaultPath, goalsDir: goalsDir}
 }
 
 type goalStorage struct {
 	disk      storage.GoalStorage
 	writer    Writer
 	vaultPath string
+	goalsDir  string
 }
 
 // WriteGoal sends the changed frontmatter to vault-api.
@@ -127,11 +132,22 @@ func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	return s.writer.PatchGoal(ctx, id, fields)
 }
 
-// FindGoalByName reads from the disk storage.
+// FindGoalByName reads from the disk storage. When the name does not resolve it
+// is retried as a slug: the board addresses a goal by slug while the file is
+// named by title, and every goal write fails at this lookup otherwise.
 func (s *goalStorage) FindGoalByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Goal, error) {
-	return s.disk.FindGoalByName(ctx, vaultPath, name)
+	goal, err := s.disk.FindGoalByName(ctx, vaultPath, name)
+	if err == nil {
+		return goal, nil
+	}
+	if resolved, ok := resolveSluggedFilename(vaultPath, s.goalsDir, name); ok {
+		if bySlug, slugErr := s.disk.FindGoalByName(ctx, vaultPath, resolved); slugErr == nil {
+			return bySlug, nil
+		}
+	}
+	return nil, err
 }
 
 // NewTopicStorage returns a storage.TopicStorage whose writes go through w.
