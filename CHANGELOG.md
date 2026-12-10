@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **a live session no longer renders a disabled Resume because its transcript is unresolvable.** `ClassifySessionState` now consults claude-wrapper's live session set before the transcript probe, so a session the wrapper reports `live` reads `live` even when `GET /api/1.0/sessions/{id}/activity` answers `transcript_mtime: null` — the answer the wrapper gives for a session whose transcript sits in a project directory other than its own cwd. Measured 2026-12-10: a running session (`liveness: live`, pid 54761) read `indeterminate`, and 474 of 490 session-bearing rows across all vaults read `indeterminate` on a board serving v0.144.0.
+- fix: the transcript probe falls back to a local scan when claude-wrapper cannot resolve the session. `activity.TranscriptMtime` (stat the project directory, then glob every project directory under `~/.claude/projects`) is restored and composed through the new `activity.NewFallbackProbe`, wired in `pkg/factory` as wrapper-probe-then-local-fallback, so a session the wrapper cannot resolve classifies `quiet`/`live` instead of `indeterminate`.
+- docs: `docs/liveness-classification.md` signal order updated — the wrapper liveness read is signal #3, ahead of the transcript probe.
+
 ## v0.144.0
 
 - refactor: **the board, the mutation service and the cleanup sweep now read session state from claude-wrapper.** The board's transcript probe is `activity.NewWrapperProbe`, its live ids come from `session.NewWrapperLiveIDs`, the pane resolver is `pane.NewWrapperResolver`, and the mutation service jumps by session id through `pane.NewWrapperJumper` (a `no-pane` answer maps to `409`, any other failure to `502`); the cleanup sweep's live-name source is the wrapper's liveness endpoint. The legacy direct reads are deleted — `activity.TranscriptMtime`/`TranscriptIndex`, the pane registry/`wezterm` resolver and jump token, and `session.ParseLiveSessionIDs`/`ParseLiveSessionNames`/`ProcessTable`/`NewProcessTable`. A nil transcript probe now means "no transcript signal" and classifies `indeterminate`. `session.NewPSScanner` and the `ParseLiveProcesses`/`ParseLaunch*` parsers stay because process termination still uses them.

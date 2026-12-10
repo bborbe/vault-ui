@@ -212,6 +212,42 @@ var _ = Describe("ClassifySessionState", func() {
 			},
 			session.SessionStateIndeterminate,
 		),
+		Entry("live-set-with-no-transcript-is-live",
+			func() session.ClassifyParams {
+				// A session claude-wrapper reports running whose transcript it cannot
+				// resolve: the wrapper's activity endpoint answers null for a session
+				// whose transcript sits in another project directory. The live set is
+				// proof of life, so the card must read live, never indeterminate — an
+				// indeterminate card offers a Resume on a running session.
+				Expect(os.MkdirAll(projects, 0o750)).To(Succeed())
+				return session.ClassifyParams{
+					TranscriptMtime:  diskProbe,
+					SessionID:        sessionID,
+					ProjectDir:       filepath.Join(projects, "-vault"),
+					ProjectsRoot:     projects,
+					Now:              nowUTC(),
+					LiveWindow:       session.DefaultLiveWindow,
+					SeenSessionIDs:   []string{sessionID},
+					ResumeSessionIDs: []string{sessionID},
+				}
+			},
+			session.SessionStateLive,
+		),
+		Entry("live-set-beats-a-nil-probe",
+			func() session.ClassifyParams {
+				// No transcript signal at all — the board's probe is absent — still
+				// cannot outrank a session the wrapper reports running.
+				return session.ClassifyParams{
+					SessionID:        sessionID,
+					ProjectDir:       projectDir,
+					ProjectsRoot:     projects,
+					Now:              nowUTC(),
+					LiveWindow:       session.DefaultLiveWindow,
+					ResumeSessionIDs: []string{sessionID},
+				}
+			},
+			session.SessionStateLive,
+		),
 	)
 
 	It("classifies a transcript written within the window as live", func() {

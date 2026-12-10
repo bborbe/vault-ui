@@ -8,6 +8,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -176,6 +178,101 @@ var _ = Describe("Activity", func() {
 
 			Expect(probe(ctx, "", "", "")).To(BeNil())
 			Expect(*requests).To(Equal(0))
+		})
+	})
+
+	Describe("NewFallbackProbe", func() {
+		fixed := func(value *libtime.DateTime, calls *int) activity.TranscriptMtimeGetter {
+			return func(_ context.Context, _, _, _ string) *libtime.DateTime {
+				*calls++
+				return value
+			}
+		}
+
+		It("answers from the primary probe without asking the fallback", func() {
+			fresh := libtime.DateTime(baseTime.Add(-30 * time.Second)).UTC()
+			primaryCalls, fallbackCalls := 0, 0
+
+			probe := activity.NewFallbackProbe(
+				fixed(fresh.Ptr(), &primaryCalls),
+				fixed(nil, &fallbackCalls),
+			)
+
+			result := probe(ctx, sessionID, "", "")
+
+			Expect(result).NotTo(BeNil())
+			Expect(result.Equal(fresh)).To(BeTrue())
+			Expect(primaryCalls).To(Equal(1))
+			Expect(fallbackCalls).To(Equal(0))
+		})
+
+		It("falls back when the primary answers nil", func() {
+			// The wrapper resolves a transcript from the session's own cwd and
+			// answers null for a session whose transcript lives elsewhere.
+			stale := libtime.DateTime(baseTime.Add(-3 * time.Hour)).UTC()
+			primaryCalls, fallbackCalls := 0, 0
+
+			probe := activity.NewFallbackProbe(
+				fixed(nil, &primaryCalls),
+				fixed(stale.Ptr(), &fallbackCalls),
+			)
+
+			result := probe(ctx, sessionID, "", "")
+
+			Expect(result).NotTo(BeNil())
+			Expect(result.Equal(stale)).To(BeTrue())
+			Expect(primaryCalls).To(Equal(1))
+			Expect(fallbackCalls).To(Equal(1))
+		})
+
+		It("returns nil when both probes answer nil", func() {
+			primaryCalls, fallbackCalls := 0, 0
+
+			probe := activity.NewFallbackProbe(
+				fixed(nil, &primaryCalls),
+				fixed(nil, &fallbackCalls),
+			)
+
+			Expect(probe(ctx, sessionID, "", "")).To(BeNil())
+			Expect(fallbackCalls).To(Equal(1))
+		})
+
+		It("ignores a nil fallback and a nil primary", func() {
+			stale := libtime.DateTime(baseTime.Add(-3 * time.Hour)).UTC()
+			calls := 0
+
+			fallbackOnly := activity.NewFallbackProbe(nil, fixed(stale.Ptr(), &calls))
+			Expect(fallbackOnly(ctx, sessionID, "", "")).NotTo(BeNil())
+
+			primaryOnly := activity.NewFallbackProbe(fixed(stale.Ptr(), &calls), nil)
+			Expect(primaryOnly(ctx, sessionID, "", "")).NotTo(BeNil())
+
+			Expect(activity.NewFallbackProbe(nil, nil)(ctx, sessionID, "", "")).To(BeNil())
+		})
+	})
+
+	Describe("TranscriptMtime", func() {
+		It("finds a transcript in a project directory other than the card's own", func() {
+			projects := GinkgoT().TempDir()
+			other := filepath.Join(projects, "-other-vault")
+			Expect(os.MkdirAll(other, 0o750)).To(Succeed())
+			path := filepath.Join(other, sessionID+".jsonl")
+			Expect(os.WriteFile(path, []byte("{}\n"), 0o600)).To(Succeed())
+
+			result := activity.TranscriptMtime(
+				ctx, sessionID, filepath.Join(projects, "-card-vault"), projects,
+			)
+
+			Expect(result).NotTo(BeNil())
+			info, err := os.Stat(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Equal(libtime.DateTime(info.ModTime()).UTC())).To(BeTrue())
+		})
+
+		It("returns nil for a session with no transcript anywhere", func() {
+			projects := GinkgoT().TempDir()
+
+			Expect(activity.TranscriptMtime(ctx, sessionID, "", projects)).To(BeNil())
 		})
 	})
 })
