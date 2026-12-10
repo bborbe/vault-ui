@@ -105,8 +105,11 @@ shared by task, goal and topic cards; it renders while the card's session is
 live and calls `POST /api/{kind}/{id}/stop`, which the wrapper serves as
 `POST /api/1.0/stop`. The endpoint clears the page's `running` field and closes
 the session; it never touches the flag. A stopped flagged row therefore has
-`running` set again by the next tick and is reopened — the Stop control says so —
-while an unflagged row stays closed.
+`running` set again by the next tick and is reopened — the Stop button's tooltip
+says so ("Stop reopens this flagged row on the next tick") — while an unflagged
+row stays closed and keeps the plain "Stop this session and close it" tooltip.
+The warning is a tooltip only: the card renders no separate line beside the
+button.
 
 The `⏹ stopped` chip is driven by the card's `stopped` field, which the board
 reads from the page through vault-cli's `isStopped`: an explicit `running: false`

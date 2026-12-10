@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **the flagged Stop warning is the Stop button's tooltip, not a line beside it.** A flagged card's Stop button carries "Stop reopens this flagged row on the next tick" as its `title`; the visible `.stop-reopen-hint` span and its CSS rule are gone, and an unflagged card keeps the plain "Stop this session and close it" tooltip. Change set: `frontend/src/components/StopControl.tsx`, `frontend/src/components/StopControl.test.tsx`, `frontend/src/styles.css`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: 8ad3e98e-e0df-44d2-a3d1-fb90b7b4b2b2
+
 ## v0.146.0
 
 - fix: **a failed session clear reports its real cause instead of `Task not found`.** `ClearTaskSession` mapped every `FrontmatterClear` error to a 404 with the missing-task text, which hid a live clear failure behind a message that names the wrong thing. `clearFailure` now keeps the 404 only for a genuine `storage.ErrNotFound` and answers 500 with the underlying error otherwise, on both the `claude_session_id` and `claude_session_started` clears. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/clear_failure_internal_test.go`, `CHANGELOG.md`. Task: 4f788872-ef97-43c6-a9b2-31ff67adeb6f
