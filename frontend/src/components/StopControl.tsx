@@ -135,24 +135,18 @@ export default function StopControl({
   }
 
   return (
-    <>
-      {flagged && (
-        <span
-          className="stop-reopen-hint"
-          title="A stopped flagged row has running set again and is reopened on the next tick"
-        >
-          Stop reopens this flagged row on the next tick
-        </span>
-      )}
-      <button
-        type="button"
-        className="stop-btn"
-        disabled={state.phase === "busy"}
-        title="Stop this session and close it"
-        onClick={() => void stop()}
-      >
-        {state.phase === "busy" ? "Stopping…" : "⏹ Stop"}
-      </button>
-    </>
+    <button
+      type="button"
+      className="stop-btn"
+      disabled={state.phase === "busy"}
+      title={
+        flagged
+          ? "Stop reopens this flagged row on the next tick"
+          : "Stop this session and close it"
+      }
+      onClick={() => void stop()}
+    >
+      {state.phase === "busy" ? "Stopping…" : "⏹ Stop"}
+    </button>
   );
 }

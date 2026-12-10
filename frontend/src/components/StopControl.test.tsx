@@ -126,15 +126,17 @@ describe("StopControl", () => {
 });
 
 describe("StopControl on a flagged card", () => {
-  it("says a Stop will reopen the row on the next tick", () => {
+  it("carries the reopen warning as the Stop button's tooltip, not as a visible line", () => {
     render(<StopControl stopKey="v|task|T" flagged onStop={vi.fn()} />);
-    expect(screen.getByText(/Stop reopens this flagged row on the next tick/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^⏹ Stop$/ })).toBeTruthy();
+    const stop = screen.getByRole("button", { name: /^⏹ Stop$/ });
+    expect(stop.getAttribute("title")).toBe("Stop reopens this flagged row on the next tick");
+    expect(screen.queryByText(/Stop reopens this flagged row/)).toBeNull();
   });
 
-  it("omits the reopen hint on an unflagged card", () => {
+  it("keeps the plain tooltip on an unflagged card", () => {
     render(<StopControl stopKey="v|task|T" onStop={vi.fn()} />);
-    expect(screen.queryByText(/Stop reopens this flagged row/)).toBeNull();
+    const stop = screen.getByRole("button", { name: /^⏹ Stop$/ });
+    expect(stop.getAttribute("title")).toBe("Stop this session and close it");
   });
 });
 
