@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.146.0
 
 - fix: **a failed session clear reports its real cause instead of `Task not found`.** `ClearTaskSession` mapped every `FrontmatterClear` error to a 404 with the missing-task text, which hid a live clear failure behind a message that names the wrong thing. `clearFailure` now keeps the 404 only for a genuine `storage.ErrNotFound` and answers 500 with the underlying error otherwise, on both the `claude_session_id` and `claude_session_started` clears. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/clear_failure_internal_test.go`, `CHANGELOG.md`. Task: 4f788872-ef97-43c6-a9b2-31ff67adeb6f
 - fix (deferred with the write path): **a goal addressed by slug resolves to its title-named file.** The board sends a goal's slug (`a-flag-starts-the-work-it-names`) while the page is named by its title (`A Flag Starts the Work It Names.md`), and vault-cli resolves by filename — so every goal mutation failed at the find, before any write. `NewGoalStorage` takes the goals directory and retries a failed lookup by matching each page's slugified name. Change set: `pkg/vaultapi/slug.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapi/slug_internal_test.go`, `pkg/factory/factory.go`, `CHANGELOG.md`. Task: 4b6d8f0a-e6ff-4913-8e12-5abd26ee67f7 Ships with the write-path wrappers, which are unwired (see the bullet above): the board still builds the disk goal storage, so this does not change live behaviour yet.
