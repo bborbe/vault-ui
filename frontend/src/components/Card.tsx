@@ -311,6 +311,7 @@ function SessionControl({
   const sessionState = (card as { session_state?: string }).session_state;
   const location = (card as { location?: string }).location;
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
+  const flag = Boolean((card as { flag?: boolean }).flag);
 
   if (isTerminal(status)) {
     return (
