@@ -6,6 +6,8 @@ package mutations
 
 import (
 	"context"
+	stderrors "errors"
+	"os"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/cleanup"
+	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -142,23 +145,18 @@ func (s *service) JumpTask(ctx context.Context, vault, taskID string, sameOrigin
 	return s.jumpToSession(ctx, task.ClaudeSessionID)
 }
 
-// jumpToSession activates the WezTerm pane the given live session resolves to,
-// on the terms the task, goal and topic jump routes share: the pane is resolved
-// fresh at click time, and the jump credential is read server-side and never
-// reaches the browser.
+// jumpToSession asks claude-wrapper to activate the pane the given live session
+// runs in, on the terms the task, goal and topic jump routes share. The jump is
+// addressed by session id: the wrapper resolves the pane and holds any
+// credential, so neither reaches the browser.
 func (s *service) jumpToSession(ctx context.Context, sessionID string) error {
 	if sessionID == "" {
 		return newHTTPError(409, "no session to jump to")
 	}
-	paneID, found := s.deps.Pane.Resolve(ctx, sessionID)
-	if !found {
-		return newHTTPError(409, "no pane resolves for this session")
-	}
-	token, ok := s.deps.Jump.ReadToken()
-	if !ok {
-		return newHTTPError(503, "jump credential unreadable")
-	}
-	if jumpErr := s.deps.Jump.Perform(ctx, paneID, token); jumpErr != nil {
+	if err := s.deps.Jump.Jump(ctx, sessionID); err != nil {
+		if stderrors.Is(err, pane.ErrNoPane) {
+			return newHTTPError(409, "no pane resolves for this session")
+		}
 		return newHTTPError(502, "jump server unreachable")
 	}
 	return nil
@@ -847,13 +845,22 @@ func (s *service) SetTaskSession(
 	}
 	storedValue := req.ClaudeSessionID
 	if !sessionresolver.IsUUID(storedValue) {
-		projectDir := cleanup.DeriveClaudeProjectDir(
-			s.deps.HomeDir, resolved.Path, resolved.SessionProjectDir,
-		)
-		if resolvedID, found := sessionresolver.ResolveSessionID(
-			ctx, storedValue, projectDir, map[string]string{},
-		); found {
-			storedValue = resolvedID
+		if homeDir, homeErr := os.UserHomeDir(); homeErr == nil {
+			projectDir := cleanup.DeriveClaudeProjectDir(
+				homeDir, resolved.Path, resolved.SessionProjectDir,
+			)
+			if resolvedID, found := sessionresolver.ResolveSessionID(
+				ctx, storedValue, projectDir, map[string]string{},
+			); found {
+				storedValue = resolvedID
+			}
+		} else {
+			// Without a home dir the name→UUID lookup cannot run, so the display
+			// name is stored verbatim. Say so rather than dropping it silently.
+			glog.Warningf(
+				"[Mutations] Cannot resolve home dir for the session-name lookup: %v",
+				homeErr,
+			)
 		}
 	}
 	// The different-session conflict read stays on the request path, without

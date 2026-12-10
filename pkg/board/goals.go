@@ -6,7 +6,6 @@ package board
 
 import (
 	"context"
-	"path/filepath"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -116,7 +115,7 @@ func (b *board) goalsForVault(
 
 	goalsFolder := b.goalsFolderName(ctx, vault)
 	projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-	projectsRoot := filepath.Join(b.homeDir, ".claude", "projects")
+	projectsRoot := ""
 
 	// One ListPages for the whole vault, exactly as the topic path reads its
 	// page-derived fields: neither a goal's `mode:` value nor its `jira:` value

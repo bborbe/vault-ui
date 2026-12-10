@@ -74,10 +74,10 @@ func newTestAPIHandlerWithManager(
 	readiness := vaultui.NewReadiness()
 	readiness.SetReady()
 	return factory.CreateAPIHandler(
-		loader, configPath, factory.CreatePaneResolver(tempDir()),
+		loader, configPath, stubWrapperClient{}, factory.CreatePaneResolver(stubWrapperClient{}),
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), tempDir(), readiness, manager,
 		hub,
-		factory.CreateSessionSnapshot(factory.CreateSessionState()),
+		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
 		startWriteQueue(),
 		source,
 		nil,

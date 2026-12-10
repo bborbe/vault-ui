@@ -7,7 +7,6 @@ package board
 import (
 	"context"
 	stderrors "errors"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -65,7 +64,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		}
 
 		projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-		projectsRoot := filepath.Join(b.homeDir, ".claude", "projects")
+		projectsRoot := ""
 		params := session.ClassifyParams{
 			ProjectDir:         projectDir,
 			ProjectsRoot:       projectsRoot,

@@ -6,7 +6,6 @@ package board
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -342,7 +341,7 @@ type taskRowSignals struct {
 func (b *board) taskRowSignals(ctx context.Context, vault Vault) taskRowSignals {
 	return taskRowSignals{
 		projectDir:   cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir),
-		projectsRoot: filepath.Join(b.homeDir, ".claude", "projects"),
+		projectsRoot: "",
 		registryIDs:  b.signals.RegistrySessionIDs(ctx),
 		seenIDs:      b.signals.SeenSessionIDs(ctx),
 		resumeIDs:    b.signals.ResumeSessionIDs(ctx),
@@ -495,7 +494,7 @@ func (b *board) refreshTaskRows(
 	rows []taskSnapshotRow,
 ) ([]taskSnapshotRow, error) {
 	projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-	projectsRoot := filepath.Join(b.homeDir, ".claude", "projects")
+	projectsRoot := ""
 
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)

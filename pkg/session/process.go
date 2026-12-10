@@ -10,13 +10,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 	"unicode"
 
 	"github.com/bborbe/errors"
-	libtime "github.com/bborbe/time"
-	"github.com/golang/glog"
 )
 
 const uuidPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
@@ -29,7 +25,9 @@ var sessionIDFlagRe = regexp.MustCompile(`(?i)(?:--resume|--session-id)\s+(` + u
 var launchIDFlagRe = regexp.MustCompile(`(?i)--session-id\s+(` + uuidPattern + `)`)
 
 // ProcessScanner returns fresh `ps` output. The production scanner runs ps;
-// tests inject a fixed string.
+// tests inject a fixed string. It stays in use for process termination, which
+// must find the live claude process it is about to signal; session liveness no
+// longer reads it.
 type ProcessScanner func(ctx context.Context) (string, error)
 
 // NewPSScanner returns a ProcessScanner that runs `ps` with the given args
@@ -43,29 +41,6 @@ func NewPSScanner(args ...string) ProcessScanner {
 		}
 		return string(out), nil
 	}
-}
-
-// ParseLiveSessionIDs returns the session ids of live claude processes from a
-// `ps` table. An exact `--resume <uuid>` or `--session-id <uuid>` match only,
-// and only on a row containing the `claude` token.
-func ParseLiveSessionIDs(psOutput string) []string {
-	ids := []string{}
-	for _, line := range strings.Split(psOutput, "\n") {
-		if !strings.Contains(line, "claude") {
-			continue
-		}
-		if match := sessionIDFlagRe.FindStringSubmatch(line); match != nil {
-			ids = append(ids, match[1])
-		}
-	}
-	return ids
-}
-
-// ParseLiveSessionNames maps `-n <name>` -> `--session-id <uuid>` for live claude
-// processes. A name bound to two different uuids in one scan is ambiguous and
-// omitted.
-func ParseLiveSessionNames(psOutput string) map[string]string {
-	return parseNames(psOutput, sessionIDFlagRe)
 }
 
 // ParseLiveProcesses maps session id -> PID of live claude processes from a
@@ -85,70 +60,6 @@ func ParseLaunchProcesses(psOutput string) map[string]int {
 // (`--session-id`).
 func ParseLaunchNames(psOutput string) map[string]string {
 	return parseNames(psOutput, launchIDFlagRe)
-}
-
-// ProcessTable is the raw-ps cache (one TTL for the whole board, not per card),
-// from which both derived views are parsed.
-type ProcessTable interface {
-	LiveSessionIDs(ctx context.Context) []string
-	LiveSessionNames(ctx context.Context) map[string]string
-}
-
-// NewProcessTable caches one ps scan for cacheTTL. The scanner is injectable;
-// the clock is injected (never a wall-clock read).
-func NewProcessTable(
-	scanner ProcessScanner,
-	cacheTTL time.Duration,
-	currentDateTime libtime.CurrentDateTimeGetter,
-) ProcessTable {
-	return &processTable{
-		scanner:         scanner,
-		cacheTTL:        cacheTTL,
-		currentDateTime: currentDateTime,
-	}
-}
-
-type processTable struct {
-	scanner         ProcessScanner
-	cacheTTL        time.Duration
-	currentDateTime libtime.CurrentDateTimeGetter
-
-	mutex    sync.Mutex
-	cachedAt *libtime.DateTime
-	cached   string
-}
-
-// LiveSessionIDs returns the live session-id view parsed from the cached scan.
-func (t *processTable) LiveSessionIDs(ctx context.Context) []string {
-	return ParseLiveSessionIDs(t.raw(ctx))
-}
-
-// LiveSessionNames returns the live name -> session-id view parsed from the
-// cached scan.
-func (t *processTable) LiveSessionNames(ctx context.Context) map[string]string {
-	return ParseLiveSessionNames(t.raw(ctx))
-}
-
-// raw returns the raw process table, re-scanning only when the cached scan is
-// older than cacheTTL. A scanner error is not fatal: it is logged at debug and
-// the scan is treated as an empty table, cached like any other scan.
-func (t *processTable) raw(ctx context.Context) string {
-	t.mutex.Lock()
-	defer t.mutex.Unlock()
-
-	now := t.currentDateTime.Now()
-	if t.cachedAt != nil && now.Sub(*t.cachedAt).Duration() < t.cacheTTL {
-		return t.cached
-	}
-
-	out, err := t.scanner(ctx)
-	if err != nil {
-		glog.V(4).Infof("[Session] Cannot run ps: %v", err)
-		out = ""
-	}
-	t.cachedAt = now.Ptr()
-	t.cached = out
-	return out
 }
 
 func parseNames(psOutput string, flagRe *regexp.Regexp) map[string]string {

@@ -19,9 +19,9 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // CreateCleanupSweep returns a run.Func that runs the startup orphan
@@ -57,10 +57,11 @@ func CreateCleanupSweep(
 	locks sessionlock.Registry,
 	homeDir string,
 	client cleanupLister,
+	wrapper wrapperapi.Client,
 ) run.Func {
 	return func(ctx context.Context) error {
 		params, err := createCleanupSweepParams(
-			ctx, loader, configPath, launches, locks, homeDir, client,
+			ctx, loader, configPath, launches, locks, homeDir, client, wrapper,
 			cleanupOpsFor,
 		)
 		if err != nil {
@@ -112,6 +113,7 @@ func createCleanupSweepParams(
 	locks sessionlock.Registry,
 	homeDir string,
 	client cleanupLister,
+	wrapper wrapperapi.Client,
 	opsFor func(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps,
 ) (cleanup.SweepParams, error) {
 	cfg, err := vaultconfig.Load(ctx, loader, configPath)
@@ -119,15 +121,6 @@ func createCleanupSweepParams(
 		return cleanup.SweepParams{}, errors.Wrap(ctx, err, "load vault config for cleanup sweep")
 	}
 	seed := cleanupPassConfig(cfg, client, opsFor)
-
-	// The process scanner is the same `ps -axww -o args=` read the rest of the
-	// process uses; the table caches one scan per `ps` refresh interval. It is
-	// tied to the snapshot's `ps` cadence, not to the store poll, so shortening
-	// the cheap store poll never multiplies the `ps` children.
-	scanner := session.NewPSScanner("-axww", "-o", "args=")
-	processTable := session.NewProcessTable(
-		scanner, sessionsnapshot.SessionRefreshInterval, libtime.NewCurrentDateTime(),
-	)
 
 	return cleanup.SweepParams{
 		Vaults: seed.Vaults,
@@ -143,8 +136,7 @@ func createCleanupSweepParams(
 		CurrentUser:    cfg.CurrentUser,
 		LaunchRegistry: launches,
 		SessionLock:    locks,
-		LiveNames:      processTable.LiveSessionNames,
-		ProcessScanner: scanner,
+		LiveNames:      session.NewWrapperLiveNames(wrapper),
 		// A clock, not a snapshot: RunLoop reuses one SweepParams for the whole
 		// process lifetime, so a frozen instant would never clear a marker written
 		// after startup.

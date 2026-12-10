@@ -22,6 +22,7 @@ import (
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
+	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/board"
 	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
@@ -42,6 +43,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/websocket"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // defaultAPIListen is the production API listen address.
@@ -97,20 +99,17 @@ func (opsProvider) TopicShow(vault board.Vault) ops.EntityShowOperation {
 	return ops.NewTopicShowOperation(storage.NewTopicStorage(vault.StorageConfig()))
 }
 
-// CreatePaneResolver returns the Go pane resolver: the session registry under
-// homeDir matched against the WezTerm pane titles.
-//
-// The registry is read here for the session NAME — the bridge from a session id
-// to the WezTerm pane title it runs under — never to decide liveness. That
-// decision is the board's, and it reads the attention store (CreateHeartbeatStore).
-// The store carries no session name, so this site keeps the registry directory.
-func CreatePaneResolver(homeDir string) pane.Resolver {
-	return pane.NewResolver(pane.ResolverParams{
-		HomeDir:     homeDir,
-		BundleDir:   pane.DefaultWeztermBundleDir,
-		RegistryDir: filepath.Join(homeDir, ".claude", "sessions"),
-		Timeout:     pane.DefaultResolveTimeout,
-	})
+// CreateWrapperClient returns the claude-wrapper client every session-state
+// reader shares. The base URL comes from CLAUDE_WRAPPER_URL, defaulting to
+// wrapperapi.DefaultBaseURL.
+func CreateWrapperClient() wrapperapi.Client {
+	return wrapperapi.NewClient(wrapperapi.ConfigFromEnv(), nil)
+}
+
+// CreatePaneResolver returns the pane resolver: a live session id is resolved
+// through claude-wrapper's pane endpoint.
+func CreatePaneResolver(client wrapperapi.Client) pane.Resolver {
+	return pane.NewWrapperResolver(client)
 }
 
 // CreateHeartbeatStore returns the attention-controller session-heartbeat store
@@ -194,6 +193,7 @@ func CreateStaticFS(dist fs.FS) fs.FS {
 func CreateAPIHandler(
 	loader config.Loader,
 	configPath string,
+	client wrapperapi.Client,
 	paneResolver pane.Resolver,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
@@ -241,8 +241,8 @@ func CreateAPIHandler(
 		OnPublish: CreateSourceChangeBroadcaster(manager),
 	})
 	mutationsService := CreateMutationService(
-		loader, configPath, launches, locks, homeDir,
-		paneResolver, CreateMutationPublisher(manager, hub), writeQueue,
+		loader, configPath, launches, locks, client,
+		CreateMutationPublisher(manager, hub), writeQueue,
 		vaultSource, vaultSource,
 	)
 	pages := pageview.NewServiceWithHolds(vaults, vaultSource.Client(), holds)
@@ -331,7 +331,13 @@ func CreateSessionState() sessionstate.State {
 
 // CreateSessionSnapshot returns the process-wide session snapshot the board
 // reads session-derived fields from. Its Run must run in main's run group.
-func CreateSessionSnapshot(state sessionstate.State) sessionsnapshot.Snapshot {
+//
+// Both session-state inputs come from claude-wrapper: the live ids from its
+// liveness endpoint and the transcript mtime from its activity endpoint.
+func CreateSessionSnapshot(
+	state sessionstate.State,
+	client wrapperapi.Client,
+) sessionsnapshot.Snapshot {
 	return sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
 		Registry: func(ctx context.Context) (heartbeat.Listing, bool) {
 			return heartbeat.Listing{
@@ -339,16 +345,10 @@ func CreateSessionSnapshot(state sessionstate.State) sessionsnapshot.Snapshot {
 				SeenIDs: state.SeenIDs(ctx),
 			}, state.LiveIDsKnown()
 		},
-		Scanner: session.NewPSScanner("-axww", "-o", "args="),
-		// Probe is deliberately left nil. A nil probe selects the snapshot's own
-		// per-epoch listing of the projects root, which is the whole point: the
-		// board's per-session resolution used to run a filepath.Glob that
-		// re-read that root, and every directory under it, once per session —
-		// measured at 81 % of the process's CPU. Injecting
-		// activity.TranscriptMtime here silently restores exactly that cost,
-		// because a non-nil probe takes precedence over the index.
-		Clock:  libtime.NewCurrentDateTime(),
-		Waiter: libtime.NewWaiterDuration(),
+		LiveIDs: session.NewWrapperLiveIDs(client),
+		Probe:   activity.NewWrapperProbe(client),
+		Clock:   libtime.NewCurrentDateTime(),
+		Waiter:  libtime.NewWaiterDuration(),
 	})
 }
 
