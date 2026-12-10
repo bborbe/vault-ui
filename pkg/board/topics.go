@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/storage"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/session"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // topicSectionHeading is the heading whose bullets carry a topic's tracked work.
@@ -242,7 +242,9 @@ func (b *board) topicPageFieldsByTopic(vault Vault) map[string]pageKeyFields {
 	return byName
 }
 
-// ShowTopic reproduces GET /api/topics/{topic_id}.
+// ShowTopic reproduces GET /api/topics/{topic_id}. The page body comes from
+// vault-api's page read and the goal/task name sets from its list rows, so the
+// topic-detail path opens no vault file of its own.
 func (b *board) ShowTopic(
 	ctx context.Context,
 	vaultName, topicID string,
@@ -256,53 +258,97 @@ func (b *board) ShowTopic(
 		return api.TopicDetailResponse{}, UnknownVaultError{Vault: vaultName}
 	}
 
-	topic, err := b.ops.TopicShow(vault).Execute(ctx, vault.Path, vault.Name, topicID)
+	client := b.sourceClient()
+	if client == nil {
+		return api.TopicDetailResponse{}, errors.Wrapf(
+			ctx, stderrors.New("no vault-api client"), "show topic %s", topicID,
+		)
+	}
+
+	page, err := client.Page(ctx, vault.VaultName, topicPagePath(vault, topicID))
 	if err != nil {
-		if stderrors.Is(err, storage.ErrNotFound) {
+		var notFound vaultapi.NotFoundError
+		if stderrors.As(err, &notFound) {
 			return api.TopicDetailResponse{}, TopicNotFoundError{TopicID: topicID}
 		}
 		return api.TopicDetailResponse{}, errors.Wrapf(ctx, err, "show topic %s", topicID)
 	}
 
-	goalItems, err := b.ops.List(vault).Execute(
-		ctx, vault.Path, vault.Name, vault.GoalsFolder, nil, true, "", "",
-	)
-	if err != nil {
-		return api.TopicDetailResponse{}, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
-	}
-	taskItems, err := b.ops.List(vault).Execute(
-		ctx, vault.Path, vault.Name, vault.TasksFolder, nil, true, "", "",
-	)
-	if err != nil {
-		return api.TopicDetailResponse{}, errors.Wrapf(ctx, err, "list tasks for vault %s", vault.Name)
-	}
+	goalNames := b.sourceGoalNames(vault.VaultName)
+	taskNames := b.sourceTaskNames(vault.VaultName)
 
-	goalNames := make(map[string]bool, len(goalItems))
-	for _, item := range goalItems {
-		goalNames[item.Name] = true
-	}
-	taskNames := make(map[string]bool, len(taskItems))
-	for _, item := range taskItems {
-		taskNames[item.Name] = true
-	}
+	goals, tasks, unresolved := classifyTopicEntries(page.Content, goalNames, taskNames)
 
-	goals, tasks, unresolved := classifyTopicEntries(topic.Content, goalNames, taskNames)
-
-	status := topic.Fields["status"]
+	status := b.topicStatus(vault.VaultName, topicID)
 	if status == "" {
 		status = "unknown"
 	}
 
 	return api.TopicDetailResponse{
-		ID:          topic.Name,
-		Title:       topic.Name,
+		ID:          topicID,
+		Title:       topicID,
 		Status:      status,
 		Vault:       vault.Name,
-		ObsidianURL: topicURL(vault, topic.Name),
+		ObsidianURL: topicURL(vault, topicID),
 		Goals:       goals,
 		Tasks:       tasks,
 		Unresolved:  unresolved,
 	}, nil
+}
+
+// sourceClient is the board's vault-api client, or nil when the board was built
+// without a source (the test seam).
+func (b *board) sourceClient() vaultapi.Client {
+	if b.source == nil {
+		return nil
+	}
+	return b.source.Client()
+}
+
+// topicPagePath is a topic page's vault-relative path.
+func topicPagePath(vault Vault, topicID string) string {
+	if vault.TopicsFolder != "" {
+		return vault.TopicsFolder + "/" + topicID + ".md"
+	}
+	return topicID + ".md"
+}
+
+// topicStatus reads a topic row's status from the vault-api source, or "" when
+// the source carries no such topic.
+func (b *board) topicStatus(vaultName, topicID string) string {
+	if b.source == nil {
+		return ""
+	}
+	for _, topic := range b.source.Topics(vaultName) {
+		if topic.Title == topicID || topic.ID == topicID {
+			return topic.Status
+		}
+	}
+	return ""
+}
+
+// sourceGoalNames is the set of goal page names vault-api reports for the vault.
+func (b *board) sourceGoalNames(vaultName string) map[string]bool {
+	names := map[string]bool{}
+	if b.source == nil {
+		return names
+	}
+	for _, goal := range b.source.Goals(vaultName) {
+		names[goal.Title] = true
+	}
+	return names
+}
+
+// sourceTaskNames is the set of task page names vault-api reports for the vault.
+func (b *board) sourceTaskNames(vaultName string) map[string]bool {
+	names := map[string]bool{}
+	if b.source == nil {
+		return names
+	}
+	for _, task := range b.source.Tasks(vaultName) {
+		names[task.Title] = true
+	}
+	return names
 }
 
 // topicURL builds the Obsidian deep link for a topic page.
