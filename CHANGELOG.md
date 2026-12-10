@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.143.0
 
 - feat: add `pkg/wrapperapi`, the client for claude-wrapper's session endpoints (`GET /api/1.0/sessions`, a single session, its activity, its pane and its jump, plus the liveness set), with a typed `no-pane` 404 reason so a caller can tell a session with no pane apart from an unknown session; the package is added and tested only, no existing package is rewired yet
 
