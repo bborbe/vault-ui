@@ -148,6 +148,7 @@ func (c *client) write(ctx context.Context, method, path string, payload any) er
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	c.authorize(request)
 	response, err := c.http.Do(request)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "%s %s", method, path)

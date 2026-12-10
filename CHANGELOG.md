@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- feat: **every vault-api call carries `X-Gateway-Secret` when `GATEWAY_SECRET` is set.** `vaultapi.Config` gains `GatewaySecret` (read from the environment by `ConfigFromEnv`), and one `authorize` step on the shared HTTP client attaches it to both the read calls behind `/api/source-status` and the task list and the `Writer`'s mutation calls. Empty stays a no-op, so a vault-api running without the secret behaves exactly as before. Change set: `pkg/vaultapi/client.go`, `pkg/vaultapi/write.go`, `pkg/vaultapi/write_internal_test.go`, `CHANGELOG.md`. Task: 66d2552b-a71b-4702-a2f4-359d3d01d864
+
 - feat: **add `pkg/vaultapi`'s write surface, the first half of routing every board write through vault-api.** `Writer` wraps the typed mutation endpoints (`PATCH /api/v1/{tasks,goals,topics}/{id}`, `POST …/approve`, `DELETE …/fields/{key}` with the `?reset=true` marker on `claude_session_id`) and turns a non-2xx into a `WriteError` carrying vault-api's own refusal body. `NewTaskStorage`/`NewGoalStorage`/`NewTopicStorage` wrap the disk storages so a `WriteTask`/`WriteGoal`/`WriteTopic` sends only the changed frontmatter (and the body, when it moved) to vault-api while reads keep delegating to disk. Added and tested only — no existing package is rewired yet, so the board still writes to disk. Change set: `pkg/vaultapi/write.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapi/client.go`, `pkg/vaultapi/write_internal_test.go`, `CHANGELOG.md`. Task: 66d2552b-a71b-4702-a2f4-359d3d01d864
 
 ## v0.143.0

@@ -29,18 +29,27 @@ const DefaultBaseURL = "http://127.0.0.1:9091"
 // timeout, so this is the ceiling before the unavailable state is entered.
 const requestTimeout = 5 * time.Second
 
-// Config is the client's base URL.
+// Config is the client's base URL and the shared gateway credential.
 type Config struct {
 	BaseURL string
+	// GatewaySecret is sent as X-Gateway-Secret on every call. It is optional:
+	// a vault-api running without GATEWAY_SECRET serves /api/v1/* unauthenticated,
+	// and an empty value here sends no header, so a deployment without the
+	// secret behaves exactly as it did before.
+	GatewaySecret string
 }
 
-// ConfigFromEnv reads VAULT_API_URL, defaulting to DefaultBaseURL.
+// GatewaySecretHeader is the header vault-api reads its shared secret from.
+const GatewaySecretHeader = "X-Gateway-Secret"
+
+// ConfigFromEnv reads VAULT_API_URL (defaulting to DefaultBaseURL) and
+// GATEWAY_SECRET (empty = no auth).
 func ConfigFromEnv() Config {
 	base := os.Getenv("VAULT_API_URL")
 	if base == "" {
 		base = DefaultBaseURL
 	}
-	return Config{BaseURL: base}
+	return Config{BaseURL: base, GatewaySecret: os.Getenv("GATEWAY_SECRET")}
 }
 
 // Client reads vault-api's list and page endpoints.
@@ -264,8 +273,18 @@ type topicList struct {
 }
 
 type client struct {
-	baseURL string
-	http    *http.Client
+	baseURL       string
+	gatewaySecret string
+	http          *http.Client
+}
+
+// authorize adds the shared gateway credential when one is configured. Every
+// call goes through it, so a vault-api running with GATEWAY_SECRET serves both
+// reads and writes and a deployment without the secret sends no header at all.
+func (c *client) authorize(req *http.Request) {
+	if c.gatewaySecret != "" {
+		req.Header.Set(GatewaySecretHeader, c.gatewaySecret)
+	}
 }
 
 // New returns a Client reading from cfg.BaseURL. One shared http.Client carries
@@ -281,7 +300,8 @@ func New(cfg Config) Client {
 func newClient(cfg Config) *client {
 	base, parseErr := url.Parse(cfg.BaseURL)
 	return &client{
-		baseURL: cfg.BaseURL,
+		baseURL:       cfg.BaseURL,
+		gatewaySecret: cfg.GatewaySecret,
 		http: &http.Client{
 			Timeout: requestTimeout,
 			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
@@ -406,6 +426,7 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 	if err != nil {
 		return errors.Wrapf(ctx, err, "build request %s", path)
 	}
+	c.authorize(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "get %s", path)

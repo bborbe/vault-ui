@@ -111,6 +111,50 @@ func TestWriterSendsTypedRequests(t *testing.T) {
 	}
 }
 
+func TestGatewaySecretHeaderOnReadsAndWrites(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get(GatewaySecretHeader))
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer server.Close()
+
+	cfg := Config{BaseURL: server.URL, GatewaySecret: "s3cret"}
+	ctx := context.Background()
+
+	if _, err := New(cfg).ListTasks(ctx, nil); err != nil {
+		t.Fatalf("list tasks: %v", err)
+	}
+	if err := NewWriter(cfg).PatchTask(ctx, "Alpha", map[string]any{"flag": true}); err != nil {
+		t.Fatalf("patch task: %v", err)
+	}
+
+	if len(seen) != 2 {
+		t.Fatalf("want 2 calls, got %d", len(seen))
+	}
+	for i, value := range seen {
+		if value != "s3cret" {
+			t.Fatalf("call %d: want the gateway secret on the header, got %q", i, value)
+		}
+	}
+}
+
+func TestNoGatewaySecretHeaderWhenUnset(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get(GatewaySecretHeader))
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer server.Close()
+
+	if _, err := New(Config{BaseURL: server.URL}).ListTasks(context.Background(), nil); err != nil {
+		t.Fatalf("list tasks: %v", err)
+	}
+	if len(seen) != 1 || seen[0] != "" {
+		t.Fatalf("want no header when the secret is unset, got %v", seen)
+	}
+}
+
 func TestWriterReportsRefusal(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
