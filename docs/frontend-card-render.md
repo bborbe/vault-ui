@@ -98,6 +98,21 @@ React escapes every interpolated value, so the old `escapeHtml` / `escapeJsAttr`
 pair is gone with the string-built markup. A page-derived value never reaches a
 raw HTML sink: the component has no `dangerouslySetInnerHTML`.
 
+## Stop control
+
+`StopControl` (`frontend/src/components/StopControl.tsx`) is the one Stop button
+shared by task, goal and topic cards; it renders while the card's session is
+live and calls `POST /api/{kind}/{id}/stop`, which the wrapper serves as
+`POST /api/1.0/stop`. The endpoint clears the page's `running` field and closes
+the session; it never touches the flag. A stopped flagged row therefore has
+`running` set again by the next tick and is reopened — the Stop control says so —
+while an unflagged row stays closed.
+
+The `⏹ stopped` chip is driven by the card's `stopped` field, which the board
+reads from the page through vault-cli's `isStopped`: an explicit `running: false`
+(a new Stop) or the legacy `stopped`/`stop_date` pair. An absent `running` is not
+stopped, so a page that predates the cutover renders unchanged.
+
 ## Test coverage
 
 - `frontend/src/model.test.ts` — the pure contract: column mapping, sorting,

@@ -1360,6 +1360,9 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 		Expect(result.SessionID).To(Equal(uuidTwo))
 		Expect(starter.StartSessionCallCount()).To(Equal(1))
 		Expect(h.readTask(taskOneID)).To(ContainSubstring(uuidTwo))
+		// Start sets `running` and leaves the flag alone.
+		Expect(h.readTask(taskOneID)).To(ContainSubstring("running: true"))
+		Expect(h.readTask(taskOneID)).NotTo(ContainSubstring("flag: true"))
 	})
 
 	It("starts a goal session and stores the id on the goal", func() {
@@ -1367,6 +1370,8 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.SessionID).To(Equal(uuidTwo))
 		Expect(h.readGoal(goalOneID)).To(ContainSubstring(uuidTwo))
+		Expect(h.readGoal(goalOneID)).To(ContainSubstring("running: true"))
+		Expect(h.readGoal(goalOneID)).NotTo(ContainSubstring("flag: true"))
 	})
 
 	It("starts a topic session and stores the id on the topic", func() {
@@ -1375,6 +1380,8 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 		Expect(result.SessionID).To(Equal(uuidTwo))
 		Expect(starter.StartSessionCallCount()).To(Equal(1))
 		Expect(h.readTopic(topicOneID)).To(ContainSubstring(uuidTwo))
+		Expect(h.readTopic(topicOneID)).To(ContainSubstring("running: true"))
+		Expect(h.readTopic(topicOneID)).NotTo(ContainSubstring("flag: true"))
 	})
 })
 

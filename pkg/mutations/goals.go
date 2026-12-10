@@ -70,6 +70,14 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 			500, "vault-cli goal work-on did not start a claude session: no warnings reported",
 		)
 	}
+	// Start sets `running`: the field the tick reads to decide a session should be
+	// alive here, so a crash or a daemon restart reopens this session. The flag is
+	// deliberately untouched.
+	if setErr := set.GoalSet.Execute(
+		ctx, resolved.Path, goalID, "running", "true", "", "", "",
+	); setErr != nil {
+		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
+	}
 	return sessionResponse(resolved, resolved.ClaudeScript, result.SessionID, goal.Name), nil
 }
 

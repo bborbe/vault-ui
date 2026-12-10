@@ -114,6 +114,14 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 			500, "vault-cli work-on did not start a claude session: no warnings reported",
 		)
 	}
+	// Start sets `running`: the field the tick reads to decide a session should be
+	// alive here, so a crash or a daemon restart reopens this session. The flag is
+	// deliberately untouched.
+	if setErr := set.FrontmatterSet.Execute(
+		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
+	); setErr != nil {
+		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
+	}
 	return sessionResponse(resolved, script, sessionID, task.Name), nil
 }
 
