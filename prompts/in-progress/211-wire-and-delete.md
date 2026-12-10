@@ -1,6 +1,7 @@
 ---
-status: draft
+status: approved
 created: "2026-12-10T01:15:00Z"
+queued: "2026-12-10T08:26:59Z"
 ---
 
 # Wire the wrapper and delete the direct reads
@@ -55,7 +56,7 @@ The new implementations are added by `prompts/4-session-wrapper-liveness.md` and
    - `pkg/board/board.go`: `transcriptProbe()`'s nil-snapshot fallback currently returns `activity.TranscriptMtime` — make it return a probe that answers nil instead.
    - `pkg/cleanup`: replace the `session.ProcessScanner` / `ProcessTable` use (`LiveNames: processTable.LiveSessionNames`) with `session.NewWrapperLiveIDs`, wired through `pkg/factory/cleanup.go`.
    - `pkg/factory/api.go`: `CreatePaneResolver(homeDir)` drops its `homeDir` parameter (it only built the registry dir); update `main.go`'s call.
-   - `pkg/mutations`: drop `Deps.Scanner` and `Deps.HomeDir` and their wiring in `pkg/factory/mutations.go`.
+   - `pkg/mutations`: drop `Deps.HomeDir` and its wiring in `pkg/factory/mutations.go`; **keep `Deps.Scanner`** — `tasks.go` passes it into `pkg/terminate`, which stays on the `ps` scan.
    - `pkg/session/classify.go`: `probe = activity.TranscriptMtime` becomes a nil probe meaning "no transcript signal" (see req 5).
 
    Then delete the code that existed only for the direct reads, once nothing references it:
