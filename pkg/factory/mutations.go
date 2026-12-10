@@ -6,6 +6,7 @@ package factory
 
 import (
 	"context"
+	"sync"
 
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
@@ -19,6 +20,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/terminate"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
@@ -87,8 +89,16 @@ func vaultOpsFactory(
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
 		launcherFactory,
+		defaultWriter(),
 	)
 }
+
+// defaultWriter is the vault-api write client every op set is built with. It is
+// resolved once: the base URL comes from the environment and does not change
+// while the service runs.
+var defaultWriter = sync.OnceValue(func() vaultapi.Writer {
+	return vaultapi.NewWriter(vaultapi.ConfigFromEnv())
+})
 
 // CreateMutationService builds the mutating board service.
 func CreateMutationService(

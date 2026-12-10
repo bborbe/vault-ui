@@ -22,6 +22,7 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/handler"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // CreateReadiness returns the service readiness gate, which starts not-ready.
@@ -63,8 +64,19 @@ func CreateOpSet(
 	interactionCounter ops.InteractionCounter,
 	uuidGenerator func() string,
 	launcherFactory ops.LauncherFactory,
+	writer vaultapi.Writer,
 ) vaultui.OpSet {
 	storageConfig := storage.NewConfigFromVault(vault)
+	// The vault-api storage wrappers are deliberately NOT wired here yet. A write
+	// through vault-api cannot faithfully complete or abort a running row: the
+	// board's completion clears `running` (and, on a recurring row, `phase`,
+	// `planned_date` and `metrics_*`), and vault-api's DELETE …/fields/{key}
+	// accepts only `claude_session_id` and `claude_session_started`
+	// (`pkg/handler/delete_field.go` clearableField), so those keys would be
+	// refused with `400 field_not_clearable` after an earlier delete had already
+	// landed. The board therefore keeps writing to disk until vault-api accepts
+	// the clear; the wrappers, the writer and their tests ship unused.
+	_ = writer
 	taskStore := storage.NewTaskStorage(storageConfig)
 	goalStore := storage.NewGoalStorage(storageConfig)
 	topicStore := storage.NewTopicStorage(storageConfig)
