@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the board writes through vault-api again — the wiring is re-enabled.** v0.149.0 shipped `pkg/vaultapi`'s write client and storage wrappers but deliberately did not wire them: `factory.CreateOpSet` discarded the writer (`_ = writer`) and built the plain disk storages, because vault-api's `DELETE …/fields/{key}` refused every key except the two session fields, so completing a running row would have failed on `400 field_not_clearable`. vault-api **v0.60.1** accepts `running` and removes cleared keys instead of writing null, so the three page storages are now `vaultapi.NewTaskStorage`/`NewGoalStorage`/`NewTopicStorage`: every vault-cli write operation persists through vault-api while its reads stay on disk. Change set: `pkg/factory/factory.go`, `CHANGELOG.md`. Task: 66d2552b-a71b-4702-a2f4-359d3d01d864
+
 ## v0.150.1
 
 - fix: **the header sync badge counts a board write from its 202 until its own echo, instead of appearing only for a refused write.** `7432c1c` made the 202 the confirmation and stopped creating `waiting` entries, so the `⟳ N` badge never showed in normal use — the live v0.149.0 bundle carried no `waiting` entry at all. `optimistic()` now records the write in the sync log again, and the entry leaves on the agreeing `row_changed`, a caught-up load, or the overlay's 30 s TTL, which drops it silently rather than marking it `timed_out`: the echo was measured 0.8–14.9 s and twice past 60 s, so a timeout verdict was a false red. The `timed_out` state, `timeOut()` and its CSS rule and list label are removed; a refused write still shows `failed` with the server's reason for 60 s. Change set: `frontend/src/App.tsx`, `frontend/src/syncLog.ts`, `frontend/src/pendingWrites.ts`, `frontend/src/components/SyncIndicator.tsx`, `frontend/src/styles.css`, `frontend/src/App.test.tsx`, `frontend/src/syncLog.test.ts`, `frontend/src/pendingWrites.test.ts`, `docs/optimistic-writes.md`, `CHANGELOG.md`. Task: 3ca9d496-214a-4492-9c40-8bb0ecf94400
