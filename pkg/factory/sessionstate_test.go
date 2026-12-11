@@ -218,6 +218,24 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 		Expect(atFrame).To(HaveExactElements(session.SessionStateLive, session.SessionStateLive))
 	})
 
+	It("carries the store's seen locations into the snapshot the board classifies with", func() {
+		// The production Registry provider is the only path the board uses, so it
+		// must forward SeenLocations: without them SeenLocalSessionIDs is empty,
+		// the classifier's quiet branch never fires, and the whole fix is a
+		// production no-op while its unit tests still pass.
+		state := factory.CreateSessionState()
+		state.Replace(heartbeat.Listing{
+			Live:          []heartbeat.Session{},
+			SeenIDs:       []string{"dead-local", "dead-pod"},
+			SeenLocations: map[string]string{"dead-local": "local", "dead-pod": "pod"},
+		})
+		snapshot := factory.CreateSessionSnapshot(state, stubWrapperClient{})
+
+		Expect(snapshot.RefreshOnce(context.Background())).To(Succeed())
+
+		Expect(snapshot.SeenLocalSessionIDs(context.Background())).To(ConsistOf("dead-local"))
+	})
+
 	It("fails when the vault config cannot be loaded", func() {
 		loader := &mocks.Loader{}
 		loader.GetAllVaultsReturns(nil, os.ErrPermission)
