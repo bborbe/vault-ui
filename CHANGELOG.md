@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.150.6
 
 - test: **the `pkg/mutations` suite asserts the writer, not the vault file.** The suite built its op set from the raw disk storages, so every "the write landed" assertion read the file back off disk — a suite that cannot tell a vault-api write from a disk write, and the exact assumption the vault-api write path removes. A recording `vaultapi.Writer` double now sits on the persistence boundary: it applies each write to the temp vault through vault-cli's storage (so the operations' diff reads stay coherent) and mirrors the rendered page into its own cache, which is the only state the specs assert on — a write that never reaches the writer cannot change it, and a write that only touches the file cannot pass as one that went through vault-api. It can be told to fail with a `vaultapi.WriteError` (502 `git_rest_failed`, 401 `unauthorized`) or a plain storage error, so a config/transport refusal is distinguishable from a storage failure, and it models the local working tree as a second writer so a board write can be shown surviving a divergent local copy until that copy is pushed. The wired approve records the approver as the owner when the row has none (vault-api's approve knows only the approver identity), so the one spec that asserted the configured `current_user` as the owner now asserts the wired path's `operator`; restoring `current_user` ownership is a change to the write path, not to this suite. Change set: `pkg/mutations/service_test.go`, `pkg/mutations/writer_double_test.go`, `CHANGELOG.md`. Task: 45bcbd1e-92f6-4e4d-aaae-e47d093a6720
 
