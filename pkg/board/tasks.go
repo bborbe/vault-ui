@@ -17,7 +17,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
@@ -329,23 +328,19 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 // the session id sets and the transcript probe are the same for every row of a
 // vault, so reading them inside the loop would repeat the work for no reason.
 type taskRowSignals struct {
-	projectDir   string
-	projectsRoot string
-	registryIDs  []string
-	seenIDs      []string
-	resumeIDs    []string
-	liveUnknown  bool
+	registryIDs []string
+	seenIDs     []string
+	resumeIDs   []string
+	liveUnknown bool
 }
 
 // taskRowSignals reads the vault's session precompute.
-func (b *board) taskRowSignals(ctx context.Context, vault Vault) taskRowSignals {
+func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 	return taskRowSignals{
-		projectDir:   cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir),
-		projectsRoot: "",
-		registryIDs:  b.signals.RegistrySessionIDs(ctx),
-		seenIDs:      b.signals.SeenSessionIDs(ctx),
-		resumeIDs:    b.signals.ResumeSessionIDs(ctx),
-		liveUnknown:  !b.signals.LiveIDsKnown(),
+		registryIDs: b.signals.RegistrySessionIDs(ctx),
+		seenIDs:     b.signals.SeenSessionIDs(ctx),
+		resumeIDs:   b.signals.ResumeSessionIDs(ctx),
+		liveUnknown: !b.signals.LiveIDsKnown(),
 	}
 }
 
@@ -365,8 +360,6 @@ func (b *board) deriveTaskRow(
 	blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
 	state := session.ClassifySessionState(ctx, session.ClassifyParams{
 		SessionID:          item.ClaudeSessionID,
-		ProjectDir:         sig.projectDir,
-		ProjectsRoot:       sig.projectsRoot,
 		Now:                b.clock.Now().UTC(),
 		LiveWindow:         session.DefaultLiveWindow,
 		ResumeSessionIDs:   sig.resumeIDs,
@@ -390,8 +383,6 @@ func (b *board) deriveTaskRow(
 			b.transcriptProbe(),
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
-			sig.projectDir,
-			sig.projectsRoot,
 		),
 		jira:          fields.jira,
 		mode:          fields.mode,
@@ -493,9 +484,6 @@ func (b *board) refreshTaskRows(
 	vault Vault,
 	rows []taskSnapshotRow,
 ) ([]taskSnapshotRow, error) {
-	projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-	projectsRoot := ""
-
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
@@ -519,8 +507,6 @@ func (b *board) refreshTaskRows(
 			ctx,
 			session.ClassifyParams{
 				SessionID:          item.ClaudeSessionID,
-				ProjectDir:         projectDir,
-				ProjectsRoot:       projectsRoot,
 				Now:                b.clock.Now().UTC(),
 				LiveWindow:         session.DefaultLiveWindow,
 				ResumeSessionIDs:   resumeIDs,
@@ -547,8 +533,6 @@ func (b *board) refreshTaskRows(
 			b.transcriptProbe(),
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
-			projectDir,
-			projectsRoot,
 		)
 	}
 	if b.panes != nil && len(sessionIDs) > 0 {

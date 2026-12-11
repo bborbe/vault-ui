@@ -65,7 +65,7 @@ type Snapshot interface {
 	// probing at most once per session per refresh window. It returns nil for a
 	// missing or blank session id, for a transcript that cannot be found, and
 	// when no probe is configured (no transcript signal).
-	TranscriptMtime(ctx context.Context, sessionID, projectDir, projectsRoot string) *libtime.DateTime
+	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
 	// Generation advances by one on every successful refresh and on every
 	// SyncRegistry; it is how a consumer detects that a new session snapshot is
 	// available.
@@ -123,12 +123,9 @@ func NewSnapshot(params Params) Snapshot {
 	}
 }
 
-// transcriptKey identifies one cached transcript verdict: the same session id
-// under a different project directory or projects root is a different path.
+// transcriptKey identifies one cached transcript verdict: the session id.
 type transcriptKey struct {
-	sessionID    string
-	projectDir   string
-	projectsRoot string
+	sessionID string
 }
 
 // transcriptEntry is one cached transcript verdict with the instant it was
@@ -218,17 +215,13 @@ func (s *snapshot) Generation() uint64 {
 // which is harmless and bounded.
 func (s *snapshot) TranscriptMtime(
 	ctx context.Context,
-	sessionID, projectDir, projectsRoot string,
+	sessionID string,
 ) *libtime.DateTime {
 	if sessionID == "" {
 		return nil
 	}
 
-	key := transcriptKey{
-		sessionID:    sessionID,
-		projectDir:   projectDir,
-		projectsRoot: projectsRoot,
-	}
+	key := transcriptKey{sessionID: sessionID}
 
 	s.mu.Lock()
 	s.reads++
@@ -242,7 +235,7 @@ func (s *snapshot) TranscriptMtime(
 
 	var value *libtime.DateTime
 	if probe := s.params.Probe; probe != nil {
-		value = probe(ctx, sessionID, projectDir, projectsRoot)
+		value = probe(ctx, sessionID)
 	}
 
 	s.mu.Lock()

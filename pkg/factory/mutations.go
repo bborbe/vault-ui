@@ -18,6 +18,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/pane"
+	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -126,6 +127,7 @@ func CreateMutationService(
 		Clock:      libtime.NewCurrentDateTime(),
 		Terminator: terminate.NewWrapperTerminator(client),
 		Jump:       pane.NewWrapperJumper(client),
+		LiveNames:  session.NewWrapperLiveNames(client),
 		WatcherNames: func(ctx context.Context) []string {
 			cfg, err := vaultconfig.Load(ctx, loader, configPath)
 			if err != nil {

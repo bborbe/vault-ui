@@ -65,14 +65,13 @@ func (p *vaultProvider) Vaults(ctx context.Context) ([]board.Vault, error) {
 	vaults := make([]board.Vault, 0, len(cfg.Vaults))
 	for _, vault := range cfg.Vaults {
 		vaults = append(vaults, board.Vault{
-			Name:              vault.Name,
-			VaultName:         vault.VaultName,
-			Path:              vault.Path,
-			TasksFolder:       vault.TasksFolder,
-			GoalsFolder:       vault.GoalsFolder,
-			TopicsFolder:      vault.TopicsFolder,
-			ClaudeScript:      vault.ClaudeScript,
-			SessionProjectDir: vault.SessionProjectDir,
+			Name:         vault.Name,
+			VaultName:    vault.VaultName,
+			Path:         vault.Path,
+			TasksFolder:  vault.TasksFolder,
+			GoalsFolder:  vault.GoalsFolder,
+			TopicsFolder: vault.TopicsFolder,
+			ClaudeScript: vault.ClaudeScript,
 		})
 	}
 	return vaults, nil
@@ -197,7 +196,6 @@ func CreateAPIHandler(
 	paneResolver pane.Resolver,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
-	homeDir string,
 	readiness vaultui.Readiness,
 	manager websocket.ConnectionManager,
 	hub *events.Hub,
@@ -230,7 +228,6 @@ func CreateAPIHandler(
 		// Left nil, every card reads not stopped and every test still passes —
 		// this line is what makes a stopped-but-live card show after a reload.
 		StandDown:     standdown.NewOrder(),
-		HomeDir:       homeDir,
 		Holds:         holds,
 		FlaggedStates: flaggedStates,
 		// A warm read no longer blocks on its rebuild, so a background rebuild
@@ -333,10 +330,8 @@ func CreateSessionState() sessionstate.State {
 // reads session-derived fields from. Its Run must run in main's run group.
 //
 // Both session-state inputs come from claude-wrapper: the live ids from its
-// liveness endpoint and the transcript mtime from its activity endpoint. The
-// transcript probe falls back to the local transcript scan because the wrapper
-// resolves a transcript from the session's own cwd and answers nothing for a
-// session whose transcript lives in another project directory.
+// liveness endpoint and the transcript mtime from its activity endpoint. There
+// is no local transcript fallback — vault-ui holds no harness path at all.
 func CreateSessionSnapshot(
 	state sessionstate.State,
 	client wrapperapi.Client,
@@ -349,12 +344,9 @@ func CreateSessionSnapshot(
 			}, state.LiveIDsKnown()
 		},
 		LiveIDs: session.NewWrapperLiveIDs(client),
-		Probe: activity.NewFallbackProbe(
-			activity.NewWrapperProbe(client),
-			activity.TranscriptMtime,
-		),
-		Clock:  libtime.NewCurrentDateTime(),
-		Waiter: libtime.NewWaiterDuration(),
+		Probe:   activity.NewWrapperProbe(client),
+		Clock:   libtime.NewCurrentDateTime(),
+		Waiter:  libtime.NewWaiterDuration(),
 	})
 }
 

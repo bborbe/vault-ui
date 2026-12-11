@@ -15,7 +15,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
@@ -63,11 +62,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			return nil, errors.Wrapf(ctx, listErr, "list topics for vault %s", vault.Name)
 		}
 
-		projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-		projectsRoot := ""
 		params := session.ClassifyParams{
-			ProjectDir:         projectDir,
-			ProjectsRoot:       projectsRoot,
 			Now:                b.clock.Now().UTC(),
 			LiveWindow:         session.DefaultLiveWindow,
 			ResumeSessionIDs:   resumeIDs,
@@ -130,8 +125,6 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 					b.transcriptProbe(),
 					parseDateTime(item.ModifiedDate),
 					item.ClaudeSessionID,
-					projectDir,
-					projectsRoot,
 				)),
 				Jira:       pageFieldsByTopic[item.Name].jira,
 				Mode:       pageFieldsByTopic[item.Name].mode,

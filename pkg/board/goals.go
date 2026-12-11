@@ -14,7 +14,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/session"
 )
 
@@ -114,8 +113,6 @@ func (b *board) goalsForVault(
 	}
 
 	goalsFolder := b.goalsFolderName(ctx, vault)
-	projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-	projectsRoot := ""
 
 	// One ListPages for the whole vault, exactly as the topic path reads its
 	// page-derived fields: neither a goal's `mode:` value nor its `jira:` value
@@ -130,7 +127,7 @@ func (b *board) goalsForVault(
 	responses := make([]api.GoalResponse, 0, len(rows))
 	for _, row := range rows {
 		response := b.goalResponse(
-			ctx, vault, row, goalsFolder, projectDir, projectsRoot,
+			ctx, vault, row, goalsFolder,
 			registryIDs, seenIDs, resumeIDs, liveIDsUnknown,
 			statuses,
 			pageFieldsByGoal[row.item.Name],
@@ -224,7 +221,7 @@ func (b *board) goalResponse(
 	ctx context.Context,
 	vault Vault,
 	row goalRow,
-	goalsFolder, projectDir, projectsRoot string,
+	goalsFolder string,
 	registryIDs, seenIDs, resumeIDs []string,
 	liveIDsUnknown bool,
 	statuses map[string]string,
@@ -238,8 +235,6 @@ func (b *board) goalResponse(
 	}
 
 	params := session.ClassifyParams{
-		ProjectDir:         projectDir,
-		ProjectsRoot:       projectsRoot,
 		Now:                b.clock.Now().UTC(),
 		LiveWindow:         session.DefaultLiveWindow,
 		ResumeSessionIDs:   resumeIDs,
@@ -286,8 +281,6 @@ func (b *board) goalResponse(
 			b.transcriptProbe(),
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
-			projectDir,
-			projectsRoot,
 		)),
 		SessionState: sessionStatePtr(ownState),
 		Location:     location,

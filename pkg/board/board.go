@@ -37,14 +37,13 @@ const LookbackHours = 8
 // Vault is a resolved vault the board reads from. Name is the display name
 // (vault-ui's `vault_name`), while VaultName is the underlying vault-cli name.
 type Vault struct {
-	Name              string
-	VaultName         string
-	Path              string
-	TasksFolder       string
-	GoalsFolder       string
-	TopicsFolder      string
-	ClaudeScript      string
-	SessionProjectDir string
+	Name         string
+	VaultName    string
+	Path         string
+	TasksFolder  string
+	GoalsFolder  string
+	TopicsFolder string
+	ClaudeScript string
 }
 
 // StorageConfig returns the vault-cli storage config for the vault's read
@@ -94,7 +93,7 @@ type SessionSignals interface {
 // refreshes have been published, which the task-list snapshot reads to detect
 // that a new session snapshot is available.
 type SessionProbe interface {
-	TranscriptMtime(ctx context.Context, sessionID, projectDir, projectsRoot string) *libtime.DateTime
+	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
 	Generation() uint64
 }
 
@@ -127,8 +126,7 @@ type Deps struct {
 	// Source supplies the vault-api task items the board derives jira, mode and
 	// Open Questions from — the fields its list rows do not carry. A nil value
 	// means those fields are empty (tests only).
-	Source  *vaultapi.Source
-	HomeDir string
+	Source *vaultapi.Source
 	// Holds supplies claude-wrapper's hold reason for each flagged row. A nil
 	// value means every card carries a null hold (tests, or the feature off).
 	Holds openable.Lookup
@@ -196,7 +194,6 @@ type board struct {
 	index         IndexRevisions
 	panes         PanesResolver
 	source        *vaultapi.Source
-	homeDir       string
 	holds         openable.Lookup
 	flaggedStates flaggedstate.Lookup
 	stand         standdown.Order
@@ -216,7 +213,6 @@ func New(deps Deps) Board {
 		index:         deps.Index,
 		panes:         deps.Panes,
 		source:        deps.Source,
-		homeDir:       deps.HomeDir,
 		holds:         deps.Holds,
 		flaggedStates: deps.FlaggedStates,
 		stand:         deps.StandDown,
@@ -243,7 +239,7 @@ func New(deps Deps) Board {
 // without a snapshot still works and no request reaches for a deleted default.
 func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
 	if b.sessions == nil {
-		return func(context.Context, string, string, string) *libtime.DateTime {
+		return func(context.Context, string) *libtime.DateTime {
 			return nil
 		}
 	}
