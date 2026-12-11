@@ -7,6 +7,7 @@ import {
   cardKey,
   columnFor,
   extractJira,
+  formatDeferBadge,
   itemKey,
   matchesAssignee,
   matchesBoardFilters,
@@ -373,5 +374,27 @@ describe("CARD_CONFIG draggable", () => {
       expect(CARD_CONFIG[kind].menu).toBe(true);
       expect(CARD_CONFIG[kind].assigneeClickable).toBe(true);
     }
+  });
+});
+
+describe("formatDeferBadge", () => {
+  // Local-time construction keeps this timezone-independent: the helper compares
+  // local calendar days, so a fixed offset string would drift on a far-offset host.
+  const now = new Date(2026, 11, 11, 10, 0, 0);
+  const iso = (d: Date) => d.toISOString();
+
+  it("renders HH:MM for a defer later today", () => {
+    expect(formatDeferBadge(iso(new Date(2026, 11, 11, 18, 0, 0)), now)).toBe("18:00");
+  });
+
+  it("renders YYYY-MM-DD for a defer on any other day", () => {
+    expect(formatDeferBadge(iso(new Date(2026, 11, 12, 9, 30, 0)), now)).toBe("2026-12-12");
+    expect(formatDeferBadge(iso(new Date(2026, 11, 10, 9, 30, 0)), now)).toBe("2026-12-10");
+  });
+
+  it("returns empty for an absent or unparseable date", () => {
+    expect(formatDeferBadge("", now)).toBe("");
+    expect(formatDeferBadge(null, now)).toBe("");
+    expect(formatDeferBadge("not-a-date", now)).toBe("not-a-date");
   });
 });

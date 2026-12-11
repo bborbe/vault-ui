@@ -6,6 +6,7 @@ import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
   formatActivityAge,
+  formatDeferBadge,
   isTerminal,
   jiraBadge,
   modeLabel,
@@ -192,10 +193,14 @@ export default function Card({
         <div className="card-flagged-state">{marker}</div>
       ) : null}
 
-      {deferred && deferDate && (
+      {/* The server owns the "future" flag: `upcoming` (a defer inside the
+          Upcoming window) and `deferred` (beyond it) both mean defer_date > now,
+          so the badge shows its date in either state; neither flag means the
+          defer is past or absent. */}
+      {(upcoming || deferred) && deferDate && (
         <div className="card-deferred">
-          <span className="deferred-badge" title={`Parked until ${deferDate}`}>
-            ⏰ {deferDate.slice(0, 10)}
+          <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
+            ⏰ {formatDeferBadge(deferDate, now)}
           </span>
         </div>
       )}
