@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { caughtUp, expirePending, type ExpiredWrite, type PendingWrite } from "./pendingWrites";
-import { addWaiting, settle, type SyncEntry } from "./syncLog";
+import { addWaiting, type SyncEntry } from "./syncLog";
 
 const T0 = 1_000_000;
 
@@ -22,24 +22,30 @@ describe("pendingWrites", () => {
     expect(h.log()[0].state).toBe("waiting");
   });
 
-  it("settles a write that landed after its overlay expired", () => {
+  it("drops the badge row when the overlay runs out, keeping the write for the re-read", () => {
     const h = harness();
     expect(expirePending(h.pending, h.expired, T0 + 30000, h.setSyncLog)).toBe(true);
-    expect(h.log()[0].state).toBe("timed_out");
-    // The re-read shows the written value: the row reconciles to settled.
+    // The 202 already confirmed acceptance, so a slow echo leaves the list
+    // silently instead of claiming the write failed.
+    expect(h.log()).toHaveLength(0);
+    expect(h.expired.get("k1")?.fields).toEqual({ flag: true });
+  });
+
+  it("recognises a write that landed after its overlay expired, without a badge row", () => {
+    const h = harness();
+    expirePending(h.pending, h.expired, T0 + 30000, h.setSyncLog);
     const card = { flag: true };
     const entry = h.expired.get("k1");
     expect(entry && caughtUp(card, entry.fields)).toBe(true);
-    h.setSyncLog((log) => settle(log, "k1"));
     expect(h.log()).toHaveLength(0);
   });
 
-  it("keeps a write timed out when the re-read still differs", () => {
+  it("keeps the write in the expired set when the re-read still differs", () => {
     const h = harness();
     expirePending(h.pending, h.expired, T0 + 30000, h.setSyncLog);
     const card = { flag: false };
     const entry = h.expired.get("k1");
     expect(entry && caughtUp(card, entry.fields)).toBe(false);
-    expect(h.log()[0].state).toBe("timed_out");
+    expect(h.expired.has("k1")).toBe(true);
   });
 });

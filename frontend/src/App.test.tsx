@@ -257,13 +257,34 @@ describe("App", () => {
       await waitFor(() => expect(taskReads()).toBeGreaterThan(before));
     });
 
-    it("settles the write on its own 202, with no row event and no badge", async () => {
+    it("counts the write on its own 202 until its agreeing echo arrives", async () => {
       render(<App />);
       fireEvent.click(await screen.findByTitle(/^Flag/));
       expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
-      // The 202 is the confirmation: nothing waits on vault-api's echo, so the
-      // badge never appears.
-      expect(screen.queryByTestId("sync-badge")).not.toBeInTheDocument();
+      // The 202 queues the write; the badge counts it until the file's own
+      // row_changed reports the written value.
+      expect(await screen.findByTestId("sync-badge")).toHaveTextContent("1");
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            flag: true,
+          },
+        }),
+      );
+      await waitFor(() => expect(screen.queryByTestId("sync-badge")).toBeNull());
     });
 
     it("sends the page's file name on the write, not its UUID", async () => {
@@ -650,7 +671,7 @@ describe("rejecting a drop the board cannot honour", () => {
 });
 
 describe("the sync badge", () => {
-  it("stays hidden once the write is accepted, and lists only a refused write", async () => {
+  it("counts the accepted write and lists it while its echo is outstanding", async () => {
     window.history.replaceState({}, "", "/");
     window.localStorage.clear();
     vi.stubGlobal(
@@ -677,10 +698,16 @@ describe("the sync badge", () => {
     const flagButton = (title.closest(".task-card") as HTMLElement).querySelector(".flag-btn") as HTMLElement;
     fireEvent.click(flagButton);
 
-    // The 202 is the confirmation: the card flips at once and nothing waits on
-    // vault-api's echo, so no badge appears. A refused write is surfaced by the
-    // write_failed path (covered above), not by a waiting row.
-    expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
-    expect(screen.queryByTestId("sync-badge")).toBeNull();
+    // The 202 queues the write: the badge counts it and the hover list names
+    // the card and field until the file's own echo lands.
+    const badge = await screen.findByTestId("sync-badge");
+    expect(badge).toHaveTextContent("1");
+    expect(badge).toHaveClass("sync-ok");
+
+    fireEvent.mouseEnter(badge.parentElement as HTMLElement);
+    const list = await screen.findByTestId("sync-list");
+    expect(list).toHaveTextContent("Migrate the board");
+    expect(list).toHaveTextContent("flag → true");
+    expect(list).toHaveTextContent("waiting");
   });
 });

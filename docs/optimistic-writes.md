@@ -121,12 +121,15 @@ with is dropped — checked before the TTL, so a write that landed late settles 
 and one whose 30 s TTL has lapsed without landing moves to the expired set (see
 Sync badge).
 
-**The 202 is the confirmation, not the echo.** A queued write is accepted and
-will be applied, so the board does not wait for vault-api's echo to tell the
-operator the write landed: the value renders at once and the sync badge clears
-in the same step. Measured on 2026-12-09, the echo arrived after 0.8 s, 1.6 s,
-2.3 s, 14.9 s, and twice not within 60 s, so waiting on it cost 15-25 s of
-"waiting" per toggle.
+**The 202 accepts the write; the echo proves the file changed.** A queued write
+is accepted and will be applied, so the card renders its value at once and the
+operator is never blocked on vault-api's echo. The sync badge still counts the
+write until the file's own `row_changed` (or a caught-up load) reports the
+written value: until the file actually changes, the board has a pending action.
+The echo was measured on 2026-12-09 at 0.8 s, 1.6 s, 2.3 s and 14.9 s, and twice
+not within 60 s — so a write whose overlay's 30 s TTL lapses leaves the badge
+silently instead of claiming a failure; the 202 already confirmed the write, and
+only a `write_failed` frame is a refusal.
 
 The overlay outlives the 202 only as a **value guard**. A read that shows the
 written value, or a `row_changed` that agrees with it, ends the entry and the
@@ -165,23 +168,20 @@ resolves a refusal against both the row's id and its file name.
 ### Sync badge
 
 The header shows a `⟳ N` badge next to the live dot while any operator write
-(`flag`, `assignee`, `status`, `phase`) is unconfirmed; session-launch overlays
-are not counted, because no frame confirms them field for field. Because the 202
-is the confirmation, the badge appears only for a write that ends badly — it is
-hidden at zero, and red while any row is failed or timed out; the amber 10 s
-level applies only to a write still in flight. Hover or click lists each write:
-card title, `field → value`, age and state.
+(`flag`, `assignee`, `status`, `phase`) is still waiting for its own echo;
+session-launch overlays are not counted, because no frame confirms them field
+for field. The badge is hidden at zero, amber once a write has waited 10 s, and
+red while any row is failed. Hover or click lists each write: card title,
+`field → value`, age and state.
 
 A write cleared by its `row_changed` or a caught-up load leaves the list. A
-`write_failed` frame turns its row into `failed` with the server's reason, and an
-entry whose 30 s TTL lapses turns into `timed out` instead of vanishing — a
-once-a-second clock catches a lapse even when no frame or load arrives, and
-re-reads the board. Under load a write can land after its TTL, so a lapsed
-write is kept in an expired set for 60 s: a later `row_changed`, or a load whose
-card already carries the written values, settles its row and removes it from the
-list. Only a write the re-read still shows unapplied stays `timed out`. Failed
-and timed-out rows stay listed for 60 s. The logic lives in
-`frontend/src/syncLog.ts` and `frontend/src/pendingWrites.ts`.
+`write_failed` frame turns its row into `failed` with the server's reason and
+keeps it for 60 s. An entry whose 30 s overlay TTL lapses without an echo leaves
+the list silently — never as `timed out`, because the 202 already confirmed the
+write and a slow or lost echo is not a refusal; a once-a-second clock catches
+the lapse even when no frame or load arrives, and re-reads the board so a
+late-landing write reconciles. The logic lives in `frontend/src/syncLog.ts` and
+`frontend/src/pendingWrites.ts`.
 
 ## Write-status contract
 

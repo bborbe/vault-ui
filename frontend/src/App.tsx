@@ -18,7 +18,7 @@ import {
 import type { CardActions } from "./components/Card";
 import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
-import { fail, LINGER_MS, prune, settle, timeOut, type SyncEntry } from "./syncLog";
+import { addWaiting, fail, LINGER_MS, prune, settle, type SyncEntry } from "./syncLog";
 import { caughtUp, expirePending } from "./pendingWrites";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
 import { cardKey, cardTitle, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
@@ -178,8 +178,8 @@ export default function App() {
   }, []);
 
   // The sync badge's clock. It runs only while the badge shows something: it
-  // ages the rows, times out a write whose overlay expired without any event or
-  // read noticing (the silently dropped write), and forgets ended rows.
+  // ages the rows, drops a write whose overlay expired without any event or
+  // read noticing (the silently lost echo), and forgets ended rows.
   const syncActive = syncLog.length > 0;
   useEffect(() => {
     if (!syncActive) return;
@@ -200,9 +200,8 @@ export default function App() {
 
   // mergePending re-applies every optimistic write onto a freshly fetched list.
   // An entry the server has caught up with is dropped — checked before expiry,
-  // so a write that landed late settles rather than timing out. An expired one
-  // that has not landed is dropped so it cannot stick forever, and a write that
-  // already timed out settles here once the read shows its value.
+  // so a write that landed late settles rather than lapsing. An expired one
+  // that has not landed is dropped so it cannot stick forever.
   const mergePending = useCallback((viewKind: CardKind, list: CardModel[]) => {
     const merged = list.map((card) => ({ ...card }));
     const findCard = (key: string) => merged.find((candidate) => cardKey(viewKind, candidate) === key);
@@ -224,7 +223,7 @@ export default function App() {
       if (entry.until < now) {
         pending.current.delete(key);
         expired.current.set(key, { fields: entry.fields, at: now });
-        setSyncLog((log) => timeOut(log, key, now));
+        setSyncLog((log) => settle(log, key));
         return;
       }
       if (card) Object.assign(card, entry.fields);
@@ -464,12 +463,13 @@ export default function App() {
     // keeps the value the file still holds.
     if (refusedAt !== undefined && Date.now() - refusedAt < REFUSAL_RACE_MS) return;
     pending.current.set(key, { fields, until: Date.now() + 30000 });
-    // The 202 is the confirmation: the write is accepted and queued, so the
-    // badge must not sit waiting on vault-api's echo (measured 0.8-14.9s, and
-    // twice past 60s). The overlay still holds the value until a read or frame
-    // agrees with it, and a refusal still reverts the card and shows `failed`.
+    // The badge counts the write until its own echo lands: the 202 means the
+    // write is accepted and queued, but the file has not been rewritten yet, so
+    // the operator still has a pending action to see. The entry leaves on the
+    // agreeing row_changed, a caught-up load, or the overlay's expiry — never
+    // as a failure, which only a write_failed frame reports.
     if (Object.keys(fields).some((field) => WRITE_FIELDS.has(field))) {
-      setSyncLog((log) => settle(log, key));
+      setSyncLog((log) => addWaiting(log, key, cardTitle(card), fields, Date.now()));
     }
     setCards((current) =>
       current
