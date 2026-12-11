@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.149.0
 
 - feat: **the board shows a card's defer date whenever the defer is still in the future, not only when it is beyond the Upcoming window.** `frontend/src/components/Card.tsx` gated the `⏰ <date>` badge on `deferred` alone, so a defer inside the 8-hour window (marked `upcoming`) rendered no date — a topic parked until 18:00 showed as sleeping with no date. The badge now renders on `(upcoming || deferred) && defer_date`, so every visible card with a future defer shows its date; a past defer still shows nothing. A defer landing today reads `⏰ HH:MM` (the time is the useful part); any other future day reads `⏰ YYYY-MM-DD`; the full timestamp stays in the tooltip. The server owns the "future" flag (`upcoming` and `deferred` are both future; neither is past or absent), so the frontend does not re-derive "past" from the date string. `e2e/deferred_visibility_test.go` gains the inside-window-shows and past-hides assertions across Tasks, Goals and Topics, and `frontend/src/model.test.ts` pins the HH:MM / YYYY-MM-DD format. Change set: `frontend/src/components/Card.tsx`, `frontend/src/model.ts`, `frontend/src/model.test.ts`, `e2e/deferred_visibility_test.go`, `CHANGELOG.md`. Task: 73267ff2-e0f1-4562-913a-7a4e6788d84b
 
