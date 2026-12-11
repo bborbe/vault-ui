@@ -206,7 +206,7 @@ var _ = Describe("ClassifySessionState", func() {
 					Now:                 nowUTC(),
 					LiveWindow:          session.DefaultLiveWindow,
 					SeenSessionIDs:      []string{sessionID},
-					SeenLocalSessionIDs: []string{sessionID},
+					SeenLocalSessionIDs: map[string]struct{}{sessionID: {}},
 				}
 			},
 			session.SessionStateQuiet,
@@ -221,7 +221,7 @@ var _ = Describe("ClassifySessionState", func() {
 					Now:                 nowUTC(),
 					LiveWindow:          session.DefaultLiveWindow,
 					SeenSessionIDs:      []string{sessionID},
-					SeenLocalSessionIDs: []string{sessionID},
+					SeenLocalSessionIDs: map[string]struct{}{sessionID: {}},
 				}
 			},
 			session.SessionStateQuiet,
@@ -237,7 +237,7 @@ var _ = Describe("ClassifySessionState", func() {
 					Now:                 nowUTC(),
 					LiveWindow:          session.DefaultLiveWindow,
 					SeenSessionIDs:      []string{sessionID},
-					SeenLocalSessionIDs: []string{"some-other-session"},
+					SeenLocalSessionIDs: map[string]struct{}{"some-other-session": {}},
 				}
 			},
 			session.SessionStateIndeterminate,

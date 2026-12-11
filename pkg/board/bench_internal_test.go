@@ -196,7 +196,7 @@ func (benchSignals) SeenSessionIDs(context.Context) []string {
 	return nil
 }
 
-func (benchSignals) SeenLocalSessionIDs(context.Context) []string {
+func (benchSignals) SeenLocalSessionIDs(context.Context) map[string]struct{} {
 	return nil
 }
 

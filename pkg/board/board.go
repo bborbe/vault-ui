@@ -82,7 +82,7 @@ type SessionSignals interface {
 	// `local` — sessions that ran on this host. One of them that is in neither
 	// live set is provably dead and resumable here, so the classifier reads it
 	// quiet; a `pod` row is deliberately absent and keeps indeterminate.
-	SeenLocalSessionIDs(ctx context.Context) []string
+	SeenLocalSessionIDs(ctx context.Context) map[string]struct{}
 	// RegistryLocation returns the location the live set carries for sessionID,
 	// or "" when the session is not in it or its location is empty.
 	RegistryLocation(ctx context.Context, sessionID string) string

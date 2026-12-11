@@ -159,8 +159,12 @@ func (f fakeSignals) SeenSessionIDs(_ context.Context) []string {
 	return f.seen
 }
 
-func (f fakeSignals) SeenLocalSessionIDs(_ context.Context) []string {
-	return f.seenLocal
+func (f fakeSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
+	local := make(map[string]struct{}, len(f.seenLocal))
+	for _, id := range f.seenLocal {
+		local[id] = struct{}{}
+	}
+	return local
 }
 
 func (f fakeSignals) RegistryLocation(_ context.Context, sessionID string) string {

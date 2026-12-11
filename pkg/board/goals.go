@@ -44,7 +44,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 	for _, vault := range selected {
 		rows, rowErr := b.goalsForVault(
 			ctx, vault, statusFilter, assigneeFilter, now, cutoff,
-			registryIDs, seenIDs, seenLocalIDs, resumeIDs, liveIDsUnknown,
+			registryIDs, seenIDs, resumeIDs, seenLocalIDs, liveIDsUnknown,
 		)
 		if rowErr != nil {
 			return nil, rowErr
@@ -75,7 +75,8 @@ func (b *board) goalsForVault(
 	vault Vault,
 	statusFilter, assigneeFilter []string,
 	now, cutoff time.Time,
-	registryIDs, seenIDs, seenLocalIDs, resumeIDs []string,
+	registryIDs, seenIDs, resumeIDs []string,
+	seenLocalIDs map[string]struct{},
 	liveIDsUnknown bool,
 ) ([]api.GoalResponse, error) {
 	items, err := b.ops.List(vault).Execute(
@@ -129,7 +130,7 @@ func (b *board) goalsForVault(
 	for _, row := range rows {
 		response := b.goalResponse(
 			ctx, vault, row, goalsFolder,
-			registryIDs, seenIDs, seenLocalIDs, resumeIDs, liveIDsUnknown,
+			registryIDs, seenIDs, resumeIDs, seenLocalIDs, liveIDsUnknown,
 			statuses,
 			pageFieldsByGoal[row.item.Name],
 		)
@@ -223,7 +224,8 @@ func (b *board) goalResponse(
 	vault Vault,
 	row goalRow,
 	goalsFolder string,
-	registryIDs, seenIDs, seenLocalIDs, resumeIDs []string,
+	registryIDs, seenIDs, resumeIDs []string,
+	seenLocalIDs map[string]struct{},
 	liveIDsUnknown bool,
 	statuses map[string]string,
 	fields pageKeyFields,

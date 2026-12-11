@@ -82,14 +82,14 @@ type Snapshot struct {
 	seenSessionIDsReturnsOnCall map[int]struct {
 		result1 []string
 	}
-	SeenLocalSessionIDsStub        func(context.Context) []string
+	SeenLocalSessionIDsStub        func(context.Context) map[string]struct{}
 	seenLocalSessionIDsMutex       sync.RWMutex
 	seenLocalSessionIDsArgsForCall []SnapshotSeenLocalSessionIDsArgs
 	seenLocalSessionIDsReturns     struct {
-		result1 []string
+		result1 map[string]struct{}
 	}
 	seenLocalSessionIDsReturnsOnCall map[int]struct {
-		result1 []string
+		result1 map[string]struct{}
 	}
 	SyncRegistryStub           func(context.Context)
 	syncRegistryMutex          sync.RWMutex
@@ -661,7 +661,7 @@ func (fake *Snapshot) SeenSessionIDsReturnsOnCall(i int, result1 []string) {
 	}{result1}
 }
 
-func (fake *Snapshot) SeenLocalSessionIDs(arg1 context.Context) []string {
+func (fake *Snapshot) SeenLocalSessionIDs(arg1 context.Context) map[string]struct{} {
 	fake.seenLocalSessionIDsMutex.Lock()
 	ret, specificReturn := fake.seenLocalSessionIDsReturnsOnCall[len(fake.seenLocalSessionIDsArgsForCall)]
 	fake.seenLocalSessionIDsArgsForCall = append(fake.seenLocalSessionIDsArgsForCall, SnapshotSeenLocalSessionIDsArgs{arg1})
@@ -684,7 +684,7 @@ func (fake *Snapshot) SeenLocalSessionIDsCallCount() int {
 	return len(fake.seenLocalSessionIDsArgsForCall)
 }
 
-func (fake *Snapshot) SeenLocalSessionIDsCalls(stub func(context.Context) []string) {
+func (fake *Snapshot) SeenLocalSessionIDsCalls(stub func(context.Context) map[string]struct{}) {
 	fake.seenLocalSessionIDsMutex.Lock()
 	defer fake.seenLocalSessionIDsMutex.Unlock()
 	fake.SeenLocalSessionIDsStub = stub
@@ -705,26 +705,26 @@ func (fake *Snapshot) SeenLocalSessionIDsArgs() []SnapshotSeenLocalSessionIDsArg
 	return args
 }
 
-func (fake *Snapshot) SeenLocalSessionIDsReturns(result1 []string) {
+func (fake *Snapshot) SeenLocalSessionIDsReturns(result1 map[string]struct{}) {
 	fake.seenLocalSessionIDsMutex.Lock()
 	defer fake.seenLocalSessionIDsMutex.Unlock()
 	fake.SeenLocalSessionIDsStub = nil
 	fake.seenLocalSessionIDsReturns = struct {
-		result1 []string
+		result1 map[string]struct{}
 	}{result1}
 }
 
-func (fake *Snapshot) SeenLocalSessionIDsReturnsOnCall(i int, result1 []string) {
+func (fake *Snapshot) SeenLocalSessionIDsReturnsOnCall(i int, result1 map[string]struct{}) {
 	fake.seenLocalSessionIDsMutex.Lock()
 	defer fake.seenLocalSessionIDsMutex.Unlock()
 	fake.SeenLocalSessionIDsStub = nil
 	if fake.seenLocalSessionIDsReturnsOnCall == nil {
 		fake.seenLocalSessionIDsReturnsOnCall = make(map[int]struct {
-			result1 []string
+			result1 map[string]struct{}
 		})
 	}
 	fake.seenLocalSessionIDsReturnsOnCall[i] = struct {
-		result1 []string
+		result1 map[string]struct{}
 	}{result1}
 }
 

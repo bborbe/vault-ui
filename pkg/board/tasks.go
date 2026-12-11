@@ -331,7 +331,7 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 type taskRowSignals struct {
 	registryIDs  []string
 	seenIDs      []string
-	seenLocalIDs []string
+	seenLocalIDs map[string]struct{}
 	resumeIDs    []string
 	liveUnknown  bool
 	// transcripts answers this build's transcript probes, at most one call per

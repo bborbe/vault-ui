@@ -46,7 +46,7 @@ type ClassifyParams struct {
 	// even when the transcript probe has nothing to say. A store-seen `pod` row
 	// is deliberately not in this list: a local `claude --resume` cannot reach it,
 	// so its card must stay indeterminate rather than offer an unusable Resume.
-	SeenLocalSessionIDs []string
+	SeenLocalSessionIDs map[string]struct{}
 
 	// TranscriptMtime probes the session transcript. A nil probe means "no
 	// transcript signal", which is indeterminate only for a session the store has
@@ -101,7 +101,7 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 	storeSaysNotLive := !params.LiveIDsUnknown &&
 		slices.Contains(params.SeenSessionIDs, params.SessionID)
 
-	if storeSaysNotLive && slices.Contains(params.SeenLocalSessionIDs, params.SessionID) {
+	if _, seenLocal := params.SeenLocalSessionIDs[params.SessionID]; storeSaysNotLive && seenLocal {
 		// The store has answered about this session, reports it not live, and
 		// says it ran on this host: it is provably dead and a local
 		// `claude --resume` can reach its transcript, so it reads quiet without

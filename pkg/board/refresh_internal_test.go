@@ -20,9 +20,9 @@ import (
 // needs the reads to succeed.
 type stubSignals struct{}
 
-func (stubSignals) RegistrySessionIDs(_ context.Context) []string  { return nil }
-func (stubSignals) SeenSessionIDs(_ context.Context) []string      { return nil }
-func (stubSignals) SeenLocalSessionIDs(_ context.Context) []string { return nil }
+func (stubSignals) RegistrySessionIDs(_ context.Context) []string             { return nil }
+func (stubSignals) SeenSessionIDs(_ context.Context) []string                 { return nil }
+func (stubSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} { return nil }
 func (stubSignals) RegistryLocation(_ context.Context, _ string) string {
 	return ""
 }

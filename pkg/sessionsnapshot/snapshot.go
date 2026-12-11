@@ -21,7 +21,6 @@ package sessionsnapshot
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"time"
 
@@ -55,7 +54,7 @@ type Snapshot interface {
 	// with location `local`. They are the store-seen sessions that ran on this
 	// host, so one of them that the store does not list live is provably dead and
 	// resumable here — unlike a `pod` row, which a local resume cannot reach.
-	SeenLocalSessionIDs(ctx context.Context) []string
+	SeenLocalSessionIDs(ctx context.Context) map[string]struct{}
 	// RegistryLocation returns the location the last refresh's live set carried
 	// for sessionID, or "" when the session is not in that set or its location
 	// is empty.
@@ -123,7 +122,7 @@ func NewSnapshot(params Params) Snapshot {
 		registryIDs:       []string{},
 		registryLocations: map[string]string{},
 		seenSessionIDs:    []string{},
-		seenLocalIDs:      []string{},
+		seenLocalIDs:      map[string]struct{}{},
 		liveKnown:         true,
 		resumeIDs:         []string{},
 		transcripts:       map[transcriptKey]transcriptEntry{},
@@ -155,7 +154,7 @@ type snapshot struct {
 	seenSessionIDs    []string
 	liveKnown         bool
 	resumeIDs         []string
-	seenLocalIDs      []string
+	seenLocalIDs      map[string]struct{}
 	refreshedAt       *libtime.DateTime
 	generation        uint64
 	transcripts       map[transcriptKey]transcriptEntry
@@ -183,11 +182,15 @@ func (s *snapshot) SeenSessionIDs(_ context.Context) []string {
 // SeenLocalSessionIDs returns a copy of the store-seen ids that carried location
 // `local` in the last refresh. The result is never nil and never aliases the
 // internal slice.
-func (s *snapshot) SeenLocalSessionIDs(_ context.Context) []string {
+func (s *snapshot) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads++
-	return append([]string{}, s.seenLocalIDs...)
+	local := make(map[string]struct{}, len(s.seenLocalIDs))
+	for id := range s.seenLocalIDs {
+		local[id] = struct{}{}
+	}
+	return local
 }
 
 // RegistryLocation returns the location the last refresh's live set carried for
@@ -297,15 +300,14 @@ func (s *snapshot) SyncRegistry(ctx context.Context) {
 
 // localSeenIDs returns the store-seen ids whose row carried location `local`,
 // sorted so two reads of the same store answer compare equal.
-func localSeenIDs(locations map[string]string) []string {
-	ids := make([]string, 0, len(locations))
+func localSeenIDs(locations map[string]string) map[string]struct{} {
+	ids := make(map[string]struct{}, len(locations))
 	for id, location := range locations {
 		if id == "" || location != "local" {
 			continue
 		}
-		ids = append(ids, id)
+		ids[id] = struct{}{}
 	}
-	slices.Sort(ids)
 	return ids
 }
 

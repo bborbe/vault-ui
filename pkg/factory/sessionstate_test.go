@@ -233,7 +233,8 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 
 		Expect(snapshot.RefreshOnce(context.Background())).To(Succeed())
 
-		Expect(snapshot.SeenLocalSessionIDs(context.Background())).To(ConsistOf("dead-local"))
+		Expect(snapshot.SeenLocalSessionIDs(context.Background())).To(HaveKey("dead-local"))
+		Expect(snapshot.SeenLocalSessionIDs(context.Background())).To(HaveLen(1))
 	})
 
 	It("fails when the vault config cannot be loaded", func() {

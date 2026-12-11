@@ -235,7 +235,8 @@ var _ = Describe("SessionSnapshot", func() {
 
 		// A local dead session is resumable here; a pod row and a row with no
 		// location are not, so the classifier must not read them quiet.
-		Expect(snapshot.SeenLocalSessionIDs(ctx)).To(ConsistOf("local-dead"))
+		Expect(snapshot.SeenLocalSessionIDs(ctx)).To(HaveKey("local-dead"))
+		Expect(snapshot.SeenLocalSessionIDs(ctx)).To(HaveLen(1))
 	})
 
 	It("returns an empty, non-nil local-seen set before the first refresh", func() {
