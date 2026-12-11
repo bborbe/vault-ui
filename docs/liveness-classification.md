@@ -54,20 +54,18 @@ fires decides the outcome.
    Resume on it. This signal stays unconditional, including for a session the
    store has reported not live.
 4. **Transcript recency within the five-minute window → live, for a session the
-   store has not reported.** The transcript mtime comes from claude-wrapper's
-   `GET /api/1.0/sessions/{id}/activity` (`transcript_mtime`), with a local
-   fallback (`activity.TranscriptMtime`) for a session the wrapper cannot
-   resolve — it stats the project directory first, then every project directory
-   under the harness projects root. A nil or empty `transcript_mtime` with no local
-   transcript is "no transcript on this host". Only the recency half of this
-   signal —
+   store has not reported.** The transcript mtime comes only from claude-wrapper's
+   `GET /api/1.0/sessions/{id}/activity` (`transcript_mtime`); vault-ui holds no
+   harness path and runs no local transcript scan, so a session the wrapper cannot
+   resolve has no transcript signal at all. A nil or empty `transcript_mtime` is
+   "no transcript on this host". Only the recency half of this signal —
    the `live` return for a transcript written within the window — is skipped
    when the store has reported the session (its id is in the store's seen set)
    and is not listing it live: the store is authoritative in both directions
    once it has answered about a session it has seen, so recency must not
-   override a "not live" answer. The transcript lookup itself and its
+   override a "not live" answer. The transcript probe itself and its
    missing-transcript `indeterminate` return stay unconditional: a pod or cloud
-   session that posted a heartbeat but has no transcript on this host cannot be
+   session that posted a heartbeat but has no transcript the wrapper can resolve cannot be
    honoured by a local `claude --resume`, so it reads `indeterminate`, never
    `quiet`. A store-reported session with a stale transcript falls through to
    `quiet` — **unless the store could not be reached** (see below). For a

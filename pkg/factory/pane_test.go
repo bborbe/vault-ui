@@ -113,7 +113,7 @@ func paneHandler(
 
 	return factory.CreateAPIHandler(
 		loader, configPath, stubWrapperClient{}, paneResolver,
-		launchregistry.NewRegistry(), sessionlock.NewRegistry(), homeDir, readiness,
+		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness,
 		websocket.NewConnectionManager(websocket.NewMetrics()),
 		events.NewHub(),
 		sessionSnapshot, startWriteQueue(), source, nil, nil,

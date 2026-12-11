@@ -170,7 +170,7 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 
 		// The transcript is fresh: the resumed worker is writing it at "now".
 		now := libtime.DateTime(time.Date(2026, 12, 7, 22, 48, 51, 0, time.UTC))
-		fresh := func(context.Context, string, string, string) *libtime.DateTime {
+		fresh := func(context.Context, string) *libtime.DateTime {
 			return now.Ptr()
 		}
 		classify := func() session.SessionState {

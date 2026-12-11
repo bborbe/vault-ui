@@ -20,8 +20,6 @@ import (
 // ClassifySessionState performs no ps scan and no store call itself.
 type ClassifyParams struct {
 	SessionID          string
-	ProjectDir         string
-	ProjectsRoot       string
 	Now                libtime.DateTime
 	LiveWindow         time.Duration
 	ResumeSessionIDs   []string
@@ -91,7 +89,7 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 		// No transcript signal: neither "live" nor "quiet" can be concluded.
 		return SessionStateIndeterminate
 	}
-	mtime := probe(ctx, params.SessionID, params.ProjectDir, params.ProjectsRoot)
+	mtime := probe(ctx, params.SessionID)
 	if mtime == nil {
 		return SessionStateIndeterminate
 	}

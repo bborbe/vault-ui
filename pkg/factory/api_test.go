@@ -75,7 +75,7 @@ func newTestAPIHandlerWithManager(
 	readiness.SetReady()
 	return factory.CreateAPIHandler(
 		loader, configPath, stubWrapperClient{}, factory.CreatePaneResolver(stubWrapperClient{}),
-		launchregistry.NewRegistry(), sessionlock.NewRegistry(), tempDir(), readiness, manager,
+		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
 		hub,
 		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
 		startWriteQueue(),

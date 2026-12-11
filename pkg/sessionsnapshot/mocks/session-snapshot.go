@@ -85,7 +85,7 @@ type Snapshot struct {
 	SyncRegistryStub           func(context.Context)
 	syncRegistryMutex          sync.RWMutex
 	syncRegistryArgsForCall    []SnapshotSyncRegistryArgs
-	TranscriptMtimeStub        func(context.Context, string, string, string) *time.DateTime
+	TranscriptMtimeStub        func(context.Context, string) *time.DateTime
 	transcriptMtimeMutex       sync.RWMutex
 	transcriptMtimeArgsForCall []SnapshotTranscriptMtimeArgs
 	transcriptMtimeReturns     struct {
@@ -139,8 +139,6 @@ type SnapshotSyncRegistryArgs struct {
 type SnapshotTranscriptMtimeArgs struct {
 	Arg1 context.Context
 	Arg2 string
-	Arg3 string
-	Arg4 string
 }
 
 func (fake *Snapshot) Generation() uint64 {
@@ -687,16 +685,16 @@ func (fake *Snapshot) SyncRegistryArgs() []SnapshotSyncRegistryArgs {
 	return args
 }
 
-func (fake *Snapshot) TranscriptMtime(arg1 context.Context, arg2 string, arg3 string, arg4 string) *time.DateTime {
+func (fake *Snapshot) TranscriptMtime(arg1 context.Context, arg2 string) *time.DateTime {
 	fake.transcriptMtimeMutex.Lock()
 	ret, specificReturn := fake.transcriptMtimeReturnsOnCall[len(fake.transcriptMtimeArgsForCall)]
-	fake.transcriptMtimeArgsForCall = append(fake.transcriptMtimeArgsForCall, SnapshotTranscriptMtimeArgs{arg1, arg2, arg3, arg4})
+	fake.transcriptMtimeArgsForCall = append(fake.transcriptMtimeArgsForCall, SnapshotTranscriptMtimeArgs{arg1, arg2})
 	stub := fake.TranscriptMtimeStub
 	fakeReturns := fake.transcriptMtimeReturns
-	fake.recordInvocation("TranscriptMtime", []interface{}{arg1, arg2, arg3, arg4})
+	fake.recordInvocation("TranscriptMtime", []interface{}{arg1, arg2})
 	fake.transcriptMtimeMutex.Unlock()
 	if stub != nil {
-		return stub(arg1, arg2, arg3, arg4)
+		return stub(arg1, arg2)
 	}
 	if specificReturn {
 		return ret.result1
@@ -710,17 +708,17 @@ func (fake *Snapshot) TranscriptMtimeCallCount() int {
 	return len(fake.transcriptMtimeArgsForCall)
 }
 
-func (fake *Snapshot) TranscriptMtimeCalls(stub func(context.Context, string, string, string) *time.DateTime) {
+func (fake *Snapshot) TranscriptMtimeCalls(stub func(context.Context, string) *time.DateTime) {
 	fake.transcriptMtimeMutex.Lock()
 	defer fake.transcriptMtimeMutex.Unlock()
 	fake.TranscriptMtimeStub = stub
 }
 
-func (fake *Snapshot) TranscriptMtimeArgsForCall(i int) (context.Context, string, string, string) {
+func (fake *Snapshot) TranscriptMtimeArgsForCall(i int) (context.Context, string) {
 	fake.transcriptMtimeMutex.RLock()
 	defer fake.transcriptMtimeMutex.RUnlock()
 	argsForCall := fake.transcriptMtimeArgsForCall[i]
-	return argsForCall.Arg1, argsForCall.Arg2, argsForCall.Arg3, argsForCall.Arg4
+	return argsForCall.Arg1, argsForCall.Arg2
 }
 
 func (fake *Snapshot) TranscriptMtimeArgs() []SnapshotTranscriptMtimeArgs {

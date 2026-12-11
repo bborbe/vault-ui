@@ -80,7 +80,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 
 		Expect(runSweep(f)).To(Equal(0))
 		sets := f.ops.callsOf("setTask")
@@ -89,10 +89,11 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		Expect(sets[0].value).To(Equal(testUUID))
 	})
 
-	It("skips a live session whose transcript is not in this vault's project dir", func() {
+	It("skips a live session that runs in another vault", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
+		f.addSession(testUUID, GinkgoT().TempDir())
 
 		Expect(runSweep(f)).To(Equal(0))
 		Expect(f.ops.callsOf("setTask")).To(BeEmpty())
@@ -101,7 +102,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 	It("skips a task when no live session carries the title", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 
 		Expect(runSweep(f)).To(Equal(0))
 		Expect(f.ops.callsOf("setTask")).To(BeEmpty())
@@ -110,7 +111,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 	It("skips an ambiguous live title (absent from the live map)", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 
 		Expect(runSweep(f)).To(Equal(0))
 		Expect(f.ops.callsOf("setTask")).To(BeEmpty())
@@ -123,7 +124,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 			mutate(&item)
 			f := newFixture([]cleanup.Item{item}, nil, vaultPath, nil)
 			f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
-			writeTranscript(f.home, vaultPath, testUUID)
+			f.addSession(testUUID, vaultPath)
 			if prepare != nil {
 				prepare(f)
 			}
@@ -144,7 +145,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 		f.reg.Begin(f.vault.Name, "t", "task")
 		f.reg.Finish(f.vault.Name, "t")
 
@@ -156,7 +157,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 		f.ops.showTaskResult = cleanup.Item{ID: "t", ClaudeSessionID: testUUID2}
 
 		Expect(runSweep(f)).To(Equal(0))
@@ -167,7 +168,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 		f.ops.showTaskResult = cleanup.Item{ID: "t", Assignee: "bob"}
 
 		Expect(runSweep(f)).To(Equal(0))
@@ -179,7 +180,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
 		f.params.SetFieldTimeout = 20 * time.Millisecond
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 		f.ops.showTaskBlock = true
 
 		Expect(runSweep(f)).To(Equal(0))
@@ -191,7 +192,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
 		f.params.LockAcquireTimeout = 20 * time.Millisecond
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 
 		release, err := f.lock.Lock(context.Background(), f.vault.Name, "t")
 		Expect(err).ToNot(HaveOccurred())
@@ -205,7 +206,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 
 		lockWasFree := false
 		f.ops.onSetTask = func() {
@@ -227,7 +228,7 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		vaultPath := GinkgoT().TempDir()
 		f := newFixture([]cleanup.Item{unboundTask()}, nil, vaultPath, nil)
 		f.params.LiveNames = liveNamesFunc(map[string]string{"My Title": testUUID})
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 		f.ops.setTaskErr = errors.New("write failed")
 
 		Expect(runSweep(f)).To(Equal(0))
@@ -247,8 +248,8 @@ var _ = Describe("CleanupSweep empty-id re-bind", func() {
 		f.params.LiveNames = liveNamesFunc(map[string]string{
 			"First": testUUID, "Second": testUUID2,
 		})
-		writeTranscript(f.home, vaultPath, testUUID)
-		writeTranscript(f.home, vaultPath, testUUID2)
+		f.addSession(testUUID, vaultPath)
+		f.addSession(testUUID2, vaultPath)
 		f.params.OpsFor = func(cleanup.Vault) cleanup.VaultOps {
 			return &showTaskErrOps{fake: f.ops, errID: "t1"}
 		}
