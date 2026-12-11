@@ -1427,6 +1427,44 @@ var _ = Describe("goal session id", func() {
 		Expect(response.ActivityDate).NotTo(BeNil())
 		Expect(*response.ActivityDate).To(Equal("2026-10-04T12:00:00Z"))
 	})
+
+	It("probes a shared goal session once, not once per row", func() {
+		const sessionID = "77777777-7777-7777-7777-777777777777"
+		fresh := libtime.DateTime(baseTime.Add(time.Hour))
+		h := newHarness()
+		h.list.items["23 Goals"] = []ops.TaskListItem{
+			{Name: "One", Status: "in_progress", ClaudeSessionID: sessionID},
+			{Name: "Two", Status: "in_progress", ClaudeSessionID: sessionID},
+		}
+		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{sessionID: &fresh}}
+		h.build()
+
+		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(2))
+		// The session badge and the activity date ask the same question twice per
+		// row; the per-vault memo collapses both rows and both fields to one lookup.
+		Expect(h.sessions.transcriptCalls.get()).To(Equal(1))
+	})
+
+	It("does not probe a completed goal", func() {
+		const sessionID = "88888888-8888-8888-8888-888888888888"
+		fresh := libtime.DateTime(baseTime.Add(time.Hour))
+		h := newHarness()
+		h.list.items["23 Goals"] = []ops.TaskListItem{
+			{
+				Name: "Done", Status: "completed", CompletedDate: "2026-10-04",
+				ClaudeSessionID: sessionID,
+			},
+		}
+		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{sessionID: &fresh}}
+		h.build()
+
+		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(h.sessions.transcriptCalls.get()).To(Equal(0))
+	})
 })
 
 var _ = Describe("goal flag mapping", func() {
@@ -1556,6 +1594,44 @@ var _ = Describe("ListTopics", func() {
 		Expect(responses).To(HaveLen(1))
 		Expect(responses[0].SessionState).NotTo(BeNil())
 		Expect(*responses[0].SessionState).To(Equal("quiet"))
+	})
+
+	It("probes a shared topic session once, not once per row", func() {
+		const managerID = "99999999-9999-9999-9999-999999999999"
+		fresh := libtime.DateTime(baseTime.Add(time.Hour))
+		h := newHarness()
+		h.list.items["23 Topics"] = []ops.TaskListItem{
+			{Name: "One", Status: "in_progress", ClaudeSessionID: managerID},
+			{Name: "Two", Status: "in_progress", ClaudeSessionID: managerID},
+		}
+		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{managerID: &fresh}}
+		h.build()
+
+		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(2))
+		// The session badge and the activity date ask the same question twice per
+		// row; the per-vault memo collapses both rows and both fields to one lookup.
+		Expect(h.sessions.transcriptCalls.get()).To(Equal(1))
+	})
+
+	It("does not probe a completed topic", func() {
+		const managerID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+		fresh := libtime.DateTime(baseTime.Add(time.Hour))
+		h := newHarness()
+		h.list.items["23 Topics"] = []ops.TaskListItem{
+			{
+				Name: "Done", Status: "completed", CompletedDate: "2026-10-04",
+				ClaudeSessionID: managerID,
+			},
+		}
+		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{managerID: &fresh}}
+		h.build()
+
+		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(h.sessions.transcriptCalls.get()).To(Equal(0))
 	})
 
 	It("serializes a topic with no session id as session_state null", func() {

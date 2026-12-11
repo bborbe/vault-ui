@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/google/uuid"
 
@@ -126,12 +127,20 @@ func (b *board) goalsForVault(
 	// once per goal.
 	statuses := b.taskStatuses(vault.VaultName)
 
+	// One transcript memo per vault: the goal builder classifies each row, and
+	// rows can share a session, so the memo keeps the vault to one lookup per
+	// distinct session instead of one per row per field.
+	transcripts := &transcriptMemo{
+		probe:  b.transcriptProbe(),
+		values: map[string]*libtime.DateTime{},
+	}
+
 	responses := make([]api.GoalResponse, 0, len(rows))
 	for _, row := range rows {
 		response := b.goalResponse(
 			ctx, vault, row, goalsFolder,
 			registryIDs, seenIDs, resumeIDs, seenLocalIDs, liveIDsUnknown,
-			statuses,
+			statuses, transcripts,
 			pageFieldsByGoal[row.item.Name],
 		)
 		response.HoldReason = b.holdFor(vault, holdKindGoal, row.item.Name)
@@ -228,6 +237,7 @@ func (b *board) goalResponse(
 	seenLocalIDs map[string]struct{},
 	liveIDsUnknown bool,
 	statuses map[string]string,
+	transcripts *transcriptMemo,
 	fields pageKeyFields,
 ) api.GoalResponse {
 	item := row.item
@@ -235,6 +245,14 @@ func (b *board) goalResponse(
 	blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
 	if blockers == nil {
 		blockers = []string{}
+	}
+
+	// Select one probe per row exactly as deriveTaskRow does: a finished or
+	// unbound goal classifies from the in-memory live sets alone and costs no
+	// wrapper call.
+	var probe activity.TranscriptMtimeGetter = transcripts.TranscriptMtime
+	if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+		probe = noTranscriptProbe
 	}
 
 	params := session.ClassifyParams{
@@ -245,7 +263,7 @@ func (b *board) goalResponse(
 		SeenSessionIDs:      seenIDs,
 		SeenLocalSessionIDs: seenLocalIDs,
 		LiveIDsUnknown:      liveIDsUnknown,
-		TranscriptMtime:     b.transcriptProbe(),
+		TranscriptMtime:     probe,
 	}
 
 	// A goal page records the session serving it in `claude_session_id`, the same field a
@@ -282,7 +300,7 @@ func (b *board) goalResponse(
 		Stopped:              b.stoppedFor(item),
 		ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 			ctx,
-			b.transcriptProbe(),
+			probe,
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
 		)),

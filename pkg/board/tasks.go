@@ -577,6 +577,15 @@ func (b *board) refreshTaskRows(
 
 	volatile := b.sessionVolatileByTask(vault)
 
+	// One memo per refresh, exactly as the full build constructs it: one row asks
+	// the same question twice (the session badge and the activity date), and many
+	// rows can bind to one session, so the memo keeps the refresh to one lookup
+	// per distinct session instead of two per row.
+	transcripts := &transcriptMemo{
+		probe:  b.transcriptProbe(),
+		values: map[string]*libtime.DateTime{},
+	}
+
 	refreshed := make([]taskSnapshotRow, len(rows))
 	copy(refreshed, rows)
 	seen := make(map[string]bool, len(rows))
@@ -589,6 +598,13 @@ func (b *board) refreshTaskRows(
 			refreshed[i].item = item
 		}
 		refreshed[i].started = b.sessionStarted(vault.Name, item.Name)
+		// Select one probe per row exactly as deriveTaskRow does: a finished or
+		// unbound row classifies from the in-memory live sets alone and costs no
+		// wrapper call, so the refresh path agrees with the full build.
+		var probe activity.TranscriptMtimeGetter = transcripts.TranscriptMtime
+		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+			probe = noTranscriptProbe
+		}
 		state := session.ClassifySessionState(
 			ctx,
 			session.ClassifyParams{
@@ -600,7 +616,7 @@ func (b *board) refreshTaskRows(
 				SeenSessionIDs:      seenIDs,
 				SeenLocalSessionIDs: seenLocalIDs,
 				LiveIDsUnknown:      liveIDsUnknown,
-				TranscriptMtime:     b.transcriptProbe(),
+				TranscriptMtime:     probe,
 			},
 		)
 		refreshed[i].sessionState = sessionStatePtr(state)
@@ -617,7 +633,7 @@ func (b *board) refreshTaskRows(
 		}
 		refreshed[i].activityDate = activity.ComputeActivityDateWith(
 			ctx,
-			b.transcriptProbe(),
+			probe,
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
 		)
