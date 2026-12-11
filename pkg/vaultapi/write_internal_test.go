@@ -95,6 +95,11 @@ func TestWriterSendsTypedRequests(t *testing.T) {
 	if err := writer.PatchGoal(ctx, "", "Goal", map[string]any{"status": "in_progress"}); err != nil {
 		t.Fatalf("patch goal: %v", err)
 	}
+	// A named vault on a DELETE must survive the reset marker's own query, and an
+	// id carrying spaces must stay a single escaped path segment.
+	if err := writer.DeleteTaskField(ctx, "private trading", "My Task", "claude_session_id"); err != nil {
+		t.Fatalf("delete named task field: %v", err)
+	}
 
 	want := []call{
 		{
@@ -117,6 +122,11 @@ func TestWriterSendsTypedRequests(t *testing.T) {
 			method: http.MethodPatch,
 			path:   "/api/v1/goals/Goal",
 			body:   map[string]any{"status": "in_progress"},
+		},
+		{
+			method: http.MethodDelete,
+			path:   "/api/v1/tasks/My Task/fields/claude_session_id",
+			query:  "vault=private+trading&reset=true",
 		},
 	}
 	if len(calls) != len(want) {
