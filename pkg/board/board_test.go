@@ -2654,3 +2654,67 @@ var _ = Describe("ListTasks absent blocker", func() {
 		Expect(blocked.Blocked).To(BeFalse())
 	})
 })
+
+var _ = Describe("finished rows skip the transcript probe", func() {
+	It("probes only the rows whose session can still move the board", func() {
+		h := newHarness(
+			item("Done", func(i *ops.TaskListItem) {
+				i.Status = "completed"
+				i.ClaudeSessionID = "s-done"
+				i.CompletedDate = baseTime.Format(time.RFC3339)
+			}),
+			item("Aborted", func(i *ops.TaskListItem) {
+				i.Status = "aborted"
+				i.ClaudeSessionID = "s-aborted"
+			}),
+			item("Held", func(i *ops.TaskListItem) {
+				i.Status = "hold"
+				i.ClaudeSessionID = "s-hold"
+			}),
+			item("Open", func(i *ops.TaskListItem) {
+				i.Status = "in_progress"
+				i.ClaudeSessionID = "s-open"
+			}),
+			// A second row on the same session: the build memoizes per session id,
+			// so this row costs no second probe.
+			item("OpenAgain", func(i *ops.TaskListItem) {
+				i.Status = "in_progress"
+				i.ClaudeSessionID = "s-open"
+			}),
+		)
+		h.sessions = &fakeProbe{}
+		h.build()
+
+		_, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{
+			Statuses: []string{"completed", "aborted", "hold", "in_progress"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		// Two open sessions (s-hold, s-open) across three open rows, and no probe
+		// at all for the completed and aborted rows. A vault that keeps its
+		// history made the per-row probe the whole cost of a list request.
+		Expect(h.sessions.transcriptCalls.get()).To(Equal(2))
+	})
+
+	It("still classifies a finished row live from the in-memory live set", func() {
+		h := newHarness(
+			item("Done", func(i *ops.TaskListItem) {
+				i.Status = "completed"
+				i.ClaudeSessionID = "s-done"
+				i.CompletedDate = baseTime.Format(time.RFC3339)
+			}),
+		)
+		h.sessions = &fakeProbe{}
+		h.signals.registry = []heartbeat.Session{{ID: "s-done", Location: "tab"}}
+		h.build()
+
+		responses, err := h.board.ListTasks(
+			context.Background(),
+			board.TaskQuery{Statuses: []string{"completed"}},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).NotTo(BeNil())
+		Expect(*responses[0].SessionState).To(Equal("live"))
+		Expect(h.sessions.transcriptCalls.get()).To(BeZero())
+	})
+})

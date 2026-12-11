@@ -7,6 +7,7 @@ package board
 import (
 	"context"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -332,6 +333,12 @@ type taskRowSignals struct {
 	seenIDs     []string
 	resumeIDs   []string
 	liveUnknown bool
+	// transcripts answers this build's transcript probes, at most one call per
+	// distinct session id. One row asks the same question twice — the session
+	// badge and the activity date — and many rows can bind to one session, so a
+	// per-build memo is what keeps a list request to one lookup per session
+	// instead of one per row.
+	transcripts *transcriptMemo
 }
 
 // taskRowSignals reads the vault's session precompute.
@@ -341,7 +348,61 @@ func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 		seenIDs:     b.signals.SeenSessionIDs(ctx),
 		resumeIDs:   b.signals.ResumeSessionIDs(ctx),
 		liveUnknown: !b.signals.LiveIDsKnown(),
+		transcripts: &transcriptMemo{
+			probe:  b.transcriptProbe(),
+			values: map[string]*libtime.DateTime{},
+		},
 	}
+}
+
+// transcriptMemo implements activity.TranscriptMtimeGetter over one build,
+// holding each session's answer so the row that asks twice and the rows that
+// share a session all cost one lookup. A nil answer is memoized too, so an
+// absent transcript is asked about once, not once per row.
+type transcriptMemo struct {
+	probe  activity.TranscriptMtimeGetter
+	mu     sync.Mutex
+	values map[string]*libtime.DateTime
+}
+
+// TranscriptMtime returns the memoized transcript mtime for the session,
+// probing on the first ask.
+func (m *transcriptMemo) TranscriptMtime(
+	ctx context.Context,
+	sessionID string,
+) *libtime.DateTime {
+	m.mu.Lock()
+	if value, ok := m.values[sessionID]; ok {
+		m.mu.Unlock()
+		return value
+	}
+	m.mu.Unlock()
+
+	// The probe is called outside the lock: it is an HTTP round trip, and two
+	// concurrent first asks for one session both probing is harmless and bounded.
+	value := m.probe(ctx, sessionID)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.values[sessionID] = value
+	return value
+}
+
+// finishedStatuses are the statuses whose rows carry no session that can move
+// the board: a completed or aborted task's session is over, so its transcript
+// probe is skipped. `hold` is not finished — a held task can still be resumed
+// and its session state is rendered.
+var finishedStatuses = map[string]bool{
+	"completed": true,
+	"aborted":   true,
+}
+
+// noTranscriptProbe answers "no transcript signal" without a wrapper call. It is
+// passed in place of the real probe for a finished row, so the row still
+// classifies against the in-memory live sets — a finished row whose session id
+// is registered live still renders live — while costing no HTTP round trip.
+func noTranscriptProbe(context.Context, string) *libtime.DateTime {
+	return nil
 }
 
 // deriveTaskRow builds one snapshot row from a list item and the page-derived
@@ -358,6 +419,27 @@ func (b *board) deriveTaskRow(
 	sig taskRowSignals,
 ) taskSnapshotRow {
 	blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
+	// A finished row's session state cannot move the board, so it is classified
+	// without the transcript probe. The probe is not cheap: it is one
+	// claude-wrapper HTTP call per distinct session id. A vault that keeps its
+	// whole history pays it per historical row — private-agent holds 34,274 rows,
+	// 34,006 of them finished, and 8,480 distinct session ids turned one list
+	// request into 8,480 wrapper calls and a dropped response. Only the open rows
+	// (~250 there) can render a session badge, so only they need the probe.
+	var probe activity.TranscriptMtimeGetter = b.transcriptProbe()
+	if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+		// No probe can answer anything here: a finished row's session is over, and
+		// an unbound row has no session to ask about. Answering nil without the
+		// call also keeps the build allocation-free for these rows — the speed
+		// guard builds 105,000 of them.
+		probe = noTranscriptProbe
+	} else {
+		// The method value, not the memo: TranscriptMtimeGetter is a func type, so
+		// only a func is assignable. This costs one closure per probing row, and
+		// the finished and unbound rows above — the whole of the speed guard's
+		// 105,000 — take the branch that allocates nothing.
+		probe = sig.transcripts.TranscriptMtime
+	}
 	state := session.ClassifySessionState(ctx, session.ClassifyParams{
 		SessionID:          item.ClaudeSessionID,
 		Now:                b.clock.Now().UTC(),
@@ -366,7 +448,7 @@ func (b *board) deriveTaskRow(
 		RegistrySessionIDs: sig.registryIDs,
 		SeenSessionIDs:     sig.seenIDs,
 		LiveIDsUnknown:     sig.liveUnknown,
-		TranscriptMtime:    b.transcriptProbe(),
+		TranscriptMtime:    probe,
 	})
 	return taskSnapshotRow{
 		item:         item,
@@ -380,7 +462,7 @@ func (b *board) deriveTaskRow(
 		),
 		activityDate: activity.ComputeActivityDateWith(
 			ctx,
-			b.transcriptProbe(),
+			probe,
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
 		),
