@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
+	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/handler"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
@@ -84,31 +85,31 @@ func CreateOpSet(
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
 	return vaultui.OpSet{
-		TaskStorage:      taskStore,
-		GoalStorage:      goalStore,
-		List:             ops.NewListOperation(listStore),
-		Show:             ops.NewShowOperation(taskStore),
-		FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, currentDateTime, publisher, vault.Name, vault.GetTasksDir()),
-		FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.GetTasksDir()),
-		WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
-		Approve:          ops.NewTaskApproveOperation(taskStore, currentDateTime),
-		GoalApprove:      ops.NewGoalApproveOperation(goalStore, currentDateTime),
-		TopicApprove:     ops.NewTopicApproveOperation(topicStore, currentDateTime),
-		Answer:           ops.NewTaskAnswerOperation(taskStore),
-		Defer:            ops.NewDeferOperation(taskStore, dailyStore, currentDateTime),
-		Complete:         ops.NewCompleteOperation(taskStore, dailyStore, currentDateTime, interactionCounter, goalComplete),
-		GoalSet:          ops.NewGoalSetOperation(goalStore, currentDateTime),
-		GoalShow:         ops.NewGoalShowOperation(goalStore),
-		GoalClear:        ops.NewGoalClearOperation(goalStore),
-		GoalWorkOn:       ops.NewGoalWorkOnOperation(goalStore, currentDateTime, uuidGenerator, starter, resumer),
-		GoalDefer:        ops.NewGoalDeferOperation(goalStore, currentDateTime),
-		GoalComplete:     goalComplete,
-		TopicShow:        ops.NewTopicShowOperation(topicStore),
-		TopicSet:         ops.NewTopicSetOperation(topicStore, currentDateTime),
-		TopicClear:       ops.NewTopicClearOperation(topicStore),
-		TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
-		TopicDefer:       ops.NewTopicDeferOperation(topicStore, currentDateTime),
-		TopicComplete:    topicComplete,
+		TaskStorage:   taskStore,
+		GoalStorage:   goalStore,
+		List:          ops.NewListOperation(listStore),
+		Show:          ops.NewShowOperation(taskStore),
+		SetField:      fieldwrite.NewSet(taskStore, currentDateTime),
+		ClearField:    fieldwrite.NewClear(taskStore),
+		WorkOn:        ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
+		Approve:       ops.NewTaskApproveOperation(taskStore, currentDateTime),
+		GoalApprove:   ops.NewGoalApproveOperation(goalStore, currentDateTime),
+		TopicApprove:  ops.NewTopicApproveOperation(topicStore, currentDateTime),
+		Answer:        ops.NewTaskAnswerOperation(taskStore),
+		Defer:         ops.NewDeferOperation(taskStore, dailyStore, currentDateTime),
+		Complete:      ops.NewCompleteOperation(taskStore, dailyStore, currentDateTime, interactionCounter, goalComplete),
+		GoalSet:       ops.NewGoalSetOperation(goalStore, currentDateTime),
+		GoalShow:      ops.NewGoalShowOperation(goalStore),
+		GoalClear:     ops.NewGoalClearOperation(goalStore),
+		GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, currentDateTime, uuidGenerator, starter, resumer),
+		GoalDefer:     ops.NewGoalDeferOperation(goalStore, currentDateTime),
+		GoalComplete:  goalComplete,
+		TopicShow:     ops.NewTopicShowOperation(topicStore),
+		TopicSet:      ops.NewTopicSetOperation(topicStore, currentDateTime),
+		TopicClear:    ops.NewTopicClearOperation(topicStore),
+		TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
+		TopicDefer:    ops.NewTopicDeferOperation(topicStore, currentDateTime),
+		TopicComplete: topicComplete,
 	}
 }
 

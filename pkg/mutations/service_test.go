@@ -21,6 +21,7 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
+	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/mutations/mocks"
@@ -238,36 +239,35 @@ func opsFactory(
 			storage.NewTopicStorage(storageConfig), writer, vault.Path,
 		)
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
-		publisher := ops.NewEscalationPublisher("", "", nil)
 		clock := libtime.NewCurrentDateTime()
 		topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 		goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, clock, topicComplete, topicStore)
 		return vaultui.OpSet{
-			TaskStorage:      taskStore,
-			GoalStorage:      goalStore,
-			List:             ops.NewListOperation(storage.NewPageStorage(storageConfig)),
-			Show:             ops.NewShowOperation(taskStore),
-			FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, clock, publisher, vault.Name, vault.TasksFolder),
-			FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.TasksFolder),
-			WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
-			Approve:          ops.NewTaskApproveOperation(taskStore, clock),
-			Answer:           ops.NewTaskAnswerOperation(taskStore),
-			Defer:            ops.NewDeferOperation(taskStore, dailyStore, clock),
-			Complete:         ops.NewCompleteOperation(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
-			GoalSet:          ops.NewGoalSetOperation(goalStore, clock),
-			GoalClear:        ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:       ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, nil, nil),
-			GoalDefer:        ops.NewGoalDeferOperation(goalStore, clock),
-			GoalComplete:     goalComplete,
-			TopicSet:         ops.NewTopicSetOperation(topicStore, clock),
-			TopicClear:       ops.NewTopicClearOperation(topicStore),
-			TopicShow:        ops.NewTopicShowOperation(topicStore),
-			TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
-			TopicDefer:       ops.NewTopicDeferOperation(topicStore, clock),
-			TopicComplete:    topicComplete,
-			GoalShow:         ops.NewGoalShowOperation(goalStore),
-			GoalApprove:      ops.NewGoalApproveOperation(goalStore, clock),
-			TopicApprove:     ops.NewTopicApproveOperation(topicStore, clock),
+			TaskStorage:   taskStore,
+			GoalStorage:   goalStore,
+			List:          ops.NewListOperation(storage.NewPageStorage(storageConfig)),
+			Show:          ops.NewShowOperation(taskStore),
+			SetField:      fieldwrite.NewSet(taskStore, clock),
+			ClearField:    fieldwrite.NewClear(taskStore),
+			WorkOn:        ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
+			Approve:       ops.NewTaskApproveOperation(taskStore, clock),
+			Answer:        ops.NewTaskAnswerOperation(taskStore),
+			Defer:         ops.NewDeferOperation(taskStore, dailyStore, clock),
+			Complete:      ops.NewCompleteOperation(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
+			GoalSet:       ops.NewGoalSetOperation(goalStore, clock),
+			GoalClear:     ops.NewGoalClearOperation(goalStore),
+			GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, nil, nil),
+			GoalDefer:     ops.NewGoalDeferOperation(goalStore, clock),
+			GoalComplete:  goalComplete,
+			TopicSet:      ops.NewTopicSetOperation(topicStore, clock),
+			TopicClear:    ops.NewTopicClearOperation(topicStore),
+			TopicShow:     ops.NewTopicShowOperation(topicStore),
+			TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
+			TopicDefer:    ops.NewTopicDeferOperation(topicStore, clock),
+			TopicComplete: topicComplete,
+			GoalShow:      ops.NewGoalShowOperation(goalStore),
+			GoalApprove:   ops.NewGoalApproveOperation(goalStore, clock),
+			TopicApprove:  ops.NewTopicApproveOperation(topicStore, clock),
 		}
 	}
 }
@@ -298,25 +298,25 @@ func opsFactoryWithStarter(
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
 		clock := libtime.NewCurrentDateTime()
 		return vaultui.OpSet{
-			TaskStorage:      taskStore,
-			GoalStorage:      goalStore,
-			List:             ops.NewListOperation(storage.NewPageStorage(storageConfig)),
-			Show:             ops.NewShowOperation(taskStore),
-			FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, clock, ops.NewEscalationPublisher("", "", nil), vault.Name, vault.TasksFolder),
-			FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, ops.NewEscalationPublisher("", "", nil), vault.Name, vault.TasksFolder),
-			WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
-			Approve:          ops.NewTaskApproveOperation(taskStore, clock),
-			Answer:           ops.NewTaskAnswerOperation(taskStore),
-			GoalSet:          ops.NewGoalSetOperation(goalStore, clock),
-			GoalClear:        ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:       ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
-			TopicSet:         ops.NewTopicSetOperation(topicStore, clock),
-			TopicClear:       ops.NewTopicClearOperation(topicStore),
-			TopicShow:        ops.NewTopicShowOperation(topicStore),
-			TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
-			GoalShow:         ops.NewGoalShowOperation(goalStore),
-			GoalApprove:      ops.NewGoalApproveOperation(goalStore, clock),
-			TopicApprove:     ops.NewTopicApproveOperation(topicStore, clock),
+			TaskStorage:  taskStore,
+			GoalStorage:  goalStore,
+			List:         ops.NewListOperation(storage.NewPageStorage(storageConfig)),
+			Show:         ops.NewShowOperation(taskStore),
+			SetField:     fieldwrite.NewSet(taskStore, clock),
+			ClearField:   fieldwrite.NewClear(taskStore),
+			WorkOn:       ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
+			Approve:      ops.NewTaskApproveOperation(taskStore, clock),
+			Answer:       ops.NewTaskAnswerOperation(taskStore),
+			GoalSet:      ops.NewGoalSetOperation(goalStore, clock),
+			GoalClear:    ops.NewGoalClearOperation(goalStore),
+			GoalWorkOn:   ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
+			TopicSet:     ops.NewTopicSetOperation(topicStore, clock),
+			TopicClear:   ops.NewTopicClearOperation(topicStore),
+			TopicShow:    ops.NewTopicShowOperation(topicStore),
+			TopicWorkOn:  ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
+			GoalShow:     ops.NewGoalShowOperation(goalStore),
+			GoalApprove:  ops.NewGoalApproveOperation(goalStore, clock),
+			TopicApprove: ops.NewTopicApproveOperation(topicStore, clock),
 		}
 	}
 }
@@ -1679,7 +1679,7 @@ var _ = Describe("SetTaskSession queued write failures", func() {
 		return mutations.New(mutations.Deps{
 			Config: configProvider{cfg: h.cfgPtr},
 			Ops: func(vaultconfig.Vault) vaultui.OpSet {
-				return vaultui.OpSet{Show: show, FrontmatterSet: set}
+				return vaultui.OpSet{Show: show, SetField: set}
 			},
 			Launch:    h.launch,
 			Locks:     locks,

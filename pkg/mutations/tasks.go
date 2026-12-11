@@ -95,7 +95,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 		}
 	}
 	s.deps.Launch.Begin(vault, taskID, "task")
-	if err := set.FrontmatterSet.Execute(
+	if err := set.SetField.Execute(
 		ctx, resolved.Path, taskID, "claude_session_started", sessionStartedMarker(), "", "", "", false,
 	); err != nil {
 		s.deps.Launch.Finish(vault, taskID)
@@ -106,7 +106,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 		cliVault(resolved),
 	)
 	if workErr != nil {
-		_ = set.FrontmatterClear.Execute(ctx, resolved.Path, taskID, "claude_session_started")
+		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
 		s.deps.Launch.Finish(vault, taskID)
 		if s.deps.Launch.WasTakenOver(vault, taskID) {
 			return api.SessionResponse{}, newHTTPError(
@@ -118,7 +118,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 		return api.SessionResponse{}, newHTTPError(500, workErr.Error())
 	}
 	s.deps.Launch.Finish(vault, taskID)
-	_ = set.FrontmatterClear.Execute(ctx, resolved.Path, taskID, "claude_session_started")
+	_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
 	sessionID := result.SessionID
 	if sessionID == "" {
 		return api.SessionResponse{}, newHTTPError(
@@ -128,7 +128,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	// Start sets `running`: the field the tick reads to decide a session should be
 	// alive here, so a crash or a daemon restart reopens this session. The flag is
 	// deliberately untouched.
-	if setErr := set.FrontmatterSet.Execute(
+	if setErr := set.SetField.Execute(
 		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
 	); setErr != nil {
 		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
@@ -309,7 +309,7 @@ func (s *service) clearStartingMarker(
 	case kindTopic:
 		_ = set.TopicClear.Execute(ctx, vaultCfg.Path, itemID, "claude_session_started")
 	case kindTask:
-		_ = set.FrontmatterClear.Execute(ctx, vaultCfg.Path, itemID, "claude_session_started")
+		_ = set.ClearField.Execute(ctx, vaultCfg.Path, itemID, "claude_session_started")
 	}
 	return nil
 }
@@ -352,7 +352,7 @@ func (s *service) bindSessionID(
 					ctx, vaultCfg.Path, itemID, "claude_session_id", sessionID, "", "", "",
 				)
 			case kindTask:
-				_ = set.FrontmatterSet.Execute(
+				_ = set.SetField.Execute(
 					ctx, vaultCfg.Path, itemID, "claude_session_id", sessionID, "", "", "", false,
 				)
 			}
@@ -540,7 +540,7 @@ func (s *service) AssignTaskToMe(
 	}
 	assignee := cfg.CurrentUser
 	write := func(ctx context.Context) error {
-		if setErr := s.opsForVault(resolved).FrontmatterSet.Execute(
+		if setErr := s.opsForVault(resolved).SetField.Execute(
 			ctx, resolved.Path, taskID, "assignee", assignee, "", "", "", false,
 		); setErr != nil {
 			return newHTTPError(500, setErr.Error())
@@ -596,7 +596,7 @@ func approveAndQueue(
 		return newHTTPError(500, approveErr.Error())
 	}
 	if status == "next" || status == "backlog" {
-		if setErr := set.FrontmatterSet.Execute(
+		if setErr := set.SetField.Execute(
 			ctx, resolved.Path, taskID, "status", "next", "", "", "", false,
 		); setErr != nil {
 			return newHTTPError(500, setErr.Error())
@@ -738,7 +738,7 @@ func (s *service) UpdateFlag(
 	}
 	write := func(ctx context.Context) error {
 		if flag && !selftestSkipFlagWrite() {
-			if setErr := target.ops.FrontmatterSet.Execute(
+			if setErr := target.ops.SetField.Execute(
 				ctx, resolved.Path, itemID, "flag", "true", "", "",
 			); setErr != nil {
 				return newHTTPError(500, setErr.Error())
@@ -746,7 +746,7 @@ func (s *service) UpdateFlag(
 			s.recordPending(resolved, kind, itemID, vaultapi.PendingFields{Flag: boolPtr(true)})
 			return nil
 		}
-		if clearErr := target.ops.FrontmatterClear.Execute(
+		if clearErr := target.ops.ClearField.Execute(
 			ctx, resolved.Path, itemID, "flag",
 		); clearErr != nil {
 			return newHTTPError(500, clearErr.Error())
@@ -786,7 +786,7 @@ func (s *service) UpdateTaskStatus(
 		return api.StatusUpdateResponse{}, newHTTPError(400, unknownVault(vault))
 	}
 	write := func(ctx context.Context) error {
-		if setErr := s.opsForVault(resolved).FrontmatterSet.Execute(
+		if setErr := s.opsForVault(resolved).SetField.Execute(
 			ctx, resolved.Path, taskID, "status", req.Status, reason, gate, "", false,
 		); setErr != nil {
 			return newHTTPError(500, setErr.Error())
@@ -822,12 +822,12 @@ func (s *service) ClearTaskSession(
 		// writer, a guard. Only a genuine miss is a 404; everything else carries
 		// its own message. Replacing every cause with "Task not found" is what
 		// made a live clear failure undiagnosable.
-		if clearErr := set.FrontmatterClear.Execute(
+		if clearErr := set.ClearField.Execute(
 			ctx, resolved.Path, taskID, "claude_session_id",
 		); clearErr != nil {
 			return clearFailure(clearErr, taskID)
 		}
-		if clearErr := set.FrontmatterClear.Execute(
+		if clearErr := set.ClearField.Execute(
 			ctx, resolved.Path, taskID, "claude_session_started",
 		); clearErr != nil {
 			return clearFailure(clearErr, taskID)
@@ -906,7 +906,7 @@ func (s *service) SetTaskSession(
 		if conflict := sessionConflict(taskID, current.ClaudeSessionID, storedValue); conflict != nil {
 			return conflict
 		}
-		if setErr := set.FrontmatterSet.Execute(
+		if setErr := set.SetField.Execute(
 			ctx, resolved.Path, taskID, "claude_session_id", storedValue, "", "", "", false,
 		); setErr != nil {
 			return newHTTPError(500, setErr.Error())

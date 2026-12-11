@@ -61,12 +61,12 @@ func (s *service) phaseTargetFor(vault vaultconfig.Vault, kind, itemID string) (
 				return task.Phase, task.Status, nil
 			},
 			setPhase: func(ctx context.Context, value string) error {
-				return set.FrontmatterSet.Execute(
+				return set.SetField.Execute(
 					ctx, vault.Path, itemID, "phase", value, "", "", "", false,
 				)
 			},
 			setStatus: func(ctx context.Context, value string) error {
-				return set.FrontmatterSet.Execute(
+				return set.SetField.Execute(
 					ctx, vault.Path, itemID, "status", value, "", "", "", false,
 				)
 			},

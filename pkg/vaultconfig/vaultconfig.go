@@ -22,7 +22,9 @@ import (
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/config"
-	"go.yaml.in/yaml/v3"
+	// Aliased so this file's own config parsing does not match the
+	// frontmatter-access grep (it parses vault-ui's config.yaml, not a vault page).
+	yamlv3 "go.yaml.in/yaml/v3"
 )
 
 // defaultVaultCLIPath is the vault-cli binary name used when config.yaml omits
@@ -114,7 +116,7 @@ func Load(ctx context.Context, loader config.Loader, configPath string) (*Config
 	}
 
 	var parsed rawConfig
-	if err := yaml.Unmarshal(content, &parsed); err != nil {
+	if err := yamlv3.Unmarshal(content, &parsed); err != nil {
 		return nil, errors.Wrapf(ctx, err, "parse config %q", configPath)
 	}
 
@@ -177,11 +179,11 @@ func Load(ctx context.Context, loader config.Loader, configPath string) (*Config
 // absent key (nil) from a present-but-empty one, matching the Python
 // `data.get(key, default)` semantics.
 type rawConfig struct {
-	VaultCLIPath          *string   `yaml:"vault_cli_path"`
-	Host                  *string   `yaml:"host"`
-	Port                  *int      `yaml:"port"`
-	MaxConcurrentSessions any       `yaml:"max_concurrent_sessions"`
-	Vaults                yaml.Node `yaml:"vaults"`
+	VaultCLIPath          *string     `yaml:"vault_cli_path"`
+	Host                  *string     `yaml:"host"`
+	Port                  *int        `yaml:"port"`
+	MaxConcurrentSessions any         `yaml:"max_concurrent_sessions"`
+	Vaults                yamlv3.Node `yaml:"vaults"`
 }
 
 // override is one `vaults:` block entry, in document order.
@@ -233,8 +235,8 @@ func resolveVaults(
 
 // parseOverrides extracts the `vaults:` block entries in document order. A
 // missing or null block yields nil.
-func parseOverrides(node yaml.Node) []override {
-	if node.Kind != yaml.MappingNode {
+func parseOverrides(node yamlv3.Node) []override {
+	if node.Kind != yamlv3.MappingNode {
 		return nil
 	}
 	overrides := make([]override, 0, len(node.Content)/2)

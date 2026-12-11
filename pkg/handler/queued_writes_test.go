@@ -209,14 +209,14 @@ func newQueuedFixture() *queuedFixture {
 		Config: staticConfig{cfg: cfg},
 		Ops: func(vaultconfig.Vault) vaultui.OpSet {
 			return vaultui.OpSet{
-				List:             ops.NewListOperation(storage.NewPageStorage(nil)),
-				Show:             show,
-				FrontmatterSet:   set,
-				FrontmatterClear: clear,
-				Answer:           answer,
-				Approve:          approve,
-				GoalSet:          goalSet,
-				GoalClear:        goalClear,
+				List:       ops.NewListOperation(storage.NewPageStorage(nil)),
+				Show:       show,
+				SetField:   set,
+				ClearField: clear,
+				Answer:     answer,
+				Approve:    approve,
+				GoalSet:    goalSet,
+				GoalClear:  goalClear,
 			}
 		},
 		Launch:    launchregistry.NewRegistry(),
