@@ -12,12 +12,12 @@ import (
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
+	"github.com/bborbe/vault-ui/pkg/launcher"
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 	"github.com/bborbe/vault-ui/pkg/terminate"
@@ -40,12 +40,12 @@ func clearFailure(err error, taskID string) error {
 func taskNotFound(taskID string) string { return "Task not found: " + taskID }
 
 // taskLauncherScript resolves the launcher script a task route must use. It
-// loads the task as a vault-cli *domain.Task and resolves it through
-// ops.ResolveTaskLauncher — the single home of the task > goal > vault
-// precedence and of the launcher value check. A resolution failure (an invalid
-// value, conflicting goal launchers, an unreadable task) is returned as the
-// HTTP error the route answers; it is never a silent fallback to the vault
-// default. Stale goal links are logged as warnings.
+// loads the task as a vault-cli *domain.Task and resolves it through the
+// launcher package — the single home of the task > goal > vault precedence and
+// of the launcher value check. A resolution failure (an invalid value,
+// conflicting goal launchers, an unreadable task) is returned as the HTTP error
+// the route answers; it is never a silent fallback to the vault default. Stale
+// goal links are logged as warnings.
 func (s *service) taskLauncherScript(
 	ctx context.Context, resolved vaultconfig.Vault, set vaultui.OpSet, taskID string,
 ) (string, *HTTPError) {
@@ -53,7 +53,7 @@ func (s *service) taskLauncherScript(
 	if err != nil {
 		return "", newHTTPError(400, taskNotFound(taskID))
 	}
-	script, warnings, resolveErr := ops.ResolveTaskLauncher(
+	script, warnings, resolveErr := launcher.ResolveTaskLauncher(
 		ctx, set.GoalStorage, resolved.Path, resolved.ClaudeScript, task,
 	)
 	for _, warning := range warnings {

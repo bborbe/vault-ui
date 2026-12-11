@@ -245,7 +245,6 @@ func opsFactory(
 		return vaultui.OpSet{
 			TaskStorage:   taskStore,
 			GoalStorage:   goalStore,
-			List:          ops.NewListOperation(storage.NewPageStorage(storageConfig)),
 			Show:          ops.NewShowOperation(taskStore),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
@@ -300,7 +299,6 @@ func opsFactoryWithStarter(
 		return vaultui.OpSet{
 			TaskStorage:  taskStore,
 			GoalStorage:  goalStore,
-			List:         ops.NewListOperation(storage.NewPageStorage(storageConfig)),
 			Show:         ops.NewShowOperation(taskStore),
 			SetField:     fieldwrite.NewSet(taskStore, clock),
 			ClearField:   fieldwrite.NewClear(taskStore),

@@ -11,7 +11,6 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/google/uuid"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
@@ -52,23 +51,13 @@ func vaultCLIConfig(vault vaultconfig.Vault) *config.Vault {
 }
 
 // mutationOpsFactory builds a vault-cli op set for one resolved vault, wiring
-// the session starter and resumer from the vault's claude script. Its list
-// reads stay on disk: the mutation path must see the file it just wrote.
+// the session starter and resumer from the vault's claude script.
 func mutationOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
-	cliVault := vaultCLIConfig(vault)
-	return vaultOpsFactory(
-		vault,
-		storage.NewPageStorage(storage.NewConfigFromVault(cliVault)),
-	)
+	return vaultOpsFactory(vault)
 }
 
-// vaultOpsFactory builds the op set for one resolved vault with the given list
-// store. mutationOpsFactory passes a disk-backed store; cleanupOpsFor passes the
-// process-wide page index.
-func vaultOpsFactory(
-	vault vaultconfig.Vault,
-	listStore storage.PageStorage,
-) vaultui.OpSet {
+// vaultOpsFactory builds the op set for one resolved vault.
+func vaultOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
 	cliVault := vaultCLIConfig(vault)
 	locker := ops.NewSessionLocker()
 	starter := ops.NewClaudeSessionStarter(vault.ClaudeScript, locker)
@@ -82,7 +71,6 @@ func vaultOpsFactory(
 	}
 	return CreateOpSet(
 		cliVault,
-		listStore,
 		libtime.NewCurrentDateTime(),
 		ops.NewEscalationPublisher("", "", nil),
 		starter,

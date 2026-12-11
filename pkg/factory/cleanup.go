@@ -182,7 +182,7 @@ func cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultO
 	}
 	return newCleanupVaultOps(
 		vaultCLIConfig(vault),
-		vaultOpsFactory(vault, nil),
+		vaultOpsFactory(vault),
 		client,
 		apiName,
 	)

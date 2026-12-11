@@ -209,7 +209,6 @@ func newQueuedFixture() *queuedFixture {
 		Config: staticConfig{cfg: cfg},
 		Ops: func(vaultconfig.Vault) vaultui.OpSet {
 			return vaultui.OpSet{
-				List:       ops.NewListOperation(storage.NewPageStorage(nil)),
 				Show:       show,
 				SetField:   set,
 				ClearField: clear,
