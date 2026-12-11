@@ -58,15 +58,20 @@ func (l *countingLiveIDs) callCount() int {
 // countingRegistry counts live-session reads and returns a settable set. A set
 // unknown is "cannot tell": the store could not be reached.
 type countingRegistry struct {
-	sessions []heartbeat.Session
-	seen     []string
-	unknown  bool
-	calls    int
+	sessions      []heartbeat.Session
+	seen          []string
+	seenLocations map[string]string
+	unknown       bool
+	calls         int
 }
 
 func (r *countingRegistry) Get(_ context.Context) (heartbeat.Listing, bool) {
 	r.calls++
-	return heartbeat.Listing{Live: r.sessions, SeenIDs: r.seen}, !r.unknown
+	return heartbeat.Listing{
+		Live:          r.sessions,
+		SeenIDs:       r.seen,
+		SeenLocations: r.seenLocations,
+	}, !r.unknown
 }
 
 // countingProbe counts transcript probes and returns a settable mtime.
@@ -218,6 +223,25 @@ var _ = Describe("SessionSnapshot", func() {
 		// "Cannot tell" does not erase what the store previously knew.
 		Expect(snapshot.SeenSessionIDs(ctx)).To(ConsistOf(otherID, "dead-session"))
 		Expect(snapshot.LiveIDsKnown()).To(BeFalse())
+	})
+
+	It("publishes only the store-seen ids whose row was local", func() {
+		registry.seen = []string{"local-dead", "pod-dead", "no-location"}
+		registry.seenLocations = map[string]string{
+			"local-dead": "local",
+			"pod-dead":   "pod",
+		}
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+
+		// A local dead session is resumable here; a pod row and a row with no
+		// location are not, so the classifier must not read them quiet.
+		Expect(snapshot.SeenLocalSessionIDs(ctx)).To(ConsistOf("local-dead"))
+	})
+
+	It("returns an empty, non-nil local-seen set before the first refresh", func() {
+		local := snapshot.SeenLocalSessionIDs(ctx)
+		Expect(local).NotTo(BeNil())
+		Expect(local).To(BeEmpty())
 	})
 
 	It("returns an empty, non-nil seen set before the first refresh", func() {

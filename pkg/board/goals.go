@@ -36,6 +36,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
+	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -43,7 +44,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 	for _, vault := range selected {
 		rows, rowErr := b.goalsForVault(
 			ctx, vault, statusFilter, assigneeFilter, now, cutoff,
-			registryIDs, seenIDs, resumeIDs, liveIDsUnknown,
+			registryIDs, seenIDs, seenLocalIDs, resumeIDs, liveIDsUnknown,
 		)
 		if rowErr != nil {
 			return nil, rowErr
@@ -74,7 +75,7 @@ func (b *board) goalsForVault(
 	vault Vault,
 	statusFilter, assigneeFilter []string,
 	now, cutoff time.Time,
-	registryIDs, seenIDs, resumeIDs []string,
+	registryIDs, seenIDs, seenLocalIDs, resumeIDs []string,
 	liveIDsUnknown bool,
 ) ([]api.GoalResponse, error) {
 	items, err := b.ops.List(vault).Execute(
@@ -128,7 +129,7 @@ func (b *board) goalsForVault(
 	for _, row := range rows {
 		response := b.goalResponse(
 			ctx, vault, row, goalsFolder,
-			registryIDs, seenIDs, resumeIDs, liveIDsUnknown,
+			registryIDs, seenIDs, seenLocalIDs, resumeIDs, liveIDsUnknown,
 			statuses,
 			pageFieldsByGoal[row.item.Name],
 		)
@@ -222,7 +223,7 @@ func (b *board) goalResponse(
 	vault Vault,
 	row goalRow,
 	goalsFolder string,
-	registryIDs, seenIDs, resumeIDs []string,
+	registryIDs, seenIDs, seenLocalIDs, resumeIDs []string,
 	liveIDsUnknown bool,
 	statuses map[string]string,
 	fields pageKeyFields,
@@ -235,13 +236,14 @@ func (b *board) goalResponse(
 	}
 
 	params := session.ClassifyParams{
-		Now:                b.clock.Now().UTC(),
-		LiveWindow:         session.DefaultLiveWindow,
-		ResumeSessionIDs:   resumeIDs,
-		RegistrySessionIDs: registryIDs,
-		SeenSessionIDs:     seenIDs,
-		LiveIDsUnknown:     liveIDsUnknown,
-		TranscriptMtime:    b.transcriptProbe(),
+		Now:                 b.clock.Now().UTC(),
+		LiveWindow:          session.DefaultLiveWindow,
+		ResumeSessionIDs:    resumeIDs,
+		RegistrySessionIDs:  registryIDs,
+		SeenSessionIDs:      seenIDs,
+		SeenLocalSessionIDs: seenLocalIDs,
+		LiveIDsUnknown:      liveIDsUnknown,
+		TranscriptMtime:     b.transcriptProbe(),
 	}
 
 	// A goal page records the session serving it in `claude_session_id`, the same field a

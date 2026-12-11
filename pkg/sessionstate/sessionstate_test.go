@@ -228,6 +228,39 @@ var _ = Describe("State", func() {
 		Expect(state.SeenIDs(context.Background())).To(ConsistOf("a", "dead"))
 	})
 
+	It("keeps each seen id's store location and reports a change when one moves", func() {
+		state := sessionstate.NewState()
+		Expect(state.Replace(heartbeat.Listing{
+			Live:          []heartbeat.Session{},
+			SeenIDs:       []string{"dead"},
+			SeenLocations: map[string]string{"dead": "local"},
+		})).To(BeTrue())
+		Expect(state.SeenLocations(context.Background())).To(HaveKeyWithValue("dead", "local"))
+
+		// The same id, same seen set, different location: the classifier reads a
+		// different outcome from it, so it is a real change.
+		Expect(state.Replace(heartbeat.Listing{
+			Live:          []heartbeat.Session{},
+			SeenIDs:       []string{"dead"},
+			SeenLocations: map[string]string{"dead": "pod"},
+		})).To(BeTrue())
+		Expect(state.SeenLocations(context.Background())).To(HaveKeyWithValue("dead", "pod"))
+	})
+
+	It("returns seen locations as a copy that does not alias the stored map", func() {
+		state := sessionstate.NewState()
+		Expect(state.Replace(heartbeat.Listing{
+			Live:          []heartbeat.Session{},
+			SeenIDs:       []string{"dead"},
+			SeenLocations: map[string]string{"dead": "local"},
+		})).To(BeTrue())
+
+		locations := state.SeenLocations(context.Background())
+		locations["dead"] = "pod"
+		delete(locations, "dead")
+		Expect(state.SeenLocations(context.Background())).To(HaveKeyWithValue("dead", "local"))
+	})
+
 	It("reports no change when the same live and seen sets arrive reordered", func() {
 		state := sessionstate.NewState()
 		Expect(state.Replace(heartbeat.Listing{

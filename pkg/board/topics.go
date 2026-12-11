@@ -47,6 +47,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
+	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -63,13 +64,14 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		}
 
 		params := session.ClassifyParams{
-			Now:                b.clock.Now().UTC(),
-			LiveWindow:         session.DefaultLiveWindow,
-			ResumeSessionIDs:   resumeIDs,
-			RegistrySessionIDs: registryIDs,
-			SeenSessionIDs:     seenIDs,
-			LiveIDsUnknown:     liveIDsUnknown,
-			TranscriptMtime:    b.transcriptProbe(),
+			Now:                 b.clock.Now().UTC(),
+			LiveWindow:          session.DefaultLiveWindow,
+			ResumeSessionIDs:    resumeIDs,
+			RegistrySessionIDs:  registryIDs,
+			SeenSessionIDs:      seenIDs,
+			SeenLocalSessionIDs: seenLocalIDs,
+			LiveIDsUnknown:      liveIDsUnknown,
+			TranscriptMtime:     b.transcriptProbe(),
 		}
 
 		// One ListPages for the whole vault, exactly as the task path reads its

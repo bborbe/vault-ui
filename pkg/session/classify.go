@@ -40,10 +40,19 @@ type ClassifyParams struct {
 	// about the session, and recency then remains the only signal.
 	SeenSessionIDs []string
 
+	// SeenLocalSessionIDs is the subset of SeenSessionIDs whose store row carried
+	// location `local` — sessions that ran on this host. One of them that is in
+	// neither live set is provably dead and resumable here, so it reads quiet
+	// even when the transcript probe has nothing to say. A store-seen `pod` row
+	// is deliberately not in this list: a local `claude --resume` cannot reach it,
+	// so its card must stay indeterminate rather than offer an unusable Resume.
+	SeenLocalSessionIDs []string
+
 	// TranscriptMtime probes the session transcript. A nil probe means "no
-	// transcript signal": the classification is indeterminate rather than quiet,
-	// because a missing probe cannot prove the session ended. The board passes
-	// its cached probe so a request never touches the filesystem.
+	// transcript signal", which is indeterminate only for a session the store has
+	// never answered about: for a store-seen session the store's own "not live"
+	// answer is the proof, and the probe is never consulted. The board passes its
+	// cached probe so a request never touches the filesystem.
 	TranscriptMtime activity.TranscriptMtimeGetter
 }
 
@@ -64,10 +73,18 @@ type ClassifyParams struct {
 // that was running — the corruption this signal order exists to prevent.
 //
 // The store is authoritative in both directions once it has answered about a
-// session it has seen: an id in SeenSessionIDs that is not in
-// RegistrySessionIDs is one the store reports not live, so transcript recency
-// must not override that answer — only the recency half of the transcript signal
-// is skipped for such a session, and it falls through to the live session set.
+// session it has seen: an id in SeenSessionIDs that is not in the live sets is
+// one the store reports not live, and that answer is final — the session reads
+// quiet and the transcript probe is not consulted. Recency cannot override it,
+// and neither can a missing probe: the probe only distinguishes quiet from
+// indeterminate for a session the store has never seen, so a probe that answers
+// nothing must not resurrect a store-seen session as indeterminate. That is not
+// hypothetical — vault-ui reads the probe from claude-wrapper's activity
+// endpoint, which answers 404 for every session the wrapper never ran, so
+// requiring a probe value for a store-seen session made quiet unreachable and
+// disabled Resume on every idle card (measured 2026-12-11: 43 of 52
+// session-bearing goals indeterminate, 0 quiet).
+//
 // Recency remains the only signal for a session the store has never seen, and an
 // unreachable store (LiveIDsUnknown) is "cannot tell", never "dead".
 func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionState {
@@ -83,6 +100,19 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 
 	storeSaysNotLive := !params.LiveIDsUnknown &&
 		slices.Contains(params.SeenSessionIDs, params.SessionID)
+
+	if storeSaysNotLive && slices.Contains(params.SeenLocalSessionIDs, params.SessionID) {
+		// The store has answered about this session, reports it not live, and
+		// says it ran on this host: it is provably dead and a local
+		// `claude --resume` can reach its transcript, so it reads quiet without
+		// consulting the probe. The probe cannot help here — recency is already
+		// overridden by the store's answer — and requiring it made every dead
+		// session claude-wrapper never ran indeterminate, because that endpoint
+		// answers 404 for a session outside its registry. A store-seen `pod` row
+		// is excluded on purpose: it is not in SeenLocalSessionIDs, so it keeps
+		// the indeterminate outcome a local resume could not honour.
+		return SessionStateQuiet
+	}
 
 	probe := params.TranscriptMtime
 	if probe == nil {

@@ -192,6 +192,56 @@ var _ = Describe("ClassifySessionState", func() {
 			},
 			session.SessionStateIndeterminate,
 		),
+		Entry("store-seen-local-with-no-transcript-is-quiet",
+			func() session.ClassifyParams {
+				// The regression: the store says the session ran on this host and
+				// no longer lists it live, but the transcript probe answers nothing
+				// because claude-wrapper only resolves sessions it ran. That is a
+				// dead session a local resume can reach, so it must read quiet —
+				// reading indeterminate disabled Resume on every such card.
+				Expect(os.MkdirAll(projects, 0o750)).To(Succeed())
+				return session.ClassifyParams{
+					TranscriptMtime:     diskProbeFor(projectDir),
+					SessionID:           sessionID,
+					Now:                 nowUTC(),
+					LiveWindow:          session.DefaultLiveWindow,
+					SeenSessionIDs:      []string{sessionID},
+					SeenLocalSessionIDs: []string{sessionID},
+				}
+			},
+			session.SessionStateQuiet,
+		),
+		Entry("store-seen-local-with-a-nil-probe-is-quiet",
+			func() session.ClassifyParams {
+				// No probe configured at all — the board built without a wrapper
+				// client — must not turn a store-seen local dead session into
+				// indeterminate either.
+				return session.ClassifyParams{
+					SessionID:           sessionID,
+					Now:                 nowUTC(),
+					LiveWindow:          session.DefaultLiveWindow,
+					SeenSessionIDs:      []string{sessionID},
+					SeenLocalSessionIDs: []string{sessionID},
+				}
+			},
+			session.SessionStateQuiet,
+		),
+		Entry("store-seen-pod-with-no-transcript-is-indeterminate",
+			func() session.ClassifyParams {
+				// A pod session is store-seen but not local: a local resume cannot
+				// reach it, so the card must not offer one.
+				Expect(os.MkdirAll(projects, 0o750)).To(Succeed())
+				return session.ClassifyParams{
+					TranscriptMtime:     diskProbeFor(projectDir),
+					SessionID:           sessionID,
+					Now:                 nowUTC(),
+					LiveWindow:          session.DefaultLiveWindow,
+					SeenSessionIDs:      []string{sessionID},
+					SeenLocalSessionIDs: []string{"some-other-session"},
+				}
+			},
+			session.SessionStateIndeterminate,
+		),
 		Entry("live-set-with-no-transcript-is-live",
 			func() session.ClassifyParams {
 				// A session claude-wrapper reports running whose transcript it cannot
