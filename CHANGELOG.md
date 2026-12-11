@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.150.5
 
 - fix: **unflagging a task from the board no longer races vault-api's provenance cascade and answers `400 field_not_clearable`.** vault-cli's `ClearFlag` removes `flag`, `flag_set_by` and `flag_set_at`, and `changedFields` reported all three as clears, so `WriteTask` sent three back-to-back `DELETE …/fields/{key}` requests. vault-api's `DELETE flag` already removes both provenance keys in that one write, and the guard that admits a provenance clear re-reads the vault working tree — which only learns of the git-rest commit when git-ai-sync pulls it, seconds to minutes later. The second and third requests therefore read a `flag: true` the first request had already cleared and were refused. `dropCascadedFlagProvenance` now removes the two provenance keys from the clear list when the flag itself is cleared, in all three storages (task, goal, topic), so one `flag` clear carries the whole act. Live probe: vault-api v0.60.4, pid 88188 — `DELETE …/fields/flag_set_at` on a flagged task answered `400 field_not_clearable`; `DELETE …/fields/flag` is the board's first request, so the guard's stale read is the race, not a missing `flag` in the sequence. Change set: `pkg/vaultapi/storage.go`, `pkg/vaultapi/storage_internal_test.go`, `CHANGELOG.md`. Task: d1e436b0-53b1-4baa-a478-a110d0c0162f
 
