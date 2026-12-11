@@ -1921,9 +1921,8 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 	// The wired approve records the approver as the owner when the row has none:
 	// vault-api's approve knows only the approver identity, and the board sends
 	// the literal "operator", so the configured current_user no longer reaches
-	// the owner. That divergence from vault-cli's approve is recorded on the
-	// parent row, which owns the write path; this suite asserts what the wired
-	// path actually writes.
+	// the owner. This suite asserts what the wired path writes; restoring
+	// current_user ownership is a change to the write path, not to this suite.
 	It("records the approver as the owner of an unassigned todo task", func() {
 		h.writeTodoTask("Inbox", "status: todo\nphase: todo")
 
