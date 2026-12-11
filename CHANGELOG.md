@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.150.10
 
 - refactor: **the op set no longer carries a list operation nothing reads.** `vaultui.OpSet.List` was built from a `storage.PageStorage` and never executed in production — the board's list reads go through `vaultapi` (`board.OpsProvider.List`), and the mutation path passed a fresh disk page storage that no route used. Removing the field, the `listStore` parameter and the `storage.NewPageStorage` construction takes `pkg/factory/mutations.go`'s last functional vault-cli `storage` import; `factory.CreateOpSet` keeps its remaining operations unchanged. The three list specs in `pkg/factory/ops_test.go` now drive `ops.NewListOperation` directly, so the list semantics stay covered. Change set: `pkg/ops.go`, `pkg/factory/{factory,mutations,cleanup}.go`, `pkg/factory/ops_test.go`, `pkg/mutations/service_test.go`, `pkg/handler/queued_writes_test.go`, `CHANGELOG.md`.
 - refactor: **launcher resolution moves out of vault-cli into `pkg/launcher`.** `pkg/mutations/tasks.go` called `ops.ResolveTaskLauncher`, which read goal files through vault-cli's `storage.GoalStorage`; the resolver now lives in vault-ui and takes a local `GoalFinder` interface, so the task route imports vault-cli `ops` no longer and reads goals through the same store it already holds. The precedence (task > goals > vault), the launcher shape check, the stale-goal warning and the conflicting-goal refusal are ported unchanged, with `pkg/launcher/launcher_test.go` covering each. Change set: `pkg/launcher/`, `pkg/mutations/tasks.go`, `pkg/ops.go`, `CHANGELOG.md`.
