@@ -861,10 +861,13 @@ func (s *service) SetTaskSession(
 	storedValue := req.ClaudeSessionID
 	if !sessionresolver.IsUUID(storedValue) {
 		if s.deps.LiveNames != nil {
-			if resolvedID, found := sessionresolver.ResolveSessionID(
-				ctx, storedValue, s.deps.LiveNames(ctx),
-			); found {
-				storedValue = resolvedID
+			names, known := s.deps.LiveNames(ctx)
+			if known {
+				if resolvedID, found := sessionresolver.ResolveSessionID(
+					ctx, storedValue, names,
+				); found {
+					storedValue = resolvedID
+				}
 			}
 		} else {
 			// Without a live-name source the name→UUID lookup cannot run, so the

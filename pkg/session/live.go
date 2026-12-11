@@ -67,15 +67,18 @@ func (w *wrapperLiveIDs) LiveSessionIDs(ctx context.Context) ([]string, bool) {
 // liveness endpoint. It maps a live session's name to its id, which is what the
 // cleanup sweep's title-based re-bind needs; the ids-only LiveIDs source cannot
 // answer that question. A name carried by more than one live session is omitted,
-// because an ambiguous title must never bind a card to one of them. A wrapper
-// error yields an empty, non-nil map — "nothing is live", which the sweep reads
-// as "do not re-bind".
-func NewWrapperLiveNames(client wrapperapi.Client) func(ctx context.Context) map[string]string {
-	return func(ctx context.Context) map[string]string {
+// because an ambiguous title must never bind a card to one of them.
+//
+// The second result reports whether the read answered. A wrapper error yields an
+// empty, non-nil map with false — "cannot tell", never "no session carries that
+// name": the sweep must retain on an outage, exactly as the UUID path does, or a
+// liveness failure would clear every display-name binding.
+func NewWrapperLiveNames(client wrapperapi.Client) func(ctx context.Context) (map[string]string, bool) {
+	return func(ctx context.Context) (map[string]string, bool) {
 		entries, err := client.Liveness(ctx)
 		if err != nil {
 			glog.V(4).Infof("[Session] Cannot read wrapper liveness: %v", err)
-			return map[string]string{}
+			return map[string]string{}, false
 		}
 		byName := map[string][]string{}
 		for _, entry := range entries {
@@ -90,6 +93,6 @@ func NewWrapperLiveNames(client wrapperapi.Client) func(ctx context.Context) map
 				names[name] = ids[0]
 			}
 		}
-		return names
+		return names, true
 	}
 }

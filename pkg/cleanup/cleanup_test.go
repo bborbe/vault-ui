@@ -182,14 +182,21 @@ func newVault(vaultPath string) cleanup.Vault {
 	return cleanup.Vault{Name: "personal", Path: vaultPath, TasksFolder: "24 Tasks"}
 }
 
-// liveNamesFunc returns a LiveNames func serving a fixed map.
-func liveNamesFunc(names map[string]string) func(context.Context) map[string]string {
-	return func(context.Context) map[string]string { return names }
+// liveNamesFunc returns a LiveNames func serving a fixed map from an answered read.
+func liveNamesFunc(names map[string]string) func(context.Context) (map[string]string, bool) {
+	return func(context.Context) (map[string]string, bool) { return names, true }
 }
 
-// noLiveNames is the empty live map.
-func noLiveNames() func(context.Context) map[string]string {
+// noLiveNames is the empty live map from an answered read.
+func noLiveNames() func(context.Context) (map[string]string, bool) {
 	return liveNamesFunc(map[string]string{})
+}
+
+// unknownLiveNames is a liveness outage: an empty map and "cannot tell".
+func unknownLiveNames() func(context.Context) (map[string]string, bool) {
+	return func(context.Context) (map[string]string, bool) {
+		return map[string]string{}, false
+	}
 }
 
 // seedMarker writes a task file carrying claude_session_started and loads it into
@@ -463,6 +470,27 @@ var _ = Describe("CleanupSweep goal pass", func() {
 		Expect(clears).To(HaveLen(2))
 		Expect(clears[0].key).To(Equal("claude_session_id"))
 		Expect(clears[1].key).To(Equal("claude_session_started"))
+	})
+
+	It("retains a goal display name when the liveness read did not answer", func() {
+		vaultPath := GinkgoT().TempDir()
+		goal := cleanup.Item{ID: "g", Title: "G", Assignee: "alice", ClaudeSessionID: "ai-knowledge-sharing"}
+		f := newFixture(nil, []cleanup.Item{goal}, vaultPath, nil)
+		f.params.LiveNames = unknownLiveNames()
+
+		Expect(runSweep(f)).To(Equal(0))
+		Expect(f.ops.callsOf("clearGoal")).To(BeEmpty())
+		Expect(f.ops.callsOf("setGoal")).To(BeEmpty())
+	})
+
+	It("retains a task display name when the liveness read did not answer", func() {
+		vaultPath := GinkgoT().TempDir()
+		task := cleanup.Item{ID: "t", Title: "T", Assignee: "alice", ClaudeSessionID: "ai-knowledge-sharing"}
+		f := newFixture([]cleanup.Item{task}, nil, vaultPath, nil)
+		f.params.LiveNames = unknownLiveNames()
+
+		Expect(runSweep(f)).To(Equal(0))
+		expectNoMutations(f)
 	})
 
 	It("retains a foreign-assignee goal even with a registry record", func() {

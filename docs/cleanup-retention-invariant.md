@@ -76,6 +76,11 @@ that has exited, was launched outside the wrapper, or was renamed with `/rename`
 (which updates the transcript title, not the registry name) cannot be resolved
 by its display name.
 
+An unanswered live-name read is **not** "no session carries that name": it is
+"cannot tell", and every display name is retained on both the task and the goal
+path. Otherwise a wrapper liveness outage would clear every goal's binding,
+while the UUID path on the same outage retains.
+
 ## Re-binding an empty session id
 
 A card whose `claude_session_id` is EMPTY is re-bound from the task title only

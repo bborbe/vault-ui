@@ -115,9 +115,10 @@ type Session struct {
 // names maps a live session's registered name to its id; byID carries every
 // session the wrapper knows, live or exited.
 type sessionIndex struct {
-	byID  map[string]Session
-	known bool
-	names map[string]string
+	byID       map[string]Session
+	known      bool
+	names      map[string]string
+	namesKnown bool
 }
 
 // SweepParams carries every injectable dependency and every frozen value. None
@@ -135,7 +136,10 @@ type SweepParams struct {
 	CurrentUser    string
 	LaunchRegistry launchregistry.Registry
 	SessionLock    sessionlock.Registry
-	LiveNames      func(ctx context.Context) map[string]string
+	// LiveNames maps a live session's registered name to its id, and reports
+	// whether the read answered. A false second result is "cannot tell": every
+	// display name is retained rather than read as unresolvable.
+	LiveNames func(ctx context.Context) (map[string]string, bool)
 	// Sessions returns the wrapper's session index for one pass, keyed by
 	// session id, and whether the wrapper answered. It carries every session the
 	// wrapper knows, live or exited. An unanswered read must read as "cannot
@@ -236,7 +240,7 @@ func (s *sweep) Run(ctx context.Context) (int, error) {
 		index.byID, index.known = s.params.Sessions(ctx)
 	}
 	if s.params.LiveNames != nil {
-		index.names = s.params.LiveNames(ctx)
+		index.names, index.namesKnown = s.params.LiveNames(ctx)
 	}
 
 	cleared := 0
@@ -475,6 +479,21 @@ func (s *sweep) repairDisplayName(
 	index sessionIndex,
 	isGoal bool,
 ) bool {
+	if !index.namesKnown {
+		// The live-name read did not answer. An outage is not evidence the
+		// display name is wrong, so it is retained — the same rule the UUID path
+		// applies to an unanswered session read. Clearing here would wipe every
+		// goal's display name on a wrapper liveness failure.
+		s.retain(
+			"unresolved display-name session '%s' from %s %s in vault %s:"+
+				" the wrapper did not answer",
+			sessionID,
+			kindName(isGoal),
+			item.ID,
+			vault.Name,
+		)
+		return false
+	}
 	resolved, ok := sessionresolver.ResolveSessionID(ctx, sessionID, index.names)
 	if !ok {
 		if isGoal {
