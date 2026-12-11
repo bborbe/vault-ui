@@ -62,6 +62,18 @@ func mutationOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
 	)
 }
 
+// apiVaultName is the vault's identity at vault-api, which a write names so the
+// id resolves inside that one vault. It is the registered vault-cli name
+// (VaultName), falling back to the config key when the vault declares none — the
+// same resolution the cleanup sweep's list queries use, so a read and the write
+// that follows it address one vault.
+func apiVaultName(vault vaultconfig.Vault) string {
+	if vault.VaultName != "" {
+		return vault.VaultName
+	}
+	return vault.Name
+}
+
 // vaultOpsFactory builds the op set for one resolved vault with the given list
 // store. mutationOpsFactory passes a disk-backed store; cleanupOpsFor passes the
 // process-wide page index.
@@ -82,6 +94,7 @@ func vaultOpsFactory(
 	}
 	return CreateOpSet(
 		cliVault,
+		apiVaultName(vault),
 		listStore,
 		libtime.NewCurrentDateTime(),
 		ops.NewEscalationPublisher("", "", nil),

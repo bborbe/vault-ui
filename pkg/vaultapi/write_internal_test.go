@@ -83,21 +83,26 @@ func TestWriterSendsTypedRequests(t *testing.T) {
 	writer := NewWriter(Config{BaseURL: server.URL})
 	ctx := context.Background()
 
-	if err := writer.PatchTask(ctx, "Alpha", map[string]any{"flag": true}); err != nil {
+	if err := writer.PatchTask(ctx, "private-trading", "Alpha", map[string]any{"flag": true}); err != nil {
 		t.Fatalf("patch task: %v", err)
 	}
-	if err := writer.ApproveTask(ctx, "Alpha", "operator"); err != nil {
+	if err := writer.ApproveTask(ctx, "", "Alpha", "operator"); err != nil {
 		t.Fatalf("approve task: %v", err)
 	}
-	if err := writer.DeleteTaskField(ctx, "Alpha", "claude_session_id"); err != nil {
+	if err := writer.DeleteTaskField(ctx, "", "Alpha", "claude_session_id"); err != nil {
 		t.Fatalf("delete task field: %v", err)
 	}
-	if err := writer.PatchGoal(ctx, "Goal", map[string]any{"status": "in_progress"}); err != nil {
+	if err := writer.PatchGoal(ctx, "", "Goal", map[string]any{"status": "in_progress"}); err != nil {
 		t.Fatalf("patch goal: %v", err)
 	}
 
 	want := []call{
-		{method: http.MethodPatch, path: "/api/v1/tasks/Alpha", body: map[string]any{"flag": true}},
+		{
+			method: http.MethodPatch,
+			path:   "/api/v1/tasks/Alpha",
+			query:  "vault=private-trading",
+			body:   map[string]any{"flag": true},
+		},
 		{
 			method: http.MethodPost,
 			path:   "/api/v1/tasks/Alpha/approve",
@@ -142,7 +147,7 @@ func TestGatewaySecretHeaderOnReadsAndWrites(t *testing.T) {
 	if _, err := New(cfg).ListTasks(ctx, nil); err != nil {
 		t.Fatalf("list tasks: %v", err)
 	}
-	if err := NewWriter(cfg).PatchTask(ctx, "Alpha", map[string]any{"flag": true}); err != nil {
+	if err := NewWriter(cfg).PatchTask(ctx, "", "Alpha", map[string]any{"flag": true}); err != nil {
 		t.Fatalf("patch task: %v", err)
 	}
 
@@ -180,7 +185,7 @@ func TestWriterReportsRefusal(t *testing.T) {
 	defer server.Close()
 
 	err := NewWriter(Config{BaseURL: server.URL}).PatchTask(
-		context.Background(), "Alpha", map[string]any{"approved_by": "operator"},
+		context.Background(), "", "Alpha", map[string]any{"approved_by": "operator"},
 	)
 	if err == nil {
 		t.Fatal("want a refusal, got nil")

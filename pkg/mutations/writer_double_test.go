@@ -108,39 +108,39 @@ func (w *recordingWriter) SyncFromLocal(kind, name string) {
 	w.cache[kind+"/"+name] = w.readDisk(context.Background(), kind, name)
 }
 
-func (w *recordingWriter) PatchTask(ctx context.Context, id string, fields map[string]any) error {
+func (w *recordingWriter) PatchTask(ctx context.Context, vault, id string, fields map[string]any) error {
 	return w.patch(ctx, "task", id, fields)
 }
 
-func (w *recordingWriter) ApproveTask(ctx context.Context, id, approvedBy string) error {
+func (w *recordingWriter) ApproveTask(ctx context.Context, vault, id, approvedBy string) error {
 	return w.approve(ctx, "task", id, approvedBy)
 }
 
-func (w *recordingWriter) DeleteTaskField(ctx context.Context, id, key string) error {
+func (w *recordingWriter) DeleteTaskField(ctx context.Context, vault, id, key string) error {
 	return w.deleteField(ctx, "task", id, key)
 }
 
-func (w *recordingWriter) PatchGoal(ctx context.Context, id string, fields map[string]any) error {
+func (w *recordingWriter) PatchGoal(ctx context.Context, vault, id string, fields map[string]any) error {
 	return w.patch(ctx, "goal", id, fields)
 }
 
-func (w *recordingWriter) ApproveGoal(ctx context.Context, id, approvedBy string) error {
+func (w *recordingWriter) ApproveGoal(ctx context.Context, vault, id, approvedBy string) error {
 	return w.approve(ctx, "goal", id, approvedBy)
 }
 
-func (w *recordingWriter) DeleteGoalField(ctx context.Context, id, key string) error {
+func (w *recordingWriter) DeleteGoalField(ctx context.Context, vault, id, key string) error {
 	return w.deleteField(ctx, "goal", id, key)
 }
 
-func (w *recordingWriter) PatchTopic(ctx context.Context, id string, fields map[string]any) error {
+func (w *recordingWriter) PatchTopic(ctx context.Context, vault, id string, fields map[string]any) error {
 	return w.patch(ctx, "topic", id, fields)
 }
 
-func (w *recordingWriter) ApproveTopic(ctx context.Context, id, approvedBy string) error {
+func (w *recordingWriter) ApproveTopic(ctx context.Context, vault, id, approvedBy string) error {
 	return w.approve(ctx, "topic", id, approvedBy)
 }
 
-func (w *recordingWriter) DeleteTopicField(ctx context.Context, id, key string) error {
+func (w *recordingWriter) DeleteTopicField(ctx context.Context, vault, id, key string) error {
 	return w.deleteField(ctx, "topic", id, key)
 }
 

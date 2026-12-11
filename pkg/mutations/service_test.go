@@ -230,13 +230,13 @@ func opsFactory(
 			TopicsDir: vault.TopicsFolder,
 		}
 		taskStore := vaultapi.NewTaskStorage(
-			storage.NewTaskStorage(storageConfig), writer, vault.Path,
+			storage.NewTaskStorage(storageConfig), writer, vault.Path, vault.VaultName,
 		)
 		goalStore := vaultapi.NewGoalStorage(
-			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder,
+			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
-			storage.NewTopicStorage(storageConfig), writer, vault.Path,
+			storage.NewTopicStorage(storageConfig), writer, vault.Path, vault.VaultName,
 		)
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
 		clock := libtime.NewCurrentDateTime()
@@ -287,13 +287,13 @@ func opsFactoryWithStarter(
 			TopicsDir: vault.TopicsFolder,
 		}
 		taskStore := vaultapi.NewTaskStorage(
-			storage.NewTaskStorage(storageConfig), writer, vault.Path,
+			storage.NewTaskStorage(storageConfig), writer, vault.Path, vault.VaultName,
 		)
 		goalStore := vaultapi.NewGoalStorage(
-			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder,
+			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
-			storage.NewTopicStorage(storageConfig), writer, vault.Path,
+			storage.NewTopicStorage(storageConfig), writer, vault.Path, vault.VaultName,
 		)
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
 		clock := libtime.NewCurrentDateTime()

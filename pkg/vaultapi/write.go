@@ -22,28 +22,32 @@ import (
 // cleanup sweep go through these, so no write is applied to the vault from
 // vault-ui's own process.
 //
-// Every method takes the row's id — vault-api resolves it by task identifier,
-// name or slug — and returns nil only on the 2xx the endpoint answers.
+// Every method takes the vault the row belongs to and the row's id — vault-api
+// resolves the id inside that ONE vault, so a write can never land in another
+// vault that happens to hold the same identifier. An empty vault means the
+// primary vault, which is what a single-vault deployment serves.
+//
+// Every method returns nil only on the 2xx the endpoint answers.
 type Writer interface {
 	// PatchTask writes the given frontmatter fields on one task. A "body" key
 	// replaces the file's body in the same commit as the field changes.
-	PatchTask(ctx context.Context, id string, fields map[string]any) error
+	PatchTask(ctx context.Context, vault, id string, fields map[string]any) error
 	// ApproveTask moves a task out of the approval inbox and records who
 	// approved it. It is a verb, not a field write: vault-api refuses
 	// approved_by/approved_at through PATCH.
-	ApproveTask(ctx context.Context, id, approvedBy string) error
+	ApproveTask(ctx context.Context, vault, id, approvedBy string) error
 	// DeleteTaskField removes one frontmatter key from a task. vault-api accepts
 	// only the session keys; clearing claude_session_id additionally requires
 	// the reset marker.
-	DeleteTaskField(ctx context.Context, id, key string) error
+	DeleteTaskField(ctx context.Context, vault, id, key string) error
 
-	PatchGoal(ctx context.Context, id string, fields map[string]any) error
-	ApproveGoal(ctx context.Context, id, approvedBy string) error
-	DeleteGoalField(ctx context.Context, id, key string) error
+	PatchGoal(ctx context.Context, vault, id string, fields map[string]any) error
+	ApproveGoal(ctx context.Context, vault, id, approvedBy string) error
+	DeleteGoalField(ctx context.Context, vault, id, key string) error
 
-	PatchTopic(ctx context.Context, id string, fields map[string]any) error
-	ApproveTopic(ctx context.Context, id, approvedBy string) error
-	DeleteTopicField(ctx context.Context, id, key string) error
+	PatchTopic(ctx context.Context, vault, id string, fields map[string]any) error
+	ApproveTopic(ctx context.Context, vault, id, approvedBy string) error
+	DeleteTopicField(ctx context.Context, vault, id, key string) error
 }
 
 // WriteError reports a non-2xx answer from a write endpoint, carrying the code
@@ -68,63 +72,92 @@ func NewWriter(cfg Config) Writer {
 }
 
 // PatchTask implements Writer.
-func (c *client) PatchTask(ctx context.Context, id string, fields map[string]any) error {
-	return c.write(ctx, http.MethodPatch, "/api/v1/tasks/"+escapeID(id), fields)
+func (c *client) PatchTask(ctx context.Context, vault, id string, fields map[string]any) error {
+	return c.write(ctx, http.MethodPatch, vaultPath(vault, "/api/v1/tasks/"+escapeID(id)), fields)
 }
 
 // ApproveTask implements Writer.
-func (c *client) ApproveTask(ctx context.Context, id, approvedBy string) error {
+func (c *client) ApproveTask(ctx context.Context, vault, id, approvedBy string) error {
 	return c.write(
-		ctx, http.MethodPost, "/api/v1/tasks/"+escapeID(id)+"/approve",
+		ctx, http.MethodPost, vaultPath(vault, "/api/v1/tasks/"+escapeID(id)+"/approve"),
 		map[string]any{"approved_by": approvedBy},
 	)
 }
 
 // DeleteTaskField implements Writer.
-func (c *client) DeleteTaskField(ctx context.Context, id, key string) error {
-	return c.deleteField(ctx, "/api/v1/tasks/"+escapeID(id)+"/fields/"+url.PathEscape(key), key)
+func (c *client) DeleteTaskField(ctx context.Context, vault, id, key string) error {
+	return c.deleteField(
+		ctx, vault, "/api/v1/tasks/"+escapeID(id)+"/fields/"+url.PathEscape(key), key,
+	)
 }
 
 // PatchGoal implements Writer.
-func (c *client) PatchGoal(ctx context.Context, id string, fields map[string]any) error {
-	return c.write(ctx, http.MethodPatch, "/api/v1/goals/"+escapeID(id), fields)
+func (c *client) PatchGoal(ctx context.Context, vault, id string, fields map[string]any) error {
+	return c.write(ctx, http.MethodPatch, vaultPath(vault, "/api/v1/goals/"+escapeID(id)), fields)
 }
 
 // ApproveGoal implements Writer.
-func (c *client) ApproveGoal(ctx context.Context, id, approvedBy string) error {
+func (c *client) ApproveGoal(ctx context.Context, vault, id, approvedBy string) error {
 	return c.write(
-		ctx, http.MethodPost, "/api/v1/goals/"+escapeID(id)+"/approve",
+		ctx, http.MethodPost, vaultPath(vault, "/api/v1/goals/"+escapeID(id)+"/approve"),
 		map[string]any{"approved_by": approvedBy},
 	)
 }
 
 // DeleteGoalField implements Writer.
-func (c *client) DeleteGoalField(ctx context.Context, id, key string) error {
-	return c.deleteField(ctx, "/api/v1/goals/"+escapeID(id)+"/fields/"+url.PathEscape(key), key)
+func (c *client) DeleteGoalField(ctx context.Context, vault, id, key string) error {
+	return c.deleteField(
+		ctx, vault, "/api/v1/goals/"+escapeID(id)+"/fields/"+url.PathEscape(key), key,
+	)
 }
 
 // PatchTopic implements Writer.
-func (c *client) PatchTopic(ctx context.Context, id string, fields map[string]any) error {
-	return c.write(ctx, http.MethodPatch, "/api/v1/topics/"+escapeID(id), fields)
+func (c *client) PatchTopic(ctx context.Context, vault, id string, fields map[string]any) error {
+	return c.write(ctx, http.MethodPatch, vaultPath(vault, "/api/v1/topics/"+escapeID(id)), fields)
 }
 
 // ApproveTopic implements Writer.
-func (c *client) ApproveTopic(ctx context.Context, id, approvedBy string) error {
+func (c *client) ApproveTopic(ctx context.Context, vault, id, approvedBy string) error {
 	return c.write(
-		ctx, http.MethodPost, "/api/v1/topics/"+escapeID(id)+"/approve",
+		ctx, http.MethodPost, vaultPath(vault, "/api/v1/topics/"+escapeID(id)+"/approve"),
 		map[string]any{"approved_by": approvedBy},
 	)
 }
 
 // DeleteTopicField implements Writer.
-func (c *client) DeleteTopicField(ctx context.Context, id, key string) error {
-	return c.deleteField(ctx, "/api/v1/topics/"+escapeID(id)+"/fields/"+url.PathEscape(key), key)
+func (c *client) DeleteTopicField(ctx context.Context, vault, id, key string) error {
+	return c.deleteField(
+		ctx, vault, "/api/v1/topics/"+escapeID(id)+"/fields/"+url.PathEscape(key), key,
+	)
+}
+
+// vaultPath names the vault on a write path. vault-api resolves the id inside the
+// named vault only, so the name is what keeps a write out of another vault that
+// holds the same identifier. An empty name leaves the query off, which is the
+// primary vault — the shape every single-vault deployment uses.
+func vaultPath(vault, path string) string {
+	if vault == "" {
+		return path
+	}
+	return path + "?vault=" + url.QueryEscape(vault)
 }
 
 // deleteField issues the DELETE, carrying the reset marker for the session key.
-func (c *client) deleteField(ctx context.Context, path, key string) error {
+func (c *client) deleteField(ctx context.Context, vault, path, key string) error {
+	query := ""
 	if key == sessionResetField {
-		path += "?reset=true"
+		query = "reset=true"
+	}
+	if vault != "" {
+		named := "vault=" + url.QueryEscape(vault)
+		if query != "" {
+			query = named + "&" + query
+		} else {
+			query = named
+		}
+	}
+	if query != "" {
+		path += "?" + query
 	}
 	return c.write(ctx, http.MethodDelete, path, nil)
 }

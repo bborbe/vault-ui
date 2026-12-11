@@ -30,16 +30,47 @@ type recordingWriter struct {
 	Writer
 	deletes []string
 	patches []map[string]any
+	vaults  []string
 }
 
-func (w *recordingWriter) DeleteTaskField(_ context.Context, _, key string) error {
+func (w *recordingWriter) DeleteTaskField(_ context.Context, _, _, key string) error {
 	w.deletes = append(w.deletes, key)
 	return nil
 }
 
-func (w *recordingWriter) PatchTask(_ context.Context, _ string, fields map[string]any) error {
+func (w *recordingWriter) PatchTask(_ context.Context, vault, _ string, fields map[string]any) error {
+	w.vaults = append(w.vaults, vault)
 	w.patches = append(w.patches, fields)
 	return nil
+}
+
+// TestWriteTaskNamesTheStorageVault pins that a write carries the vault the
+// storage was built for. Without it the id resolves in vault-api's primary vault
+// only, so a board write to any other vault answers 404 and cannot land.
+func TestWriteTaskNamesTheStorageVault(t *testing.T) {
+	previous := domain.NewTask(
+		map[string]any{"task_identifier": "alpha", "status": "completed"},
+		domain.FileMetadata{Name: "Alpha"},
+		domain.Content(""),
+	)
+	flagged := domain.NewTask(
+		map[string]any{"task_identifier": "alpha", "status": "completed", "flag": true},
+		domain.FileMetadata{Name: "Alpha"},
+		domain.Content(""),
+	)
+
+	writer := &recordingWriter{}
+	store := NewTaskStorage(stubTaskDisk{prev: previous}, writer, "/vault", "private-trading")
+
+	if err := store.WriteTask(context.Background(), flagged); err != nil {
+		t.Fatalf("write task: %v", err)
+	}
+	if !slices.Equal(writer.vaults, []string{"private-trading"}) {
+		t.Fatalf("want the storage's vault on the write, got %v", writer.vaults)
+	}
+	if len(writer.patches) != 1 || writer.patches[0]["flag"] != true {
+		t.Fatalf("want the flag write, got %v", writer.patches)
+	}
 }
 
 // TestWriteTaskDoesNotDeleteProvenanceAfterFlagClear pins the board's unflag
@@ -73,7 +104,7 @@ func TestWriteTaskDoesNotDeleteProvenanceAfterFlagClear(t *testing.T) {
 	)
 
 	writer := &recordingWriter{}
-	store := NewTaskStorage(stubTaskDisk{prev: previous}, writer, "/vault")
+	store := NewTaskStorage(stubTaskDisk{prev: previous}, writer, "/vault", "private-personal")
 
 	if err := store.WriteTask(context.Background(), cleared); err != nil {
 		t.Fatalf("write task: %v", err)

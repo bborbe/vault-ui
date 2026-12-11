@@ -117,6 +117,7 @@ func createOpSetWithListStore(
 	publisher := ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory())
 	return factory.CreateOpSet(
 		vault,
+		"private-personal",
 		listStore,
 		libtime.NewCurrentDateTime(),
 		publisher,
@@ -152,7 +153,7 @@ func newDiskWriter(vault *config.Vault) *diskWriter {
 	}
 }
 
-func (d *diskWriter) PatchTask(ctx context.Context, id string, fields map[string]any) error {
+func (d *diskWriter) PatchTask(ctx context.Context, vault, id string, fields map[string]any) error {
 	task, err := d.tasks.FindTaskByName(ctx, d.vault.Path, id)
 	if err != nil {
 		return err
@@ -161,14 +162,14 @@ func (d *diskWriter) PatchTask(ctx context.Context, id string, fields map[string
 	return d.tasks.WriteTask(ctx, task)
 }
 
-func (d *diskWriter) ApproveTask(ctx context.Context, id, approvedBy string) error {
-	return d.PatchTask(ctx, id, map[string]any{
+func (d *diskWriter) ApproveTask(ctx context.Context, vault, id, approvedBy string) error {
+	return d.PatchTask(ctx, vault, id, map[string]any{
 		"approved_by": approvedBy,
 		"phase":       "planning",
 	})
 }
 
-func (d *diskWriter) DeleteTaskField(ctx context.Context, id, key string) error {
+func (d *diskWriter) DeleteTaskField(ctx context.Context, vault, id, key string) error {
 	task, err := d.tasks.FindTaskByName(ctx, d.vault.Path, id)
 	if err != nil {
 		return err
@@ -177,7 +178,7 @@ func (d *diskWriter) DeleteTaskField(ctx context.Context, id, key string) error 
 	return d.tasks.WriteTask(ctx, task)
 }
 
-func (d *diskWriter) PatchGoal(ctx context.Context, id string, fields map[string]any) error {
+func (d *diskWriter) PatchGoal(ctx context.Context, vault, id string, fields map[string]any) error {
 	goal, err := d.goals.FindGoalByName(ctx, d.vault.Path, id)
 	if err != nil {
 		return err
@@ -186,11 +187,11 @@ func (d *diskWriter) PatchGoal(ctx context.Context, id string, fields map[string
 	return d.goals.WriteGoal(ctx, goal)
 }
 
-func (d *diskWriter) ApproveGoal(ctx context.Context, id, approvedBy string) error {
-	return d.PatchGoal(ctx, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
+func (d *diskWriter) ApproveGoal(ctx context.Context, vault, id, approvedBy string) error {
+	return d.PatchGoal(ctx, vault, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
 }
 
-func (d *diskWriter) DeleteGoalField(ctx context.Context, id, key string) error {
+func (d *diskWriter) DeleteGoalField(ctx context.Context, vault, id, key string) error {
 	goal, err := d.goals.FindGoalByName(ctx, d.vault.Path, id)
 	if err != nil {
 		return err
@@ -199,7 +200,7 @@ func (d *diskWriter) DeleteGoalField(ctx context.Context, id, key string) error 
 	return d.goals.WriteGoal(ctx, goal)
 }
 
-func (d *diskWriter) PatchTopic(ctx context.Context, id string, fields map[string]any) error {
+func (d *diskWriter) PatchTopic(ctx context.Context, vault, id string, fields map[string]any) error {
 	topic, err := d.topics.FindTopicByName(ctx, d.vault.Path, id)
 	if err != nil {
 		return err
@@ -208,11 +209,11 @@ func (d *diskWriter) PatchTopic(ctx context.Context, id string, fields map[strin
 	return d.topics.WriteTopic(ctx, topic)
 }
 
-func (d *diskWriter) ApproveTopic(ctx context.Context, id, approvedBy string) error {
-	return d.PatchTopic(ctx, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
+func (d *diskWriter) ApproveTopic(ctx context.Context, vault, id, approvedBy string) error {
+	return d.PatchTopic(ctx, vault, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
 }
 
-func (d *diskWriter) DeleteTopicField(ctx context.Context, id, key string) error {
+func (d *diskWriter) DeleteTopicField(ctx context.Context, vault, id, key string) error {
 	topic, err := d.topics.FindTopicByName(ctx, d.vault.Path, id)
 	if err != nil {
 		return err
@@ -361,6 +362,7 @@ var _ = Describe("CreateOpSet", func() {
 			gotScript := ""
 			set := factory.CreateOpSet(
 				vault,
+				"private-personal",
 				storage.NewPageStorage(storage.NewConfigFromVault(vault)),
 				libtime.NewCurrentDateTime(),
 				ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
