@@ -62,12 +62,18 @@ it gets its own `.card-flagged-state` row.
 `bucketCards` places every card in a column in this order: active → upcoming → deferred → held.
 
 - **upcoming** — a `defer_date` inside the upcoming window. Server-set.
-- **deferred** — a `defer_date` beyond the window. Server-set, and mutually exclusive with `upcoming`. The deferred group sinks below the upcoming cards and above the held ones, so a row parked far out stays visible at the bottom of its own column instead of vanishing.
+- **deferred** — a `defer_date` beyond the window. Server-set, and mutually exclusive with `upcoming`. The deferred group sinks below the upcoming cards and above the held ones, so a row parked far out stays visible at the bottom of its own column instead of vanishing (unless the column is bounded — see § Row bound).
 - **held** — `status: hold`, always last.
 
 A deferred or held card is never placed in Done: parked work is not finished work, so such a card whose phase is `done` falls back to Todo.
 
 Widening the Upcoming window past a row's defer date moves it from the deferred group into the upcoming group — one rule with two renderings, not two independent checks.
+
+## Row bound
+
+The board renders every row while the filter matches at most `ROW_BUDGET` (600) cards. Above that it renders at most `COLUMN_CAP` (80) per column and puts a `Show N more (M hidden)` control under the column, which reveals the next `REVEAL_PAGE` (200) rows on each activation. The bound keeps the DOM proportional to the visible board rather than to the vault: a five-vault filter with `next` and `backlog` selected matched ~2,800 rows and cost ~47,000 DOM nodes before it existed.
+
+This is the one case where a parked row is not visible at the bottom of its column: above the budget a column shows its first 80 rows in bucket order, so a deferred row beyond that sits behind the reveal control. Below the budget nothing is hidden, and the default filter (~490 rows) renders in full.
 
 ## The session control
 
