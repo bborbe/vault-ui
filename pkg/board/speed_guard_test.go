@@ -38,7 +38,7 @@ const (
 	// guardHeadroom is how many times the calibration workload's median one list
 	// call may cost at this corpus size. Provenance is in the comment on
 	// guardBound below.
-	guardHeadroom = 8
+	guardHeadroom = 1 // TEMPORARY CI calibration probe — measured then set for real
 	// guardSamples is the number of timed runs whose median is compared to the
 	// bound.
 	guardSamples = 5
