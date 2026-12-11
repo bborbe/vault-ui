@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.150.9
 
 - test: **the board's 100,000-task speed guard is calibrated to the machine it runs on instead of to one laptop's speed.** `guardBound` was a hard-coded `time.Second`, and under `-race` (how CI runs the suite) the same commit measures `ListTasks` at 293–396 ms on an Apple M5 Max and 1.04–1.21 s on the GitHub `ubuntu-latest` runner — the constant sat below the runner's own floor, so the required `test` check failed on commits that touch no guarded code. On 2026-12-11 the merge `1922e4b4` passed while the next one `eb915012` failed inside the same minute, and five of master's last twelve runs were red on this guard alone. The ceiling is now `guardHeadroom` (12) times a fixed CPU/allocation/GC calibration workload measured in the same run: a slower runner raises the calibration and the ceiling together, while a regression in the board raises only the board's time. The multiple comes from the runner, not the laptop — the measured `ListTasks`-to-calibration ratio is 2.0–2.2 locally and 4.5–5.3 on the runner (calibration 229.9 ms, `ListTasks` 1.1903 s), so 12 leaves 2.3x margin over the worst observed runner ratio and still fails a ~2.3x slowdown on CI. The calibration is a separate workload on purpose, so a slowdown injected into `ListTasks` cannot raise its own ceiling: a `time.Sleep(3*time.Second)` at the top of `ListTasks` fails the guard at 3.285 s against a 2.041 s bound with the calibration unmoved (reverted). Chosen over relaxing the constant, which would have kept the defect and only moved the threshold. Change set: `pkg/board/speed_guard_test.go`, `CHANGELOG.md`.
 
