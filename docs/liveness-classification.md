@@ -18,6 +18,12 @@ it survives the Python backend's removal.
 | `indeterminate` | A session id is set but the session cannot be proven dead, so a Resume that cannot be honored must not be offered. | No transcript exists on this host (a manual terminal `/resume` in another cwd, a cloud/container session, or an entity-name session the resolver cannot match) for a session the store has never seen or reported as `pod` — **or** the attention store could not be reached. |
 | none | The card records no `claude_session_id` — a human task or an unmigrated page, nothing to classify. | The recorded session id is empty — regardless of what the attention store holds. |
 
+A `completed` or `aborted` row is classified from the in-memory live sets alone:
+its session is over, so it never consults the transcript and reads `live` only
+when the store or a resume process still lists it. The board skips the
+transcript probe for these rows on every path, so their outcome does not depend
+on which build produced them.
+
 ## Signal order (checked first to last)
 
 Classification evaluates the three signals in a fixed order. The first that

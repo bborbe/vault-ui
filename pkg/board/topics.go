@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
@@ -63,6 +64,14 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			return nil, errors.Wrapf(ctx, listErr, "list topics for vault %s", vault.Name)
 		}
 
+		// One transcript memo per vault: the item loop classifies each row, and
+		// rows can share a session, so the memo keeps the vault to one lookup per
+		// distinct session instead of one per row per field.
+		transcripts := &transcriptMemo{
+			probe:  b.transcriptProbe(),
+			values: map[string]*libtime.DateTime{},
+		}
+
 		params := session.ClassifyParams{
 			Now:                 b.clock.Now().UTC(),
 			LiveWindow:          session.DefaultLiveWindow,
@@ -71,7 +80,6 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			SeenSessionIDs:      seenIDs,
 			SeenLocalSessionIDs: seenLocalIDs,
 			LiveIDsUnknown:      liveIDsUnknown,
-			TranscriptMtime:     b.transcriptProbe(),
 		}
 
 		// One ListPages for the whole vault, exactly as the task path reads its
@@ -101,6 +109,14 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				continue
 			}
 			blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
+			// Select one probe per row exactly as deriveTaskRow does: a finished or
+			// unbound topic classifies from the in-memory live sets alone and costs
+			// no wrapper call.
+			var probe activity.TranscriptMtimeGetter = transcripts.TranscriptMtime
+			if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+				probe = noTranscriptProbe
+			}
+			params.TranscriptMtime = probe
 			state := classifySessionID(ctx, item.ClaudeSessionID, params)
 			var location *string
 			if state == session.SessionStateLive {
@@ -124,7 +140,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				CompletedDate:        strPtr(item.CompletedDate),
 				ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 					ctx,
-					b.transcriptProbe(),
+					probe,
 					parseDateTime(item.ModifiedDate),
 					item.ClaudeSessionID,
 				)),
