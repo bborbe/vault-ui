@@ -6,6 +6,7 @@ import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
   formatActivityAge,
+  formatDeferBadge,
   isTerminal,
   jiraBadge,
   modeLabel,
@@ -199,7 +200,7 @@ export default function Card({
       {(upcoming || deferred) && deferDate && (
         <div className="card-deferred">
           <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
-            ⏰ {deferDate.slice(0, 10)}
+            ⏰ {formatDeferBadge(deferDate, now)}
           </span>
         </div>
       )}
