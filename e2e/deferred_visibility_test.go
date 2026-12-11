@@ -53,12 +53,26 @@ var _ = Describe("deferred visibility across the three views", func() {
 			insideClass, err := inside.GetAttribute("class")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(insideClass).To(ContainSubstring("upcoming"), "an in-window defer is marked upcoming")
+			insideText, err := inside.InnerText()
+			Expect(err).NotTo(HaveOccurred())
+			rawInside := stubFrontmatter(
+				filepath.Join(vaultPath, view.dir, "Defer Fixture Inside Window.md"),
+			)["defer_date"]
+			Expect(rawInside).NotTo(BeEmpty(), "the inside-window fixture carries a defer_date")
+			Expect(insideText).To(ContainSubstring(rawInside[:10]), "an inside-window defer shows its date too — the badge is not deferred-only")
 
 			past := card("Defer Fixture Past")
 			Expect(past.Count()).To(Equal(1), "a past defer is visible")
 			pastClass, err := past.GetAttribute("class")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pastClass).NotTo(ContainSubstring("upcoming"), "a past defer is not upcoming")
+			pastText, err := past.InnerText()
+			Expect(err).NotTo(HaveOccurred())
+			rawPast := stubFrontmatter(
+				filepath.Join(vaultPath, view.dir, "Defer Fixture Past.md"),
+			)["defer_date"]
+			Expect(rawPast).NotTo(BeEmpty(), "the past fixture carries a defer_date")
+			Expect(pastText).NotTo(ContainSubstring(rawPast[:10]), "a past defer shows no date — the badge is hidden once past")
 
 			undated := card("Defer Fixture Undated")
 			Expect(undated.Count()).To(Equal(1), "an undated row is visible")
