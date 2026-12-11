@@ -266,13 +266,13 @@ func (o *cleanupVaultOps) ShowTask(ctx context.Context, itemID string) (cleanup.
 }
 
 func (o *cleanupVaultOps) SetTaskField(ctx context.Context, itemID, key, value string) error {
-	return o.set.FrontmatterSet.Execute(
+	return o.set.SetField.Execute(
 		ctx, o.vault.Path, itemID, key, value, "", "", "", false,
 	)
 }
 
 func (o *cleanupVaultOps) ClearTaskField(ctx context.Context, itemID, key string) error {
-	return o.set.FrontmatterClear.Execute(ctx, o.vault.Path, itemID, key)
+	return o.set.ClearField.Execute(ctx, o.vault.Path, itemID, key)
 }
 
 func (o *cleanupVaultOps) SetGoalField(ctx context.Context, itemID, key, value string) error {

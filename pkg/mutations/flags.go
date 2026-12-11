@@ -9,13 +9,13 @@ import (
 
 	"github.com/bborbe/vault-cli/pkg/ops"
 
+	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
 // flagSetOperation and flagClearOperation are the frontmatter shapes the flag
-// write body calls. They are the common subset of vault-cli's two operation
-// families: the task family (FrontmatterSetOperation/FrontmatterClearOperation,
-// which carries the flag provenance actor) and the entity family
+// write body calls. They are the common subset of the task family (the ported
+// set/clear verbs, which carry the flag provenance actor) and the entity family
 // (EntitySetOperation/EntityClearOperation, shared by goals and topics). One
 // write body against these interfaces is what keeps the flag path
 // kind-parameterized rather than forked per kind.
@@ -31,8 +31,8 @@ type flagClearOperation interface {
 
 // flagOps is the kind-resolved pair the flag write body runs.
 type flagOps struct {
-	FrontmatterSet   flagSetOperation
-	FrontmatterClear flagClearOperation
+	SetField   flagSetOperation
+	ClearField flagClearOperation
 }
 
 // flagTarget is one kind's resolved flag write: the frontmatter operations the
@@ -45,15 +45,15 @@ type flagTarget struct {
 	written func(context.Context)
 }
 
-// taskFlagSet adapts the task FrontmatterSetOperation — which takes the flag
-// provenance actor and a force flag — to the common flag-set shape. The actor
-// stays "operator" and force stays false, exactly as the task-only flag path
-// wrote them before the kinds were unified.
+// taskFlagSet adapts the ported task set verb — which takes the flag provenance
+// actor and a force flag — to the common flag-set shape. The actor stays
+// "operator" and force stays false, exactly as the task-only flag path wrote
+// them before the kinds were unified.
 //
 // The entity family (goals, topics) records the same "operator" actor through
 // entityFlagSet.
 type taskFlagSet struct {
-	op ops.FrontmatterSetOperation
+	op fieldwrite.SetOperation
 }
 
 func (t taskFlagSet) Execute(
@@ -88,24 +88,24 @@ func (s *service) flagTarget(
 	case "task":
 		return flagTarget{
 			ops: flagOps{
-				FrontmatterSet:   taskFlagSet{op: set.FrontmatterSet},
-				FrontmatterClear: set.FrontmatterClear,
+				SetField:   taskFlagSet{op: set.SetField},
+				ClearField: set.ClearField,
 			},
 			written: s.taskWritten(vault, itemID),
 		}, true
 	case "goal":
 		return flagTarget{
 			ops: flagOps{
-				FrontmatterSet:   entityFlagSet{op: set.GoalSet},
-				FrontmatterClear: set.GoalClear,
+				SetField:   entityFlagSet{op: set.GoalSet},
+				ClearField: set.GoalClear,
 			},
 			written: s.goalWritten(vault, itemID),
 		}, true
 	case "topic":
 		return flagTarget{
 			ops: flagOps{
-				FrontmatterSet:   entityFlagSet{op: set.TopicSet},
-				FrontmatterClear: set.TopicClear,
+				SetField:   entityFlagSet{op: set.TopicSet},
+				ClearField: set.TopicClear,
 			},
 			written: s.topicWritten(vault, itemID),
 		}, true

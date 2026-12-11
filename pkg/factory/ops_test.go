@@ -240,8 +240,8 @@ var _ = Describe("CreateOpSet", func() {
 
 		Expect(set.List).NotTo(BeNil())
 		Expect(set.Show).NotTo(BeNil())
-		Expect(set.FrontmatterSet).NotTo(BeNil())
-		Expect(set.FrontmatterClear).NotTo(BeNil())
+		Expect(set.SetField).NotTo(BeNil())
+		Expect(set.ClearField).NotTo(BeNil())
 		Expect(set.WorkOn).NotTo(BeNil())
 		Expect(set.Approve).NotTo(BeNil())
 		Expect(set.GoalApprove).NotTo(BeNil())
@@ -319,12 +319,12 @@ var _ = Describe("CreateOpSet", func() {
 			vaultDir := tempVault()
 			set := createOpSet(vaultDir)
 
-			Expect(set.FrontmatterSet.Execute(
+			Expect(set.SetField.Execute(
 				ctx, vaultDir, "Task A", "priority", "5", "", "", "tester", false,
 			)).To(Succeed())
 			Expect(frontmatterValue(vaultDir, taskFile, "priority")).To(Equal("5"))
 
-			Expect(set.FrontmatterClear.Execute(
+			Expect(set.ClearField.Execute(
 				ctx, vaultDir, "Task A", "priority",
 			)).To(Succeed())
 			Expect(frontmatterValue(vaultDir, taskFile, "priority")).To(BeEmpty())

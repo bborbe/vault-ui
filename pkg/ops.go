@@ -7,6 +7,8 @@ package vaultui
 import (
 	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/bborbe/vault-cli/pkg/storage"
+
+	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 )
 
 // OpSet is the full set of vault-cli operations the backend needs, wired once
@@ -17,29 +19,29 @@ import (
 // from, exposed so a route can load a *domain.Task and resolve its launcher
 // through vault-cli's ops.ResolveTaskLauncher.
 type OpSet struct {
-	TaskStorage      storage.TaskStorage
-	GoalStorage      storage.GoalStorage
-	List             ops.ListOperation
-	Show             ops.ShowOperation
-	FrontmatterSet   ops.FrontmatterSetOperation
-	FrontmatterClear ops.FrontmatterClearOperation
-	WorkOn           ops.WorkOnOperation
-	Approve          ops.TaskApproveOperation
-	GoalApprove      ops.GoalApproveOperation
-	TopicApprove     ops.TopicApproveOperation
-	Answer           ops.TaskAnswerOperation
-	Defer            ops.DeferOperation
-	Complete         ops.CompleteOperation
-	GoalSet          ops.EntitySetOperation
-	GoalClear        ops.EntityClearOperation
-	GoalWorkOn       ops.GoalWorkOnOperation
-	GoalDefer        ops.GoalDeferOperation
-	GoalComplete     ops.GoalCompleteOperation
-	TopicShow        ops.EntityShowOperation
-	GoalShow         ops.EntityShowOperation
-	TopicSet         ops.EntitySetOperation
-	TopicClear       ops.EntityClearOperation
-	TopicWorkOn      ops.TopicWorkOnOperation
-	TopicDefer       ops.TopicDeferOperation
-	TopicComplete    ops.TopicCompleteOperation
+	TaskStorage   storage.TaskStorage
+	GoalStorage   storage.GoalStorage
+	List          ops.ListOperation
+	Show          ops.ShowOperation
+	SetField      fieldwrite.SetOperation
+	ClearField    fieldwrite.ClearOperation
+	WorkOn        ops.WorkOnOperation
+	Approve       ops.TaskApproveOperation
+	GoalApprove   ops.GoalApproveOperation
+	TopicApprove  ops.TopicApproveOperation
+	Answer        ops.TaskAnswerOperation
+	Defer         ops.DeferOperation
+	Complete      ops.CompleteOperation
+	GoalSet       ops.EntitySetOperation
+	GoalClear     ops.EntityClearOperation
+	GoalWorkOn    ops.GoalWorkOnOperation
+	GoalDefer     ops.GoalDeferOperation
+	GoalComplete  ops.GoalCompleteOperation
+	TopicShow     ops.EntityShowOperation
+	GoalShow      ops.EntityShowOperation
+	TopicSet      ops.EntitySetOperation
+	TopicClear    ops.EntityClearOperation
+	TopicWorkOn   ops.TopicWorkOnOperation
+	TopicDefer    ops.TopicDeferOperation
+	TopicComplete ops.TopicCompleteOperation
 }

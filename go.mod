@@ -8,6 +8,7 @@ require (
 	github.com/bborbe/log v1.7.11
 	github.com/bborbe/run v1.13.1
 	github.com/bborbe/time v1.27.32
+	github.com/bborbe/validation v1.5.14
 	github.com/bborbe/vault-cli v0.211.0
 	github.com/bborbe/vault-markdown v0.1.2
 	github.com/golang/glog v1.2.5
@@ -35,7 +36,6 @@ require (
 	github.com/bborbe/parse v1.12.11 // indirect
 	github.com/bborbe/sentry v1.11.3 // indirect
 	github.com/bborbe/strimzi v1.9.2 // indirect
-	github.com/bborbe/validation v1.5.14 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
