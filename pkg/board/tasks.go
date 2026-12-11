@@ -349,6 +349,45 @@ func (b *board) taskRowSignals(ctx context.Context, vault Vault) taskRowSignals 
 	}
 }
 
+// finishedStatuses are the statuses whose rows carry no session that can move
+// the board: a completed or aborted task's session is over, so its transcript
+// probe is skipped. `hold` is not finished — a held task can still be resumed
+// and its session state is rendered.
+var finishedStatuses = map[string]bool{
+	"completed": true,
+	"aborted":   true,
+}
+
+// noTranscriptProbe answers "no transcript signal" without a wrapper call or a
+// filesystem scan. It is passed in place of the real probe for a finished row,
+// so the row still classifies against the in-memory live sets — a finished row
+// whose session id is registered live still renders live — while costing no I/O.
+func noTranscriptProbe(context.Context, string, string, string) *libtime.DateTime {
+	return nil
+}
+
+// onceProbe answers a row's first probe call and reuses its result for the
+// second. One row asks the same question twice — ClassifySessionState for the
+// session badge and ComputeActivityDateWith for the activity date — and the
+// row must cost at most one lookup.
+func onceProbe(probe activity.TranscriptMtimeGetter) activity.TranscriptMtimeGetter {
+	var (
+		called bool
+		value  *libtime.DateTime
+	)
+	return func(
+		ctx context.Context,
+		sessionID, projectDir, projectsRoot string,
+	) *libtime.DateTime {
+		if called {
+			return value
+		}
+		called = true
+		value = probe(ctx, sessionID, projectDir, projectsRoot)
+		return value
+	}
+}
+
 // deriveTaskRow builds one snapshot row from a list item and the page-derived
 // fields, classifying the session-dependent fields against sig. It is the single
 // per-row derivation both the full build and the patch path's new-page splice
@@ -363,6 +402,19 @@ func (b *board) deriveTaskRow(
 	sig taskRowSignals,
 ) taskSnapshotRow {
 	blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
+	// A finished row's session state cannot move the board, so it is classified
+	// without the transcript probe. The probe is not cheap: it is one
+	// claude-wrapper HTTP call per distinct session id, with a filepath.Glob over
+	// every project directory behind a wrapper miss. A vault that keeps its whole
+	// history pays it per historical row — private-agent holds 34,274 rows, 34,006
+	// of them finished, and 8,480 distinct session ids turned one list request
+	// into 8,480 wrapper calls and a dropped response. Only the open rows (~250
+	// there) can render a session badge, so only they need the probe.
+	probe := b.transcriptProbe()
+	if finishedStatuses[item.Status] {
+		probe = noTranscriptProbe
+	}
+	probe = onceProbe(probe)
 	state := session.ClassifySessionState(ctx, session.ClassifyParams{
 		SessionID:          item.ClaudeSessionID,
 		ProjectDir:         sig.projectDir,
@@ -373,7 +425,7 @@ func (b *board) deriveTaskRow(
 		RegistrySessionIDs: sig.registryIDs,
 		SeenSessionIDs:     sig.seenIDs,
 		LiveIDsUnknown:     sig.liveUnknown,
-		TranscriptMtime:    b.transcriptProbe(),
+		TranscriptMtime:    probe,
 	})
 	return taskSnapshotRow{
 		item:         item,
@@ -387,7 +439,7 @@ func (b *board) deriveTaskRow(
 		),
 		activityDate: activity.ComputeActivityDateWith(
 			ctx,
-			b.transcriptProbe(),
+			probe,
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
 			sig.projectDir,
