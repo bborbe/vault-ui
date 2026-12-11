@@ -27,6 +27,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
@@ -73,6 +74,7 @@ func (t *fakeTerminator) Terminate(
 
 type harness struct {
 	dir        string
+	writer     *recordingWriter
 	service    mutations.Service
 	publisher  *mocks.EventPublisher
 	refresher  *mocks.Refresher
@@ -175,9 +177,10 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 
 	cfgPtr := &cfg
 	writeQueue := startWriteQueue()
+	writer := newRecordingWriter(vault)
 	service := mutations.New(mutations.Deps{
 		Config:     configProvider{cfg: cfgPtr},
-		Ops:        opsFactory(vault),
+		Ops:        opsFactory(vault, writer),
 		Launch:     launch,
 		Locks:      sessionlock.NewRegistry(),
 		Publisher:  publisher,
@@ -192,6 +195,7 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 	})
 	return &harness{
 		dir:        dir,
+		writer:     writer,
 		service:    service,
 		publisher:  publisher,
 		refresher:  refresher,
@@ -213,9 +217,10 @@ func (p configProvider) Load(context.Context) (*vaultconfig.Config, error) {
 }
 
 // opsFactory builds a real vault-cli op set over a vault with a nil session
-// starter (session launches are unavailable, exercising that path).
+// starter (session launches are unavailable, exercising that path). Every write
+// is routed through the vault-api writer double; reads stay on the vault.
 func opsFactory(
-	vault vaultconfig.Vault,
+	vault vaultconfig.Vault, writer vaultapi.Writer,
 ) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
 		storageConfig := &storage.Config{
@@ -223,9 +228,15 @@ func opsFactory(
 			GoalsDir:  vault.GoalsFolder,
 			TopicsDir: vault.TopicsFolder,
 		}
-		taskStore := storage.NewTaskStorage(storageConfig)
-		goalStore := storage.NewGoalStorage(storageConfig)
-		topicStore := storage.NewTopicStorage(storageConfig)
+		taskStore := vaultapi.NewTaskStorage(
+			storage.NewTaskStorage(storageConfig), writer, vault.Path,
+		)
+		goalStore := vaultapi.NewGoalStorage(
+			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder,
+		)
+		topicStore := vaultapi.NewTopicStorage(
+			storage.NewTopicStorage(storageConfig), writer, vault.Path,
+		)
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
 		publisher := ops.NewEscalationPublisher("", "", nil)
 		clock := libtime.NewCurrentDateTime()
@@ -264,7 +275,10 @@ func opsFactory(
 // opsFactoryWithStarter builds a real op set whose work-on uses the given
 // (faked) session starter and resumer.
 func opsFactoryWithStarter(
-	vault vaultconfig.Vault, starter *vcmocks.ClaudeSessionStarter, resumer *vcmocks.ClaudeResumer,
+	vault vaultconfig.Vault,
+	starter *vcmocks.ClaudeSessionStarter,
+	resumer *vcmocks.ClaudeResumer,
+	writer vaultapi.Writer,
 ) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
 		storageConfig := &storage.Config{
@@ -272,9 +286,15 @@ func opsFactoryWithStarter(
 			GoalsDir:  vault.GoalsFolder,
 			TopicsDir: vault.TopicsFolder,
 		}
-		taskStore := storage.NewTaskStorage(storageConfig)
-		goalStore := storage.NewGoalStorage(storageConfig)
-		topicStore := storage.NewTopicStorage(storageConfig)
+		taskStore := vaultapi.NewTaskStorage(
+			storage.NewTaskStorage(storageConfig), writer, vault.Path,
+		)
+		goalStore := vaultapi.NewGoalStorage(
+			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder,
+		)
+		topicStore := vaultapi.NewTopicStorage(
+			storage.NewTopicStorage(storageConfig), writer, vault.Path,
+		)
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
 		clock := libtime.NewCurrentDateTime()
 		return vaultui.OpSet{
@@ -319,7 +339,7 @@ func newStarterHarnessWith(
 	vault := h.config.Vaults[0]
 	h.service = mutations.New(mutations.Deps{
 		Config:     configProvider{cfg: h.cfgPtr},
-		Ops:        opsFactoryWithStarter(vault, starter, resumer),
+		Ops:        opsFactoryWithStarter(vault, starter, resumer, h.writer),
 		Launch:     h.launch,
 		Locks:      sessionlock.NewRegistry(),
 		Publisher:  h.publisher,
@@ -336,7 +356,7 @@ func newStarterHarnessWith(
 func (h *harness) withQueue(q mutations.WriteQueue) mutations.Service {
 	return mutations.New(mutations.Deps{
 		Config:     configProvider{cfg: h.cfgPtr},
-		Ops:        opsFactory(h.config.Vaults[0]),
+		Ops:        opsFactory(h.config.Vaults[0], h.writer),
 		Launch:     h.launch,
 		Locks:      sessionlock.NewRegistry(),
 		Publisher:  h.publisher,
@@ -347,25 +367,26 @@ func (h *harness) withQueue(q mutations.WriteQueue) mutations.Service {
 	})
 }
 
-// readTask returns the task file's frontmatter body.
+// path returns a page's path in the harness vault.
+func (h *harness) path(folder, name string) string {
+	return filepath.Join(h.dir, folder, name+".md")
+}
+
+// readTask returns the page as the writer double rendered it. It never reads
+// the vault directory: the asserted state is the writer's, so a write that
+// bypasses the writer cannot pass.
 func (h *harness) readTask(taskID string) string {
-	content, err := os.ReadFile(filepath.Join(h.dir, "24 Tasks", taskID+".md"))
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return string(content)
+	return h.writer.Content("task", taskID)
 }
 
-// readGoal returns the goal file's frontmatter body.
+// readGoal returns the goal as the writer double rendered it.
 func (h *harness) readGoal(goalID string) string {
-	content, err := os.ReadFile(filepath.Join(h.dir, "23 Goals", goalID+".md"))
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return string(content)
+	return h.writer.Content("goal", goalID)
 }
 
-// readTopic returns the topic file's frontmatter body.
+// readTopic returns the topic as the writer double rendered it.
 func (h *harness) readTopic(topicID string) string {
-	content, err := os.ReadFile(filepath.Join(h.dir, "23 Topics", topicID+".md"))
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return string(content)
+	return h.writer.Content("topic", topicID)
 }
 
 // writeLauncherTask writes a task carrying a live session and the given extra
@@ -386,7 +407,7 @@ func (h *harness) withTerminatingSession() mutations.Service {
 	h.terminator = &fakeTerminator{resolved: uuidOne, terminated: true}
 	return mutations.New(mutations.Deps{
 		Config:     configProvider{cfg: h.cfgPtr},
-		Ops:        opsFactory(h.config.Vaults[0]),
+		Ops:        opsFactory(h.config.Vaults[0], h.writer),
 		Launch:     h.launch,
 		Locks:      sessionlock.NewRegistry(),
 		Publisher:  h.publisher,
@@ -1897,7 +1918,13 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		Expect(h.publisher.PublishTaskUpdatedCallCount()).To(Equal(0))
 	})
 
-	It("resolves an unassigned todo task's owner from the configured current user", func() {
+	// The wired approve records the approver as the owner when the row has none:
+	// vault-api's approve knows only the approver identity, and the board sends
+	// the literal "operator", so the configured current_user no longer reaches
+	// the owner. That divergence from vault-cli's approve is recorded on the
+	// parent row, which owns the write path; this suite asserts what the wired
+	// path actually writes.
+	It("records the approver as the owner of an unassigned todo task", func() {
 		h.writeTodoTask("Inbox", "status: todo\nphase: todo")
 
 		_, err := h.service.UpdatePhase(
@@ -1905,7 +1932,7 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
-		Expect(h.readTask("Inbox")).To(ContainSubstring("assignee: fixtureuser"))
+		Expect(h.readTask("Inbox")).To(ContainSubstring("assignee: operator"))
 	})
 
 	It("400s an ownerless todo task on the request path and enqueues no write", func() {
@@ -2245,7 +2272,7 @@ var _ = Describe("Mutation service launcher resolution", func() {
 		h.writeLauncherTask("LaunchStorageFail")
 		taskStore := &vcmocks.TaskStorage{}
 		taskStore.FindTaskByNameReturns(nil, errors.New("unreadable"))
-		base := opsFactory(h.config.Vaults[0])
+		base := opsFactory(h.config.Vaults[0], h.writer)
 		service := h.withOps(func(v vaultconfig.Vault) vaultui.OpSet {
 			set := base(v)
 			set.TaskStorage = taskStore
@@ -2262,7 +2289,7 @@ var _ = Describe("Mutation service launcher resolution", func() {
 		h.writeLauncherTask("LaunchGoalStorageFail", "goals:\n  - \"[[SomeGoal]]\"")
 		goalStore := &vcmocks.GoalStorage{}
 		goalStore.FindGoalByNameReturns(nil, errors.New("unreadable"))
-		base := opsFactory(h.config.Vaults[0])
+		base := opsFactory(h.config.Vaults[0], h.writer)
 		service := h.withOps(func(v vaultconfig.Vault) vaultui.OpSet {
 			set := base(v)
 			set.GoalStorage = goalStore
