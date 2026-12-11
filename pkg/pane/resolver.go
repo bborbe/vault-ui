@@ -32,7 +32,7 @@ type Resolver interface {
 }
 
 // wrapperResolver resolves a session's pane through claude-wrapper. It replaces
-// the registry read and `wezterm cli list` subprocess of the legacy resolver.
+// the registry read and direct pane-listing subprocess of the legacy resolver.
 type wrapperResolver struct {
 	client wrapperapi.Client
 }
@@ -65,8 +65,8 @@ func (r *wrapperResolver) Resolve(ctx context.Context, sessionID string) (string
 }
 
 // ResolveAll resolves every id in sessionIDs by calling Resolve once per id, so
-// it makes N requests where the legacy resolver made one `wezterm cli list` for
-// the whole batch. The trade is the removed subprocess and registry read. Only
+// it makes N requests where the legacy resolver made one pane-listing subprocess
+// for the whole batch. The trade is the removed subprocess and registry read. Only
 // the successful answers are returned, keyed by the caller's own id. An empty
 // input yields an empty non-nil map, and a cancelled context stops the loop and
 // returns what it has resolved so far.
