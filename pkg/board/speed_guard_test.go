@@ -31,7 +31,9 @@ const (
 	guardTopicCount = 200
 	// guardReferenceSize is the element count of the calibration workload. Its
 	// measured duration on the current machine — not a hard-coded duration — sets
-	// the ceiling the list calls are compared against.
+	// the ceiling the list calls are compared against. Sized so one sample costs
+	// ~180 ms under `-race`: large enough that scheduler noise cannot dominate
+	// the median, small enough that five samples do not lengthen the suite.
 	guardReferenceSize = 1 << 19
 	// guardHeadroom is how many times the calibration workload's median one list
 	// call may cost at this corpus size. Provenance is in the comment on
@@ -57,8 +59,7 @@ const (
 // Scaling by a workload measured in the same run takes the machine out of the
 // comparison: a runner three times slower raises the calibration and the
 // ceiling together, while a regression in the board raises only the board's
-// time. The calibration is deliberately independent of the board, so a slowdown
-// injected into the list path cannot raise it.
+// time.
 //
 // Measured with `-race` on an Apple M5 Max (go1.27.5, darwin/arm64): the
 // calibration is ~180 ms, ListTasks ~390 ms (2.2x the calibration), ListGoals
