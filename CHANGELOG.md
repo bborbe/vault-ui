@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.150.2
 
 - fix: **the board writes through vault-api again — the wiring is re-enabled.** v0.149.0 shipped `pkg/vaultapi`'s write client and storage wrappers but deliberately did not wire them: `factory.CreateOpSet` discarded the writer (`_ = writer`) and built the plain disk storages, because vault-api's `DELETE …/fields/{key}` refused every key except the two session fields, so completing a running row would have failed on `400 field_not_clearable`. vault-api **v0.60.1** accepts `running` and removes cleared keys instead of writing null, so the three page storages are now `vaultapi.NewTaskStorage`/`NewGoalStorage`/`NewTopicStorage`: every vault-cli write operation persists through vault-api while its reads stay on disk. Change set: `pkg/factory/factory.go`, `CHANGELOG.md`. Task: 66d2552b-a71b-4702-a2f4-359d3d01d864
 
