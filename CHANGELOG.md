@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- test: **the goal slug fallback is pinned at its call site, not only at the helper.** `slug_internal_test.go` proved `resolveSluggedFilename` maps `a-flag-starts-the-work-it-names` to the title-named page, but nothing proved `goalStorage.FindGoalByName` calls it — deleting the fallback from `storage.go` would have left that test green while every board goal write failed again on `find goal file: <slug>: file not found`. The new storage-level test asserts the sequence (the first lookup carries the slug and fails, the second carries the resolved title and succeeds), with a double that answers only for the title so a stub succeeding for any input cannot pass; the unknown-slug path keeps a single lookup and no fallback. Change set: `pkg/vaultapi/storage_slug_internal_test.go`, `CHANGELOG.md`. Task: 4b6d8f0a-e6ff-4913-8e12-5abd26ee67f7
+
 ## v0.150.7
 
 - perf: **the board's refresh path and its goal and topic builders share one memoised transcript probe per build, and skip it entirely for finished rows.** The refresh path called the wrapper twice per row (once for the session badge, once for the activity date) with no memo, and the goal and topic builders did the same. Each now selects one probe per row exactly as the full build does — the per-build memo for an open bound row, `noTranscriptProbe` for a finished or unbound one — so a rebuild costs one wrapper activity call per distinct session rather than two per row, and no finished row pays one at all. Finished rows now classify from the in-memory live sets alone on every path, so the refresh path agrees with the full build instead of diverging. Change set: `pkg/board/tasks.go`, `pkg/board/goals.go`, `pkg/board/topics.go`, `pkg/board/refresh_internal_test.go`, `pkg/board/board_test.go`, `docs/liveness-classification.md`, `CHANGELOG.md`.
