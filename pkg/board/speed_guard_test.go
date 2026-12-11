@@ -36,9 +36,9 @@ const (
 	// the median, small enough that five samples do not lengthen the suite.
 	guardReferenceSize = 1 << 19
 	// guardHeadroom is how many times the calibration workload's median one list
-	// call may cost at this corpus size. Provenance is in the comment on
-	// guardBound below.
-	guardHeadroom = 1 // TEMPORARY CI calibration probe — measured then set for real
+	// call may cost at this corpus size. Derived from the runner measurement
+	// recorded on guardBound below.
+	guardHeadroom = 12
 	// guardSamples is the number of timed runs whose median is compared to the
 	// bound.
 	guardSamples = 5
@@ -61,15 +61,23 @@ const (
 // ceiling together, while a regression in the board raises only the board's
 // time.
 //
-// Measured with `-race` on an Apple M5 Max (go1.27.5, darwin/arm64): the
-// calibration is ~180 ms, ListTasks ~390 ms (2.2x the calibration), ListGoals
-// and ListTopics ~90 ms. The multiple below therefore leaves ListTasks ~3.7x of
-// headroom locally, and the same ratio on a runner 2-4x slower than this
-// laptop — enough to absorb the runner, tight enough that a real regression
-// still fails the guard. A fixed slowdown injected at the top of ListTasks
-// (`time.Sleep(2*time.Second)`, reverted) fails it at 2.51 s against a 1.46 s
-// bound while the calibration stays put, which a bound expressed only as a
-// ratio of two board measurements could not catch.
+// Measured with `-race`, which is how CI runs the suite. On an Apple M5 Max
+// (go1.27.5, darwin/arm64) across three runs: calibration 142-182 ms, ListTasks
+// 293-396 ms — a ratio of 2.0-2.2. On the GitHub `ubuntu-latest` runner (CI run
+// 48869462558 at b786670, where the multiple was set to 1 so the failure would
+// print the calibration): calibration 229.9 ms, ListTasks 1.1903 s — a ratio of
+// 5.2, and 4.5-5.3 across the five failing runs of 2026-12-11. The two ratios
+// differ because the calibration and the list path have different allocation
+// profiles under the race detector, so the multiple is set from the runner's
+// ratio, where the guard is a gate: 12 leaves 2.3x margin over the worst
+// observed runner ratio and catches a slowdown of ~2.3x on CI. Locally the same
+// multiple leaves ~5.7x.
+//
+// A fixed slowdown injected at the top of ListTasks (`time.Sleep(3*time.Second)`,
+// reverted) fails it at 3.285 s against a 2.041 s bound while the calibration
+// stays put — which a bound expressed only as a ratio of two board measurements
+// could not catch, since a fixed delay raises both measurements and leaves the
+// ratio flat.
 func guardBound() time.Duration {
 	return guardReferenceMedian() * guardHeadroom
 }
