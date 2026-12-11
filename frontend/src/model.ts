@@ -443,6 +443,24 @@ export function formatActivityAge(iso: string | null | undefined, now: Date): st
   return `${Math.floor(days / 7)}w`;
 }
 
+// formatDeferBadge is the defer-date badge's text. A defer landing today reads
+// `HH:MM` (the time is the useful part); any other future day reads
+// `YYYY-MM-DD`. The caller renders it only while the defer is in the future —
+// the server owns that flag (`upcoming`/`deferred`), so this function never
+// decides "past".
+export function formatDeferBadge(deferDate: string | null | undefined, now: Date): string {
+  if (!deferDate) return "";
+  const d = new Date(deferDate);
+  if (Number.isNaN(d.getTime())) return deferDate.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 // startingElapsed is the "Starting…" badge's elapsed clock, from the durable
 // launch marker. A legacy marker is the literal "true" and carries no age.
 export function startingElapsed(marker: string | null | undefined, now: Date): string {
