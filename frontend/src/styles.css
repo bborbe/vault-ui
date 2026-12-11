@@ -457,6 +457,22 @@ h1 {
 .kanban-column.hidden {
     display: none;
 }
+/* Shown when a column holds more rows than the board renders at once: the
+   control reveals the next page and names how many rows are still hidden. */
+.cards-more {
+    margin: 0.25rem 0.5rem 0.5rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px dashed #555;
+    border-radius: 6px;
+    background: transparent;
+    color: #cbd5e1;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+.cards-more:hover {
+    border-color: #94a3b8;
+    color: #f8fafc;
+}
 .kanban-column h2 {
     padding: 0.5rem;
 }
