@@ -64,7 +64,6 @@ type VaultsProvider interface {
 // OpsProvider builds the vault-cli read operations for a vault.
 type OpsProvider interface {
 	List(vault Vault) ops.ListOperation
-	TopicShow(vault Vault) ops.EntityShowOperation
 }
 
 // SessionSignals supplies the per-request liveness signals that are not
