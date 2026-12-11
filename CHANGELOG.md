@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- perf: **the board bounds its rendered rows, so a broad filter no longer builds a 47,000-node DOM.** Every row was rendered for every filter: the default five-vault filter (492 rows) cost 9,481 DOM nodes, and adding `next` + `backlog` cost 2,798 rows / 47,709 nodes. The board now renders every row while the filter matches at most 600 cards, and above that renders at most 80 per column with a `Show N more (M hidden)` control that reveals the next 200 on each activation. The default view is unchanged (it stays under the budget), and every matched row stays reachable. `Board.tsx` exports `ROW_BUDGET`, `COLUMN_CAP` and `REVEAL_PAGE`; `docs/frontend-card-render.md` § Row bound records the contract. Task: 8ae355b0-262f-4afe-96ef-68c0c43219a3
+
 ## v0.150.1
 
 - fix: **the header sync badge counts a board write from its 202 until its own echo, instead of appearing only for a refused write.** `7432c1c` made the 202 the confirmation and stopped creating `waiting` entries, so the `⟳ N` badge never showed in normal use — the live v0.149.0 bundle carried no `waiting` entry at all. `optimistic()` now records the write in the sync log again, and the entry leaves on the agreeing `row_changed`, a caught-up load, or the overlay's 30 s TTL, which drops it silently rather than marking it `timed_out`: the echo was measured 0.8–14.9 s and twice past 60 s, so a timeout verdict was a false red. The `timed_out` state, `timeOut()` and its CSS rule and list label are removed; a refused write still shows `failed` with the server's reason for 60 s. Change set: `frontend/src/App.tsx`, `frontend/src/syncLog.ts`, `frontend/src/pendingWrites.ts`, `frontend/src/components/SyncIndicator.tsx`, `frontend/src/styles.css`, `frontend/src/App.test.tsx`, `frontend/src/syncLog.test.ts`, `frontend/src/pendingWrites.test.ts`, `docs/optimistic-writes.md`, `CHANGELOG.md`. Task: 3ca9d496-214a-4492-9c40-8bb0ecf94400
