@@ -14,6 +14,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/pageview"
+	"github.com/bborbe/vault-ui/pkg/stop"
 )
 
 // CreateHTTPRouter builds the :8000 API router: the read routes under /api/,
@@ -27,6 +28,7 @@ func CreateHTTPRouter(
 	staticFS fs.FS,
 	hub *events.Hub,
 	pages pageview.Service,
+	stopper stop.Client,
 ) http.Handler {
 	router := mux.NewRouter()
 	router.SkipClean(true)
@@ -87,8 +89,22 @@ func CreateHTTPRouter(
 		Handler(NewClearTaskSessionHandler(m))
 	router.Methods(http.MethodDelete).Path("/api/goals/{goal_id}/session").
 		Handler(NewClearGoalSessionHandler(m))
+	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/status").
+		Handler(NewTopicStatusHandler(m))
+	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/execute-command").
+		Handler(NewExecuteTopicCommandHandler(m))
+	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/assign-to-me").
+		Handler(NewAssignTopicHandler(m))
+	router.Methods(http.MethodDelete).Path("/api/topics/{topic_id}/session").
+		Handler(NewClearTopicSessionHandler(m))
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/session").
 		Handler(NewSetTaskSessionHandler(m))
+	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/stop").
+		Handler(NewStopHandler(stopper, "task", "task_id"))
+	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/stop").
+		Handler(NewStopHandler(stopper, "goal", "goal_id"))
+	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/stop").
+		Handler(NewStopHandler(stopper, "topic", "topic_id"))
 	router.Methods(http.MethodPost).Path("/api/config/reload").Handler(NewConfigReloadHandler(m))
 
 	router.Methods(http.MethodGet).Path("/api/events").

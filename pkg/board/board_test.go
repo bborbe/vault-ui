@@ -23,9 +23,11 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/board"
+	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
+	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -130,8 +132,11 @@ func (c *seamCounter) get() int {
 type fakeSignals struct {
 	registry []heartbeat.Session
 	// seen is the store's seen ids; the zero value leaves recency unguarded.
-	seen   []string
-	resume []string
+	seen []string
+	// seenLocal is the subset of seen the store reported as running on this
+	// host; the zero value keeps every store-seen session indeterminate.
+	seenLocal []string
+	resume    []string
 	// unknown is "cannot tell": the live-session source could not be reached. It
 	// is the negative so the zero value keeps the pre-existing, known behaviour.
 	unknown bool
@@ -152,6 +157,14 @@ func (f fakeSignals) RegistrySessionIDs(_ context.Context) []string {
 
 func (f fakeSignals) SeenSessionIDs(_ context.Context) []string {
 	return f.seen
+}
+
+func (f fakeSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
+	local := make(map[string]struct{}, len(f.seenLocal))
+	for _, id := range f.seenLocal {
+		local[id] = struct{}{}
+	}
+	return local
 }
 
 func (f fakeSignals) RegistryLocation(_ context.Context, sessionID string) string {
@@ -186,7 +199,7 @@ type fakeProbe struct {
 
 func (f *fakeProbe) TranscriptMtime(
 	_ context.Context,
-	sessionID, _, _ string,
+	sessionID string,
 ) *libtime.DateTime {
 	f.transcriptCalls.inc()
 	f.mu.Lock()
@@ -333,6 +346,9 @@ type harness struct {
 	vaults []board.Vault
 	// holds is the claude-wrapper hold lookup; nil leaves every hold_reason null.
 	holds openable.Lookup
+	// flaggedStates is the claude-wrapper verdict lookup; nil leaves every
+	// flagged_state null.
+	flaggedStates flaggedstate.Lookup
 }
 
 func newHarness(entries ...ops.TaskListItem) *harness {
@@ -395,15 +411,17 @@ func pageWithFrontmatter(
 // fake and rebuild.
 func (h *harness) build() {
 	h.board = board.New(board.Deps{
-		Vaults:   fakeVaults{vaults: h.vaults},
-		Ops:      fakeOps{list: *h.list, show: *h.show},
-		Launch:   h.launch,
-		Clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-		Signals:  h.signals,
-		Sessions: h.sessions,
-		Index:    h.index,
-		Source:   h.source,
-		Holds:    h.holds,
+		Vaults:        fakeVaults{vaults: h.vaults},
+		Ops:           fakeOps{list: *h.list, show: *h.show},
+		Launch:        h.launch,
+		Clock:         libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+		Signals:       h.signals,
+		Sessions:      h.sessions,
+		Index:         h.index,
+		Source:        h.source,
+		Holds:         h.holds,
+		FlaggedStates: h.flaggedStates,
+		StandDown:     standdown.NewOrder(),
 	})
 }
 
@@ -1115,10 +1133,10 @@ var _ = Describe("ListGoals", func() {
 		Entry("non-empty status passes through unchanged", "in_progress", "in_progress"),
 	)
 
-	It("keeps completed and undated goals visible and marks far ones deferred", func() {
+	It("keeps recently completed and undated goals visible and marks far ones deferred", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{
-			{Name: "Done", Status: "completed"},
+			{Name: "Done", Status: "completed", CompletedDate: "2026-10-04"},
 			{Name: "Undated", Status: "in_progress"},
 			{Name: "Past", Status: "in_progress", DeferDate: "2020-01-01"},
 			{Name: "Soon", Status: "in_progress", DeferDate: "2026-10-05"},
@@ -1137,6 +1155,45 @@ var _ = Describe("ListGoals", func() {
 		Expect(upcoming["Past"]).To(BeFalse())
 		Expect(deferred["Far"]).To(BeTrue())
 		Expect(deferred["Soon"]).To(BeFalse())
+	})
+
+	// The Done window is the task rule: today's dated completion shows, an older
+	// one and an undated one do not. baseTime is 2026-10-04 12:00 UTC.
+	It("shows a completed goal only inside the Done window", func() {
+		h := newHarness()
+		h.list.items["23 Goals"] = []ops.TaskListItem{
+			{Name: "Today", Status: "completed", CompletedDate: "2026-10-04"},
+			{Name: "LastWeek", Status: "completed", CompletedDate: "2026-09-27"},
+			{Name: "Undated", Status: "completed"},
+		}
+		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		ids := make([]string, 0, len(responses))
+		for _, response := range responses {
+			ids = append(ids, response.ID)
+		}
+		Expect(ids).To(ConsistOf("Today"))
+	})
+
+	It("shows a completed topic only inside the Done window, carrying its date", func() {
+		h := newHarness()
+		h.list.items["23 Topics"] = []ops.TaskListItem{
+			{Name: "Today", Status: "completed", CompletedDate: "2026-10-04"},
+			{Name: "LastWeek", Status: "completed", CompletedDate: "2026-09-27"},
+			{Name: "Undated", Status: "completed"},
+			{Name: "Open", Status: "in_progress"},
+		}
+		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
+		Expect(err).NotTo(HaveOccurred())
+		byID := map[string]api.TopicResponse{}
+		for _, response := range responses {
+			byID[response.ID] = response
+		}
+		Expect(byID).To(HaveLen(2))
+		Expect(byID).To(HaveKey("Open"))
+		Expect(byID).To(HaveKey("Today"))
+		Expect(byID["Today"].CompletedDate).NotTo(BeNil())
+		Expect(*byID["Today"].CompletedDate).To(Equal("2026-10-04"))
 	})
 
 	DescribeTable("applies the defer/upcoming window to goals",
@@ -1579,9 +1636,11 @@ var _ = Describe("ListTopics", func() {
 			"blockers",
 			"claude_session_id",
 			"claude_session_started",
+			"completed_date",
 			"defer_date",
 			"deferred",
 			"flag",
+			"flagged_state",
 			"hold_reason",
 			"id",
 			"jira",
@@ -1762,18 +1821,61 @@ var _ = Describe("ListTopics", func() {
 	})
 })
 
+// topicAPIServer serves the four vault-api endpoints ShowTopic reads, so the
+// spec exercises the real client rather than a fake: the page body, the topic
+// row's status, and the goal/task name sets.
+func topicAPIServer(content, status string) *httptest.Server {
+	mux := http.NewServeMux()
+	writeJSON := func(w http.ResponseWriter, body any) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	mux.HandleFunc("GET /api/v1/pages/23 Topics/TopicOne.md", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{
+			"vault": "personal", "path": "23 Topics/TopicOne.md", "name": "TopicOne",
+			"content": content, "links": map[string]string{}, "embeds": map[string]string{},
+		})
+	})
+	mux.HandleFunc("GET /api/v1/topics", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"items": []map[string]any{
+			{"id": "TopicOne", "title": "TopicOne", "status": status, "vault": "personal"},
+		}})
+	})
+	mux.HandleFunc("GET /api/v1/goals", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"items": []map[string]any{
+			{"id": "GoalOne", "title": "GoalOne", "status": "in_progress", "vault": "personal"},
+		}})
+	})
+	mux.HandleFunc("GET /api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"items": []map[string]any{
+			{"id": "TaskOne", "title": "TaskOne", "status": "todo", "vault": "personal"},
+		}})
+	})
+	return httptest.NewServer(mux)
+}
+
+// useTopicAPI points the board at a real vault-api client backed by srv and
+// loads the source from it, so ShowTopic reads the page and the name sets the
+// same way it does in production.
+func useTopicAPI(h *harness, srv *httptest.Server) {
+	h.source = vaultapi.NewSource(
+		vaultapi.New(vaultapi.Config{BaseURL: srv.URL}),
+		libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+	)
+	h.build()
+	Expect(h.source.Refresh(context.Background())).To(Succeed())
+}
+
 var _ = Describe("ShowTopic", func() {
 	It("classifies the ## Goals entries against goals and tasks", func() {
+		srv := topicAPIServer(
+			"# T\n\n## Goals\n- [[GoalOne]]\n- [[TaskOne]]\n- [[Missing]]\n\n## Notes\n- [[Ignored]]\n",
+			"in_progress",
+		)
+		defer srv.Close()
 		h := newHarness()
-		h.show.result = ops.EntityShowResult{
-			Name:    "TopicOne",
-			Vault:   "personal",
-			Fields:  map[string]string{"status": "in_progress"},
-			Content: "# T\n\n## Goals\n- [[GoalOne]]\n- [[TaskOne]]\n- [[Missing]]\n\n## Notes\n- [[Ignored]]\n",
-		}
-		h.list.items["23 Goals"] = []ops.TaskListItem{{Name: "GoalOne", Status: "in_progress"}}
-		h.list.items["24 Tasks"] = []ops.TaskListItem{{Name: "TaskOne", Status: "todo"}}
-		h.build()
+		useTopicAPI(h, srv)
+
 		response, err := h.board.ShowTopic(context.Background(), "personal", "TopicOne")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.Goals).To(Equal([]string{"GoalOne"}))
@@ -1783,9 +1885,11 @@ var _ = Describe("ShowTopic", func() {
 	})
 
 	It("defaults the status to unknown", func() {
+		srv := topicAPIServer("", "")
+		defer srv.Close()
 		h := newHarness()
-		h.show.result = ops.EntityShowResult{Name: "TopicOne", Content: ""}
-		h.build()
+		useTopicAPI(h, srv)
+
 		response, err := h.board.ShowTopic(context.Background(), "personal", "TopicOne")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.Status).To(Equal("unknown"))
@@ -2559,5 +2663,69 @@ var _ = Describe("ListTasks absent blocker", func() {
 		Expect(blocked).NotTo(BeNil())
 		Expect(blocked.Blockers).To(BeEmpty())
 		Expect(blocked.Blocked).To(BeFalse())
+	})
+})
+
+var _ = Describe("finished rows skip the transcript probe", func() {
+	It("probes only the rows whose session can still move the board", func() {
+		h := newHarness(
+			item("Done", func(i *ops.TaskListItem) {
+				i.Status = "completed"
+				i.ClaudeSessionID = "s-done"
+				i.CompletedDate = baseTime.Format(time.RFC3339)
+			}),
+			item("Aborted", func(i *ops.TaskListItem) {
+				i.Status = "aborted"
+				i.ClaudeSessionID = "s-aborted"
+			}),
+			item("Held", func(i *ops.TaskListItem) {
+				i.Status = "hold"
+				i.ClaudeSessionID = "s-hold"
+			}),
+			item("Open", func(i *ops.TaskListItem) {
+				i.Status = "in_progress"
+				i.ClaudeSessionID = "s-open"
+			}),
+			// A second row on the same session: the build memoizes per session id,
+			// so this row costs no second probe.
+			item("OpenAgain", func(i *ops.TaskListItem) {
+				i.Status = "in_progress"
+				i.ClaudeSessionID = "s-open"
+			}),
+		)
+		h.sessions = &fakeProbe{}
+		h.build()
+
+		_, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{
+			Statuses: []string{"completed", "aborted", "hold", "in_progress"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		// Two open sessions (s-hold, s-open) across three open rows, and no probe
+		// at all for the completed and aborted rows. A vault that keeps its
+		// history made the per-row probe the whole cost of a list request.
+		Expect(h.sessions.transcriptCalls.get()).To(Equal(2))
+	})
+
+	It("still classifies a finished row live from the in-memory live set", func() {
+		h := newHarness(
+			item("Done", func(i *ops.TaskListItem) {
+				i.Status = "completed"
+				i.ClaudeSessionID = "s-done"
+				i.CompletedDate = baseTime.Format(time.RFC3339)
+			}),
+		)
+		h.sessions = &fakeProbe{}
+		h.signals.registry = []heartbeat.Session{{ID: "s-done", Location: "tab"}}
+		h.build()
+
+		responses, err := h.board.ListTasks(
+			context.Background(),
+			board.TaskQuery{Statuses: []string{"completed"}},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).NotTo(BeNil())
+		Expect(*responses[0].SessionState).To(Equal("live"))
+		Expect(h.sessions.transcriptCalls.get()).To(BeZero())
 	})
 })

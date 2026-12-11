@@ -53,12 +53,18 @@ var _ = Describe("deferred visibility across the three views", func() {
 			insideClass, err := inside.GetAttribute("class")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(insideClass).To(ContainSubstring("upcoming"), "an in-window defer is marked upcoming")
+			insideBadge, err := inside.Locator(".deferred-badge").Count()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(insideBadge).To(Equal(1), "an inside-window defer renders the badge — it is not deferred-only")
 
 			past := card("Defer Fixture Past")
 			Expect(past.Count()).To(Equal(1), "a past defer is visible")
 			pastClass, err := past.GetAttribute("class")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pastClass).NotTo(ContainSubstring("upcoming"), "a past defer is not upcoming")
+			pastBadge, err := past.Locator(".deferred-badge").Count()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pastBadge).To(Equal(0), "a past defer renders no badge")
 
 			undated := card("Defer Fixture Undated")
 			Expect(undated.Count()).To(Equal(1), "an undated row is visible")

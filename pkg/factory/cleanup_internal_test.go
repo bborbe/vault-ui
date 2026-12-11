@@ -6,102 +6,104 @@ package factory
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	"net/url"
 
-	"github.com/bborbe/vault-cli/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
-// cleanupAdapterFixture builds the production VaultOps adapter over a temp vault
-// seeded with one task and one goal.
-func cleanupAdapterFixture() (cleanupVaultOps, string) {
-	dir := GinkgoT().TempDir()
-	writeVaultFile(dir, "24 Tasks/Task A.md", "---\nstatus: next\nassignee: alice\n---\n# Task A\n")
-	writeVaultFile(dir, "23 Goals/Goal A.md", "---\nstatus: in_progress\n---\n# Goal A\n")
-
-	resolved := vaultconfig.Vault{
-		Name: "test", Path: dir, TasksFolder: "24 Tasks", GoalsFolder: "23 Goals",
-	}
-	listStore := storage.NewPageStorage(storage.NewConfigFromVault(vaultCLIConfig(resolved)))
-	ops, ok := cleanupOpsFor(resolved, listStore).(*cleanupVaultOps)
-	Expect(ok).To(BeTrue())
-	return *ops, dir
+// listClient is the slice of vault-api the cleanup sweep reads. It records the
+// task query so the test can assert the sweep scopes the list to its own vault.
+type listClient struct {
+	tasks   []vaultapi.Task
+	goals   []vaultapi.Goal
+	topics  []vaultapi.Topic
+	taskQry []url.Values
 }
 
-func writeVaultFile(dir, rel, content string) {
-	path := filepath.Join(dir, rel)
-	Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
-	Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+func (c *listClient) ListTasks(_ context.Context, query url.Values) ([]vaultapi.Task, error) {
+	c.taskQry = append(c.taskQry, query)
+	return c.tasks, nil
 }
 
-func vaultFileContent(dir, rel string) string {
-	data, err := os.ReadFile(filepath.Join(dir, rel))
-	Expect(err).NotTo(HaveOccurred())
-	return string(data)
+func (c *listClient) ListGoals(_ context.Context) ([]vaultapi.Goal, error) { return c.goals, nil }
+
+func (c *listClient) ListTopics(_ context.Context) ([]vaultapi.Topic, error) {
+	return c.topics, nil
 }
 
-var _ = Describe("cleanup VaultOps adapter", func() {
-	const taskFile = "24 Tasks/Task A.md"
-	const goalFile = "23 Goals/Goal A.md"
+var _ cleanupLister = &listClient{}
 
-	It("lists the on-disk tasks and goals", func() {
-		ops, _ := cleanupAdapterFixture()
+var _ = Describe("cleanup ops through vault-api", func() {
+	It("addresses the vault by its vault-api name, not the config key", func() {
+		client := &listClient{}
+		ops := cleanupOpsFor(
+			vaultconfig.Vault{Name: "config-key", VaultName: "api-name", Path: GinkgoT().TempDir()},
+			client,
+		)
+		_, err := ops.ListTasks(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(client.taskQry[0].Get("vault")).To(Equal("api-name"))
+	})
+
+	It("matches a row's vault case-insensitively, like the board filter", func() {
+		client := &listClient{
+			goals:  []vaultapi.Goal{{Title: "Goal A", Vault: "Private-Personal"}},
+			topics: []vaultapi.Topic{{Title: "Topic A", Vault: "PRIVATE-PERSONAL"}},
+		}
+		ops := cleanupOpsFor(
+			vaultconfig.Vault{Name: "k", VaultName: "private-personal", Path: GinkgoT().TempDir()},
+			client,
+		)
+		goals, err := ops.ListGoals(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(goals).To(HaveLen(1))
+		topics, err := ops.ListTopics(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(topics).To(HaveLen(1))
+	})
+
+	It("lists the vault's tasks, goals and topics through the client", func() {
+		sessionID := "11111111-1111-1111-1111-111111111111"
+		client := &listClient{
+			tasks: []vaultapi.Task{{
+				Title: "Task A", Status: "next", Assignee: "alice", ClaudeSessionID: &sessionID,
+			}},
+			goals: []vaultapi.Goal{
+				{Title: "Goal A", Status: "in_progress", Vault: "test"},
+				{Title: "Goal Other", Status: "next", Vault: "other"},
+			},
+			topics: []vaultapi.Topic{
+				{Title: "Topic A", Status: "in_progress", Vault: "test"},
+				{Title: "Topic Other", Status: "next", Vault: "other"},
+			},
+		}
+
+		ops := cleanupOpsFor(
+			vaultconfig.Vault{Name: "test-key", VaultName: "test", Path: GinkgoT().TempDir()},
+			client,
+		)
 
 		tasks, err := ops.ListTasks(context.Background())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tasks).To(HaveLen(1))
 		Expect(tasks[0].ID).To(Equal("Task A"))
-		Expect(tasks[0].Title).To(Equal("Task A"))
 		Expect(tasks[0].Status).To(Equal("next"))
+		Expect(tasks[0].Assignee).To(Equal("alice"))
+		Expect(tasks[0].ClaudeSessionID).To(Equal(sessionID))
+		Expect(client.taskQry[0].Get("vault")).To(Equal("test"))
 
 		goals, err := ops.ListGoals(context.Background())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(goals).To(HaveLen(1))
-		Expect(goals[0].ID).To(Equal("Goal A"))
-	})
+		Expect(goals[0].Title).To(Equal("Goal A"))
 
-	It("shows a task by id", func() {
-		ops, _ := cleanupAdapterFixture()
-
-		task, err := ops.ShowTask(context.Background(), "Task A")
+		topics, err := ops.ListTopics(context.Background())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(task.ID).To(Equal("Task A"))
-		Expect(task.Assignee).To(Equal("alice"))
-	})
-
-	It("writes a task field into the task's own file", func() {
-		ops, dir := cleanupAdapterFixture()
-
-		Expect(ops.SetTaskField(
-			context.Background(), "Task A", "claude_session_started", "MARKER",
-		)).To(Succeed())
-		Expect(vaultFileContent(dir, taskFile)).To(ContainSubstring("claude_session_started"))
-		Expect(vaultFileContent(dir, taskFile)).To(ContainSubstring("MARKER"))
-		Expect(vaultFileContent(dir, goalFile)).NotTo(ContainSubstring("MARKER"))
-
-		Expect(ops.ClearTaskField(
-			context.Background(), "Task A", "claude_session_started",
-		)).To(Succeed())
-		Expect(vaultFileContent(dir, taskFile)).NotTo(ContainSubstring("claude_session_started"))
-	})
-
-	It("writes a goal field into the goal's own file", func() {
-		ops, dir := cleanupAdapterFixture()
-
-		Expect(ops.SetGoalField(
-			context.Background(), "Goal A", "claude_session_started", "MARKER",
-		)).To(Succeed())
-		Expect(vaultFileContent(dir, goalFile)).To(ContainSubstring("claude_session_started"))
-		Expect(vaultFileContent(dir, goalFile)).To(ContainSubstring("MARKER"))
-		Expect(vaultFileContent(dir, taskFile)).NotTo(ContainSubstring("MARKER"))
-
-		Expect(ops.ClearGoalField(
-			context.Background(), "Goal A", "claude_session_started",
-		)).To(Succeed())
-		Expect(vaultFileContent(dir, goalFile)).NotTo(ContainSubstring("claude_session_started"))
+		Expect(topics).To(HaveLen(1))
+		Expect(topics[0].Title).To(Equal("Topic A"))
 	})
 })

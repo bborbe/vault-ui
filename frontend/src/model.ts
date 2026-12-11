@@ -338,6 +338,33 @@ export function itemKey(kind: CardKind, vault: string, id: string): string {
   return cardKey(kind, { id, vault } as unknown as Card);
 }
 
+// writeID is the id a mutation route should carry: the vault file's own name,
+// which vault-cli resolves with one stat. A fetched card's `id` is already that
+// name (`pkg/board/tasks.go` sets `ID: item.Name`), but a `row_changed` patch
+// overwrites it with vault-api's own id — the page's `task_identifier` UUID —
+// so from the first echo onwards every write misses the stat and falls back to
+// reading every file in the folder (1.3s over a 15k-file tasks dir, measured
+// 2026-12-09). Deriving the name from the card's own `obsidian_url`
+// ("<folder>/<name>.md") makes the write independent of whichever id space the
+// row happens to be carrying, and costs no read of its own.
+//
+// A card with no parseable obsidian_url keeps its id: a slow write beats a
+// write against the wrong page.
+export function writeID(card: Card): string {
+  const id = (card as { id: string }).id;
+  const url = (card as { obsidian_url?: string }).obsidian_url;
+  if (!url) return id;
+  let file = "";
+  try {
+    file = new URL(url).searchParams.get("file") ?? "";
+  } catch {
+    return id;
+  }
+  const name = file.split("/").pop() ?? "";
+  const stem = name.endsWith(".md") ? name.slice(0, -".md".length) : name;
+  return stem === "" ? id : stem;
+}
+
 export function cardTitle(card: Card): string {
   return (card as TaskResponse).title;
 }
@@ -414,6 +441,24 @@ export function formatActivityAge(iso: string | null | undefined, now: Date): st
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d`;
   return `${Math.floor(days / 7)}w`;
+}
+
+// formatDeferBadge is the defer-date badge's text. A defer landing today reads
+// `HH:MM` (the time is the useful part); any other future day reads
+// `YYYY-MM-DD`. The caller renders it only while the defer is in the future —
+// the server owns that flag (`upcoming`/`deferred`), so this function never
+// decides "past".
+export function formatDeferBadge(deferDate: string | null | undefined, now: Date): string {
+  if (!deferDate) return "";
+  const d = new Date(deferDate);
+  if (Number.isNaN(d.getTime())) return deferDate.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 // startingElapsed is the "Starting…" badge's elapsed clock, from the durable
@@ -504,9 +549,9 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
   },
   topic: {
     draggable: true,
-    menu: false,
+    menu: true,
     detail: true,
-    assigneeClickable: false,
+    assigneeClickable: true,
     greyWhenTerminal: true,
     idDataset: "topicId",
     kindDataset: null,

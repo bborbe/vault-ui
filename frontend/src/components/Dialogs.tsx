@@ -7,7 +7,7 @@ import { kindLabel, type CardKind } from "../model";
 // a close-out reason, or answer a task's open questions before approving it.
 export type Dialog =
   | { type: "takeover" }
-  | { type: "reason"; kind: "task" | "goal"; verb: "abort" }
+  | { type: "reason"; kind: "task" | "goal" | "topic"; verb: "abort" }
   | { type: "approve"; kind: CardKind; questions: { index: number; text: string }[] };
 
 export interface ReasonResult {
@@ -176,9 +176,9 @@ export function ReasonModal({
     inputRef.current?.focus();
   }, []);
 
-  const kindLabel = dialog.kind === "goal" ? "Goal" : "Task";
+  const kindLabel = dialog.kind === "goal" ? "Goal" : dialog.kind === "topic" ? "Topic" : "Task";
   const verbLabel = dialog.verb === "abort" ? "Abort" : "Complete";
-  const noun = dialog.kind === "goal" ? "goal" : "task";
+  const noun = dialog.kind;
 
   return (
     <div

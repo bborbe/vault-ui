@@ -74,6 +74,14 @@ export interface TaskResponse {
   vault: string;
   goals: string[];
   flag: boolean;
+  /**
+   * Stopped is true while the page's Stop mark is in force: the page carries
+   * `stopped:` and the operator has not flagged it again since its
+   * `stop_date` (the stand-down ordering claude-supervisor applies). Always
+   * emitted. Read from the page, so a stopped-but-still-live card shows as
+   * stopped after a full page reload, not only in the browser that pressed Stop.
+   */
+  stopped: boolean;
   activity_date?: string;
   session_state?: string;
   /**
@@ -128,6 +136,14 @@ export interface TaskResponse {
    * wrapper cannot be reached (fail-open — the card simply shows no reason).
    */
   hold_reason?: HoldResponse;
+  /**
+   * FlaggedState is claude-wrapper's coarse verdict for the row, read from the
+   * wrapper's flagged-states endpoint. It is Go-only and always emitted: null
+   * when the row is unflagged or no lookup is wired. It is separate from the
+   * hold: the hold is why the tick did not open the row, this is the wrapper's
+   * verdict on the row.
+   */
+  flagged_state?: FlaggedStateResponse;
 }
 /**
  * GoalResponse is the wire shape of a goal card.
@@ -172,6 +188,11 @@ export interface GoalResponse {
    */
   flag: boolean;
   /**
+   * Stopped is true while the goal page's Stop mark is in force, on the same
+   * terms as TaskResponse.Stopped.
+   */
+  stopped: boolean;
+  /**
    * Location is the location the attention store reports for the goal's live
    * session, on the same terms as TaskResponse.Location.
    */
@@ -201,6 +222,11 @@ export interface GoalResponse {
    * TaskResponse.HoldReason.
    */
   hold_reason?: HoldResponse;
+  /**
+   * FlaggedState is the wrapper's verdict for the goal, on the same terms as
+   * TaskResponse.FlaggedState.
+   */
+  flagged_state?: FlaggedStateResponse;
 }
 /**
  * TopicResponse is the wire shape of a topic list entry.
@@ -301,6 +327,11 @@ export interface TopicResponse {
    */
   defer_date?: string;
   /**
+   * CompletedDate is the topic page's `completed:` value, on the same terms as
+   * GoalResponse.CompletedDate: always emitted, null when the page carries none.
+   */
+  completed_date?: string;
+  /**
    * Upcoming is true when the topic's `defer_date` falls inside the upcoming
    * window, on the same terms as TaskResponse.Upcoming: always emitted, false
    * when the topic is not deferred or its defer is in the past. A topic
@@ -318,6 +349,11 @@ export interface TopicResponse {
    * TaskResponse.HoldReason.
    */
   hold_reason?: HoldResponse;
+  /**
+   * FlaggedState is the wrapper's verdict for the topic, on the same terms as
+   * TaskResponse.FlaggedState.
+   */
+  flagged_state?: FlaggedStateResponse;
 }
 /**
  * HoldResponse is why claude-wrapper's flagged tick holds a row rather than
@@ -359,6 +395,24 @@ export interface HoldResponse {
    * SessionID is the session the row waits on.
    */
   session_id?: string;
+}
+/**
+ * FlaggedStateResponse is claude-wrapper's coarse verdict for a flagged row,
+ * read from the wrapper's flagged-states endpoint. Known is true only for the
+ * classified states — running, waiting, waiting-on-operator and broken. An
+ * excluded row carries State "excluded" with Known false so the card can
+ * suppress it; an unresolved row carries an empty State with Known false so the
+ * card can read it as unknown.
+ */
+export interface FlaggedStateResponse {
+  /**
+   * State is the wrapper's verdict verbatim (e.g. "broken").
+   */
+  state: string;
+  /**
+   * Known is true only when State is one of the classified verdicts.
+   */
+  known: boolean;
 }
 /**
  * TopicDetailResponse is the wire shape of a single topic and the work it
@@ -490,6 +544,7 @@ export interface AssignResponse {
   status: string;
   task_id?: string;
   goal_id?: string;
+  topic_id?: string;
   assignee: string;
 }
 /**
@@ -499,6 +554,7 @@ export interface StatusUpdateResponse {
   status: string;
   task_id?: string;
   goal_id?: string;
+  topic_id?: string;
   new_status: string;
 }
 /**
@@ -526,12 +582,21 @@ export interface GoalCommandResponse {
   command: string;
 }
 /**
+ * TopicCommandResponse is the success payload of POST /api/topics/{id}/execute-command.
+ */
+export interface TopicCommandResponse {
+  status: string;
+  topic_id: string;
+  command: string;
+}
+/**
  * SessionClearResponse is the success payload of the session DELETE routes.
  */
 export interface SessionClearResponse {
   status: string;
   task_id?: string;
   goal_id?: string;
+  topic_id?: string;
 }
 /**
  * SessionSetResponse is the success payload of PATCH /api/tasks/{id}/session.

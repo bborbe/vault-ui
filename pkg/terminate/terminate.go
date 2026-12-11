@@ -2,11 +2,15 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package terminate holds the process-termination guards. It resolves a target from a fresh (uncached)
-// process scan immediately before signaling and never accepts a pid from the
-// caller: only a claude row carrying an exact session-pinning flag for the
-// target id is ever a target, and the take-over path signals a launch
-// (--session-id) row while leaving an interactive resume (--resume) alone.
+// Package terminate holds the process-termination guards for a take-over. It
+// stops the session a card is replacing through claude-wrapper, never by
+// signalling a pid the board resolved itself: the wrapper owns the harness
+// session registry and the pid-identity check that makes a signal safe, so the
+// board needs neither a `ps` scan nor a signaller.
+//
+// A wrapper failure is never fatal. It is logged at debug and reported as "not
+// terminated", so a take-over whose target has already exited proceeds to the
+// launch exactly as it did when the board swallowed a scanner error.
 package terminate
 
 import (
@@ -14,95 +18,85 @@ import (
 
 	"github.com/golang/glog"
 
-	"github.com/bborbe/vault-ui/pkg/session"
-	"github.com/bborbe/vault-ui/pkg/sigterm"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
-// TerminateResumedSession SIGTERMs the live claude process pinning sessionID
-// (either --resume or --session-id). Returns true only when a matching process
-// was found and signaled; false when no process matches.
-func TerminateResumedSession(
-	ctx context.Context,
-	scan session.ProcessScanner,
-	signaler sigterm.Signaler,
-	sessionID string,
-) bool {
-	pid, ok := session.ParseLiveProcesses(freshScan(ctx, scan))[sessionID]
-	if !ok {
-		return false
-	}
-	return sigterm.SigtermPID(ctx, signaler, pid, sessionID)
+// Terminator stops one session through claude-wrapper.
+type Terminator interface {
+	// Terminate stops sessionID, falling back to name when the wrapper does not
+	// know the id — a card whose launch has not recorded a session id yet still
+	// has the title its launch registered. It returns the id the wrapper
+	// resolved and whether a live process was signalled. An unreachable wrapper
+	// returns the caller's id and false, never an error.
+	Terminate(ctx context.Context, sessionID, name string) (resolvedID string, terminated bool)
 }
 
-// TerminateLaunchProcess SIGTERMs the in-flight LAUNCH process of a Starting card
-// and returns (resolvedSessionID, terminated). Resolution is two-step: the card's
-// own id when a live process pins it, else the `-n <itemName>` launch row. Only a
-// --session-id (launch) row is ever signaled; a --resume (interactive resume) row
-// pinning the same id is left alone. When nothing matches it returns
-// (sessionID, false).
-func TerminateLaunchProcess(
-	ctx context.Context,
-	scan session.ProcessScanner,
-	signaler sigterm.Signaler,
-	sessionID, itemName string,
-) (string, bool) {
-	ps := freshScan(ctx, scan)
-	processes := session.ParseLaunchProcesses(ps)
-	names := session.ParseLaunchNames(ps)
+// WrapperTerminator adapts claude-wrapper's terminate endpoint to Terminator.
+type WrapperTerminator struct {
+	Client wrapperapi.Client
+}
 
-	resolved, found := resolveLaunchTarget(processes, names, sessionID, itemName)
-	if !found {
+// NewWrapperTerminator creates a Terminator backed by claude-wrapper.
+func NewWrapperTerminator(client wrapperapi.Client) *WrapperTerminator {
+	return &WrapperTerminator{Client: client}
+}
+
+// Terminate asks claude-wrapper to stop the session. The wrapper's own result
+// token is logged at debug — a refusal is information, not an error, because the
+// take-over goes on to launch either way.
+func (t *WrapperTerminator) Terminate(
+	ctx context.Context, sessionID, name string,
+) (string, bool) {
+	answer, err := t.Client.Terminate(ctx, sessionID, name)
+	if err != nil {
+		glog.V(4).Infof("[Terminate] Cannot reach claude-wrapper for session %s: %v",
+			sessionID, err)
 		return sessionID, false
 	}
-	pid, ok := processes[resolved]
-	if !ok {
-		return resolved, false
+	if answer.Result != wrapperapi.Terminated {
+		glog.V(4).Infof("[Terminate] Session %s: %s (%s)",
+			answer.SessionID, answer.Result, answer.Detail)
 	}
-	return resolved, sigterm.SigtermPID(ctx, signaler, pid, resolved)
+	resolved := answer.SessionID
+	if resolved == "" {
+		resolved = sessionID
+	}
+	return resolved, answer.Terminated
 }
 
-// ItemHasLiveLaunch reports whether a LAUNCH process (--session-id) for this item
-// runs here. One fresh scan; interactive resumes never count.
-func ItemHasLiveLaunch(
+// TerminateResumedSession stops the live claude process holding sessionID and
+// returns true only when one was signalled; false when nothing matches.
+func TerminateResumedSession(
 	ctx context.Context,
-	scan session.ProcessScanner,
-	sessionID, itemName string,
+	terminator Terminator,
+	sessionID string,
 ) bool {
-	ps := freshScan(ctx, scan)
-	if sessionID != "" {
-		if _, ok := session.ParseLaunchProcesses(ps)[sessionID]; ok {
-			return true
-		}
-	}
-	_, ok := session.ParseLaunchNames(ps)[itemName]
-	return ok
+	_, terminated := terminator.Terminate(ctx, sessionID, "")
+	return terminated
 }
 
-// resolveLaunchTarget reproduces the Python two-step resolution: the card's own
-// id when a launch process pins it, else the `-n <itemName>` launch row.
-func resolveLaunchTarget(
-	processes map[string]int,
-	names map[string]string,
+// TerminateLaunchProcess stops the in-flight LAUNCH of a Starting card and
+// returns (resolvedSessionID, terminated).
+//
+// Resolution is the wrapper's two-step: the card's own id when it holds a live
+// process, else the one session registered under the card's title. The resolved
+// id is what the caller then binds to the card, so a launch that pinned a fresh
+// uuid is recorded rather than lost.
+//
+// ⚠️ The wrapper does not distinguish a launch (`--session-id`) from an
+// interactive resume (`--resume`), so this call can stop a resume of the same id
+// where the retired `ps` scan stopped only the launch row. That distinction is
+// gone on purpose: the harness registry is keyed by session id, so a name and an
+// id both resolve to "the process holding this session", and the board no longer
+// parses command lines to tell two rows apart.
+func TerminateLaunchProcess(
+	ctx context.Context,
+	terminator Terminator,
 	sessionID, itemName string,
 ) (string, bool) {
-	if _, ok := processes[sessionID]; ok {
-		return sessionID, true
+	resolved, terminated := terminator.Terminate(ctx, sessionID, itemName)
+	if resolved == "" {
+		return sessionID, false
 	}
-	if id, ok := names[itemName]; ok {
-		return id, true
-	}
-	return "", false
-}
-
-// freshScan runs the injected scanner and returns its output. Take-over must
-// resolve the process as it is right now, so the scan is never cached. A scanner
-// failure is not fatal: it is logged at debug and treated as an empty table,
-// exactly as the Python path swallows an OSError.
-func freshScan(ctx context.Context, scan session.ProcessScanner) string {
-	ps, err := scan(ctx)
-	if err != nil {
-		glog.V(4).Infof("[Terminate] Cannot run ps: %v", err)
-		return ""
-	}
-	return ps
+	return resolved, terminated
 }

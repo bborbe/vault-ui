@@ -6,63 +6,68 @@ package terminate_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/terminate"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
-// Real observed `ps -o pid=,args=` rows (truncated for brevity, flag order
-// preserved). sessionID is the card's own frontmatter id; launchID is the fresh
-// uuid a relaunch pins, resolvable only through `-n <title>`.
+// The ids a take-over juggles: the card's own frontmatter id, and the fresh uuid
+// a relaunch pins — resolvable only through the card's title.
 const (
-	sessionID = "0bc9bb57-7034-49b5-b73c-70fe0682e953"
-	launchID  = "7e486b43-535c-4aac-8e7b-bcaae7b3ab89"
-	staleID   = "769563ff-e2ab-40f8-a0db-4098e7d72756"
+	cardID   = "0bc9bb57-7034-49b5-b73c-70fe0682e953"
+	launchID = "7e486b43-535c-4aac-8e7b-bcaae7b3ab89"
+	staleID  = "769563ff-e2ab-40f8-a0db-4098e7d72756"
 )
 
-// A launch row that pins the card's own id, carrying the `-n Some Task` name.
-const psLaunchPinningCardID = "43205 claude --settings {} --print -n Some Task " +
-	"-p /vault-cli:work-on-task --session-id " + sessionID + "\n"
-
-// A launch row pinning a fresh uuid, resolvable only by its `-n` title.
-const psLaunchByName = "7748 claude --settings {} --print -n Blocked-by dependencies " +
-	"-p /vault-cli:work-on-task --session-id " + launchID + "\n"
-
-// An interactive resume pinning the card's own id — never a launch target.
-const psResumeOnly = "40794 claude --settings {} --model x --add-dir /tmp --resume " +
-	sessionID + "\n"
-
-// A claude row with no session-pinning flag at all.
-const psNoMatch = "18880 claude --settings {} --model x --add-dir /tmp\n"
-
-// spySignaler records every pid it is asked to signal.
-type spySignaler struct {
-	pids []int
-}
-
-func (s *spySignaler) Signal(pid int) error {
-	s.pids = append(s.pids, pid)
-	return nil
-}
-
-// scanner returns a ProcessScanner serving a fixed process table.
-func scanner(ps string) session.ProcessScanner {
-	return func(ctx context.Context) (string, error) {
-		return ps, nil
-	}
-}
-
-// guardCase drives one DescribeTable row through TerminateLaunchProcess.
-type guardCase struct {
-	ps        string
+// call is one Terminate the fake terminator was asked to perform.
+type call struct {
 	sessionID string
-	itemName  string
-	wantID    string
-	wantTerm  bool
-	wantPids  []int
+	name      string
+}
+
+// fakeTerminator answers with a fixed result and records every call.
+type fakeTerminator struct {
+	resolved   string
+	terminated bool
+	calls      []call
+}
+
+func (t *fakeTerminator) Terminate(
+	_ context.Context, sessionID, name string,
+) (string, bool) {
+	t.calls = append(t.calls, call{sessionID: sessionID, name: name})
+	return t.resolved, t.terminated
+}
+
+// wrapperRequest is what the fake wrapper recorded about one request.
+type wrapperRequest struct {
+	method      string
+	path        string
+	contentType string
+	body        map[string]string
+}
+
+// fakeWrapper answers one terminate request and records what it received.
+func fakeWrapper(
+	status int, response string, recorded *wrapperRequest,
+) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorded.method = r.Method
+		recorded.path = r.URL.EscapedPath()
+		recorded.contentType = r.Header.Get("Content-Type")
+		raw, _ := io.ReadAll(r.Body)
+		recorded.body = map[string]string{}
+		_ = json.Unmarshal(raw, &recorded.body)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(response))
+	}))
 }
 
 var _ = Describe("TerminateResumedSession", func() {
@@ -72,22 +77,18 @@ var _ = Describe("TerminateResumedSession", func() {
 		ctx = context.Background()
 	})
 
-	It("kills a matched process and returns true", func() {
-		signaler := &spySignaler{}
+	It("reports a terminated session", func() {
+		terminator := &fakeTerminator{resolved: cardID, terminated: true}
 
-		Expect(terminate.TerminateResumedSession(
-			ctx, scanner(psLaunchPinningCardID), signaler, sessionID,
-		)).To(BeTrue())
-		Expect(signaler.pids).To(Equal([]int{43205}))
+		Expect(terminate.TerminateResumedSession(ctx, terminator, cardID)).To(BeTrue())
+		Expect(terminator.calls).To(Equal([]call{{sessionID: cardID}}))
 	})
 
-	It("returns false with no signal for no match", func() {
-		signaler := &spySignaler{}
+	It("reports false when nothing was signalled", func() {
+		terminator := &fakeTerminator{resolved: cardID, terminated: false}
 
-		Expect(terminate.TerminateResumedSession(
-			ctx, scanner(psNoMatch), signaler, sessionID,
-		)).To(BeFalse())
-		Expect(signaler.pids).To(BeEmpty())
+		Expect(terminate.TerminateResumedSession(ctx, terminator, cardID)).To(BeFalse())
+		Expect(terminator.calls).To(Equal([]call{{sessionID: cardID}}))
 	})
 })
 
@@ -98,103 +99,101 @@ var _ = Describe("TerminateLaunchProcess", func() {
 		ctx = context.Background()
 	})
 
-	DescribeTable("applies the launch guard",
-		func(tc guardCase) {
-			signaler := &spySignaler{}
+	It("returns the id the wrapper resolved", func() {
+		terminator := &fakeTerminator{resolved: launchID, terminated: true}
 
-			id, terminated := terminate.TerminateLaunchProcess(
-				ctx, scanner(tc.ps), signaler, tc.sessionID, tc.itemName,
-			)
-
-			Expect(id).To(Equal(tc.wantID))
-			Expect(terminated).To(Equal(tc.wantTerm))
-			Expect(signaler.pids).To(Equal(tc.wantPids))
-		},
-		Entry("matching-row-signals-once", guardCase{
-			ps:        psLaunchPinningCardID,
-			sessionID: sessionID,
-			itemName:  "Some Task",
-			wantID:    sessionID,
-			wantTerm:  true,
-			wantPids:  []int{43205},
-		}),
-		Entry("no-match-signals-nothing", guardCase{
-			ps:        psNoMatch,
-			sessionID: sessionID,
-			itemName:  "Some Task",
-			wantID:    sessionID,
-			wantTerm:  false,
-			wantPids:  nil,
-		}),
-		Entry("resume-only-row-signals-nothing", guardCase{
-			ps:        psResumeOnly,
-			sessionID: sessionID,
-			itemName:  "Some Task",
-			wantID:    sessionID,
-			wantTerm:  false,
-			wantPids:  nil,
-		}),
-	)
-
-	It("resolves by -n <title> when the card's id has no process", func() {
-		signaler := &spySignaler{}
-
-		id, terminated := terminate.TerminateLaunchProcess(
-			ctx, scanner(psLaunchByName), signaler, staleID, "Blocked-by dependencies",
-		)
+		id, terminated := terminate.TerminateLaunchProcess(ctx, terminator, cardID, "Some Task")
 
 		Expect(id).To(Equal(launchID))
 		Expect(terminated).To(BeTrue())
-		Expect(signaler.pids).To(Equal([]int{7748}))
+		// The title travels with the call: the wrapper uses it only when the id
+		// is not registered.
+		Expect(terminator.calls).To(Equal([]call{{sessionID: cardID, name: "Some Task"}}))
 	})
 
-	It("resolves by -n <title> when the card id is empty", func() {
-		signaler := &spySignaler{}
+	It("returns the caller's id with false when the wrapper resolves nothing", func() {
+		terminator := &fakeTerminator{resolved: "", terminated: false}
 
-		id, terminated := terminate.TerminateLaunchProcess(
-			ctx, scanner(psLaunchByName), signaler, "", "Blocked-by dependencies",
-		)
+		id, terminated := terminate.TerminateLaunchProcess(ctx, terminator, staleID, "Some Task")
 
-		Expect(id).To(Equal(launchID))
-		Expect(terminated).To(BeTrue())
-		Expect(signaler.pids).To(Equal([]int{7748}))
-	})
-
-	It("returns the caller's id with false when nothing runs", func() {
-		signaler := &spySignaler{}
-
-		id, terminated := terminate.TerminateLaunchProcess(
-			ctx, scanner(psNoMatch), signaler, sessionID, "Some Task",
-		)
-
-		Expect(id).To(Equal(sessionID))
+		Expect(id).To(Equal(staleID))
 		Expect(terminated).To(BeFalse())
-		Expect(signaler.pids).To(BeEmpty())
 	})
 })
 
-var _ = Describe("ItemHasLiveLaunch", func() {
+// This is the test the retired `ps` path could not pass: the termination must be
+// an HTTP request to claude-wrapper, not a pid the board resolved and signalled
+// itself. A take-over that still scanned `ps` would send nothing here.
+var _ = Describe("WrapperTerminator", func() {
 	var ctx context.Context
 
 	BeforeEach(func() {
 		ctx = context.Background()
 	})
 
-	It("counts a live launch by id and by name", func() {
-		Expect(terminate.ItemHasLiveLaunch(
-			ctx, scanner(psLaunchByName), launchID, "Blocked-by dependencies",
-		)).To(BeTrue())
-		Expect(terminate.ItemHasLiveLaunch(
-			ctx, scanner(psLaunchByName), launchID, "Other Task",
-		)).To(BeTrue())
-		Expect(terminate.ItemHasLiveLaunch(
-			ctx, scanner(psLaunchByName), staleID, "Other Task",
-		)).To(BeFalse())
+	It("posts the session id to the wrapper's terminate endpoint", func() {
+		recorded := &wrapperRequest{}
+		srv := fakeWrapper(http.StatusOK,
+			`{"session_id":"`+cardID+`","pid":4242,"terminated":true,`+
+				`"result":"terminated","detail":"sent SIGTERM to pid 4242"}`, recorded)
+		defer srv.Close()
+
+		terminator := terminate.NewWrapperTerminator(wrapperapi.NewClient(srv.URL, nil))
+
+		resolved, terminated := terminator.Terminate(ctx, cardID, "")
+
+		Expect(recorded.method).To(Equal(http.MethodPost))
+		Expect(recorded.path).To(Equal("/api/1.0/terminate"))
+		Expect(recorded.contentType).To(Equal("application/json"))
+		Expect(recorded.body).To(Equal(map[string]string{"session_id": cardID}))
+		Expect(resolved).To(Equal(cardID))
+		Expect(terminated).To(BeTrue())
 	})
 
-	It("does not count an interactive resume", func() {
-		Expect(terminate.ItemHasLiveLaunch(
-			ctx, scanner(psResumeOnly), sessionID, "Some Task",
-		)).To(BeFalse())
+	It("sends the name fallback alongside the id", func() {
+		recorded := &wrapperRequest{}
+		srv := fakeWrapper(http.StatusOK,
+			`{"session_id":"`+launchID+`","terminated":true,"result":"terminated"}`, recorded)
+		defer srv.Close()
+
+		terminator := terminate.NewWrapperTerminator(wrapperapi.NewClient(srv.URL, nil))
+
+		resolved, terminated := terminator.Terminate(ctx, staleID, "Blocked-by dependencies")
+
+		Expect(recorded.body).To(Equal(map[string]string{
+			"session_id": staleID,
+			"name":       "Blocked-by dependencies",
+		}))
+		Expect(resolved).To(Equal(launchID))
+		Expect(terminated).To(BeTrue())
+	})
+
+	// A refusal is information, not a failure: the take-over goes on to launch.
+	It("reports false for a refused terminate", func() {
+		recorded := &wrapperRequest{}
+		srv := fakeWrapper(http.StatusOK,
+			`{"session_id":"`+cardID+`","terminated":false,"result":"already-gone"}`, recorded)
+		defer srv.Close()
+
+		terminator := terminate.NewWrapperTerminator(wrapperapi.NewClient(srv.URL, nil))
+
+		resolved, terminated := terminator.Terminate(ctx, cardID, "")
+
+		Expect(resolved).To(Equal(cardID))
+		Expect(terminated).To(BeFalse())
+	})
+
+	// An unreachable wrapper must not turn a take-over into a failure, exactly as
+	// the retired scanner swallowed its own error.
+	It("reports false when the wrapper cannot be reached", func() {
+		srv := fakeWrapper(http.StatusOK, `{}`, &wrapperRequest{})
+		srv.Close()
+
+		terminator := terminate.NewWrapperTerminator(wrapperapi.NewClient(srv.URL, nil))
+
+		resolved, terminated := terminator.Terminate(ctx, cardID, "")
+
+		Expect(resolved).To(Equal(cardID))
+		Expect(terminated).To(BeFalse())
 	})
 })

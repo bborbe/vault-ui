@@ -41,6 +41,28 @@ var _ = Describe("Store", func() {
 			Expect(listing.Live).To(ConsistOf(heartbeat.Session{ID: liveID, Location: "local"}))
 		})
 
+		It("carries every seen id's location, live or not", func() {
+			store, closeServer := newStoreAt(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`[
+					{"session_id":"` + liveID + `","live":true,"location":"local"},
+					{"session_id":"dead-local","live":false,"location":"local"},
+					{"session_id":"dead-pod","live":false,"location":"pod"}
+				]`))
+			})
+			defer closeServer()
+
+			listing, known := store.LiveSessions(context.Background())
+
+			Expect(known).To(BeTrue())
+			// A dead row's location is what tells a local resume-able session from
+			// a pod one, so it must survive the read.
+			Expect(listing.SeenLocations).To(Equal(map[string]string{
+				liveID:       "local",
+				"dead-local": "local",
+				"dead-pod":   "pod",
+			}))
+		})
+
 		It("returns an empty location for a live row with an empty location", func() {
 			store, closeServer := newStoreAt(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(`[{"session_id":"` + liveID + `","live":true,"location":""}]`))

@@ -7,7 +7,6 @@ package factory
 import (
 	"context"
 	"net/http"
-	"net/http/pprof"
 	"time"
 
 	libhttp "github.com/bborbe/http"
@@ -23,6 +22,7 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/handler"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // CreateReadiness returns the service readiness gate, which starts not-ready.
@@ -64,11 +64,22 @@ func CreateOpSet(
 	interactionCounter ops.InteractionCounter,
 	uuidGenerator func() string,
 	launcherFactory ops.LauncherFactory,
+	writer vaultapi.Writer,
 ) vaultui.OpSet {
 	storageConfig := storage.NewConfigFromVault(vault)
-	taskStore := storage.NewTaskStorage(storageConfig)
-	goalStore := storage.NewGoalStorage(storageConfig)
-	topicStore := storage.NewTopicStorage(storageConfig)
+	// The three page storages are wrapped so a write persists through vault-api —
+	// the single writer for a vault — while their reads keep delegating to disk.
+	// Every vault-cli operation below is unchanged: it computes the write, and the
+	// storage wrapper is what sends it.
+	taskStore := vaultapi.NewTaskStorage(
+		storage.NewTaskStorage(storageConfig), writer, vault.Path,
+	)
+	goalStore := vaultapi.NewGoalStorage(
+		storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GetGoalsDir(),
+	)
+	topicStore := vaultapi.NewTopicStorage(
+		storage.NewTopicStorage(storageConfig), writer, vault.Path,
+	)
 	dailyStore := storage.NewDailyNoteStorage(storageConfig)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
@@ -80,7 +91,7 @@ func CreateOpSet(
 		FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, currentDateTime, publisher, vault.Name, vault.GetTasksDir()),
 		FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.GetTasksDir()),
 		WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
-		Approve:          ops.NewTaskApproveOperation(taskStore, currentDateTime, nil),
+		Approve:          ops.NewTaskApproveOperation(taskStore, currentDateTime),
 		GoalApprove:      ops.NewGoalApproveOperation(goalStore, currentDateTime),
 		TopicApprove:     ops.NewTopicApproveOperation(topicStore, currentDateTime),
 		Answer:           ops.NewTaskAnswerOperation(taskStore),
@@ -96,6 +107,8 @@ func CreateOpSet(
 		TopicSet:         ops.NewTopicSetOperation(topicStore, currentDateTime),
 		TopicClear:       ops.NewTopicClearOperation(topicStore),
 		TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
+		TopicDefer:       ops.NewTopicDeferOperation(topicStore, currentDateTime),
+		TopicComplete:    topicComplete,
 	}
 }
 
@@ -107,16 +120,19 @@ func CreateVaultDiscovery(loader config.Loader, readiness vaultui.Readiness) run
 	}
 }
 
-// registerPprof mounts the Go profiling endpoints on the admin router only.
-func registerPprof(router *mux.Router) {
-	router.Path("/debug/pprof/").HandlerFunc(pprof.Index)
-	router.Path("/debug/pprof/cmdline").HandlerFunc(pprof.Cmdline)
-	router.Path("/debug/pprof/profile").HandlerFunc(pprof.Profile)
-	router.Path("/debug/pprof/symbol").HandlerFunc(pprof.Symbol)
-	router.Path("/debug/pprof/trace").HandlerFunc(pprof.Trace)
-	for _, name := range []string{"heap", "goroutine", "allocs", "block", "mutex", "threadcreate"} {
-		router.Path("/debug/pprof/" + name).Handler(pprof.Handler(name))
-	}
+// CreateAdminRouter returns the admin router carrying the canonical bborbe
+// block. The profiling endpoints are mounted with a per-request loopback gate,
+// so they answer 404 to every caller that is not connected from loopback.
+func CreateAdminRouter(ctx context.Context, readiness vaultui.Readiness) *mux.Router {
+	router := mux.NewRouter()
+	router.Path("/healthz").Handler(CreateHealthzHandler())
+	router.Path("/readiness").Handler(CreateReadinessHandler(readiness))
+	router.Path("/metrics").Handler(promhttp.Handler())
+	router.Path("/setloglevel/{level}").
+		Handler(log.NewSetLoglevelHandler(ctx, log.NewLogLevelSetter(2, 5*time.Minute)))
+	router.Path("/gc").Handler(libhttp.NewGarbageCollectorHandler())
+	libhttp.RegisterPprofIfLoopbackRequest(router)
+	return router
 }
 
 // CreateHTTPServer returns a run.Func serving the canonical bborbe admin block.
@@ -125,14 +141,7 @@ func CreateHTTPServer(listen string, readiness vaultui.Readiness) run.Func {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
-		router := mux.NewRouter()
-		router.Path("/healthz").Handler(CreateHealthzHandler())
-		router.Path("/readiness").Handler(CreateReadinessHandler(readiness))
-		router.Path("/metrics").Handler(promhttp.Handler())
-		router.Path("/setloglevel/{level}").
-			Handler(log.NewSetLoglevelHandler(ctx, log.NewLogLevelSetter(2, 5*time.Minute)))
-		router.Path("/gc").Handler(libhttp.NewGarbageCollectorHandler())
-		registerPprof(router)
+		router := CreateAdminRouter(ctx, readiness)
 
 		glog.V(2).Infof("starting http server listen on %s", listen)
 		// pprof profile and trace run for seconds=30 by default and must finish

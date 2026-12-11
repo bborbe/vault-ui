@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/bborbe/run"
 	"github.com/golang/glog"
 )
 
@@ -61,11 +62,12 @@ type EventPublisher func(name string, data []byte)
 // reconnect from the last applied sequence, so a dropped stream never loses a
 // row it had already applied.
 type EventStream struct {
-	source  *Source
-	publish EventPublisher
-	baseURL string
-	http    *http.Client
-	lastSeq int64
+	source        *Source
+	publish       EventPublisher
+	baseURL       string
+	http          *http.Client
+	gatewaySecret string
+	lastSeq       int64
 }
 
 // NewEventStream returns an EventStream reading from cfg.BaseURL. Its HTTP
@@ -74,9 +76,10 @@ type EventStream struct {
 func NewEventStream(source *Source, publish EventPublisher, cfg Config) *EventStream {
 	base, parseErr := url.Parse(cfg.BaseURL)
 	return &EventStream{
-		source:  source,
-		publish: publish,
-		baseURL: cfg.BaseURL,
+		source:        source,
+		publish:       publish,
+		baseURL:       cfg.BaseURL,
+		gatewaySecret: cfg.GatewaySecret,
 		http: &http.Client{
 			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 				if parseErr != nil || base == nil || req.URL.Host != base.Host {
@@ -128,7 +131,16 @@ func (e *EventStream) Run(ctx context.Context) error {
 	// SetOnChange wiring used to cover exactly this window.
 	e.publish("board", []byte("{}"))
 
-	backoff = initialBackoff
+	// Retry a failed full load while the stream stays connected. Without this,
+	// only a stream drop re-runs the load, so a transient failure (a timed-out
+	// post-write Refresh, say) leaves the banner up until the stream reconnects.
+	return run.CancelOnFirstFinish(ctx, e.reconnectLoop, e.retryFailedLoad)
+}
+
+// reconnectLoop reopens the event stream from the last applied sequence with a
+// bounded backoff until ctx is done.
+func (e *EventStream) reconnectLoop(ctx context.Context) error {
+	backoff := initialBackoff
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -161,6 +173,47 @@ func (e *EventStream) Run(ctx context.Context) error {
 	}
 }
 
+// retryFailedLoad re-runs a full load while the event stream stays connected
+// and the last load failed, so the unavailable banner clears once vault-api
+// recovers. It runs for ctx's lifetime and backs off from initialBackoff to
+// maxBackoff, the same delays a dropped stream uses. A healthy board makes no
+// extra requests: it only calls Refresh when loadFailed() is true.
+func (e *EventStream) retryFailedLoad(ctx context.Context) error {
+	backoff := initialBackoff
+	for {
+		if !sleepContext(ctx, backoff) {
+			return nil
+		}
+		if !e.source.loadFailed() {
+			// Reset so the first check after a new failure fires within
+			// initialBackoff rather than inheriting a grown delay.
+			backoff = initialBackoff
+			continue
+		}
+		if err := e.source.Refresh(ctx); err != nil {
+			glog.Warningf("vault-api events: retry failed load: %v", err)
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+			continue
+		}
+		backoff = initialBackoff
+		// Same untyped wake-up the initial load publishes, so open browsers
+		// re-read the now-loaded cache.
+		e.publish("board", []byte("{}"))
+	}
+}
+
+// authorize attaches the gateway secret to a request. The stream builds its own
+// requests rather than going through client, so it repeats the step — without it
+// vault-api answers 401 and the stream drops every reconnect.
+func (e *EventStream) authorize(req *http.Request) {
+	if e.gatewaySecret != "" {
+		req.Header.Set(GatewaySecretHeader, e.gatewaySecret)
+	}
+}
+
 // fetchSeq reads GET /api/v1/events/seq under a short timeout.
 func (e *EventStream) fetchSeq(ctx context.Context) (int64, error) {
 	seqCtx, cancel := context.WithTimeout(ctx, seqTimeout)
@@ -169,6 +222,7 @@ func (e *EventStream) fetchSeq(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, errors.Wrapf(ctx, err, "build seq request")
 	}
+	e.authorize(req)
 	resp, err := e.http.Do(req)
 	if err != nil {
 		return 0, errors.Wrapf(ctx, err, "read seq")
@@ -196,6 +250,7 @@ func (e *EventStream) stream(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, errors.Wrapf(ctx, err, "build events request")
 	}
+	e.authorize(req)
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := e.http.Do(req)
 	if err != nil {

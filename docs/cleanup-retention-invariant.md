@@ -23,30 +23,41 @@ site re-checks the launch registry after its await and writes the marker back
 when the record is IN_FLIGHT, so a relaunch that began while the clear was
 awaited keeps its fresh marker.
 
+The sweep reloads the vault config at the start of every pass, rebuilding both
+the vault set and the ops from that same config, so a `session_project_dir` edit
+reaches the sweep on its next pass instead of at the next restart. When a reload
+fails the sweep keeps the last good config — the static startup seed on the
+first pass — and logs a warning rather than dropping the vault set. A startup
+load failure stays fatal: the sweep never starts. The sweep reads no harness
+directory: claude-wrapper's session list (`GET /api/1.0/sessions`) is the only
+source of "does this session exist", read once per pass.
+
 ## The retention invariant
 
 A valid UUID `claude_session_id` is cleared only when **both** hold:
 
 1. **This instance launched it** — the process-local launch registry has a record
    for the item (in flight or finished), and
-2. **its transcript is gone** — `<uuid>.jsonl` does not exist in the vault's
-   Claude project directory.
+2. **claude-wrapper does not know it** — the session id is absent from the
+   wrapper's session list (neither live nor exited).
 
 Either condition alone is not enough:
 
-- **A missing transcript with no launch record is retained.** Without a registry
-  record the sweep cannot prove THIS instance launched the session; the missing
-  transcript may belong to a session started from a terminal or another tool.
-- **A present transcript is retained** even when the registry holds the launch: a
-  session file on disk is a running or resumable session regardless of the
-  registry.
+- **An unknown session with no launch record is retained.** Without a registry
+  record the sweep cannot prove THIS instance launched the session; the unknown
+  id may belong to a session started from a terminal, on a peer machine, or by
+  another tool.
+- **A session the wrapper lists is retained** even when the registry holds the
+  launch: a live or exited session the wrapper manages is a running or resumable
+  session regardless of the registry.
+- **An unanswered wrapper read is retained.** A wrapper outage is "cannot tell",
+  never "no session exists".
 - **A foreign assignee is retained FIRST.** The assignee check comes before the
-  transcript and registry checks, so a registry record never rescues a
+  wrapper and registry checks, so a registry record never rescues a
   foreign-assignee binding — never write a field on a card owned by someone else.
   A peer machine's session must never be published as deleted.
 
-A session id that contains a path separator (`/` or `\`) is skipped entirely: a
-session id must not carry a path component before any file lookup.
+A session id that contains a path separator (`/` or `\`) is skipped entirely.
 
 ## Non-UUID display names
 
@@ -57,31 +68,39 @@ A `claude_session_id` that is not a UUID is a display name, not an id.
 | Task | Repaired to the resolved UUID (`SetTaskField`); never cleared. | **Retained** on disk untouched — being unresolvable right now is not evidence the binding is wrong. |
 | Goal | Repaired to the resolved UUID; never cleared. | **Cleared** — the one deliberate divergence from the task path. |
 
-Resolution consults the live process table first, then scans the transcripts in
-the vault's project directory for a session whose current custom title matches.
-An ambiguous match (two or more sessions share the title) is refused, not
-guessed.
+Resolution consults claude-wrapper's live name map — the registered name each
+live session was spawned under. An ambiguous match (two or more live sessions
+share the title) is omitted from the map and refused, not guessed. A name no
+live session carries is unresolvable: vault-ui reads no transcript, so a session
+that has exited, was launched outside the wrapper, or was renamed with `/rename`
+(which updates the transcript title, not the registry name) cannot be resolved
+by its display name.
+
+An unanswered live-name read is **not** "no session carries that name": it is
+"cannot tell", and every display name is retained on both the task and the goal
+path. Otherwise a wrapper liveness outage would clear every goal's binding,
+while the UUID path on the same outage retains.
 
 ## Re-binding an empty session id
 
 A card whose `claude_session_id` is EMPTY is re-bound from the task title only
-when **exactly one live session carries that title** AND **its transcript lives
-in this vault's Claude project directory** — the live map is keyed on the bare
-title and carries no vault component, so the transcript's location is what tells
+when **exactly one live session carries that title** AND **the wrapper reports
+that session's working directory as this vault's** — the live map is keyed on the
+bare title and carries no vault component, so the wrapper's `cwd` is what tells
 two same-titled vaults apart.
 
 The live-process gate is the whole safety property. An empty binding is not
 always a loss: the sanctioned session reset and vault-cli's failed-turn
 compensating clear both empty the field DELIBERATELY, and the released session's
-transcript keeps its custom title forever. A transcript-scan re-bind would
-resurrect exactly those releases; a running process cannot be resurrected from a
-stale file, so the live map is the honest evidence of "work already running".
+registry name may survive the process. A name-only re-bind would resurrect
+exactly those releases; a running process cannot be resurrected, so the live map
+is the honest evidence of "work already running".
 
 Nothing is written when:
 
 - the title is absent from the live map (no live session, or an ambiguous title
   the live map omits);
-- the resolved session's transcript is not in this vault's project dir;
+- the resolved session's working directory is not this vault's;
 - the card is owned by another user, mid-launch (any launch-registry record), or
   already `completed`/`aborted`;
 - the title is empty.

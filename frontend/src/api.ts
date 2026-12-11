@@ -137,6 +137,8 @@ export function fetchAssignees(vaults: string[], signal?: AbortSignal) {
 // SourceStatus is the vault-api availability verdict the outage banner reads.
 export interface SourceStatus {
   unavailable: boolean;
+  // starting: vault-api answered its boot status — up, still indexing.
+  starting?: boolean;
 }
 
 export function fetchSourceStatus(signal?: AbortSignal) {
@@ -152,7 +154,7 @@ function sessionURL(kind: "tasks" | "goals" | "topics", id: string, action: stri
   return `/api/${kind}/${encodeURIComponent(id)}/${action}?vault=${encodeURIComponent(vault)}`;
 }
 
-export function assignToMe(kind: "tasks" | "goals", id: string, vault: string) {
+export function assignToMe(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<AssignResponse>("PATCH", sessionURL(kind, id, "assign-to-me", vault));
 }
 
@@ -183,7 +185,7 @@ export function updateFlag(
 }
 
 export function updateStatus(
-  kind: "tasks" | "goals",
+  kind: "tasks" | "goals" | "topics",
   id: string,
   status: string,
   vault: string,
@@ -207,7 +209,24 @@ export function jumpToPane(kind: "tasks" | "goals" | "topics", id: string, vault
   return sendJSON<void>("POST", sessionURL(kind, id, "jump", vault));
 }
 
-export function clearSession(kind: "tasks" | "goals", id: string, vault: string) {
+// StopResponse is claude-wrapper's answer to a stop, proxied by the vault-ui
+// stop routes. result is `closed`, `stopped` (no live session) or
+// `refused:<token>`.
+export interface StopResponse {
+  vault: string;
+  kind: string;
+  name: string;
+  session_id: string;
+  result: string;
+  detail?: string;
+  steps?: { step: string; ok: boolean; output: string }[];
+}
+
+export function stopSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
+  return sendJSON<StopResponse>("POST", sessionURL(kind, id, "stop", vault));
+}
+
+export function clearSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<unknown>("DELETE", sessionURL(kind, id, "session", vault));
 }
 
@@ -216,7 +235,7 @@ export function resumeCommand(taskID: string, vault: string, signal?: AbortSigna
 }
 
 export function executeCommand(
-  kind: "tasks" | "goals",
+  kind: "tasks" | "goals" | "topics",
   id: string,
   command: string,
   vault: string,

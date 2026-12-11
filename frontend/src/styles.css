@@ -417,8 +417,7 @@ h1 {
     color: #888;
 }
 
-.sync-row-failed .sync-state,
-.sync-row-timed_out .sync-state {
+.sync-row-failed .sync-state {
     color: #f44336;
 }
 
@@ -457,6 +456,22 @@ h1 {
 }
 .kanban-column.hidden {
     display: none;
+}
+/* Shown when a column holds more rows than the board renders at once: the
+   control reveals the next page and names how many rows are still hidden. */
+.cards-more {
+    margin: 0.25rem 0.5rem 0.5rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px dashed #555;
+    border-radius: 6px;
+    background: transparent;
+    color: #cbd5e1;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+.cards-more:hover {
+    border-color: #94a3b8;
+    color: #f8fafc;
 }
 .kanban-column h2 {
     padding: 0.5rem;
@@ -803,7 +818,14 @@ a.obsidian-handoff:hover {
     display: flex;
     gap: 0.375rem;
     align-items: center;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    /* A live card carries badge, jump, stop chip and Close; wrap them inside the
+       card instead of running past its right edge. */
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0.25rem;
+    max-width: 100%;
+    min-width: 0;
     /* Keeps the action right-aligned on its own row once .card-footer wraps. */
     margin-left: auto;
 }
@@ -1621,6 +1643,12 @@ a.obsidian-handoff:hover {
 /* Every other `.hidden` in this sheet is compound (`.x-dropdown.hidden`), so the
    banner needs its own rule — without it the class does nothing and the banner
    is permanently on screen. */
+/* vault-api is up and still building its first index: amber, not the
+   outage red. */
+.banner.banner-starting {
+    background: #8a5a00;
+}
+
 .banner.hidden {
     display: none;
 }
@@ -1732,6 +1760,52 @@ a.obsidian-handoff:hover {
     flex-shrink: 0;
     color: #7aa2f7;
     text-decoration: underline;
+}
+
+/* claude-wrapper's flagged-state marker. A compact pill that sits either
+   inside the hold chip or on its own row. The layout rule carries no state
+   class; each verdict below paints it. flex-shrink:0 keeps the chip's
+   ellipsised summary from swallowing the marker. */
+.flagged-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    font-size: 0.7rem;
+    line-height: 1rem;
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.flagged-state-glyph {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+/* broken and waiting-on-operator both need a human: one red family. */
+.flagged-state-broken,
+.flagged-state-waiting-on-operator {
+    color: #fecaca;             /* red-200 */
+    background: #7f1d1d;        /* red-900 */
+}
+
+/* waiting is "will resolve itself" — a calm blue, not the alarm family. */
+.flagged-state-waiting {
+    color: #bfdbfe;             /* blue-200 */
+    background: #1e3a8a;        /* blue-900 */
+}
+
+/* unknown is the muted "no answer" state. */
+.flagged-state-unknown {
+    color: #cbd5e1;             /* slate-300 */
+    background: #334155;        /* slate-700 */
+}
+
+.card-flagged-state {
+    display: flex;
+    padding-top: 0.25rem;
+    min-width: 0;
 }
 
 /* The page variant is a callout, not a badge. It composes with .hold-reason,
@@ -2014,4 +2088,49 @@ a.obsidian-handoff:hover {
     color: #e0e0e0;
     border-radius: 4px;
     padding: 0.25rem 0.4rem;
+}
+
+/* Stop control — a sibling of the live badge on a live card. Ends the session
+   through claude-wrapper. A refused stop leaves the amber refusal chip and a
+   Close button that asks again. */
+.stop-btn,
+.stop-close-btn {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    color: #fecaca;             /* red-200 */
+    background: transparent;
+    border: 1px solid #b91c1c;  /* red-700 */
+    padding: 0 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.stop-btn:hover:not(:disabled),
+.stop-close-btn:hover {
+    background: #b91c1c;        /* red-700 */
+}
+
+.stop-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.stop-refused {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    color: #fde68a;             /* amber-200 */
+    background: #78350f;        /* amber-900 */
+    padding: 1px 7px;
+    border-radius: 999px;
+    /* The refusal reason is the point of the chip: wrap it, never clip it. */
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }

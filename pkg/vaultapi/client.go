@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,18 +30,27 @@ const DefaultBaseURL = "http://127.0.0.1:9091"
 // timeout, so this is the ceiling before the unavailable state is entered.
 const requestTimeout = 5 * time.Second
 
-// Config is the client's base URL.
+// Config is the client's base URL and the shared gateway credential.
 type Config struct {
 	BaseURL string
+	// GatewaySecret is sent as X-Gateway-Secret on every call. It is optional:
+	// a vault-api running without GATEWAY_SECRET serves /api/v1/* unauthenticated,
+	// and an empty value here sends no header, so a deployment without the
+	// secret behaves exactly as it did before.
+	GatewaySecret string
 }
 
-// ConfigFromEnv reads VAULT_API_URL, defaulting to DefaultBaseURL.
+// GatewaySecretHeader is the header vault-api reads its shared secret from.
+const GatewaySecretHeader = "X-Gateway-Secret"
+
+// ConfigFromEnv reads VAULT_API_URL (defaulting to DefaultBaseURL) and
+// GATEWAY_SECRET (empty = no auth).
 func ConfigFromEnv() Config {
 	base := os.Getenv("VAULT_API_URL")
 	if base == "" {
 		base = DefaultBaseURL
 	}
-	return Config{BaseURL: base}
+	return Config{BaseURL: base, GatewaySecret: os.Getenv("GATEWAY_SECRET")}
 }
 
 // Client reads vault-api's list and page endpoints.
@@ -65,6 +75,10 @@ type Client interface {
 	Page(ctx context.Context, vaultName string, pagePath string) (*Page, error)
 	// Backlinks reads the pages that link to pagePath.
 	Backlinks(ctx context.Context, vaultName string, pagePath string) ([]Backlink, error)
+	// Folders reads GET /api/v1/folders: the vault's Themes/Objectives/Goals/
+	// Tasks directories. vaultName is the vault-cli name; empty selects the
+	// service's primary vault.
+	Folders(ctx context.Context, vaultName string) (Folders, error)
 }
 
 // Page is one vault-api page read: its body plus the resolver inputs the
@@ -96,7 +110,12 @@ func (e NotFoundError) Error() string { return e.Message }
 // StatusError reports a non-200, non-404 response. It is returned as a value so
 // a caller can tell a 4xx rejection (an endpoint refusing a parameter) from a
 // timeout or 5xx by classifying it with stderrors.As.
-type StatusError struct{ Code int }
+type StatusError struct {
+	Code int
+	// Starting is set when the response is vault-api's boot answer, a 503
+	// carrying {"status":"starting"}.
+	Starting bool
+}
 
 // Error implements error.
 func (e StatusError) Error() string { return "status " + strconv.Itoa(e.Code) }
@@ -145,6 +164,14 @@ type Task struct {
 	Mode          *string        `json:"mode"`
 	Role          *string        `json:"role"`
 	OpenQuestions []OpenQuestion `json:"open_questions"`
+	// Stopped and StopDate are the page's Stop mark (`stopped:` + `stop_date:`)
+	// as vault-api serves it: Stopped is the raw truthy read, StopDate nil when
+	// absent. FlagSetBy and FlagSetAt are the flag's provenance; together the four
+	// decide whether a later operator re-flag has overridden the stop.
+	Stopped   bool    `json:"stopped"`
+	StopDate  *string `json:"stop_date"`
+	FlagSetBy string  `json:"flag_set_by"`
+	FlagSetAt *string `json:"flag_set_at"`
 }
 
 // Goal is one vault-api goal item.
@@ -167,11 +194,21 @@ type Goal struct {
 	// none. The service emits the raw string, so an unquoted YAML date
 	// arrives in Go's time.Time form rather than RFC3339.
 	DeferDate *string `json:"defer_date"`
+	// Completed is the page's frontmatter `completed:` — the date `vault-cli
+	// goal complete` stamps — empty when absent. Goals and topics store their
+	// finish date under this key, not the task key completed_date; the board's
+	// Done window reads it.
+	Completed string `json:"completed"`
 	// Jira is the page's own `jira:` value, nil when it carries none. It is
 	// what the goal card badges from; without it the card can only guess the
 	// key from the title, so a goal whose filename does not lead with the key
 	// shows no ticket at all.
 	Jira *string `json:"jira"`
+	// Stopped, StopDate and FlagSetAt carry the goal's Stop mark and flag time
+	// on the same terms as Task's (FlagSetBy is above).
+	Stopped   bool    `json:"stopped"`
+	StopDate  *string `json:"stop_date"`
+	FlagSetAt *string `json:"flag_set_at"`
 }
 
 // Topic is one vault-api topic item.
@@ -194,6 +231,8 @@ type Topic struct {
 	// DeferDate is the page's frontmatter defer_date, nil when it carries
 	// none, on the same terms as Goal.DeferDate.
 	DeferDate *string `json:"defer_date"`
+	// Completed is the page's `completed:`, on the same terms as Goal.Completed.
+	Completed string `json:"completed"`
 	// Jira is the page's own `jira:` value, on the same terms as Goal.Jira.
 	// No topic page declares one today, so it reads nil everywhere — the field
 	// is carried anyway, because the card's slot is wired to it.
@@ -240,8 +279,18 @@ type topicList struct {
 }
 
 type client struct {
-	baseURL string
-	http    *http.Client
+	baseURL       string
+	gatewaySecret string
+	http          *http.Client
+}
+
+// authorize adds the shared gateway credential when one is configured. Every
+// call goes through it, so a vault-api running with GATEWAY_SECRET serves both
+// reads and writes and a deployment without the secret sends no header at all.
+func (c *client) authorize(req *http.Request) {
+	if c.gatewaySecret != "" {
+		req.Header.Set(GatewaySecretHeader, c.gatewaySecret)
+	}
 }
 
 // New returns a Client reading from cfg.BaseURL. One shared http.Client carries
@@ -249,9 +298,16 @@ type client struct {
 // refuses a target on a different host, so a redirect cannot carry the query to
 // a host other than the configured vault-api origin.
 func New(cfg Config) Client {
+	return newClient(cfg)
+}
+
+// newClient builds the shared client the read and write surfaces both use, so
+// the write endpoints inherit the same timeout and cross-host redirect refusal.
+func newClient(cfg Config) *client {
 	base, parseErr := url.Parse(cfg.BaseURL)
 	return &client{
-		baseURL: cfg.BaseURL,
+		baseURL:       cfg.BaseURL,
+		gatewaySecret: cfg.GatewaySecret,
 		http: &http.Client{
 			Timeout: requestTimeout,
 			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
@@ -376,6 +432,7 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 	if err != nil {
 		return errors.Wrapf(ctx, err, "build request %s", path)
 	}
+	c.authorize(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "get %s", path)
@@ -385,10 +442,35 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 		return NotFoundError{Message: "get " + path + ": not found"}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return StatusError{Code: resp.StatusCode}
+		return StatusError{Code: resp.StatusCode, Starting: isStartingBody(resp)}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return errors.Wrapf(ctx, err, "decode %s", path)
 	}
 	return nil
+}
+
+// isStartingBody reports whether a 503 carries vault-api's boot answer,
+// {"status":"starting"}: the process is up and still building its first index.
+func isStartingBody(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		return false
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&body); err != nil {
+		return false
+	}
+	return body.Status == startingStatus
+}
+
+// startingStatus is the status vault-api answers with while it boots.
+const startingStatus = "starting"
+
+// IsStarting reports whether err is vault-api's boot answer rather than an
+// outage, so the board can say "starting" instead of "unavailable".
+func IsStarting(err error) bool {
+	var statusErr StatusError
+	return stderrors.As(err, &statusErr) && statusErr.Starting
 }

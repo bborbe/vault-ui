@@ -3,12 +3,12 @@
 // license that can be found in the LICENSE file.
 
 // Package sessionsnapshot holds the session-liveness inputs the board renders
-// in memory: the live session ids from the attention store, the live
-// `--resume`/`--session-id` ids, and a per-refresh cache of session transcript
-// modification times.
+// in memory: the live session ids from the attention store, the live ids from
+// claude-wrapper, and a per-refresh cache of session transcript modification
+// times.
 //
-// A read never spawns a process and never reads the registry directory. The
-// `ps` scan runs at a 60 s cadence ceiling but only when the snapshot has been
+// A read never spawns a process and never reads a registry directory. The
+// refresh runs at a 60 s cadence ceiling but only when the snapshot has been
 // read since the previous refresh, and the transcript probe runs at most once
 // per session per refresh window, so no request path pays for either and an
 // idle board refreshes nothing at all.
@@ -24,9 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
-	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
@@ -52,6 +50,11 @@ type Snapshot interface {
 	// the live set. Never nil. A refresh that could not reach the store keeps the
 	// previous ids, so "cannot tell" does not erase what the store knew.
 	SeenSessionIDs(ctx context.Context) []string
+	// SeenLocalSessionIDs returns the ids the last refresh's store read carried
+	// with location `local`. They are the store-seen sessions that ran on this
+	// host, so one of them that the store does not list live is provably dead and
+	// resumable here — unlike a `pod` row, which a local resume cannot reach.
+	SeenLocalSessionIDs(ctx context.Context) map[string]struct{}
 	// RegistryLocation returns the location the last refresh's live set carried
 	// for sessionID, or "" when the session is not in that set or its location
 	// is empty.
@@ -65,15 +68,25 @@ type Snapshot interface {
 	ResumeSessionIDs(ctx context.Context) []string
 	// TranscriptMtime returns the cached transcript mtime for the session,
 	// probing at most once per session per refresh window. It returns nil for a
-	// missing or blank session id and for a transcript that cannot be found,
-	// exactly as activity.TranscriptMtime does.
-	TranscriptMtime(ctx context.Context, sessionID, projectDir, projectsRoot string) *libtime.DateTime
-	// Generation advances by one on every successful refresh; it is how a
-	// consumer detects that a new session snapshot is available.
+	// missing or blank session id, for a transcript that cannot be found, and
+	// when no probe is configured (no transcript signal).
+	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
+	// Generation advances by one on every successful refresh and on every
+	// SyncRegistry; it is how a consumer detects that a new session snapshot is
+	// available.
 	Generation() uint64
-	// RefreshOnce performs one refresh and returns the first error. A failed
-	// refresh keeps the previous values.
+	// RefreshOnce performs one refresh. An unreadable source keeps the previous
+	// values; the method carries an error for interface compatibility and
+	// currently always returns nil.
 	RefreshOnce(ctx context.Context) error
+	// SyncRegistry copies the current store listing — live ids, locations, seen
+	// ids and the authoritative flag — into the snapshot and advances
+	// Generation. It runs no `ps` scan and touches neither the resume ids nor the
+	// transcript cache, so it is cheap and cannot fail. The session-state
+	// watcher calls it before it pushes a refresh frame, so the read that frame
+	// triggers is served from the store state that caused it rather than from a
+	// snapshot up to one refresh interval older.
+	SyncRegistry(ctx context.Context)
 	// Run refreshes once, then once per Interval until ctx is done. The startup
 	// refresh is unconditional; every later tick refreshes only when the snapshot
 	// has been read since the previous refresh. It returns nil on cancellation.
@@ -87,13 +100,13 @@ type Params struct {
 	// tell" (an unreachable attention store): the previous values are kept and
 	// marked unknown rather than cleared.
 	Registry func(ctx context.Context) (heartbeat.Listing, bool)
-	// Scanner produces fresh `ps` output; one scan runs per refresh.
-	Scanner session.ProcessScanner
-	// Probe returns a session transcript's mtime. Nil selects the snapshot's own
-	// per-epoch listing of the projects root, which is the production path; a
-	// non-nil probe takes precedence over that listing and exists as the test
-	// seam. Production must leave it nil — injecting activity.TranscriptMtime
-	// here restores the per-session filepath.Glob the index exists to remove.
+	// LiveIDs reports the live session ids from claude-wrapper. One read runs
+	// per refresh; an unknown answer keeps the previous ids.
+	LiveIDs session.LiveIDs
+	// Probe returns a session transcript's mtime. A nil probe means "no
+	// transcript signal": TranscriptMtime then answers nil, and the classifier
+	// reads the session as indeterminate rather than quiet. Production wires
+	// activity.NewWrapperProbe.
 	Probe activity.TranscriptMtimeGetter
 	// Clock is the injected clock; never read the wall clock.
 	Clock libtime.CurrentDateTimeGetter
@@ -109,19 +122,16 @@ func NewSnapshot(params Params) Snapshot {
 		registryIDs:       []string{},
 		registryLocations: map[string]string{},
 		seenSessionIDs:    []string{},
+		seenLocalIDs:      map[string]struct{}{},
 		liveKnown:         true,
 		resumeIDs:         []string{},
 		transcripts:       map[transcriptKey]transcriptEntry{},
-		indices:           newTranscriptIndexSet(),
 	}
 }
 
-// transcriptKey identifies one cached transcript verdict: the same session id
-// under a different project directory or projects root is a different path.
+// transcriptKey identifies one cached transcript verdict: the session id.
 type transcriptKey struct {
-	sessionID    string
-	projectDir   string
-	projectsRoot string
+	sessionID string
 }
 
 // transcriptEntry is one cached transcript verdict with the instant it was
@@ -144,27 +154,10 @@ type snapshot struct {
 	seenSessionIDs    []string
 	liveKnown         bool
 	resumeIDs         []string
+	seenLocalIDs      map[string]struct{}
 	refreshedAt       *libtime.DateTime
 	generation        uint64
 	transcripts       map[transcriptKey]transcriptEntry
-	// indices holds one listing of each projects root, built on first use and
-	// dropped with the epoch. Resolving a session through it costs a map hit and
-	// one stat, where activity.TranscriptMtime's filepath.Glob fallback re-reads
-	// the whole projects root — and every directory under it — per call.
-	indices *transcriptIndexSet
-}
-
-// transcriptIndexSet is one epoch's projects-root listings. It is held by
-// pointer so a lookup that was building a listing when a refresh swapped the
-// set can tell the set changed — a map cannot be compared, a pointer can.
-type transcriptIndexSet struct {
-	byRoot map[string]*activity.TranscriptIndex
-}
-
-// newTranscriptIndexSet returns an empty set, which is what a new epoch starts
-// from.
-func newTranscriptIndexSet() *transcriptIndexSet {
-	return &transcriptIndexSet{byRoot: map[string]*activity.TranscriptIndex{}}
 }
 
 // RegistrySessionIDs returns a copy of the last refresh's live session ids. The
@@ -184,6 +177,20 @@ func (s *snapshot) SeenSessionIDs(_ context.Context) []string {
 	defer s.mu.Unlock()
 	s.reads++
 	return append([]string{}, s.seenSessionIDs...)
+}
+
+// SeenLocalSessionIDs returns a copy of the store-seen ids that carried location
+// `local` in the last refresh. The result is never nil and never aliases the
+// internal slice.
+func (s *snapshot) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reads++
+	local := make(map[string]struct{}, len(s.seenLocalIDs))
+	for id := range s.seenLocalIDs {
+		local[id] = struct{}{}
+	}
+	return local
 }
 
 // RegistryLocation returns the location the last refresh's live set carried for
@@ -212,7 +219,7 @@ func (s *snapshot) ResumeSessionIDs(_ context.Context) []string {
 	return append([]string{}, s.resumeIDs...)
 }
 
-// Generation returns the number of successful refreshes so far.
+// Generation returns the number of successful refreshes and registry syncs so far.
 func (s *snapshot) Generation() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -229,17 +236,13 @@ func (s *snapshot) Generation() uint64 {
 // which is harmless and bounded.
 func (s *snapshot) TranscriptMtime(
 	ctx context.Context,
-	sessionID, projectDir, projectsRoot string,
+	sessionID string,
 ) *libtime.DateTime {
 	if sessionID == "" {
 		return nil
 	}
 
-	key := transcriptKey{
-		sessionID:    sessionID,
-		projectDir:   projectDir,
-		projectsRoot: projectsRoot,
-	}
+	key := transcriptKey{sessionID: sessionID}
 
 	s.mu.Lock()
 	s.reads++
@@ -253,9 +256,7 @@ func (s *snapshot) TranscriptMtime(
 
 	var value *libtime.DateTime
 	if probe := s.params.Probe; probe != nil {
-		value = probe(ctx, sessionID, projectDir, projectsRoot)
-	} else {
-		value = s.indexedMtime(ctx, sessionID, projectDir, projectsRoot)
+		value = probe(ctx, sessionID)
 	}
 
 	s.mu.Lock()
@@ -264,83 +265,56 @@ func (s *snapshot) TranscriptMtime(
 	return value
 }
 
-// indexedMtime resolves a transcript through the epoch's listing of the projects
-// root, building that listing on first use. It is the default probe, used when no
-// probe is injected.
-//
-// The listing is built outside the mutex, so two concurrent first lookups for one
-// root may both build it; both are equivalent and the second publish wins, which
-// is the same bounded duplication TranscriptMtime's own comment accepts.
-func (s *snapshot) indexedMtime(
-	ctx context.Context,
-	sessionID, projectDir, projectsRoot string,
-) *libtime.DateTime {
-	root := projectsRoot
-	if root == "" {
-		root = activity.DefaultProjectsRoot()
-	}
-
-	s.mu.Lock()
-	set := s.indices
-	index, ok := set.byRoot[root]
-	s.mu.Unlock()
-	if ok {
-		return index.Mtime(ctx, sessionID, projectDir)
-	}
-
-	built, complete := activity.NewTranscriptIndex(ctx, root)
-
-	s.mu.Lock()
-	switch {
-	case s.indices != set:
-		// A refresh swapped the set while this listing was being built. That
-		// listing predates the refresh, so publishing it would serve stale
-		// verdicts for the whole new epoch — the very thing the reset exists to
-		// prevent. Use whatever the new epoch has already built; when it has
-		// nothing yet, this one call still answers from the pre-refresh listing
-		// rather than rebuilding, which is bounded to a single lookup.
-		if existing := s.indices.byRoot[root]; existing != nil {
-			built = existing
-		}
-	case !complete:
-		// The listing was abandoned part-way. Serve it for this call, but do
-		// not publish it: a truncated listing reads every session it did not
-		// reach as absent, and the snapshot is process-wide, so caching one
-		// would misreport those sessions for every caller until the next
-		// refresh. A single cancelled request is enough to cause it — /api/goals
-		// passes a cancellable per-request context straight down to the probe,
-		// unlike /api/tasks, whose build detaches cancellation.
-	default:
-		// Complete, and still the same epoch: publish it for the rest of the
-		// epoch's lookups, which is what makes them a map hit.
-		set.byRoot[root] = built
-	}
-	s.mu.Unlock()
-
-	return built.Mtime(ctx, sessionID, projectDir)
-}
-
-// RefreshOnce runs one `ps` scan and one live-id read and swaps both in
-// atomically, advancing Generation. A scan failure keeps the previous values
-// and returns the wrapped error without swapping. A live-id read that cannot
-// reach the store keeps the previous live and seen ids, marks them unknown and
-// still swaps the resume ids: "cannot tell" must not be served as "nothing is
-// live".
+// RefreshOnce reads the live ids from claude-wrapper and the attention store
+// and swaps both in atomically, advancing Generation. A live-id read that could
+// not reach the wrapper keeps the previous ids — "cannot tell" must not be
+// served as "nothing is live". A store read that could not reach the store
+// keeps the previous live and seen ids and marks them unknown.
 func (s *snapshot) RefreshOnce(ctx context.Context) error {
-	output, err := s.params.Scanner(ctx)
-	if err != nil {
-		glog.Errorf(
-			"[SessionSnapshot] refresh failed (interval %v): %v",
-			SessionRefreshInterval,
-			err,
-		)
-		return errors.Wrap(ctx, err, "refresh session snapshot")
-	}
-	resumeIDs := session.ParseLiveSessionIDs(output)
+	resumeIDs, liveIDsKnown := s.params.LiveIDs.LiveSessionIDs(ctx)
 	registryListing, liveKnown := s.params.Registry(ctx)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.applyRegistryLocked(registryListing, liveKnown)
+	if liveIDsKnown {
+		s.resumeIDs = append([]string{}, resumeIDs...)
+	}
+	s.refreshedAt = s.params.Clock.Now().Ptr()
+	s.generation++
+	s.readsAtRefresh = s.reads
+	return nil
+}
+
+// SyncRegistry copies the current store listing into the snapshot and advances
+// Generation, without a `ps` scan. It leaves readsAtRefresh alone, so the next
+// timer tick still runs the full refresh a read demanded.
+func (s *snapshot) SyncRegistry(ctx context.Context) {
+	registryListing, liveKnown := s.params.Registry(ctx)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyRegistryLocked(registryListing, liveKnown)
+	s.generation++
+}
+
+// localSeenIDs returns the store-seen ids whose row carried location `local`,
+// sorted so two reads of the same store answer compare equal.
+func localSeenIDs(locations map[string]string) map[string]struct{} {
+	ids := make(map[string]struct{}, len(locations))
+	for id, location := range locations {
+		if id == "" || location != "local" {
+			continue
+		}
+		ids[id] = struct{}{}
+	}
+	return ids
+}
+
+// applyRegistryLocked swaps in one store read. A read that could not reach the
+// store keeps the previous live and seen ids and only marks them unknown. The
+// caller must hold the mutex.
+func (s *snapshot) applyRegistryLocked(registryListing heartbeat.Listing, liveKnown bool) {
 	if liveKnown {
 		registryIDs := make([]string, 0, len(registryListing.Live))
 		registryLocations := make(map[string]string, len(registryListing.Live))
@@ -353,17 +327,9 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 		s.registryIDs = registryIDs
 		s.registryLocations = registryLocations
 		s.seenSessionIDs = append([]string{}, registryListing.SeenIDs...)
+		s.seenLocalIDs = localSeenIDs(registryListing.SeenLocations)
 	}
 	s.liveKnown = liveKnown
-	s.resumeIDs = append([]string{}, resumeIDs...)
-	s.refreshedAt = s.params.Clock.Now().Ptr()
-	// The projects-root listings belong to the epoch that just ended: a
-	// transcript that appeared or vanished must be seen, not served from a
-	// listing taken before the refresh.
-	s.indices = newTranscriptIndexSet()
-	s.generation++
-	s.readsAtRefresh = s.reads
-	return nil
 }
 
 // demanded reports whether the snapshot has been read since the last successful

@@ -185,3 +185,48 @@ func hasString(values []string, needle string) bool {
 	}
 	return false
 }
+
+// completedUntil returns the instant a completed row leaves the Done column,
+// or nil when value carries no parseable date — such a row is hidden rather
+// than guessed at (never fall back to ModifiedDate; see visibleRow).
+//
+// One rule for tasks, goals and topics. A finish value is either a date or a
+// timestamp, and the two need different windows: `vault-cli goal complete`
+// stamps a bare date, which parses to midnight UTC, so an 8h window would drop
+// a goal completed this afternoon the moment it closed. A date therefore stays
+// for its whole local calendar day; a timestamp stays LookbackHours.
+//
+// Date versus timestamp is decided by libtime.DateOrDateTime's own convention
+// (midnight UTC is a date — it serialises as 2006-01-02), the same type
+// vault-cli uses for completed_date, so the board and the writer agree on what
+// a date is. A real timestamp at exactly 00:00:00Z gets the whole-day rule.
+func completedUntil(value string) *time.Time {
+	completedAt := parseFlexibleDate(value)
+	if completedAt == nil {
+		return nil
+	}
+	if isDateOnly(*completedAt) {
+		year, month, day := completedAt.UTC().Date()
+		endOfDay := time.Date(year, month, day+1, 0, 0, 0, 0, time.Local)
+		return &endOfDay
+	}
+	until := completedAt.Add(LookbackHours * time.Hour)
+	return &until
+}
+
+// completedInWindow reports whether a completed row whose finish value is
+// value still belongs in the Done column at now.
+func completedInWindow(value string, now time.Time) bool {
+	until := completedUntil(value)
+	return until != nil && !now.After(*until)
+}
+
+// isDateOnly reports whether t is a date rather than a timestamp. It applies
+// libtime.DateOrDateTime's own rule — exactly midnight UTC is a date, which is
+// why DateOrDateTime renders it as 2006-01-02 — directly on the fields rather
+// than by formatting a string: it runs once per completed row on every board
+// read, and the speed guard lists 100,000 rows. A test pins the two to agree.
+func isDateOnly(t time.Time) bool {
+	u := t.UTC()
+	return u.Hour() == 0 && u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0
+}

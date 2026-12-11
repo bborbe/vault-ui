@@ -6,21 +6,35 @@ package mutations
 
 import (
 	"context"
+	stderrors "errors"
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
+	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
+
+// clearFailure maps a clear error to the response the caller sees: 404 only when
+// the task genuinely does not exist, otherwise 500 carrying the real cause. The
+// distinction is what makes a failed clear diagnosable — a blanket 404 hid every
+// cause behind "Task not found".
+func clearFailure(err error, taskID string) error {
+	if errors.Is(err, storage.ErrNotFound) {
+		return newHTTPError(404, taskNotFound(taskID))
+	}
+	return newHTTPError(500, err.Error())
+}
 
 // taskNotFound is the Python FileNotFoundError text for a missing task.
 func taskNotFound(taskID string) string { return "Task not found: " + taskID }
@@ -111,6 +125,14 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 			500, "vault-cli work-on did not start a claude session: no warnings reported",
 		)
 	}
+	// Start sets `running`: the field the tick reads to decide a session should be
+	// alive here, so a crash or a daemon restart reopens this session. The flag is
+	// deliberately untouched.
+	if setErr := set.FrontmatterSet.Execute(
+		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
+	); setErr != nil {
+		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
+	}
 	return sessionResponse(resolved, script, sessionID, task.Name), nil
 }
 
@@ -134,23 +156,18 @@ func (s *service) JumpTask(ctx context.Context, vault, taskID string, sameOrigin
 	return s.jumpToSession(ctx, task.ClaudeSessionID)
 }
 
-// jumpToSession activates the WezTerm pane the given live session resolves to,
-// on the terms the task, goal and topic jump routes share: the pane is resolved
-// fresh at click time, and the jump credential is read server-side and never
-// reaches the browser.
+// jumpToSession asks claude-wrapper to activate the pane the given live session
+// runs in, on the terms the task, goal and topic jump routes share. The jump is
+// addressed by session id: the wrapper resolves the pane and holds any
+// credential, so neither reaches the browser.
 func (s *service) jumpToSession(ctx context.Context, sessionID string) error {
 	if sessionID == "" {
 		return newHTTPError(409, "no session to jump to")
 	}
-	paneID, found := s.deps.Pane.Resolve(ctx, sessionID)
-	if !found {
-		return newHTTPError(409, "no pane resolves for this session")
-	}
-	token, ok := s.deps.Jump.ReadToken()
-	if !ok {
-		return newHTTPError(503, "jump credential unreadable")
-	}
-	if jumpErr := s.deps.Jump.Perform(ctx, paneID, token); jumpErr != nil {
+	if err := s.deps.Jump.Jump(ctx, sessionID); err != nil {
+		if stderrors.Is(err, pane.ErrNoPane) {
+			return newHTTPError(409, "no pane resolves for this session")
+		}
 		return newHTTPError(502, "jump server unreachable")
 	}
 	return nil
@@ -254,12 +271,12 @@ func (s *service) ResumeTaskCommand(
 func (s *service) terminateLaunch(
 	ctx context.Context, sessionID, itemName string,
 ) (string, bool) {
-	return terminate.TerminateLaunchProcess(ctx, s.deps.Scanner, s.deps.Signaler, sessionID, itemName)
+	return terminate.TerminateLaunchProcess(ctx, s.deps.Terminator, sessionID, itemName)
 }
 
 // terminateResumed SIGTERMs the live claude process pinning sessionID.
 func (s *service) terminateResumed(ctx context.Context, sessionID string) bool {
-	return terminate.TerminateResumedSession(ctx, s.deps.Scanner, s.deps.Signaler, sessionID)
+	return terminate.TerminateResumedSession(ctx, s.deps.Terminator, sessionID)
 }
 
 // Item kinds a session route can address. The take-over helpers take one of
@@ -801,15 +818,19 @@ func (s *service) ClearTaskSession(
 	}
 	write := func(ctx context.Context) error {
 		set := s.opsForVault(resolved)
+		// A clear can fail for many reasons — a refused field, an unreachable
+		// writer, a guard. Only a genuine miss is a 404; everything else carries
+		// its own message. Replacing every cause with "Task not found" is what
+		// made a live clear failure undiagnosable.
 		if clearErr := set.FrontmatterClear.Execute(
 			ctx, resolved.Path, taskID, "claude_session_id",
 		); clearErr != nil {
-			return newHTTPError(404, taskNotFound(taskID))
+			return clearFailure(clearErr, taskID)
 		}
 		if clearErr := set.FrontmatterClear.Execute(
 			ctx, resolved.Path, taskID, "claude_session_started",
 		); clearErr != nil {
-			return newHTTPError(500, clearErr.Error())
+			return clearFailure(clearErr, taskID)
 		}
 		s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
 			ClaudeSessionID: strPtr(""),
@@ -839,13 +860,23 @@ func (s *service) SetTaskSession(
 	}
 	storedValue := req.ClaudeSessionID
 	if !sessionresolver.IsUUID(storedValue) {
-		projectDir := cleanup.DeriveClaudeProjectDir(
-			s.deps.HomeDir, resolved.Path, resolved.SessionProjectDir,
-		)
-		if resolvedID, found := sessionresolver.ResolveSessionID(
-			ctx, storedValue, projectDir, map[string]string{},
-		); found {
-			storedValue = resolvedID
+		if s.deps.LiveNames != nil {
+			names, known := s.deps.LiveNames(ctx)
+			if known {
+				if resolvedID, found := sessionresolver.ResolveSessionID(
+					ctx, storedValue, names,
+				); found {
+					storedValue = resolvedID
+				}
+			}
+		} else {
+			// Without a live-name source the name→UUID lookup cannot run, so the
+			// display name is stored verbatim. Say so rather than dropping it
+			// silently.
+			glog.Warningf(
+				"[Mutations] No live-name source is wired: storing session name %q verbatim",
+				storedValue,
+			)
 		}
 	}
 	// The different-session conflict read stays on the request path, without

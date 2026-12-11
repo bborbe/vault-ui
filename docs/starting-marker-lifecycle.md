@@ -39,10 +39,14 @@ writers that matter here:
   `DELETE /api/goals/{id}/session` clear the marker in lockstep with
   `claude_session_id`.
 - **take-over of a Starting card** — `POST /api/tasks/{id}/take-over` and
-  `POST /api/goals/{id}/take-over` end the in-flight launch turn (SIGTERM to the
-  process resolved from `ps` — the card's session id when a live process pins it,
-  else the `-n <title>` launch row) and then clear the marker themselves. The
-  launch endpoint's own clear runs when its subprocess returns, but that is not
+  `POST /api/goals/{id}/take-over` end the in-flight launch turn (a targeted
+  termination through claude-wrapper's `POST /api/1.0/terminate`, which resolves
+  the card's session id from the harness registry and falls back to the one
+  session registered under the card's title) and then clear the marker
+  themselves. The board runs no `ps` scan and signals no pid of its own: the
+  wrapper owns the registry read and the pid-identity check, and answers
+  `terminated`, `already-gone` or a `refused:` token. The launch endpoint's own
+  clear runs when its subprocess returns, but that is not
   enough for a take-over: the launch may be hung (vault-cli blocks until the turn
   finishes, capped by its 30m `sessionTurnTimeout`), or the marker may be a
   post-restart orphan whose `run_task` coroutine no longer exists. Clearing here

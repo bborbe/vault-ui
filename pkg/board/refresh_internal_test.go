@@ -20,8 +20,9 @@ import (
 // needs the reads to succeed.
 type stubSignals struct{}
 
-func (stubSignals) RegistrySessionIDs(_ context.Context) []string { return nil }
-func (stubSignals) SeenSessionIDs(_ context.Context) []string     { return nil }
+func (stubSignals) RegistrySessionIDs(_ context.Context) []string             { return nil }
+func (stubSignals) SeenSessionIDs(_ context.Context) []string                 { return nil }
+func (stubSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} { return nil }
 func (stubSignals) RegistryLocation(_ context.Context, _ string) string {
 	return ""
 }
@@ -32,7 +33,7 @@ func (stubSignals) ResumeSessionIDs(_ context.Context) []string { return nil }
 // activity date derives from the row's own updated_at.
 type stubProbe struct{}
 
-func (stubProbe) TranscriptMtime(_ context.Context, _, _, _ string) *libtime.DateTime {
+func (stubProbe) TranscriptMtime(_ context.Context, _ string) *libtime.DateTime {
 	return nil
 }
 func (stubProbe) Generation() uint64 { return 0 }
@@ -63,7 +64,6 @@ var _ = Describe("refreshTaskRows", func() {
 			signals:  stubSignals{},
 			sessions: stubProbe{},
 			source:   source,
-			homeDir:  "/nonexistent-home",
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -107,7 +107,6 @@ var _ = Describe("refreshTaskRows", func() {
 			signals:  stubSignals{},
 			sessions: stubProbe{},
 			source:   source,
-			homeDir:  "/nonexistent-home",
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -129,7 +128,6 @@ var _ = Describe("refreshTaskRows", func() {
 			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
 			signals:  stubSignals{},
 			sessions: stubProbe{},
-			homeDir:  "/nonexistent-home",
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{

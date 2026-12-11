@@ -7,6 +7,7 @@ import {
   cardKey,
   columnFor,
   extractJira,
+  formatDeferBadge,
   itemKey,
   matchesAssignee,
   matchesBoardFilters,
@@ -14,6 +15,7 @@ import {
   priorityValue,
   sortCards,
   urgencyTier,
+  writeID,
 } from "./model";
 import { buildSearch, parseSearch } from "./state";
 
@@ -331,6 +333,31 @@ describe("itemKey", () => {
   });
 });
 
+describe("writeID", () => {
+  const card = (obsidian_url?: string) =>
+    ({ id: "9f2c-uuid", obsidian_url }) as unknown as Card;
+
+  it("names the file, so a write resolves with one stat instead of a folder walk", () => {
+    expect(
+      writeID(card("obsidian://open?vault=private-personal&file=25%20Tasks%2FConfirm%20a%20Write.md")),
+    ).toBe("Confirm a Write");
+  });
+
+  it("reads the Go-built link too, which leaves the folder slash unencoded", () => {
+    expect(writeID(card("obsidian://open?vault=private-personal&file=24 Goals/Ship It.md"))).toBe("Ship It");
+  });
+
+  it("takes the last segment when the folder is nested", () => {
+    expect(writeID(card("obsidian://open?vault=v&file=a/b/Nested.md"))).toBe("Nested");
+  });
+
+  it("falls back to the id when the link is missing or unparseable", () => {
+    expect(writeID(card(undefined))).toBe("9f2c-uuid");
+    expect(writeID(card("not a url"))).toBe("9f2c-uuid");
+    expect(writeID(card("obsidian://open?vault=v"))).toBe("9f2c-uuid");
+  });
+});
+
 describe("CARD_CONFIG draggable", () => {
   it("lets every kind start a drag, so the board writes a goal's and a topic's phase too", () => {
     expect(CARD_CONFIG.task.draggable).toBe(true);
@@ -339,7 +366,35 @@ describe("CARD_CONFIG draggable", () => {
   });
 
   it("keeps the per-kind affordances that are not the drag gesture", () => {
-    expect(CARD_CONFIG.topic.menu).toBe(false);
     expect(CARD_CONFIG.topic.detail).toBe(true);
+  });
+
+  it("gives a topic card the same lifecycle menu and assignee affordances as task and goal cards", () => {
+    for (const kind of ["task", "goal", "topic"] as const) {
+      expect(CARD_CONFIG[kind].menu).toBe(true);
+      expect(CARD_CONFIG[kind].assigneeClickable).toBe(true);
+    }
+  });
+});
+
+describe("formatDeferBadge", () => {
+  // Local-time construction keeps this timezone-independent: the helper compares
+  // local calendar days, so a fixed offset string would drift on a far-offset host.
+  const now = new Date(2026, 11, 11, 10, 0, 0);
+  const iso = (d: Date) => d.toISOString();
+
+  it("renders HH:MM for a defer later today", () => {
+    expect(formatDeferBadge(iso(new Date(2026, 11, 11, 18, 0, 0)), now)).toBe("18:00");
+  });
+
+  it("renders YYYY-MM-DD for a defer on any other day", () => {
+    expect(formatDeferBadge(iso(new Date(2026, 11, 12, 9, 30, 0)), now)).toBe("2026-12-12");
+    expect(formatDeferBadge(iso(new Date(2026, 11, 10, 9, 30, 0)), now)).toBe("2026-12-10");
+  });
+
+  it("returns empty for an absent or unparseable date", () => {
+    expect(formatDeferBadge("", now)).toBe("");
+    expect(formatDeferBadge(null, now)).toBe("");
+    expect(formatDeferBadge("not-a-date", now)).toBe("not-a-date");
   });
 });

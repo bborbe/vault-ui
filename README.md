@@ -132,6 +132,10 @@ Moves a task to `phase` and mirrors its `status`. The body carries `phase`
 phases), and `answers` (optional). The write is queued, so the route answers
 **202** before the vault file is touched.
 
+The `todo` → `planning` move is the operator's approval: a successful approval
+records `approved_by` and `approved_at`. No manager gate runs, and no manager is
+recorded.
+
 `answers` is an optional array of `{index, answer}` pairs recording the
 operator's answers to the task's `Open Questions` section, where `index` is the
 1-based position of the item in that section. It is only meaningful on the

@@ -69,8 +69,10 @@ Delivery is in sequence order on one connection.
 - **Stream drop.** Keep the cache and reconnect from the last applied sequence
   with a bounded backoff (1 s doubling to 30 s). A dropped stream marks the board
   unavailable; a successful reopen clears it. A failed full load also marks it
-  unavailable and only a successful load clears that flag, so a transient list
-  failure does not clear the banner over a stale or empty cache.
+  unavailable, and only a successful load clears it. While the stream stays
+  connected, a retry loop re-runs the full load with the same 1 s → 30 s backoff
+  until one succeeds, so the banner clears once vault-api recovers instead of
+  sticking until the stream drops.
 - **Gap.** Resync: `Refresh` the cache, publish `board`, and set the cursor from
   the resync frame (or a fresh cursor read).
 - **Malformed frame.** Reject it, log it, and do not forward it. The cursor does

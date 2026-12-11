@@ -18,9 +18,10 @@ import {
 import type { CardActions } from "./components/Card";
 import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
-import { addWaiting, fail, prune, settle, timeOut, type SyncEntry } from "./syncLog";
+import { addWaiting, fail, LINGER_MS, prune, settle, type SyncEntry } from "./syncLog";
+import { caughtUp, expirePending } from "./pendingWrites";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, itemKey, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor } from "./model";
+import { cardKey, cardTitle, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -101,6 +102,7 @@ export default function App() {
   const [cards, setCards] = useState<CardModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
+  const [sourceStarting, setSourceStarting] = useState(false);
   const [connected, setConnected] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -118,6 +120,11 @@ export default function App() {
   const [syncNow, setSyncNow] = useState(() => Date.now());
 
   const pending = useRef(new Map<string, { fields: Record<string, unknown>; until: number }>());
+  // expired holds writes whose overlay ran out before the server confirmed
+  // them. Under load a write can land after the overlay's TTL; the next read
+  // compares the card against these fields and settles the row if the write
+  // did land, instead of leaving a landed write marked `timed out`.
+  const expired = useRef(new Map<string, { fields: Record<string, unknown>; at: number }>());
   // The event handlers below run outside render, so they read the live filters
   // and rows through refs the effects keep current rather than through a
   // closure the subscription effect captured once.
@@ -171,18 +178,19 @@ export default function App() {
   }, []);
 
   // The sync badge's clock. It runs only while the badge shows something: it
-  // ages the rows, times out a write whose overlay expired without any event or
-  // read noticing (the silently dropped write), and forgets ended rows.
+  // ages the rows, drops a write whose overlay expired without any event or
+  // read noticing (the silently lost echo), and forgets ended rows.
   const syncActive = syncLog.length > 0;
   useEffect(() => {
     if (!syncActive) return;
     const timer = window.setInterval(() => {
       const current = Date.now();
-      for (const [key, entry] of pending.current) {
-        if (entry.until <= current) {
-          pending.current.delete(key);
-          setSyncLog((log) => timeOut(log, key, current));
-        }
+      // An expiry re-reads the board so a write that landed late reconciles.
+      if (expirePending(pending.current, expired.current, current, setSyncLog)) {
+        void loadRef.current();
+      }
+      for (const [key, entry] of expired.current) {
+        if (current - entry.at >= LINGER_MS) expired.current.delete(key);
       }
       setSyncLog((log) => prune(log, current));
       setSyncNow(current);
@@ -191,27 +199,34 @@ export default function App() {
   }, [syncActive]);
 
   // mergePending re-applies every optimistic write onto a freshly fetched list.
-  // An entry the server has caught up with is dropped; an expired one is
-  // dropped so a write that never lands cannot stick forever.
+  // An entry the server has caught up with is dropped — checked before expiry,
+  // so a write that landed late settles rather than lapsing. An expired one
+  // that has not landed is dropped so it cannot stick forever.
   const mergePending = useCallback((viewKind: CardKind, list: CardModel[]) => {
     const merged = list.map((card) => ({ ...card }));
-    pending.current.forEach((entry, key) => {
-      if (entry.until < Date.now()) {
-        pending.current.delete(key);
-        setSyncLog((log) => timeOut(log, key, Date.now()));
-        return;
+    const findCard = (key: string) => merged.find((candidate) => cardKey(viewKind, candidate) === key);
+    expired.current.forEach((entry, key) => {
+      const card = findCard(key);
+      if (card && caughtUp(card, entry.fields)) {
+        expired.current.delete(key);
+        setSyncLog((log) => settle(log, key));
       }
-      const card = merged.find((candidate) => cardKey(viewKind, candidate) === key);
-      if (!card) return;
-      const caughtUp = Object.entries(entry.fields).every(
-        ([field, value]) => (card as unknown as Record<string, unknown>)[field] === value,
-      );
-      if (caughtUp) {
+    });
+    const now = Date.now();
+    pending.current.forEach((entry, key) => {
+      const card = findCard(key);
+      if (card && caughtUp(card, entry.fields)) {
         pending.current.delete(key);
         setSyncLog((log) => settle(log, key));
         return;
       }
-      Object.assign(card, entry.fields);
+      if (entry.until < now) {
+        pending.current.delete(key);
+        expired.current.set(key, { fields: entry.fields, at: now });
+        setSyncLog((log) => settle(log, key));
+        return;
+      }
+      if (card) Object.assign(card, entry.fields);
     });
     return merged;
   }, []);
@@ -256,6 +271,7 @@ export default function App() {
         const status = await api.fetchSourceStatus(signal);
         if (seq !== loadSeq.current) return;
         setSourceUnavailable(status.unavailable);
+        setSourceStarting(Boolean(status.starting));
       } catch {
         // A failing status endpoint is itself an outage; leave the banner as-is.
       }
@@ -339,22 +355,23 @@ export default function App() {
       () => {
         // Prune expired pending entries before gating: a write whose row_changed
         // never arrived must not hold the gate shut forever.
-        const now = Date.now();
-        for (const [key, entry] of pending.current) {
-          if (entry.until <= now) {
-            pending.current.delete(key);
-            setSyncLog((log) => timeOut(log, key, now));
-          }
-        }
+        expirePending(pending.current, expired.current, Date.now(), setSyncLog);
         if (pending.current.size > 0) return;
         void loadRef.current();
       },
       setConnected,
       (failure) => {
-        const key = itemKey(failure.item_kind, failure.vault, failure.task_id);
-        if (!pending.current.delete(key)) refused.current.set(key, Date.now());
-        const failedCard = cardsRef.current?.find((candidate) => cardKey(failure.item_kind, candidate) === key);
-        const failedTitle = failedCard ? cardTitle(failedCard) : failure.task_id;
+        // A mutation route carries the file name (writeID), not the row's UUID,
+        // so the refusal names the file. Resolve it back to the card's key.
+        const named = cardsRef.current?.find(
+          (candidate) =>
+            cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id,
+        );
+        const key = named ? cardKey(failure.item_kind, named) : itemKey(failure.item_kind, failure.vault, failure.task_id);
+        // A refusal for a write whose overlay already expired is that write's
+        // answer, not one racing ahead of a 202 — never park it in `refused`.
+        if (!pending.current.delete(key) && !expired.current.delete(key)) refused.current.set(key, Date.now());
+        const failedTitle = named ? cardTitle(named) : failure.task_id;
         setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
         addToast(`Write failed: ${failure.reason}`, true);
         void loadRef.current();
@@ -376,10 +393,29 @@ export default function App() {
         }
 
         if (row) {
+          const changedKey = cardKey(change.kind, row);
+          // A frame that disagrees with an unsettled write is that write's own
+          // echo arriving late or out of order (the 202 is applied before the
+          // file is written, so two quick toggles can be answered out of
+          // sequence). Applying it would revert the value the operator just
+          // set, so the overlay's fields win and the entry stays until an
+          // agreeing frame or its TTL ends it. An `expired` entry is not
+          // protected: its overlay already ran out, and the frame is the newer
+          // truth.
+          const overlay = pending.current.get(changedKey);
+          let updated = applyRowChange([row], change)[0];
+          if (overlay && !caughtUp(updated, overlay.fields)) {
+            updated = { ...updated, ...overlay.fields } as CardModel;
+          } else {
+            if (overlay) {
+              pending.current.delete(changedKey);
+              setSyncLog((log) => settle(log, changedKey));
+            }
+            expired.current.delete(changedKey);
+          }
           // Gate the row the frame would produce through the same predicate the
           // fetch uses. A row that no longer matches must leave the store, not
           // stay on screen stale.
-          const updated = applyRowChange([row], change)[0];
           if (!matchesBoardFilters(updated, filters)) {
             setCards((current) =>
               current
@@ -388,12 +424,11 @@ export default function App() {
             );
             return;
           }
-          // The server's row is the truth now: drop the pending overlay and
-          // apply the frame.
-          const changedKey = cardKey(change.kind, row);
-          pending.current.delete(changedKey);
-          setSyncLog((log) => settle(log, changedKey));
-          setCards((current) => (current ? applyRowChange(current, change) : current));
+          setCards((current) =>
+            current
+              ? current.map((candidate) => (cardKey(change.kind, candidate) === changedKey ? updated : candidate))
+              : current,
+          );
           return;
         }
 
@@ -419,7 +454,7 @@ export default function App() {
   }, []);
 
   // optimistic renders a queued write at once and holds it as a pending
-  // overlay until a read confirms it.
+  // overlay until a read or frame agrees with it.
   const optimistic = useCallback((viewKind: CardKind, card: CardModel, fields: Record<string, unknown>) => {
     const key = cardKey(viewKind, card);
     const refusedAt = refused.current.get(key);
@@ -428,6 +463,11 @@ export default function App() {
     // keeps the value the file still holds.
     if (refusedAt !== undefined && Date.now() - refusedAt < REFUSAL_RACE_MS) return;
     pending.current.set(key, { fields, until: Date.now() + 30000 });
+    // The badge counts the write until its own echo lands: the 202 means the
+    // write is accepted and queued, but the file has not been rewritten yet, so
+    // the operator still has a pending action to see. The entry leaves on the
+    // agreeing row_changed, a caught-up load, or the overlay's expiry — never
+    // as a failure, which only a write_failed frame reports.
     if (Object.keys(fields).some((field) => WRITE_FIELDS.has(field))) {
       setSyncLog((log) => addWaiting(log, key, cardTitle(card), fields, Date.now()));
     }
@@ -481,7 +521,7 @@ export default function App() {
       if (item.claude_session_id) {
         try {
           if (viewKind === "task") {
-            const data = await api.resumeCommand(id, vault);
+            const data = await api.resumeCommand(writeID(card), vault);
             setSession(data);
             return;
           }
@@ -503,7 +543,10 @@ export default function App() {
       if (viewKind === "task") setLoading(true);
       markStarting(id, true);
       try {
-        const data = await api.runSession(route, id, vault);
+        // The route resolves the page by name, so the launch does not pay the
+        // UUID's directory walk. `id` stays the card's own identity for the
+        // Starting badge and the local state above.
+        const data = await api.runSession(route, writeID(card), vault);
         markStarting(id, false);
         setLoading(false);
         optimistic(viewKind, card, {
@@ -537,7 +580,7 @@ export default function App() {
       const confirmed = await ask<boolean>({ type: "takeover" });
       if (!confirmed) return;
       try {
-        const data = await api.takeOverSession(routeFor(viewKind), id, vaultOf(card));
+        const data = await api.takeOverSession(routeFor(viewKind), writeID(card), vaultOf(card));
         setSession(data);
         addToast(
           data.terminated === false
@@ -571,11 +614,31 @@ export default function App() {
     [addToast],
   );
 
+  // stop asks the wrapper to close the card's session. A closed or stopped
+  // answer means the session is gone: the live state is dropped from the card
+  // at once and the board re-read. A refusal is left to the card's StopControl,
+  // which shows it and offers Close to ask again; a transport failure throws so
+  // the control shows it the same way.
+  const stop = useCallback(
+    async (viewKind: CardKind, card: CardModel): Promise<api.StopResponse> => {
+      const id = (card as { id: string }).id;
+      if (id.startsWith("-")) throw new Error("Invalid id");
+      const result = await api.stopSession(routeFor(viewKind), id, vaultOf(card));
+      if (result.result === "closed" || result.result === "stopped") {
+        optimistic(viewKind, card, { session_state: null });
+        addToast(result.result === "closed" ? "Session closed" : "No live session — marked stopped");
+        void loadRef.current();
+      }
+      return result;
+    },
+    [addToast, optimistic],
+  );
+
   const toggleFlag = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const current = Boolean((card as { flag?: boolean }).flag);
       try {
-        const result = await api.updateFlag(routeFor(viewKind), (card as { id: string }).id, !current, vaultOf(card));
+        const result = await api.updateFlag(routeFor(viewKind), writeID(card), !current, vaultOf(card));
         optimistic(viewKind, card, { flag: result.flag });
       } catch (err) {
         addToast((err as Error).message, true);
@@ -586,9 +649,8 @@ export default function App() {
 
   const assign = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
-      if (viewKind === "topic") return;
       try {
-        const result = await api.assignToMe(routeFor(viewKind) as "tasks" | "goals", (card as { id: string }).id, vaultOf(card));
+        const result = await api.assignToMe(routeFor(viewKind), writeID(card), vaultOf(card));
         optimistic(viewKind, card, { assignee: result.assignee });
       } catch (err) {
         addToast((err as Error).message, true);
@@ -652,7 +714,7 @@ export default function App() {
 
   const patchStatus = useCallback(
     async (
-      viewKind: "task" | "goal",
+      viewKind: CardKind,
       card: CardModel,
       status: string,
       message: string,
@@ -660,8 +722,8 @@ export default function App() {
     ) => {
       try {
         const result = await api.updateStatus(
-          routeFor(viewKind) as "tasks" | "goals",
-          (card as { id: string }).id,
+          routeFor(viewKind),
+          writeID(card),
           status,
           vaultOf(card),
           closeOut ? { reason: closeOut.reason, gate_successor: closeOut.gate_successor } : undefined,
@@ -681,7 +743,7 @@ export default function App() {
       try {
         const data = await api.executeCommand(
           "tasks",
-          (card as { id: string }).id,
+          writeID(card),
           action === "complete_task" ? "complete-task" : "defer-task",
           vaultOf(card),
         );
@@ -708,9 +770,8 @@ export default function App() {
       setMenu(null);
       switch (action) {
         case "clear_session": {
-          if (viewKind === "topic") return;
           try {
-            await api.clearSession(routeFor(viewKind) as "tasks" | "goals", (card as { id: string }).id, vaultOf(card));
+            await api.clearSession(routeFor(viewKind), writeID(card), vaultOf(card));
             optimistic(viewKind, card, { claude_session_id: null, claude_session_started: null });
           } catch (err) {
             addToast((err as Error).message, true);
@@ -722,7 +783,7 @@ export default function App() {
           try {
             await api.executeCommand(
               "goals",
-              (card as { id: string }).id,
+              writeID(card),
               action === "complete_goal" ? "complete-goal" : "defer-goal",
               vaultOf(card),
             );
@@ -733,16 +794,33 @@ export default function App() {
           }
           return;
         }
+        case "complete_topic":
+        case "defer_topic": {
+          try {
+            await api.executeCommand(
+              "topics",
+              writeID(card),
+              action === "complete_topic" ? "complete-topic" : "defer-topic",
+              vaultOf(card),
+            );
+            addToast(action === "complete_topic" ? "Topic completed" : "Topic deferred to tomorrow");
+            void loadRef.current();
+          } catch (err) {
+            addToast((err as Error).message, true);
+          }
+          return;
+        }
         case "abort_goal":
+        case "abort_topic":
         case "abort_task": {
-          const verbKind = action === "abort_goal" ? "goal" : "task";
+          const verbKind = action === "abort_goal" ? "goal" : action === "abort_topic" ? "topic" : "task";
           const closeOut = await ask<ReasonResult | null>({ type: "reason", kind: verbKind, verb: "abort" });
           if (closeOut === null) return;
           await patchStatus(
             verbKind,
             card,
             "aborted",
-            verbKind === "goal" ? "Goal aborted" : "Task aborted",
+            `${kindLabel(verbKind)} aborted`,
             closeOut,
           );
           return;
@@ -752,6 +830,12 @@ export default function App() {
           return;
         case "resume_goal":
           await patchStatus("goal", card, "in_progress", "Goal resumed");
+          return;
+        case "hold_topic":
+          await patchStatus("topic", card, "hold", "Topic on hold");
+          return;
+        case "resume_topic":
+          await patchStatus("topic", card, "in_progress", "Topic resumed");
           return;
         case "hold_task":
           await patchStatus("task", card, "hold", "Task on hold");
@@ -790,7 +874,7 @@ export default function App() {
         answers = approval.answers;
       }
       try {
-        const result = await api.updatePhase(routeFor(kind), itemID, phase, vaultOf(card), answers);
+        const result = await api.updatePhase(routeFor(kind), writeID(card), phase, vaultOf(card), answers);
         optimistic(kind, card, { phase: result.phase });
       } catch (err) {
         addToast((err as Error).message, true);
@@ -824,8 +908,9 @@ export default function App() {
       onDetail: (viewKind, card) => void openTopic(viewKind, card),
       onBlocker: navigateToBlocker,
       onTakeOver: (viewKind, card) => void takeOver(viewKind, card),
+      onStop: (viewKind, card) => stop(viewKind, card),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, runCard, takeOver, toggleFlag],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
   );
 
   const noSource =
@@ -860,10 +945,17 @@ export default function App() {
     <>
       <div
         id="vault-api-unavailable"
-        className={`banner${sourceUnavailable ? "" : " hidden"}`}
+        className={`banner${sourceUnavailable && !sourceStarting ? "" : " hidden"}`}
         data-testid="vault-api-unavailable"
       >
         vault-api unavailable — showing last-known data
+      </div>
+      <div
+        id="vault-api-starting"
+        className={`banner banner-starting${sourceUnavailable && sourceStarting ? "" : " hidden"}`}
+        data-testid="vault-api-starting"
+      >
+        vault-api starting — building its index, showing last-known data
       </div>
       <div id="vault-no-source" className={`banner${noSource ? "" : " hidden"}`} data-testid="vault-no-source">
         {unserved.length === 1

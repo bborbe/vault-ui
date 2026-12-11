@@ -154,4 +154,75 @@ var _ = Describe("Source.ApplyRowChange", func() {
 		Expect(source.Tasks("Personal")).To(BeEmpty())
 		Expect(source.Revision("Personal")).To(Equal(before))
 	})
+
+	// vault-api reports the page name in the envelope's id at create and the
+	// task_identifier UUID in the item, so the same file arrives under different
+	// ids. The cache must resolve every shape to the one cached row.
+	const uuidID = "7c4e1b02-9a6d-4f3e-8b21-5d0f6a2c9e47"
+
+	taskRow := func(status string, flag bool) json.RawMessage {
+		item, err := json.Marshal(Task{
+			ID: uuidID, Title: "The Task", Path: "25 Tasks/The Task.md",
+			Vault: "personal", Status: status, Flag: flag,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return item
+	}
+
+	It("keeps one row when the envelope id is the slug and the item carries the UUID", func() {
+		Expect(apply(RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: "the-task",
+			Path: "25 Tasks/The Task.md", Item: taskRow("todo", false),
+		})).To(Succeed())
+		Expect(apply(RowChange{
+			Seq: 2, Vault: "personal", Kind: KindTask, ID: uuidID,
+			Path: "25 Tasks/The Task.md", Item: taskRow("todo", true),
+		})).To(Succeed())
+
+		tasks := source.Tasks("Personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].Flag).To(BeTrue())
+	})
+
+	It("keeps one row when the envelope id is the title and the item carries the UUID", func() {
+		Expect(apply(RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: "The Task",
+			Path: "25 Tasks/The Task.md", Item: taskRow("todo", false),
+		})).To(Succeed())
+		Expect(apply(RowChange{
+			Seq: 2, Vault: "personal", Kind: KindTask, ID: "The Task",
+			Path: "25 Tasks/The Task.md", Item: taskRow("in_progress", false),
+		})).To(Succeed())
+
+		tasks := source.Tasks("Personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].Status).To(Equal("in_progress"))
+	})
+
+	It("keeps one row when the UUID arrives first and a title-keyed event follows", func() {
+		Expect(apply(RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: uuidID,
+			Path: "25 Tasks/The Task.md", Item: taskRow("todo", false),
+		})).To(Succeed())
+		Expect(apply(RowChange{
+			Seq: 2, Vault: "personal", Kind: KindTask, ID: "The Task",
+			Path: "25 Tasks/The Task.md", Item: taskRow("todo", true),
+		})).To(Succeed())
+
+		tasks := source.Tasks("Personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].Flag).To(BeTrue())
+	})
+
+	It("drops a row by the envelope path when the delete frame carries no item", func() {
+		Expect(apply(RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: "the-task",
+			Path: "25 Tasks/The Task.md", Item: taskRow("todo", false),
+		})).To(Succeed())
+		Expect(apply(RowChange{
+			Seq: 2, Vault: "personal", Kind: KindTask, ID: "the-task",
+			Path: "25 Tasks/The Task.md", Deleted: true,
+		})).To(Succeed())
+		Expect(source.Tasks("Personal")).To(BeEmpty())
+	})
 })

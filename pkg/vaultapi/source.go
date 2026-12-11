@@ -68,6 +68,7 @@ type Source struct {
 	// either, so a stream reconnect cannot clear the banner while the cache
 	// still holds a failed load's last-good rows.
 	unavailable bool
+	starting    bool
 	streamDown  bool
 
 	// pending lays board writes vault-api has not reflected yet over the
@@ -195,8 +196,8 @@ func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 	pageChanged := true
 	switch change.Kind {
 	case KindTask:
-		existing, found := findTask(s.tasks, change.Vault, change.ID)
-		s.tasks = dropTask(s.tasks, change.Vault, change.ID)
+		existing, found := findTask(s.tasks, change.Vault, change, task)
+		s.tasks = dropTask(s.tasks, change.Vault, change, task)
 		if !change.Deleted && s.taskInPolledSet(task) {
 			s.tasks = append(s.tasks, task)
 		}
@@ -221,14 +222,38 @@ func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 	return nil
 }
 
-// findTask returns the cached task matching vault and id.
-func findTask(tasks []Task, vault, id string) (Task, bool) {
+// findTask returns the cached task the change addresses.
+func findTask(tasks []Task, vault string, change RowChange, item Task) (Task, bool) {
 	for _, t := range tasks {
-		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+		if matchesVault(t.Vault, vault) && taskChangeMatches(t, change, item) {
 			return t, true
 		}
 	}
 	return Task{}, false
+}
+
+// taskChangeMatches reports whether a cached task row is the one the change
+// addresses. A row is identified by its path, its task_identifier id and its
+// title; the envelope id is whichever of those the emitting write carried — the
+// page name at create, the task_identifier once stamped — so it is compared
+// against all three rather than trusted as the cache key. When both sides name
+// a path, the path decides: two rows can share a title but not a path.
+func taskChangeMatches(t Task, change RowChange, item Task) bool {
+	for _, p := range []string{item.Path, change.Path} {
+		if p == "" {
+			continue
+		}
+		if t.Path != "" {
+			return t.Path == p
+		}
+		break
+	}
+	for _, key := range []string{change.ID, item.ID, item.Title} {
+		if key != "" && (t.Path == key || t.ID == key || t.Title == key) {
+			return true
+		}
+	}
+	return false
 }
 
 // taskPageChanged reports whether the page-derived fields of two task rows
@@ -258,11 +283,26 @@ func (s *Source) taskInPolledSet(t Task) bool {
 	if err != nil {
 		return true
 	}
+	return !updated.Before(s.completedSince(s.clock.Now().UTC().Time()))
+}
+
+// completedSince is the earliest update time a completed task may carry and
+// still be polled. It is the earlier of now minus the lookback and the start of
+// the local day: the board keeps a task whose completed_date is a bare date for
+// that whole calendar day, so the poll must not drop it after the lookback
+// alone — a task closed at 09:00 would otherwise vanish at 17:00.
+func (s *Source) completedSince(now time.Time) time.Time {
 	lookback := s.completedLookback
 	if lookback == 0 {
 		lookback = 8 * time.Hour
 	}
-	return !updated.Before(s.clock.Now().UTC().Time().Add(-lookback))
+	since := now.Add(-lookback)
+	local := now.In(time.Local)
+	startOfDay := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
+	if startOfDay.Before(since) {
+		return startOfDay
+	}
+	return since
 }
 
 // bumpRevisionLocked advances the named vault's page or session revision and
@@ -282,12 +322,12 @@ func (s *Source) bumpRevisionLocked(vault string, pageChanged bool) {
 	rv.present = true
 }
 
-// dropTask returns a copy of tasks without the row matching vault and id. It
+// dropTask returns a copy of tasks without the row the change addresses. It
 // never mutates the input: a reader may hold the published slice.
-func dropTask(tasks []Task, vault, id string) []Task {
+func dropTask(tasks []Task, vault string, change RowChange, item Task) []Task {
 	out := make([]Task, 0, len(tasks))
 	for _, t := range tasks {
-		if matchesVault(t.Vault, vault) && taskIdentity(t) == id {
+		if matchesVault(t.Vault, vault) && taskChangeMatches(t, change, item) {
 			continue
 		}
 		out = append(out, t)
@@ -345,10 +385,6 @@ func (s *Source) poll(ctx context.Context) error {
 	defer s.refreshMu.Unlock()
 
 	now := s.clock.Now().UTC().Time()
-	lookback := s.completedLookback
-	if lookback == 0 {
-		lookback = 8 * time.Hour
-	}
 
 	// The board shows the open statuses plus recently completed tasks. Two
 	// filtered queries fetch exactly those; the unfiltered corpus is 35 MB and
@@ -358,19 +394,19 @@ func (s *Source) poll(ctx context.Context) error {
 	envelope, err := s.client.ListTaskEnvelope(ctx, reqURL)
 	if err != nil {
 		glog.Warningf("vault-api poll tasks: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll tasks")
 	}
 
 	completedURL := url.Values{
 		"status":        {"completed"},
-		"updated_since": {now.Add(-lookback).UTC().Format(time.RFC3339)},
+		"updated_since": {s.completedSince(now).UTC().Format(time.RFC3339)},
 	}
 	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", completedURL.Encode())
 	completed, err := s.client.ListTaskEnvelope(ctx, completedURL)
 	if err != nil {
 		glog.Warningf("vault-api poll completed tasks: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll completed tasks")
 	}
 
@@ -379,13 +415,13 @@ func (s *Source) poll(ctx context.Context) error {
 	goals, err := s.client.ListGoals(ctx)
 	if err != nil {
 		glog.Warningf("vault-api poll goals: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll goals")
 	}
 	topics, err := s.client.ListTopics(ctx)
 	if err != nil {
 		glog.Warningf("vault-api poll topics: %v", err)
-		s.setUnavailable(true)
+		s.setLoadFailed(err)
 		return errors.Wrap(ctx, err, "poll topics")
 	}
 	hashes := hashVaults(tasks, goals, topics)
@@ -395,6 +431,7 @@ func (s *Source) poll(ctx context.Context) error {
 	s.vaults = vaults
 	s.loaded = true
 	s.unavailable = false
+	s.starting = false
 	s.advanceRevisionsLocked(hashes)
 	s.mu.Unlock()
 	return nil
@@ -407,11 +444,38 @@ func (s *Source) setUnavailable(unavailable bool) {
 	s.mu.Unlock()
 }
 
+// setLoadFailed records a failed full load, and whether the failure was
+// vault-api still booting rather than an outage.
+func (s *Source) setLoadFailed(err error) {
+	s.mu.Lock()
+	s.unavailable = true
+	s.starting = IsStarting(err)
+	s.mu.Unlock()
+}
+
+// Starting reports whether the source is unavailable only because vault-api is
+// still building its first index — the frontend then shows "starting", not
+// "unavailable".
+func (s *Source) Starting() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unavailable && s.starting
+}
+
 // setStreamDown records whether the event stream is currently disconnected.
 func (s *Source) setStreamDown(down bool) {
 	s.mu.Lock()
 	s.streamDown = down
 	s.mu.Unlock()
+}
+
+// loadFailed reports whether the last full load failed, ignoring the stream
+// state. The EventStream's load-retry loop keys on this: a stream outage is the
+// reconnect loop's concern, not this flag's.
+func (s *Source) loadFailed() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unavailable
 }
 
 // Unavailable reports whether the event stream is disconnected or the last full

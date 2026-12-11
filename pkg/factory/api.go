@@ -22,8 +22,10 @@ import (
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
+	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/board"
 	"github.com/bborbe/vault-ui/pkg/events"
+	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/handler"
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
@@ -36,9 +38,12 @@ import (
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 	"github.com/bborbe/vault-ui/pkg/sessionstate"
+	"github.com/bborbe/vault-ui/pkg/standdown"
+	"github.com/bborbe/vault-ui/pkg/stop"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/websocket"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // defaultAPIListen is the production API listen address.
@@ -60,14 +65,13 @@ func (p *vaultProvider) Vaults(ctx context.Context) ([]board.Vault, error) {
 	vaults := make([]board.Vault, 0, len(cfg.Vaults))
 	for _, vault := range cfg.Vaults {
 		vaults = append(vaults, board.Vault{
-			Name:              vault.Name,
-			VaultName:         vault.VaultName,
-			Path:              vault.Path,
-			TasksFolder:       vault.TasksFolder,
-			GoalsFolder:       vault.GoalsFolder,
-			TopicsFolder:      vault.TopicsFolder,
-			ClaudeScript:      vault.ClaudeScript,
-			SessionProjectDir: vault.SessionProjectDir,
+			Name:         vault.Name,
+			VaultName:    vault.VaultName,
+			Path:         vault.Path,
+			TasksFolder:  vault.TasksFolder,
+			GoalsFolder:  vault.GoalsFolder,
+			TopicsFolder: vault.TopicsFolder,
+			ClaudeScript: vault.ClaudeScript,
 		})
 	}
 	return vaults, nil
@@ -94,20 +98,17 @@ func (opsProvider) TopicShow(vault board.Vault) ops.EntityShowOperation {
 	return ops.NewTopicShowOperation(storage.NewTopicStorage(vault.StorageConfig()))
 }
 
-// CreatePaneResolver returns the Go pane resolver: the session registry under
-// homeDir matched against the WezTerm pane titles.
-//
-// The registry is read here for the session NAME — the bridge from a session id
-// to the WezTerm pane title it runs under — never to decide liveness. That
-// decision is the board's, and it reads the attention store (CreateHeartbeatStore).
-// The store carries no session name, so this site keeps the registry directory.
-func CreatePaneResolver(homeDir string) pane.Resolver {
-	return pane.NewResolver(pane.ResolverParams{
-		HomeDir:     homeDir,
-		BundleDir:   pane.DefaultWeztermBundleDir,
-		RegistryDir: filepath.Join(homeDir, ".claude", "sessions"),
-		Timeout:     pane.DefaultResolveTimeout,
-	})
+// CreateWrapperClient returns the claude-wrapper client every session-state
+// reader shares. The base URL comes from CLAUDE_WRAPPER_URL, defaulting to
+// wrapperapi.DefaultBaseURL.
+func CreateWrapperClient() wrapperapi.Client {
+	return wrapperapi.NewClient(wrapperapi.ConfigFromEnv(), nil)
+}
+
+// CreatePaneResolver returns the pane resolver: a live session id is resolved
+// through claude-wrapper's pane endpoint.
+func CreatePaneResolver(client wrapperapi.Client) pane.Resolver {
+	return pane.NewWrapperResolver(client)
 }
 
 // CreateHeartbeatStore returns the attention-controller session-heartbeat store
@@ -127,6 +128,21 @@ func CreateHolds(manager websocket.ConnectionManager) openable.Holds {
 	return openable.NewHolds(openable.HoldsParams{
 		Client:  openable.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
 		Clock:   libtime.NewCurrentDateTime(),
+		Changed: func() { manager.Broadcast(websocket.SourceChangedFrame()) },
+	})
+}
+
+// CreateFlaggedStates returns the claude-wrapper flagged-state store the board
+// reads each flagged card's verdict from. The base URL comes from
+// CLAUDE_WRAPPER_URL, defaulting to flaggedstate.DefaultBaseURL
+// (http://localhost:18090). Interval stays zero so the store uses
+// flaggedstate.DefaultInterval, the same period as openable's read. A change in
+// the state set pushes a source_changed frame so an open board re-reads. Its Run
+// must run in main's run group; a wrapper that is down yields no states, never
+// an error.
+func CreateFlaggedStates(manager websocket.ConnectionManager) flaggedstate.States {
+	return flaggedstate.NewStates(flaggedstate.StatesParams{
+		Client:  flaggedstate.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
 		Changed: func() { manager.Broadcast(websocket.SourceChangedFrame()) },
 	})
 }
@@ -171,14 +187,15 @@ func CreateStaticFS(dist fs.FS) fs.FS {
 // CreateAPIHandler builds the :8000 API router. locks is the process-wide
 // per-(vault, item) session-lock registry; it is passed in rather than created
 // here so the cleanup sweep's re-bind write joins the API's own critical
-// section.
+// section. holds supplies each flagged card's hold reason and flaggedStates its
+// wrapper verdict; both are nil-safe (a nil lookup leaves the field null).
 func CreateAPIHandler(
 	loader config.Loader,
 	configPath string,
+	client wrapperapi.Client,
 	paneResolver pane.Resolver,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
-	homeDir string,
 	readiness vaultui.Readiness,
 	manager websocket.ConnectionManager,
 	hub *events.Hub,
@@ -186,6 +203,7 @@ func CreateAPIHandler(
 	writeQueue queue.Queue,
 	vaultSource *vaultapi.Source,
 	holds openable.Lookup,
+	flaggedStates flaggedstate.Lookup,
 	dist fs.FS,
 ) http.Handler {
 	// The startup serving proof: the board reads from this origin. Required by
@@ -205,10 +223,13 @@ func CreateAPIHandler(
 		// board uses it to stamp each live card's jump_pane. Left nil, the field is
 		// always null, the frontend renders no jump control on any card, and every
 		// test still passes — so this line is what makes the feature real.
-		Panes:   paneResolver,
-		Source:  vaultSource,
-		HomeDir: homeDir,
-		Holds:   holds,
+		Panes:  paneResolver,
+		Source: vaultSource,
+		// Left nil, every card reads not stopped and every test still passes —
+		// this line is what makes a stopped-but-live card show after a reload.
+		StandDown:     standdown.NewOrder(),
+		Holds:         holds,
+		FlaggedStates: flaggedStates,
 		// A warm read no longer blocks on its rebuild, so a background rebuild
 		// that publishes new rows must wake the open board itself. It goes
 		// through the same broadcast as the vault-api source-change callback, so
@@ -217,13 +238,14 @@ func CreateAPIHandler(
 		OnPublish: CreateSourceChangeBroadcaster(manager),
 	})
 	mutationsService := CreateMutationService(
-		loader, configPath, launches, locks, homeDir,
-		paneResolver, CreateMutationPublisher(manager, hub), writeQueue,
+		loader, configPath, launches, locks, client,
+		CreateMutationPublisher(manager, hub), writeQueue,
 		vaultSource, vaultSource,
 	)
 	pages := pageview.NewServiceWithHolds(vaults, vaultSource.Client(), holds)
 	return handler.CreateHTTPRouter(
 		service, mutationsService, CreateStaticFS(dist), hub, pages,
+		stop.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
 	)
 }
 
@@ -306,24 +328,26 @@ func CreateSessionState() sessionstate.State {
 
 // CreateSessionSnapshot returns the process-wide session snapshot the board
 // reads session-derived fields from. Its Run must run in main's run group.
-func CreateSessionSnapshot(state sessionstate.State) sessionsnapshot.Snapshot {
+//
+// Both session-state inputs come from claude-wrapper: the live ids from its
+// liveness endpoint and the transcript mtime from its activity endpoint. There
+// is no local transcript fallback — vault-ui holds no harness path at all.
+func CreateSessionSnapshot(
+	state sessionstate.State,
+	client wrapperapi.Client,
+) sessionsnapshot.Snapshot {
 	return sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
 		Registry: func(ctx context.Context) (heartbeat.Listing, bool) {
 			return heartbeat.Listing{
-				Live:    state.Sessions(ctx),
-				SeenIDs: state.SeenIDs(ctx),
+				Live:          state.Sessions(ctx),
+				SeenIDs:       state.SeenIDs(ctx),
+				SeenLocations: state.SeenLocations(ctx),
 			}, state.LiveIDsKnown()
 		},
-		Scanner: session.NewPSScanner("-axww", "-o", "args="),
-		// Probe is deliberately left nil. A nil probe selects the snapshot's own
-		// per-epoch listing of the projects root, which is the whole point: the
-		// board's per-session resolution used to run a filepath.Glob that
-		// re-read that root, and every directory under it, once per session —
-		// measured at 81 % of the process's CPU. Injecting
-		// activity.TranscriptMtime here silently restores exactly that cost,
-		// because a non-nil probe takes precedence over the index.
-		Clock:  libtime.NewCurrentDateTime(),
-		Waiter: libtime.NewWaiterDuration(),
+		LiveIDs: session.NewWrapperLiveIDs(client),
+		Probe:   activity.NewWrapperProbe(client),
+		Clock:   libtime.NewCurrentDateTime(),
+		Waiter:  libtime.NewWaiterDuration(),
 	})
 }
 
@@ -335,10 +359,17 @@ func CreateSessionSnapshot(state sessionstate.State) sessionsnapshot.Snapshot {
 // interval is the poll period between two reads; a non-positive value falls back
 // to sessionstate.DefaultRescanInterval. It is a parameter so a test can drive
 // the poll without waiting a minute.
+//
+// snapshot is the session snapshot the board classifies from. A change syncs
+// the store listing into it before the frame is pushed: the frame makes the
+// browser re-read, and a read served from a snapshot that still predates the
+// change renders a just-resumed session as quiet (`▶ Resume`) — with no later
+// frame to correct it once the snapshot's own timer catches up.
 func CreateSessionStateWatcher(
 	loader config.Loader,
 	manager websocket.ConnectionManager,
 	state sessionstate.State,
+	snapshot sessionsnapshot.Snapshot,
 	store heartbeat.Store,
 	interval time.Duration,
 ) run.Func {
@@ -349,10 +380,14 @@ func CreateSessionStateWatcher(
 		}
 		names := sessionStateVaultNames(vaults)
 		glog.V(2).Infof("starting session state watcher for %d vaults", len(names))
+		broadcast := sessionRefreshBroadcaster(manager, names)
 		return sessionstate.NewWatcher(sessionstate.WatchParams{
-			State:    state,
-			Read:     store.LiveSessions,
-			Changed:  sessionRefreshBroadcaster(manager, names),
+			State: state,
+			Read:  store.LiveSessions,
+			Changed: func() {
+				snapshot.SyncRegistry(ctx)
+				broadcast()
+			},
 			Interval: interval,
 		}).Run(ctx)
 	}

@@ -257,6 +257,82 @@ describe("App", () => {
       await waitFor(() => expect(taskReads()).toBeGreaterThan(before));
     });
 
+    it("counts the write on its own 202 until its agreeing echo arrives", async () => {
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
+      // The 202 queues the write; the badge counts it until the file's own
+      // row_changed reports the written value.
+      expect(await screen.findByTestId("sync-badge")).toHaveTextContent("1");
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            flag: true,
+          },
+        }),
+      );
+      await waitFor(() => expect(screen.queryByTestId("sync-badge")).toBeNull());
+    });
+
+    it("sends the page's file name on the write, not its UUID", async () => {
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      await screen.findByTitle(/^Unflag/);
+
+      const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PATCH");
+      // The card's obsidian_url names `25 Tasks/Migrate.md`, so the route
+      // carries `Migrate` — a name vault-cli resolves with one stat, where the
+      // `t-1` UUID would miss and read every file in the folder.
+      expect(String(patch?.[0])).toContain("/api/tasks/Migrate/flag");
+    });
+
+    it("keeps the operator's value when a stale row_changed arrives for it", async () => {
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
+
+      const frame = (flag: boolean, seq: number) =>
+        JSON.stringify({
+          seq,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            flag,
+          },
+        });
+
+      // An echo from an earlier write: the file it read still held flag=false.
+      FakeEventSource.current!.emit("row_changed", frame(false, 3));
+      await act(async () => undefined);
+      expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
+
+      // The agreeing frame ends the overlay and the server's row wins.
+      FakeEventSource.current!.emit("row_changed", frame(true, 4));
+      await act(async () => undefined);
+      expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
+    });
+
     it("patches one row from a row_changed without re-reading the view", async () => {
       render(<App />);
       await screen.findByRole("link", { name: /Migrate the board/ });
@@ -275,7 +351,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: false,
           item: {
             id: "t-1",
@@ -311,7 +387,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: true,
         }),
       );
@@ -343,7 +419,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: true,
         }),
       );
@@ -392,7 +468,7 @@ describe("App", () => {
           vault: "private-personal",
           kind: "task",
           id: "t-1",
-          path: "25 Tasks/t-1.md",
+          path: "25 Tasks/Migrate.md",
           deleted: false,
           item: {
             id: "t-1",
@@ -449,6 +525,28 @@ describe("App", () => {
       render(<App />);
       await screen.findByRole("link", { name: /Migrate the board/ });
       expect(screen.getByTestId("vault-api-unavailable")).not.toHaveClass("hidden");
+      expect(screen.getByTestId("vault-api-starting")).toHaveClass("hidden");
+    });
+  });
+
+  describe("with vault-api starting", () => {
+    beforeEach(() => {
+      vi.stubGlobal(
+        "fetch",
+        routeMock({
+          "/api/tasks": tasks,
+          "/api/source-status": { unavailable: true, starting: true },
+          "/api/vaults": [{ name: "private-personal", source: true }],
+          "/api/assignees": { named: [], has_unassigned: false },
+        }),
+      );
+    });
+
+    it("shows the starting banner instead of the outage banner", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      expect(screen.getByTestId("vault-api-starting")).not.toHaveClass("hidden");
+      expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
     });
   });
 });
@@ -512,10 +610,10 @@ describe("dragging a goal card", () => {
 
     await waitFor(() => {
       expect(
-        calls.some((call) => call.method === "PATCH" && call.url.startsWith("/api/goals/g-1/phase")),
+        calls.some((call) => call.method === "PATCH" && call.url.startsWith("/api/goals/Ship/phase")),
       ).toBe(true);
     });
-    expect(calls.some((call) => call.url.startsWith("/api/tasks/g-1/phase"))).toBe(false);
+    expect(calls.some((call) => call.url.startsWith("/api/tasks/Ship/phase"))).toBe(false);
   });
 });
 
@@ -573,7 +671,7 @@ describe("rejecting a drop the board cannot honour", () => {
 });
 
 describe("the sync badge", () => {
-  it("counts a flag write the server has not confirmed and lists it on hover", async () => {
+  it("counts the accepted write and lists it while its echo is outstanding", async () => {
     window.history.replaceState({}, "", "/");
     window.localStorage.clear();
     vi.stubGlobal(
@@ -582,7 +680,7 @@ describe("the sync badge", () => {
         const method = init?.method ?? "GET";
         const body = (value: unknown) =>
           Promise.resolve({ ok: true, status: 202, json: async () => value });
-        if (String(url).startsWith("/api/tasks/t-1/flag") && method === "PATCH") {
+        if (String(url).startsWith("/api/tasks/Migrate/flag") && method === "PATCH") {
           return body({ flag: true });
         }
         if (String(url).startsWith("/api/tasks")) return body(tasks);
@@ -600,6 +698,8 @@ describe("the sync badge", () => {
     const flagButton = (title.closest(".task-card") as HTMLElement).querySelector(".flag-btn") as HTMLElement;
     fireEvent.click(flagButton);
 
+    // The 202 queues the write: the badge counts it and the hover list names
+    // the card and field until the file's own echo lands.
     const badge = await screen.findByTestId("sync-badge");
     expect(badge).toHaveTextContent("1");
     expect(badge).toHaveClass("sync-ok");

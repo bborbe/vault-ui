@@ -13,7 +13,6 @@ import (
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/events"
@@ -70,7 +69,8 @@ func execute(ctx context.Context) error {
 	}
 	configPath := factory.CreateVaultUIConfigPath(homeDir)
 
-	paneResolver := factory.CreatePaneResolver(homeDir)
+	wrapperClient := factory.CreateWrapperClient()
+	paneResolver := factory.CreatePaneResolver(wrapperClient)
 	launches := launchregistry.NewRegistry()
 	// One session-lock registry for the process: the API's set_task_session and
 	// the cleanup sweep's re-bind write must share it to share the critical
@@ -81,17 +81,17 @@ func execute(ctx context.Context) error {
 	// is handed to anything that publishes.
 	manager := factory.CreateNotifyingManager(factory.CreateConnectionManager(), hub)
 	sessionState := factory.CreateSessionState()
-	sessionSnapshot := factory.CreateSessionSnapshot(sessionState)
+	sessionSnapshot := factory.CreateSessionSnapshot(sessionState, wrapperClient)
 	heartbeatStore := factory.CreateHeartbeatStore()
 	writeQueue := factory.CreateWriteQueue()
-	vaultSource := vaultapi.NewSource(
-		vaultapi.New(vaultapi.ConfigFromEnv()), libtime.NewCurrentDateTime(),
-	)
+	client := vaultapi.New(vaultapi.ConfigFromEnv())
+	vaultSource := vaultapi.NewSource(client, libtime.NewCurrentDateTime())
 	// The EventStream performs the initial load and publishes the board wake-up
 	// on resync, so the source has no onChange callback: wiring one here would
 	// emit a second `board` per resync.
 	eventStream := factory.CreateEventStream(vaultSource, hub)
 	holds := factory.CreateHolds(manager)
+	flaggedStates := factory.CreateFlaggedStates(manager)
 	// The embedded React build is the served page; `make build` refreshes it
 	// before the binary is linked, so the bytes are always the current build.
 	dist, err := fs.Sub(frontendDist, "frontend/dist")
@@ -99,19 +99,8 @@ func execute(ctx context.Context) error {
 		return errors.Wrap(ctx, err, "root frontend dist")
 	}
 	apiHandler := factory.CreateAPIHandler(
-		loader, configPath, paneResolver, launches, locks, homeDir, readiness, manager,
-		hub, sessionSnapshot, writeQueue, vaultSource, holds, dist,
-	)
-
-	// One page index for the process: the cleanup sweep's task, goal and topic
-	// lists are served from it, so a warm pass opens no vault file. It is built
-	// here, not in CreateOpSet, which runs per vault per pass and per mutation.
-	pageIndexMetrics := factory.NewPageIndexMetrics()
-	pageIndex := factory.CreatePageIndex(
-		storage.NewPageStorage(storage.DefaultConfig()),
-		libtime.NewCurrentDateTime(),
-		libtime.NewWaiterDuration(),
-		pageIndexMetrics,
+		loader, configPath, wrapperClient, paneResolver, launches, locks, readiness,
+		manager, hub, sessionSnapshot, writeQueue, vaultSource, holds, flaggedStates, dist,
 	)
 
 	limit, err := fdlimit.Raise(ctx)
@@ -138,14 +127,14 @@ func execute(ctx context.Context) error {
 		factory.CreateVaultDiscovery(loader, readiness),
 		eventStream.Run,
 		factory.CreateSessionStateWatcher(
-			loader, manager, sessionState, heartbeatStore, sessionstate.DefaultRescanInterval,
+			loader, manager, sessionState, sessionSnapshot, heartbeatStore,
+			sessionstate.DefaultRescanInterval,
 		),
 		sessionSnapshot.Run,
 		holds.Run,
-		pageIndex.Rescan,
+		flaggedStates.Run,
 		factory.CreateCleanupSweep(
-			loader, configPath, launches, locks, homeDir,
-			pageIndex, pageIndexMetrics.FileReads,
+			loader, configPath, launches, locks, homeDir, client, wrapperClient,
 		),
 		writeQueue.Consume,
 		factory.CreateHTTPServer(factory.CreateAdminListen(), readiness),

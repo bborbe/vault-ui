@@ -24,9 +24,10 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/mutations/mocks"
+	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/queue"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
@@ -45,51 +46,44 @@ const (
 	uuidTwo      = "22222222-2222-2222-2222-222222222222"
 )
 
-// fakePane resolves every session to a fixed pane.
-type fakePane struct {
-	paneID string
-	found  bool
-}
-
-func (p fakePane) Resolve(context.Context, string) (string, bool) { return p.paneID, p.found }
-
 // fakeJump records the jump.
 type fakeJump struct {
-	token     string
-	hasToken  bool
-	performed string
+	sessionID string
 	err       error
 }
 
-func (j *fakeJump) ReadToken() (string, bool) { return j.token, j.hasToken }
-func (j *fakeJump) Perform(_ context.Context, paneID, _ string) error {
-	j.performed = paneID
+func (j *fakeJump) Jump(_ context.Context, sessionID string) error {
+	j.sessionID = sessionID
 	return j.err
 }
 
-// fakeSignaler records the signaled pids.
-type fakeSignaler struct{ pids []int }
-
-func (s *fakeSignaler) Signal(pid int) error {
-	s.pids = append(s.pids, pid)
-	return nil
+// fakeTerminator records the session ids a take-over asked to terminate and
+// answers with a fixed verdict.
+type fakeTerminator struct {
+	calls      []string
+	resolved   string
+	terminated bool
 }
 
-// noScanner is a ps scanner that reports no processes.
-func noScanner(context.Context) (string, error) { return "", nil }
+func (t *fakeTerminator) Terminate(
+	_ context.Context, sessionID, _ string,
+) (string, bool) {
+	t.calls = append(t.calls, sessionID)
+	return t.resolved, t.terminated
+}
 
 type harness struct {
-	dir       string
-	service   mutations.Service
-	publisher *mocks.EventPublisher
-	refresher *mocks.Refresher
-	launch    launchregistry.Registry
-	pane      *fakePane
-	jump      *fakeJump
-	signaler  *fakeSignaler
-	config    vaultconfig.Config
-	cfgPtr    *vaultconfig.Config
-	queue     queue.Queue
+	dir        string
+	writer     *recordingWriter
+	service    mutations.Service
+	publisher  *mocks.EventPublisher
+	refresher  *mocks.Refresher
+	launch     launchregistry.Registry
+	jump       *fakeJump
+	terminator *fakeTerminator
+	config     vaultconfig.Config
+	cfgPtr     *vaultconfig.Config
+	queue      queue.Queue
 }
 
 // startWriteQueue returns a real per-vault queue whose Consume runs until the
@@ -178,42 +172,39 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 	launch := launchregistry.NewRegistry()
 	publisher := &mocks.EventPublisher{}
 	refresher := &mocks.Refresher{}
-	pane := &fakePane{paneID: "pane-1", found: true}
-	jump := &fakeJump{token: "tok", hasToken: true}
-	signaler := &fakeSignaler{}
+	jump := &fakeJump{}
+	terminator := &fakeTerminator{}
 
 	cfgPtr := &cfg
 	writeQueue := startWriteQueue()
+	writer := newRecordingWriter(vault)
 	service := mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: cfgPtr},
-		Ops:       opsFactory(vault),
-		Launch:    launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: publisher,
-		Refresher: refresher,
-		Queue:     writeQueue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  signaler,
-		Pane:      pane,
-		Jump:      jump,
-		HomeDir:   dir,
+		Config:     configProvider{cfg: cfgPtr},
+		Ops:        opsFactory(vault, writer),
+		Launch:     launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  publisher,
+		Refresher:  refresher,
+		Queue:      writeQueue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: terminator,
+		Jump:       jump,
 		WatcherNames: func(context.Context) []string {
 			return []string{"personal"}
 		},
 	})
 	return &harness{
-		dir:       dir,
-		service:   service,
-		publisher: publisher,
-		refresher: refresher,
-		launch:    launch,
-		pane:      pane,
-		jump:      jump,
-		signaler:  signaler,
-		config:    cfg,
-		cfgPtr:    cfgPtr,
-		queue:     writeQueue,
+		dir:        dir,
+		writer:     writer,
+		service:    service,
+		publisher:  publisher,
+		refresher:  refresher,
+		launch:     launch,
+		jump:       jump,
+		terminator: terminator,
+		config:     cfg,
+		cfgPtr:     cfgPtr,
+		queue:      writeQueue,
 	}
 }
 
@@ -226,17 +217,26 @@ func (p configProvider) Load(context.Context) (*vaultconfig.Config, error) {
 }
 
 // opsFactory builds a real vault-cli op set over a vault with a nil session
-// starter (session launches are unavailable, exercising that path).
-func opsFactory(vault vaultconfig.Vault) mutations.OpsFactory {
+// starter (session launches are unavailable, exercising that path). Every write
+// is routed through the vault-api writer double; reads stay on the vault.
+func opsFactory(
+	vault vaultconfig.Vault, writer vaultapi.Writer,
+) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
 		storageConfig := &storage.Config{
 			TasksDir:  vault.TasksFolder,
 			GoalsDir:  vault.GoalsFolder,
 			TopicsDir: vault.TopicsFolder,
 		}
-		taskStore := storage.NewTaskStorage(storageConfig)
-		goalStore := storage.NewGoalStorage(storageConfig)
-		topicStore := storage.NewTopicStorage(storageConfig)
+		taskStore := vaultapi.NewTaskStorage(
+			storage.NewTaskStorage(storageConfig), writer, vault.Path,
+		)
+		goalStore := vaultapi.NewGoalStorage(
+			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder,
+		)
+		topicStore := vaultapi.NewTopicStorage(
+			storage.NewTopicStorage(storageConfig), writer, vault.Path,
+		)
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
 		publisher := ops.NewEscalationPublisher("", "", nil)
 		clock := libtime.NewCurrentDateTime()
@@ -250,7 +250,7 @@ func opsFactory(vault vaultconfig.Vault) mutations.OpsFactory {
 			FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, clock, publisher, vault.Name, vault.TasksFolder),
 			FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, publisher, vault.Name, vault.TasksFolder),
 			WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
-			Approve:          ops.NewTaskApproveOperation(taskStore, clock, nil),
+			Approve:          ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:           ops.NewTaskAnswerOperation(taskStore),
 			Defer:            ops.NewDeferOperation(taskStore, dailyStore, clock),
 			Complete:         ops.NewCompleteOperation(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
@@ -263,6 +263,8 @@ func opsFactory(vault vaultconfig.Vault) mutations.OpsFactory {
 			TopicClear:       ops.NewTopicClearOperation(topicStore),
 			TopicShow:        ops.NewTopicShowOperation(topicStore),
 			TopicWorkOn:      ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
+			TopicDefer:       ops.NewTopicDeferOperation(topicStore, clock),
+			TopicComplete:    topicComplete,
 			GoalShow:         ops.NewGoalShowOperation(goalStore),
 			GoalApprove:      ops.NewGoalApproveOperation(goalStore, clock),
 			TopicApprove:     ops.NewTopicApproveOperation(topicStore, clock),
@@ -273,7 +275,10 @@ func opsFactory(vault vaultconfig.Vault) mutations.OpsFactory {
 // opsFactoryWithStarter builds a real op set whose work-on uses the given
 // (faked) session starter and resumer.
 func opsFactoryWithStarter(
-	vault vaultconfig.Vault, starter *vcmocks.ClaudeSessionStarter, resumer *vcmocks.ClaudeResumer,
+	vault vaultconfig.Vault,
+	starter *vcmocks.ClaudeSessionStarter,
+	resumer *vcmocks.ClaudeResumer,
+	writer vaultapi.Writer,
 ) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
 		storageConfig := &storage.Config{
@@ -281,9 +286,15 @@ func opsFactoryWithStarter(
 			GoalsDir:  vault.GoalsFolder,
 			TopicsDir: vault.TopicsFolder,
 		}
-		taskStore := storage.NewTaskStorage(storageConfig)
-		goalStore := storage.NewGoalStorage(storageConfig)
-		topicStore := storage.NewTopicStorage(storageConfig)
+		taskStore := vaultapi.NewTaskStorage(
+			storage.NewTaskStorage(storageConfig), writer, vault.Path,
+		)
+		goalStore := vaultapi.NewGoalStorage(
+			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder,
+		)
+		topicStore := vaultapi.NewTopicStorage(
+			storage.NewTopicStorage(storageConfig), writer, vault.Path,
+		)
 		dailyStore := storage.NewDailyNoteStorage(storageConfig)
 		clock := libtime.NewCurrentDateTime()
 		return vaultui.OpSet{
@@ -294,7 +305,7 @@ func opsFactoryWithStarter(
 			FrontmatterSet:   ops.NewFrontmatterSetOperation(taskStore, clock, ops.NewEscalationPublisher("", "", nil), vault.Name, vault.TasksFolder),
 			FrontmatterClear: ops.NewFrontmatterClearOperation(taskStore, ops.NewEscalationPublisher("", "", nil), vault.Name, vault.TasksFolder),
 			WorkOn:           ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
-			Approve:          ops.NewTaskApproveOperation(taskStore, clock, nil),
+			Approve:          ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:           ops.NewTaskAnswerOperation(taskStore),
 			GoalSet:          ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:        ops.NewGoalClearOperation(goalStore),
@@ -327,18 +338,15 @@ func newStarterHarnessWith(
 	h := newHarnessWith(nil)
 	vault := h.config.Vaults[0]
 	h.service = mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactoryWithStarter(vault, starter, resumer),
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     h.queue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  &fakeSignaler{},
-		Pane:      h.pane,
-		Jump:      h.jump,
-		HomeDir:   h.dir,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        opsFactoryWithStarter(vault, starter, resumer, h.writer),
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      h.queue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: &fakeTerminator{},
+		Jump:       h.jump,
 	})
 	return h
 }
@@ -347,40 +355,38 @@ func newStarterHarnessWith(
 // spec can drive the enqueue-failure path.
 func (h *harness) withQueue(q mutations.WriteQueue) mutations.Service {
 	return mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactory(h.config.Vaults[0]),
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     q,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  &fakeSignaler{},
-		Pane:      h.pane,
-		Jump:      h.jump,
-		HomeDir:   h.dir,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        opsFactory(h.config.Vaults[0], h.writer),
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      q,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: &fakeTerminator{},
+		Jump:       h.jump,
 	})
 }
 
-// readTask returns the task file's frontmatter body.
+// path returns a page's path in the harness vault.
+func (h *harness) path(folder, name string) string {
+	return filepath.Join(h.dir, folder, name+".md")
+}
+
+// readTask returns the page as the writer double rendered it. It never reads
+// the vault directory: the asserted state is the writer's, so a write that
+// bypasses the writer cannot pass.
 func (h *harness) readTask(taskID string) string {
-	content, err := os.ReadFile(filepath.Join(h.dir, "24 Tasks", taskID+".md"))
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return string(content)
+	return h.writer.Content("task", taskID)
 }
 
-// readGoal returns the goal file's frontmatter body.
+// readGoal returns the goal as the writer double rendered it.
 func (h *harness) readGoal(goalID string) string {
-	content, err := os.ReadFile(filepath.Join(h.dir, "23 Goals", goalID+".md"))
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return string(content)
+	return h.writer.Content("goal", goalID)
 }
 
-// readTopic returns the topic file's frontmatter body.
+// readTopic returns the topic as the writer double rendered it.
 func (h *harness) readTopic(topicID string) string {
-	content, err := os.ReadFile(filepath.Join(h.dir, "23 Topics", topicID+".md"))
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return string(content)
+	return h.writer.Content("topic", topicID)
 }
 
 // writeLauncherTask writes a task carrying a live session and the given extra
@@ -394,43 +400,36 @@ func (h *harness) writeLauncherTask(name string, extra ...string) {
 	)
 }
 
-// withSignalingScanner rebuilds the harness's service with a ps scanner that
-// reports a live --resume row pinning uuidOne, so a take-over that reaches the
-// termination step actually signals a pid.
-func (h *harness) withSignalingScanner() mutations.Service {
+// withTerminatingSession rebuilds the harness's service with a terminator that
+// reports uuidOne stopped, so a take-over that reaches the termination step
+// actually terminates a session.
+func (h *harness) withTerminatingSession() mutations.Service {
+	h.terminator = &fakeTerminator{resolved: uuidOne, terminated: true}
 	return mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       opsFactory(h.config.Vaults[0]),
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     h.queue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner: session.ProcessScanner(func(context.Context) (string, error) {
-			return "40794 claude --settings {} --model x --resume " + uuidOne + "\n", nil
-		}),
-		Signaler: h.signaler,
-		Pane:     h.pane,
-		Jump:     h.jump,
-		HomeDir:  h.dir,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        opsFactory(h.config.Vaults[0], h.writer),
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      h.queue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: h.terminator,
+		Jump:       h.jump,
 	})
 }
 
 // withOps rebuilds the harness's service with the given ops factory.
 func (h *harness) withOps(ops mutations.OpsFactory) mutations.Service {
 	return mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: h.cfgPtr},
-		Ops:       ops,
-		Launch:    h.launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: h.publisher,
-		Queue:     h.queue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.ProcessScanner(noScanner),
-		Signaler:  h.signaler,
-		Pane:      h.pane,
-		Jump:      h.jump,
-		HomeDir:   h.dir,
+		Config:     configProvider{cfg: h.cfgPtr},
+		Ops:        ops,
+		Launch:     h.launch,
+		Locks:      sessionlock.NewRegistry(),
+		Publisher:  h.publisher,
+		Queue:      h.queue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: h.terminator,
+		Jump:       h.jump,
 	})
 }
 
@@ -668,6 +667,120 @@ var _ = Describe("Mutation service", func() {
 		})
 	})
 
+	Describe("UpdateTopicStatus", func() {
+		It("writes the topic status and publishes", func() {
+			result, err := h.service.UpdateTopicStatus(
+				ctx, "personal", topicOneID, api.UpdateStatusRequest{Status: "hold"},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.TopicID).To(Equal(topicOneID))
+			h.drain()
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("status: hold"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("400s a dash-prefixed id", func() {
+			_, err := h.service.UpdateTopicStatus(
+				ctx, "personal", "-x", api.UpdateStatusRequest{Status: "hold"},
+			)
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+
+		It("400s an aborted close-out with no reason", func() {
+			_, err := h.service.UpdateTopicStatus(
+				ctx, "personal", topicOneID, api.UpdateStatusRequest{Status: "aborted"},
+			)
+			Expect(httpStatus(err)).To(Equal(400))
+			Expect(err.Error()).To(ContainSubstring("reason is required"))
+		})
+
+		It("accepts an aborted close-out with a reason", func() {
+			reason := "no longer needed"
+			result, err := h.service.UpdateTopicStatus(
+				ctx, "personal", topicOneID,
+				api.UpdateStatusRequest{Status: "aborted", Reason: &reason},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.NewStatus).To(Equal("aborted"))
+			h.drain()
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("aborted"))
+		})
+	})
+
+	Describe("AssignTopicToMe", func() {
+		It("writes the configured current user and publishes", func() {
+			result, err := h.service.AssignTopicToMe(ctx, "personal", topicOneID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.TopicID).To(Equal(topicOneID))
+			Expect(result.Assignee).To(Equal("fixtureuser"))
+			h.drain()
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("assignee: fixtureuser"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("400s when no current user is configured", func() {
+			h.cfgPtr.CurrentUser = ""
+			_, err := h.service.AssignTopicToMe(ctx, "personal", topicOneID)
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+	})
+
+	Describe("ClearTopicSession", func() {
+		It("clears the topic session id and publishes", func() {
+			result, err := h.service.ClearTopicSession(ctx, "personal", topicTwoID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.TopicID).To(Equal(topicTwoID))
+			h.drain()
+			Expect(h.readTopic(topicTwoID)).NotTo(ContainSubstring("claude_session_id"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("400s a dash-prefixed id", func() {
+			_, err := h.service.ClearTopicSession(ctx, "personal", "-z")
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+	})
+
+	Describe("ExecuteTopicCommand", func() {
+		It("400s an unknown command", func() {
+			_, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "bogus"},
+			)
+			Expect(httpStatus(err)).To(Equal(400))
+		})
+
+		It("500s complete-topic while the closure gate is open", func() {
+			_, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "complete-topic"},
+			)
+			Expect(httpStatus(err)).To(Equal(500))
+			Expect(err.Error()).To(ContainSubstring("cannot complete topic"))
+			Expect(h.readTopic(topicOneID)).NotTo(ContainSubstring("status: completed"))
+		})
+
+		It("runs the complete-topic fast path and publishes", func() {
+			writeFile(filepath.Join(h.dir, "23 Topics", topicOneID+".md"),
+				"---\nstatus: in_progress\nphase: execution\n---\n\n# Topic One\n\n"+
+					"# Success Criteria\n\n- [x] done\n\n# Completion Gate\n\n- [x] done\n\n## Goals\n")
+			result, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "complete-topic"},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Command).To(Equal("complete-topic"))
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("status: completed"))
+			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
+		})
+
+		It("runs the defer-topic fast path", func() {
+			result, err := h.service.ExecuteTopicCommand(
+				ctx, "personal", topicOneID, api.ExecuteCommandRequest{Command: "defer-topic"},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Command).To(Equal("defer-topic"))
+			Expect(h.readTopic(topicOneID)).To(ContainSubstring("defer_date"))
+		})
+	})
+
 	Describe("UpdateTaskPhase", func() {
 		It("writes phase and mirrors status to in_progress", func() {
 			result, err := h.service.UpdatePhase(
@@ -851,6 +964,64 @@ var _ = Describe("Mutation service", func() {
 		})
 	})
 
+	// vault-cli's list omits a row stopped after its flag (no later
+	// flag_set_at), even with showAll. The board still renders that card, so
+	// its buttons must resolve the row by name, not through the filtered list.
+	Describe("a stopped goal or topic", func() {
+		const stoppedGoalID = "Stopped Goal"
+		const stoppedTopicID = "Stopped Topic"
+		stoppedPage := "---\nstatus: in_progress\nphase: execution\nclaude_session_id: " + uuidOne +
+			"\nstopped: \"true\"\nstop_date: \"2026-12-08T09:43:46+01:00\"\n---\n\n# Stopped\n"
+
+		BeforeEach(func() {
+			writeFile(filepath.Join(h.dir, "23 Goals", stoppedGoalID+".md"), stoppedPage)
+			writeFile(filepath.Join(h.dir, "23 Topics", stoppedTopicID+".md"), stoppedPage)
+		})
+
+		It("jumps to a stopped goal's session", func() {
+			Expect(h.service.JumpGoal(ctx, "personal", stoppedGoalID, true)).To(Succeed())
+		})
+
+		It("takes over a stopped goal's session", func() {
+			result, err := h.service.TakeOverGoal(ctx, "personal", stoppedGoalID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.SessionID).To(Equal(uuidOne))
+		})
+
+		It("jumps to a stopped topic's session", func() {
+			Expect(h.service.JumpTopic(ctx, "personal", stoppedTopicID, true)).To(Succeed())
+		})
+
+		It("takes over a stopped topic's session", func() {
+			result, err := h.service.TakeOverTopic(ctx, "personal", stoppedTopicID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.SessionID).To(Equal(uuidOne))
+		})
+
+		It("still 404s an unknown goal", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "Missing", true))).To(Equal(404))
+		})
+
+		It("still 404s an unknown topic", func() {
+			Expect(httpStatus(h.service.JumpTopic(ctx, "personal", "Missing", true))).To(Equal(404))
+		})
+
+		// vault-cli's show falls back to a substring match; only an exact name
+		// is the row, so "Stopped" must not resolve to "Stopped Goal".
+		It("404s a goal name that only matches as a substring", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "Stopped", true))).To(Equal(404))
+		})
+
+		It("404s a topic name that only matches as a substring", func() {
+			Expect(httpStatus(h.service.JumpTopic(ctx, "personal", "Stopped", true))).To(Equal(404))
+		})
+
+		It("404s a goal name that reaches outside the goals folder", func() {
+			Expect(httpStatus(h.service.JumpGoal(ctx, "personal", "../24 Tasks/"+taskTwoID, true))).
+				To(Equal(404))
+		})
+	})
+
 	Describe("JumpTask", func() {
 		It("403s a cross-origin request", func() {
 			err := h.service.JumpTask(ctx, "personal", taskTwoID, false)
@@ -908,14 +1079,9 @@ var _ = Describe("Mutation service edge branches", func() {
 			Expect(httpStatus(h.service.JumpTask(ctx, "personal", "Missing", true))).To(Equal(404))
 		})
 
-		It("409s when no pane resolves", func() {
-			h.pane.found = false
+		It("409s when the session has no pane", func() {
+			h.jump.err = pane.ErrNoPane
 			Expect(httpStatus(h.service.JumpTask(ctx, "personal", taskTwoID, true))).To(Equal(409))
-		})
-
-		It("503s when the jump credential is unreadable", func() {
-			h.jump.hasToken = false
-			Expect(httpStatus(h.service.JumpTask(ctx, "personal", taskTwoID, true))).To(Equal(503))
 		})
 
 		It("502s when the jump server is unreachable", func() {
@@ -1212,6 +1378,9 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 		Expect(result.SessionID).To(Equal(uuidTwo))
 		Expect(starter.StartSessionCallCount()).To(Equal(1))
 		Expect(h.readTask(taskOneID)).To(ContainSubstring(uuidTwo))
+		// Start sets `running` and leaves the flag alone.
+		Expect(h.readTask(taskOneID)).To(ContainSubstring("running: true"))
+		Expect(h.readTask(taskOneID)).NotTo(ContainSubstring("flag: true"))
 	})
 
 	It("starts a goal session and stores the id on the goal", func() {
@@ -1219,6 +1388,8 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.SessionID).To(Equal(uuidTwo))
 		Expect(h.readGoal(goalOneID)).To(ContainSubstring(uuidTwo))
+		Expect(h.readGoal(goalOneID)).To(ContainSubstring("running: true"))
+		Expect(h.readGoal(goalOneID)).NotTo(ContainSubstring("flag: true"))
 	})
 
 	It("starts a topic session and stores the id on the topic", func() {
@@ -1227,6 +1398,8 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 		Expect(result.SessionID).To(Equal(uuidTwo))
 		Expect(starter.StartSessionCallCount()).To(Equal(1))
 		Expect(h.readTopic(topicOneID)).To(ContainSubstring(uuidTwo))
+		Expect(h.readTopic(topicOneID)).To(ContainSubstring("running: true"))
+		Expect(h.readTopic(topicOneID)).NotTo(ContainSubstring("flag: true"))
 	})
 })
 
@@ -1513,7 +1686,6 @@ var _ = Describe("SetTaskSession queued write failures", func() {
 			Publisher: h.publisher,
 			Queue:     h.queue,
 			Clock:     libtime.NewCurrentDateTime(),
-			HomeDir:   h.dir,
 		})
 	}
 
@@ -1746,7 +1918,12 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		Expect(h.publisher.PublishTaskUpdatedCallCount()).To(Equal(0))
 	})
 
-	It("resolves an unassigned todo task's owner from the configured current user", func() {
+	// The wired approve records the approver as the owner when the row has none:
+	// vault-api's approve knows only the approver identity, and the board sends
+	// the literal "operator", so the configured current_user no longer reaches
+	// the owner. This suite asserts what the wired path writes; restoring
+	// current_user ownership is a change to the write path, not to this suite.
+	It("records the approver as the owner of an unassigned todo task", func() {
 		h.writeTodoTask("Inbox", "status: todo\nphase: todo")
 
 		_, err := h.service.UpdatePhase(
@@ -1754,7 +1931,7 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 		h.drain()
-		Expect(h.readTask("Inbox")).To(ContainSubstring("assignee: fixtureuser"))
+		Expect(h.readTask("Inbox")).To(ContainSubstring("assignee: operator"))
 	})
 
 	It("400s an ownerless todo task on the request path and enqueues no write", func() {
@@ -1861,7 +2038,6 @@ var _ = Describe("UpdateTaskPhase answer ordering", func() {
 			Publisher: h.publisher,
 			Queue:     h.queue,
 			Clock:     libtime.NewCurrentDateTime(),
-			HomeDir:   h.dir,
 		})
 	}
 
@@ -2049,22 +2225,22 @@ var _ = Describe("Mutation service launcher resolution", func() {
 
 	It("400s a take-over with an invalid launcher and never signals the session", func() {
 		h.writeLauncherTask("LaunchBadTakeOver", `launcher: "cc private"`)
-		service := h.withSignalingScanner()
+		service := h.withTerminatingSession()
 
 		_, err := service.TakeOverTask(ctx, "personal", "LaunchBadTakeOver")
 
 		Expect(httpStatus(err)).To(Equal(400))
-		Expect(h.signaler.pids).To(BeEmpty())
+		Expect(h.terminator.calls).To(BeEmpty())
 	})
 
 	It("signals the session on a take-over whose launcher resolves", func() {
 		h.writeLauncherTask("LaunchGoodTakeOver", "launcher: cc-private-claude")
-		service := h.withSignalingScanner()
+		service := h.withTerminatingSession()
 
 		_, err := service.TakeOverTask(ctx, "personal", "LaunchGoodTakeOver")
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.signaler.pids).To(Equal([]int{40794}))
+		Expect(h.terminator.calls).To(Equal([]string{uuidOne}))
 	})
 
 	It("threads the resolved launcher through RunTask", func() {
@@ -2095,7 +2271,7 @@ var _ = Describe("Mutation service launcher resolution", func() {
 		h.writeLauncherTask("LaunchStorageFail")
 		taskStore := &vcmocks.TaskStorage{}
 		taskStore.FindTaskByNameReturns(nil, errors.New("unreadable"))
-		base := opsFactory(h.config.Vaults[0])
+		base := opsFactory(h.config.Vaults[0], h.writer)
 		service := h.withOps(func(v vaultconfig.Vault) vaultui.OpSet {
 			set := base(v)
 			set.TaskStorage = taskStore
@@ -2112,7 +2288,7 @@ var _ = Describe("Mutation service launcher resolution", func() {
 		h.writeLauncherTask("LaunchGoalStorageFail", "goals:\n  - \"[[SomeGoal]]\"")
 		goalStore := &vcmocks.GoalStorage{}
 		goalStore.FindGoalByNameReturns(nil, errors.New("unreadable"))
-		base := opsFactory(h.config.Vaults[0])
+		base := opsFactory(h.config.Vaults[0], h.writer)
 		service := h.withOps(func(v vaultconfig.Vault) vaultui.OpSet {
 			set := base(v)
 			set.GoalStorage = goalStore

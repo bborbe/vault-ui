@@ -7,18 +7,16 @@ package board
 import (
 	"context"
 	stderrors "errors"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/storage"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/session"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // topicSectionHeading is the heading whose bullets carry a topic's tracked work.
@@ -49,6 +47,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
+	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -64,18 +63,15 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			return nil, errors.Wrapf(ctx, listErr, "list topics for vault %s", vault.Name)
 		}
 
-		projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-		projectsRoot := filepath.Join(b.homeDir, ".claude", "projects")
 		params := session.ClassifyParams{
-			ProjectDir:         projectDir,
-			ProjectsRoot:       projectsRoot,
-			Now:                b.clock.Now().UTC(),
-			LiveWindow:         session.DefaultLiveWindow,
-			ResumeSessionIDs:   resumeIDs,
-			RegistrySessionIDs: registryIDs,
-			SeenSessionIDs:     seenIDs,
-			LiveIDsUnknown:     liveIDsUnknown,
-			TranscriptMtime:    b.transcriptProbe(),
+			Now:                 b.clock.Now().UTC(),
+			LiveWindow:          session.DefaultLiveWindow,
+			ResumeSessionIDs:    resumeIDs,
+			RegistrySessionIDs:  registryIDs,
+			SeenSessionIDs:      seenIDs,
+			SeenLocalSessionIDs: seenLocalIDs,
+			LiveIDsUnknown:      liveIDsUnknown,
+			TranscriptMtime:     b.transcriptProbe(),
 		}
 
 		// One ListPages for the whole vault, exactly as the task path reads its
@@ -89,6 +85,12 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		statuses := b.taskStatuses(vault.VaultName)
 
 		for _, item := range items {
+			// The same Done window as tasks and goals, on the topic's
+			// `completed:` date (carried as CompletedDate). An undated completed
+			// topic is hidden.
+			if item.Status == "completed" && !completedInWindow(item.CompletedDate, now) {
+				continue
+			}
 			visible, upcoming, deferred, deferErr := deferVisibility(
 				ctx, item.DeferDate, now, cutoff,
 			)
@@ -104,7 +106,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			if state == session.SessionStateLive {
 				location = liveLocationPtr(state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID))
 			}
-			responses = append(responses, api.TopicResponse{
+			response := api.TopicResponse{
 				ID:                   item.Name,
 				Title:                item.Name,
 				Status:               item.Status,
@@ -119,13 +121,12 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Assignee:             strPtr(item.Assignee),
 				Priority:             priorityValue(item.Priority),
 				DeferDate:            strPtr(item.DeferDate),
+				CompletedDate:        strPtr(item.CompletedDate),
 				ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 					ctx,
 					b.transcriptProbe(),
 					parseDateTime(item.ModifiedDate),
 					item.ClaudeSessionID,
-					projectDir,
-					projectsRoot,
 				)),
 				Jira:       pageFieldsByTopic[item.Name].jira,
 				Mode:       pageFieldsByTopic[item.Name].mode,
@@ -134,7 +135,13 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Upcoming:   upcoming,
 				Deferred:   deferred,
 				HoldReason: b.holdFor(vault, holdKindTopic, item.Name),
-			})
+			}
+			if response.Flag {
+				response.FlaggedState = b.flaggedStateFor(
+					vault, holdKindTopic, item.Name, item.ClaudeSessionID,
+				)
+			}
+			responses = append(responses, response)
 		}
 	}
 
@@ -229,7 +236,9 @@ func (b *board) topicPageFieldsByTopic(vault Vault) map[string]pageKeyFields {
 	return byName
 }
 
-// ShowTopic reproduces GET /api/topics/{topic_id}.
+// ShowTopic reproduces GET /api/topics/{topic_id}. The page body comes from
+// vault-api's page read and the goal/task name sets from its list rows, so the
+// topic-detail path opens no vault file of its own.
 func (b *board) ShowTopic(
 	ctx context.Context,
 	vaultName, topicID string,
@@ -243,53 +252,97 @@ func (b *board) ShowTopic(
 		return api.TopicDetailResponse{}, UnknownVaultError{Vault: vaultName}
 	}
 
-	topic, err := b.ops.TopicShow(vault).Execute(ctx, vault.Path, vault.Name, topicID)
+	client := b.sourceClient()
+	if client == nil {
+		return api.TopicDetailResponse{}, errors.Wrapf(
+			ctx, stderrors.New("no vault-api client"), "show topic %s", topicID,
+		)
+	}
+
+	page, err := client.Page(ctx, vault.VaultName, topicPagePath(vault, topicID))
 	if err != nil {
-		if stderrors.Is(err, storage.ErrNotFound) {
+		var notFound vaultapi.NotFoundError
+		if stderrors.As(err, &notFound) {
 			return api.TopicDetailResponse{}, TopicNotFoundError{TopicID: topicID}
 		}
 		return api.TopicDetailResponse{}, errors.Wrapf(ctx, err, "show topic %s", topicID)
 	}
 
-	goalItems, err := b.ops.List(vault).Execute(
-		ctx, vault.Path, vault.Name, vault.GoalsFolder, nil, true, "", "",
-	)
-	if err != nil {
-		return api.TopicDetailResponse{}, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
-	}
-	taskItems, err := b.ops.List(vault).Execute(
-		ctx, vault.Path, vault.Name, vault.TasksFolder, nil, true, "", "",
-	)
-	if err != nil {
-		return api.TopicDetailResponse{}, errors.Wrapf(ctx, err, "list tasks for vault %s", vault.Name)
-	}
+	goalNames := b.sourceGoalNames(vault.VaultName)
+	taskNames := b.sourceTaskNames(vault.VaultName)
 
-	goalNames := make(map[string]bool, len(goalItems))
-	for _, item := range goalItems {
-		goalNames[item.Name] = true
-	}
-	taskNames := make(map[string]bool, len(taskItems))
-	for _, item := range taskItems {
-		taskNames[item.Name] = true
-	}
+	goals, tasks, unresolved := classifyTopicEntries(page.Content, goalNames, taskNames)
 
-	goals, tasks, unresolved := classifyTopicEntries(topic.Content, goalNames, taskNames)
-
-	status := topic.Fields["status"]
+	status := b.topicStatus(vault.VaultName, topicID)
 	if status == "" {
 		status = "unknown"
 	}
 
 	return api.TopicDetailResponse{
-		ID:          topic.Name,
-		Title:       topic.Name,
+		ID:          topicID,
+		Title:       topicID,
 		Status:      status,
 		Vault:       vault.Name,
-		ObsidianURL: topicURL(vault, topic.Name),
+		ObsidianURL: topicURL(vault, topicID),
 		Goals:       goals,
 		Tasks:       tasks,
 		Unresolved:  unresolved,
 	}, nil
+}
+
+// sourceClient is the board's vault-api client, or nil when the board was built
+// without a source (the test seam).
+func (b *board) sourceClient() vaultapi.Client {
+	if b.source == nil {
+		return nil
+	}
+	return b.source.Client()
+}
+
+// topicPagePath is a topic page's vault-relative path.
+func topicPagePath(vault Vault, topicID string) string {
+	if vault.TopicsFolder != "" {
+		return vault.TopicsFolder + "/" + topicID + ".md"
+	}
+	return topicID + ".md"
+}
+
+// topicStatus reads a topic row's status from the vault-api source, or "" when
+// the source carries no such topic.
+func (b *board) topicStatus(vaultName, topicID string) string {
+	if b.source == nil {
+		return ""
+	}
+	for _, topic := range b.source.Topics(vaultName) {
+		if topic.Title == topicID || topic.ID == topicID {
+			return topic.Status
+		}
+	}
+	return ""
+}
+
+// sourceGoalNames is the set of goal page names vault-api reports for the vault.
+func (b *board) sourceGoalNames(vaultName string) map[string]bool {
+	names := map[string]bool{}
+	if b.source == nil {
+		return names
+	}
+	for _, goal := range b.source.Goals(vaultName) {
+		names[goal.Title] = true
+	}
+	return names
+}
+
+// sourceTaskNames is the set of task page names vault-api reports for the vault.
+func (b *board) sourceTaskNames(vaultName string) map[string]bool {
+	names := map[string]bool{}
+	if b.source == nil {
+		return names
+	}
+	for _, task := range b.source.Tasks(vaultName) {
+		names[task.Title] = true
+	}
+	return names
 }
 
 // topicURL builds the Obsidian deep link for a topic page.

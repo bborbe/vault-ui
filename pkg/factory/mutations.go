@@ -6,6 +6,7 @@ package factory
 
 import (
 	"context"
+	"sync"
 
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
@@ -19,8 +20,10 @@ import (
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sigterm"
+	"github.com/bborbe/vault-ui/pkg/terminate"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // mutationConfigProvider resolves the merged vault config for the mutation
@@ -62,7 +65,10 @@ func mutationOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
 // vaultOpsFactory builds the op set for one resolved vault with the given list
 // store. mutationOpsFactory passes a disk-backed store; cleanupOpsFor passes the
 // process-wide page index.
-func vaultOpsFactory(vault vaultconfig.Vault, listStore storage.PageStorage) vaultui.OpSet {
+func vaultOpsFactory(
+	vault vaultconfig.Vault,
+	listStore storage.PageStorage,
+) vaultui.OpSet {
 	cliVault := vaultCLIConfig(vault)
 	locker := ops.NewSessionLocker()
 	starter := ops.NewClaudeSessionStarter(vault.ClaudeScript, locker)
@@ -84,24 +90,16 @@ func vaultOpsFactory(vault vaultconfig.Vault, listStore storage.PageStorage) vau
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
 		launcherFactory,
+		defaultWriter(),
 	)
 }
 
-// paneJumpClient reads the shared jump credential and performs the jump through
-// the pane package.
-type paneJumpClient struct {
-	homeDir string
-}
-
-func (c paneJumpClient) ReadToken() (string, bool) {
-	return pane.ReadJumpToken(pane.JumpTokenPath(c.homeDir))
-}
-
-func (c paneJumpClient) Perform(ctx context.Context, paneID, token string) error {
-	return pane.PerformJump(
-		ctx, pane.DefaultJumpServerURL, paneID, token, pane.DefaultJumpTimeout,
-	)
-}
+// defaultWriter is the vault-api write client every op set is built with. It is
+// resolved once: the base URL comes from the environment and does not change
+// while the service runs.
+var defaultWriter = sync.OnceValue(func() vaultapi.Writer {
+	return vaultapi.NewWriter(vaultapi.ConfigFromEnv())
+})
 
 // CreateMutationService builds the mutating board service.
 func CreateMutationService(
@@ -109,28 +107,27 @@ func CreateMutationService(
 	configPath string,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
-	homeDir string,
-	paneResolver mutations.PaneResolver,
+	client wrapperapi.Client,
 	publisher mutations.EventPublisher,
 	writeQueue mutations.WriteQueue,
 	refresher mutations.Refresher,
 	pending mutations.PendingRecorder,
 ) mutations.Service {
 	return mutations.New(mutations.Deps{
-		Config:    &mutationConfigProvider{loader: loader, configPath: configPath},
-		Ops:       mutationOpsFactory,
-		Launch:    launches,
-		Locks:     locks,
-		Publisher: publisher,
-		Refresher: refresher,
-		Pending:   pending,
-		Queue:     writeQueue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Scanner:   session.NewPSScanner("-axww", "-o", "args="),
-		Signaler:  sigterm.NewProcessSignaler(),
-		Pane:      paneResolver,
-		Jump:      paneJumpClient{homeDir: homeDir},
-		HomeDir:   homeDir,
+		Config: &mutationConfigProvider{loader: loader, configPath: configPath},
+		Ops: func(vault vaultconfig.Vault) vaultui.OpSet {
+			return mutationOpsFactory(vault)
+		},
+		Launch:     launches,
+		Locks:      locks,
+		Publisher:  publisher,
+		Refresher:  refresher,
+		Pending:    pending,
+		Queue:      writeQueue,
+		Clock:      libtime.NewCurrentDateTime(),
+		Terminator: terminate.NewWrapperTerminator(client),
+		Jump:       pane.NewWrapperJumper(client),
+		LiveNames:  session.NewWrapperLiveNames(client),
 		WatcherNames: func(ctx context.Context) []string {
 			cfg, err := vaultconfig.Load(ctx, loader, configPath)
 			if err != nil {

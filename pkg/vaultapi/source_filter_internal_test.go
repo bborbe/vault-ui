@@ -85,31 +85,57 @@ var _ = Describe("Source filtered poll request set", func() {
 })
 
 var _ = Describe("Source completed lookback", func() {
-	It("requests the 8 h window and drops completions older than it", func() {
-		now := time.Now()
-		client := &recordingFilterClient{tasks: []Task{
-			{
-				Title: "Recent", Vault: "personal", Status: "completed",
-				UpdatedAt: now.Add(-1 * time.Hour).UTC().Format(time.RFC3339),
-			},
-			{
-				Title: "Old", Vault: "personal", Status: "completed",
-				UpdatedAt: now.Add(-9 * time.Hour).UTC().Format(time.RFC3339),
-			},
-		}}
-		source := NewSource(client, libtime.NewCurrentDateTime())
+	clockAt := func(at time.Time) libtime.CurrentDateTimeGetter {
+		return libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			return libtime.DateTime(at)
+		})
+	}
+	pollAt := func(now time.Time, tasks []Task) (*recordingFilterClient, []string) {
+		client := &recordingFilterClient{tasks: tasks}
+		source := NewSource(client, clockAt(now))
 		Expect(source.completedLookback).To(Equal(8 * time.Hour))
 		Expect(source.poll(context.Background())).To(Succeed())
-
-		Expect(client.queries).To(HaveLen(2))
-		since, err := time.Parse(time.RFC3339, client.queries[1].Get("updated_since"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(since).To(BeTemporally("~", time.Now().Add(-8*time.Hour), time.Minute))
-
 		titles := make([]string, 0)
 		for _, task := range source.Tasks("personal") {
 			titles = append(titles, task.Title)
 		}
+		return client, titles
+	}
+	completedAt := func(title string, at time.Time) Task {
+		return Task{
+			Title: title, Vault: "personal", Status: "completed",
+			UpdatedAt: at.UTC().Format(time.RFC3339),
+		}
+	}
+
+	// Late in the day the start of the local day is earlier than now-8h, so the
+	// poll reaches back to midnight: the board keeps a date-only completion for
+	// its whole calendar day and the poll must not drop it first.
+	It("reaches back to local midnight when that is earlier than 8 h", func() {
+		now := time.Date(2026, time.December, 7, 20, 0, 0, 0, time.Local)
+		client, titles := pollAt(now, []Task{
+			completedAt("Recent", now.Add(-1*time.Hour)),
+			completedAt("This Morning", now.Add(-11*time.Hour)),
+			completedAt("Yesterday", time.Date(2026, time.December, 6, 22, 0, 0, 0, time.Local)),
+		})
+
+		Expect(client.queries).To(HaveLen(2))
+		since, err := time.Parse(time.RFC3339, client.queries[1].Get("updated_since"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(since.Equal(time.Date(2026, time.December, 7, 0, 0, 0, 0, time.Local))).To(BeTrue())
+		Expect(titles).To(ConsistOf("Recent", "This Morning"))
+	})
+
+	It("keeps the 8 h window when that reaches past local midnight", func() {
+		now := time.Date(2026, time.December, 7, 5, 0, 0, 0, time.Local)
+		client, titles := pollAt(now, []Task{
+			completedAt("Recent", now.Add(-1*time.Hour)),
+			completedAt("Old", now.Add(-9*time.Hour)),
+		})
+
+		since, err := time.Parse(time.RFC3339, client.queries[1].Get("updated_since"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(since.Equal(now.Add(-8 * time.Hour))).To(BeTrue())
 		Expect(titles).To(ConsistOf("Recent"))
 	})
 })

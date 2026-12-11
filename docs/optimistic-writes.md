@@ -101,14 +101,44 @@ replaced, removed, or inserted for a create/rename — and never re-runs a view
 load; every other row keeps its object identity, so only the changed card
 re-renders.
 
+A `row_changed` is resolved to its row by the note's vault-relative **path**,
+not by the event's `id`: the event's id belongs to vault-api's id space (a
+`task_identifier` UUID once stamped, or a slug before one exists) while the
+board's rows are keyed by `item.Name`, so the two never match. Both sides carry
+the path — the event's `path` and the row's `obsidian_url` `file` parameter — and
+the vault from that same link is a secondary check, since one path can exist in
+two vaults. When either side has no usable path (no link, or an empty `path`),
+the match falls back to the id plus that raw vault, so a frame that matched
+before still matches.
+
 The write's own applied `row_changed` clears the pending entry and applies the
 server's row: from then on the server's value is the truth. There is no second
 echo expectation — a mutation's own frame is the payload-free `board` wake-up,
-and the one `row_changed` for the write is the watcher frame — so a later frame
-for that row is a genuine change and is applied normally. A full load (a
+and the one `row_changed` for the write is the watcher frame. A full load (a
 resync/reconnect `board`, or a filter change) still overlays the pending values
 via `mergePending` instead of reverting them; an entry the server has caught up
-with, or whose 30 s TTL has lapsed, is dropped.
+with is dropped — checked before the TTL, so a write that landed late settles —
+and one whose 30 s TTL has lapsed without landing moves to the expired set (see
+Sync badge).
+
+**The 202 accepts the write; the echo proves the file changed.** A queued write
+is accepted and will be applied, so the card renders its value at once and the
+operator is never blocked on vault-api's echo. The sync badge still counts the
+write until the file's own `row_changed` (or a caught-up load) reports the
+written value: until the file actually changes, the board has a pending action.
+The echo was measured on 2026-12-09 at 0.8 s, 1.6 s, 2.3 s and 14.9 s, and twice
+not within 60 s — so a write whose overlay's 30 s TTL lapses leaves the badge
+silently instead of claiming a failure; the 202 already confirmed the write, and
+only a `write_failed` frame is a refusal.
+
+The overlay outlives the 202 only as a **value guard**. A read that shows the
+written value, or a `row_changed` that agrees with it, ends the entry and the
+server's row wins. A `row_changed` that **disagrees** with an unsettled write is
+that write's own echo arriving late or out of order — two quick toggles can be
+answered out of sequence — so the overlay's fields win and the entry stays,
+while the frame's other fields still apply. Applying the frame's value there
+would revert what the operator just set. An `expired` entry is not protected:
+its overlay already ran out, and the frame is the newer truth.
 
 A `board` wake-up reloads the view only when no write is pending: a successful
 write emits one too, so reloading on it would issue a `/api/tasks` read after
@@ -118,21 +148,40 @@ A `write_failed` frame clears the entry, shows an error toast and re-reads, so
 the card returns to its previous value. A WebSocket reconnect discards all
 pending state before its catch-up read.
 
+## Write ids
+
+Every mutation route carries the page's **file name** (`writeID` in
+`frontend/src/model.ts`), not whatever id the row currently holds. A fetched
+card's `id` is already the name (`pkg/board/tasks.go` sets `ID: item.Name`), but
+a `row_changed` patch overwrites it with vault-api's id — the page's
+`task_identifier` UUID — so from the first echo onwards every write misses
+vault-cli's one-stat lookup and falls back to reading every file in the folder
+(1.3 s over a 15 000-file tasks dir, measured 2026-12-09). The name is derived
+from the card's own `obsidian_url` `file` parameter, so the route is independent
+of the row's id space and needs no extra read. A card whose `obsidian_url` is
+missing or unparseable keeps its id: a slow write beats a write against the
+wrong page.
+
+A `write_failed` frame names whatever id its route carried, so the board
+resolves a refusal against both the row's id and its file name.
+
 ### Sync badge
 
 The header shows a `⟳ N` badge next to the live dot while any operator write
-(`flag`, `assignee`, `status`, `phase`) is pending; session-launch overlays are
-not counted, because no frame confirms them field for field. The badge is hidden
-at zero, amber once a write has waited 10 s, and red while any row is failed or
-timed out. Hover or click lists each write: card title, `field → value`, age and
-state.
+(`flag`, `assignee`, `status`, `phase`) is still waiting for its own echo;
+session-launch overlays are not counted, because no frame confirms them field
+for field. The badge is hidden at zero, amber once a write has waited 10 s, and
+red while any row is failed. Hover or click lists each write: card title,
+`field → value`, age and state.
 
 A write cleared by its `row_changed` or a caught-up load leaves the list. A
-`write_failed` frame turns its row into `failed` with the server's reason, and an
-entry whose 30 s TTL lapses turns into `timed out` instead of vanishing — a
-once-a-second clock catches a lapse even when no frame or load arrives. Failed
-and timed-out rows stay listed for 60 s. The logic lives in
-`frontend/src/syncLog.ts`.
+`write_failed` frame turns its row into `failed` with the server's reason and
+keeps it for 60 s. An entry whose 30 s overlay TTL lapses without an echo leaves
+the list silently — never as `timed out`, because the 202 already confirmed the
+write and a slow or lost echo is not a refusal; a once-a-second clock catches
+the lapse even when no frame or load arrives, and re-reads the board so a
+late-landing write reconciles. The logic lives in `frontend/src/syncLog.ts` and
+`frontend/src/pendingWrites.ts`.
 
 ## Write-status contract
 

@@ -6,8 +6,6 @@ package board
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -16,8 +14,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
-	"github.com/bborbe/vault-ui/pkg/hierarchy"
 	"github.com/bborbe/vault-ui/pkg/session"
 )
 
@@ -40,6 +36,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
+	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -47,7 +44,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 	for _, vault := range selected {
 		rows, rowErr := b.goalsForVault(
 			ctx, vault, statusFilter, assigneeFilter, now, cutoff,
-			registryIDs, seenIDs, resumeIDs, liveIDsUnknown,
+			registryIDs, seenIDs, resumeIDs, seenLocalIDs, liveIDsUnknown,
 		)
 		if rowErr != nil {
 			return nil, rowErr
@@ -79,6 +76,7 @@ func (b *board) goalsForVault(
 	statusFilter, assigneeFilter []string,
 	now, cutoff time.Time,
 	registryIDs, seenIDs, resumeIDs []string,
+	seenLocalIDs map[string]struct{},
 	liveIDsUnknown bool,
 ) ([]api.GoalResponse, error) {
 	items, err := b.ops.List(vault).Execute(
@@ -98,7 +96,11 @@ func (b *board) goalsForVault(
 		}
 		row := goalRow{item: item}
 		if item.Status == "completed" {
-			rows = append(rows, row)
+			// The same Done window as tasks, on the goal's `completed:` date
+			// (carried as CompletedDate). An undated completed goal is hidden.
+			if completedInWindow(item.CompletedDate, now) {
+				rows = append(rows, row)
+			}
 			continue
 		}
 		visible, upcoming, deferred, err := deferVisibility(ctx, item.DeferDate, now, cutoff)
@@ -112,9 +114,7 @@ func (b *board) goalsForVault(
 		}
 	}
 
-	goalsFolder := goalsFolderName(vault.Path)
-	projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-	projectsRoot := filepath.Join(b.homeDir, ".claude", "projects")
+	goalsFolder := b.goalsFolderName(ctx, vault)
 
 	// One ListPages for the whole vault, exactly as the topic path reads its
 	// page-derived fields: neither a goal's `mode:` value nor its `jira:` value
@@ -129,12 +129,17 @@ func (b *board) goalsForVault(
 	responses := make([]api.GoalResponse, 0, len(rows))
 	for _, row := range rows {
 		response := b.goalResponse(
-			ctx, vault, row, goalsFolder, projectDir, projectsRoot,
-			registryIDs, seenIDs, resumeIDs, liveIDsUnknown,
+			ctx, vault, row, goalsFolder,
+			registryIDs, seenIDs, resumeIDs, seenLocalIDs, liveIDsUnknown,
 			statuses,
 			pageFieldsByGoal[row.item.Name],
 		)
 		response.HoldReason = b.holdFor(vault, holdKindGoal, row.item.Name)
+		if response.Flag {
+			response.FlaggedState = b.flaggedStateFor(
+				vault, holdKindGoal, row.item.Name, row.item.ClaudeSessionID,
+			)
+		}
 		responses = append(responses, response)
 	}
 	b.attachGoalJumpPanes(ctx, responses)
@@ -218,8 +223,9 @@ func (b *board) goalResponse(
 	ctx context.Context,
 	vault Vault,
 	row goalRow,
-	goalsFolder, projectDir, projectsRoot string,
+	goalsFolder string,
 	registryIDs, seenIDs, resumeIDs []string,
+	seenLocalIDs map[string]struct{},
 	liveIDsUnknown bool,
 	statuses map[string]string,
 	fields pageKeyFields,
@@ -232,15 +238,14 @@ func (b *board) goalResponse(
 	}
 
 	params := session.ClassifyParams{
-		ProjectDir:         projectDir,
-		ProjectsRoot:       projectsRoot,
-		Now:                b.clock.Now().UTC(),
-		LiveWindow:         session.DefaultLiveWindow,
-		ResumeSessionIDs:   resumeIDs,
-		RegistrySessionIDs: registryIDs,
-		SeenSessionIDs:     seenIDs,
-		LiveIDsUnknown:     liveIDsUnknown,
-		TranscriptMtime:    b.transcriptProbe(),
+		Now:                 b.clock.Now().UTC(),
+		LiveWindow:          session.DefaultLiveWindow,
+		ResumeSessionIDs:    resumeIDs,
+		RegistrySessionIDs:  registryIDs,
+		SeenSessionIDs:      seenIDs,
+		SeenLocalSessionIDs: seenLocalIDs,
+		LiveIDsUnknown:      liveIDsUnknown,
+		TranscriptMtime:     b.transcriptProbe(),
 	}
 
 	// A goal page records the session serving it in `claude_session_id`, the same field a
@@ -274,13 +279,12 @@ func (b *board) goalResponse(
 		Upcoming:             row.upcoming,
 		Deferred:             row.deferred,
 		Flag:                 item.Flag,
+		Stopped:              b.stoppedFor(item),
 		ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 			ctx,
 			b.transcriptProbe(),
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
-			projectDir,
-			projectsRoot,
 		)),
 		SessionState: sessionStatePtr(ownState),
 		Location:     location,
@@ -308,18 +312,22 @@ func classifySessionID(
 	return session.ClassifySessionState(ctx, params)
 }
 
-// goalsFolderName returns the first discovered *Goals folder name, or the
-// Python fallback. Only the folder's base name is used.
-func goalsFolderName(vaultPath string) string {
-	folders, err := hierarchy.DiscoverHierarchyFolders(vaultPath)
+// goalsFolderName returns the vault's first Goals folder name as vault-api
+// reports it, falling back to the Python constant when the service cannot
+// answer. The board reads it from vault-api rather than listing the vault root
+// itself: vault-api is the one process that indexes the vault, and a second
+// directory read here was the board's only remaining reason to touch the tree.
+func (b *board) goalsFolderName(ctx context.Context, vault Vault) string {
+	if b.source == nil {
+		return fallbackGoalsFolder
+	}
+	client := b.source.Client()
+	if client == nil {
+		return fallbackGoalsFolder
+	}
+	folders, err := client.Folders(ctx, vault.VaultName)
 	if err != nil {
 		return fallbackGoalsFolder
 	}
-	for _, folder := range folders {
-		name := filepath.Base(folder)
-		if strings.HasSuffix(name, "Goals") {
-			return name
-		}
-	}
-	return fallbackGoalsFolder
+	return folders.GoalsFolder(fallbackGoalsFolder)
 }

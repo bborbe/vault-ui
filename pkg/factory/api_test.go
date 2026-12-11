@@ -74,12 +74,13 @@ func newTestAPIHandlerWithManager(
 	readiness := vaultui.NewReadiness()
 	readiness.SetReady()
 	return factory.CreateAPIHandler(
-		loader, configPath, factory.CreatePaneResolver(tempDir()),
-		launchregistry.NewRegistry(), sessionlock.NewRegistry(), tempDir(), readiness, manager,
+		loader, configPath, stubWrapperClient{}, factory.CreatePaneResolver(stubWrapperClient{}),
+		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
 		hub,
-		factory.CreateSessionSnapshot(factory.CreateSessionState()),
+		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
 		startWriteQueue(),
 		source,
+		nil,
 		nil,
 		testDist(),
 	)
@@ -372,11 +373,11 @@ func (r *lineRecorder) dataAfter(event string) string {
 }
 
 var _ = Describe("vault-cli pin", func() {
-	It("requires v0.203.1 and never replaces it", func() {
+	It("requires v0.211.0 and never replaces it", func() {
 		content, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 		Expect(err).NotTo(HaveOccurred())
 		text := string(content)
-		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.203.1"))
+		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.211.0"))
 		for _, line := range strings.Split(text, "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "replace") {

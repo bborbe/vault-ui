@@ -75,6 +75,8 @@ func (f *fakeBoard) ListVaults(_ context.Context) ([]api.VaultResponse, error) {
 
 func (f *fakeBoard) SourceUnavailable() bool { return false }
 
+func (f *fakeBoard) SourceStarting() bool { return false }
+
 func (f *fakeBoard) ListAssignees(_ context.Context, vaults []string) (api.AssigneesResponse, error) {
 	f.gotVaults = vaults
 	return f.assignees, f.err
@@ -128,7 +130,7 @@ func newRouterWithMutations(fake *fakeBoard, m mutations.Service) http.Handler {
 		"style.css":  {Data: []byte("body{}")},
 	}
 	return handler.CreateHTTPRouter(
-		fake, m, staticFS, events.NewHub(), newStubPageService(),
+		fake, m, staticFS, events.NewHub(), newStubPageService(), nil,
 	)
 }
 

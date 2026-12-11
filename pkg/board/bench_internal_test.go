@@ -7,7 +7,6 @@ package board
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"github.com/bborbe/vault-cli/pkg/ops"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/session"
 )
@@ -43,7 +41,6 @@ const (
 	// benchResumeID is the fixture's pinned resume process id.
 	benchResumeID = "22222222-2222-2222-2222-222222222222"
 
-	benchHomeDir       = "/nonexistent-bench-home"
 	benchRegistryLoc   = "local"
 	benchStartedMarker = "2026-01-02T03:04:05Z"
 	benchModifiedDate  = "2026-01-02T03:04:05Z"
@@ -60,13 +57,12 @@ var (
 	benchNow   = time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
 	benchMtime = libtime.DateTime(time.Date(2026, time.January, 2, 11, 0, 0, 0, time.UTC))
 	benchVault = Vault{
-		Name:              "bench",
-		VaultName:         "Bench",
-		Path:              "/vault",
-		TasksFolder:       "24 Tasks",
-		GoalsFolder:       "23 Goals",
-		TopicsFolder:      "23 Topics",
-		SessionProjectDir: "/vault",
+		Name:         "bench",
+		VaultName:    "Bench",
+		Path:         "/vault",
+		TasksFolder:  "24 Tasks",
+		GoalsFolder:  "23 Goals",
+		TopicsFolder: "23 Topics",
 	}
 )
 
@@ -200,6 +196,10 @@ func (benchSignals) SeenSessionIDs(context.Context) []string {
 	return nil
 }
 
+func (benchSignals) SeenLocalSessionIDs(context.Context) map[string]struct{} {
+	return nil
+}
+
 func (benchSignals) RegistryLocation(_ context.Context, sessionID string) string {
 	if sessionID == benchLiveSessionID {
 		return benchRegistryLoc
@@ -219,7 +219,7 @@ func (benchSignals) ResumeSessionIDs(context.Context) []string {
 type benchProbe struct{}
 
 func (benchProbe) TranscriptMtime(
-	_ context.Context, sessionID, _, _ string,
+	_ context.Context, sessionID string,
 ) *libtime.DateTime {
 	if sessionID == benchLiveSessionID {
 		return &benchMtime
@@ -238,9 +238,7 @@ func (benchIndex) Revision(string) uint64 { return 1 }
 
 // benchBoard builds the board the benchmark measures, on an in-memory fixture
 // of benchItemCount task items. It needs no real vault and touches no
-// filesystem: every dependency is an in-memory fake, and HomeDir names a path
-// that does not exist because cleanup.DeriveClaudeProjectDir is pure string
-// work.
+// filesystem: every dependency is an in-memory fake.
 //
 // The launch registry is a real one: sessionStarted reads it on every item, and
 // a nil Launch in Deps would panic on the first whole-rebuild iteration.
@@ -257,7 +255,6 @@ func benchBoard(tb testing.TB) *board {
 		Signals:  benchSignals{},
 		Sessions: benchProbe{},
 		Index:    benchIndex{},
-		HomeDir:  benchHomeDir,
 	}).(*board)
 }
 
@@ -279,8 +276,6 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 	bd := benchBoard(b)
 	vault := benchVault
 
-	projectDir := cleanup.DeriveClaudeProjectDir(bd.homeDir, vault.Path, vault.SessionProjectDir)
-	projectsRoot := filepath.Join(bd.homeDir, ".claude", "projects")
 	registryIDs := bd.signals.RegistrySessionIDs(ctx)
 	liveIDsUnknown := !bd.signals.LiveIDsKnown()
 	resumeIDs := bd.signals.ResumeSessionIDs(ctx)
@@ -335,8 +330,6 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 			for _, item := range items {
 				state := session.ClassifySessionState(ctx, session.ClassifyParams{
 					SessionID:          item.ClaudeSessionID,
-					ProjectDir:         projectDir,
-					ProjectsRoot:       projectsRoot,
 					Now:                bd.clock.Now().UTC(),
 					LiveWindow:         session.DefaultLiveWindow,
 					ResumeSessionIDs:   resumeIDs,
@@ -382,8 +375,6 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 					bd.transcriptProbe(),
 					parseDateTime(item.ModifiedDate),
 					item.ClaudeSessionID,
-					projectDir,
-					projectsRoot,
 				)
 			}
 		}
@@ -418,23 +409,17 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 	})
 
 	// residual is the allocation the whole function makes that no section
-	// models: the setup hoisted out of the per-task loop — the derived project
-	// dir, the projects root and the three session-signal reads — plus the row
-	// slice's own backing array.
+	// models: the setup hoisted out of the per-task loop — the three
+	// session-signal reads — plus the row slice's own backing array.
 	b.Run("residual", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			derivedDir := cleanup.DeriveClaudeProjectDir(
-				bd.homeDir, vault.Path, vault.SessionProjectDir,
-			)
-			derivedRoot := filepath.Join(bd.homeDir, ".claude", "projects")
 			derivedRegistryIDs := bd.signals.RegistrySessionIDs(ctx)
 			derivedUnknown := !bd.signals.LiveIDsKnown()
 			derivedResumeIDs := bd.signals.ResumeSessionIDs(ctx)
 			rows := make([]taskSnapshotRow, 0, len(items))
-			benchSink.n = len(derivedDir) + len(derivedRoot) +
-				len(derivedRegistryIDs) + len(derivedResumeIDs) + len(rows)
+			benchSink.n = len(derivedRegistryIDs) + len(derivedResumeIDs) + len(rows)
 			if derivedUnknown {
 				benchSink.n++
 			}

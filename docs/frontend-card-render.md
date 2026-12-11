@@ -37,22 +37,43 @@ three mappers; the single-template rule it established still holds.
 | Title | `.card-content > h3.task-title`; the anchor links to the in-app page view when the Obsidian deep link resolves (`pageUrlFromObsidianUrl`), else to `obsidian://`; the Obsidian hand-off is the sibling `.obsidian-handoff` anchor (`↗`). |
 | Blocked | `.card-blocked` with the `.blocked-badge` naming every still-open blocker; clicking jumps to that card on the board. |
 | Hold reason | `.card-hold-reason` when claude-wrapper holds a flagged, open row; a reason the card already says is suppressed. |
+| Flagged state | `.flagged-state` when the wrapper's `flagged_state` names a non-running verdict on a flagged, non-terminal card: `.flagged-state-broken`, `.flagged-state-waiting`, `.flagged-state-waiting-on-operator`, or `.flagged-state-unknown` when the wrapper did not answer. |
 | Deferred | `.card-deferred` with a `.deferred-badge` showing `⏰ YYYY-MM-DD` when the row's `deferred` flag is set and it carries a `defer_date`; the card is greyed like an upcoming card. The badge shows the row's own defer date, so a parked row reads as parked rather than broken. |
 | Jira | `.card-jira` from the page's own `jira:` value, falling back to a key in the title. |
 | Footer left | Flag button, hold badge, assignee badge (or `+ Assign to me`), priority chip, mode pill, and — for topics — the detail button. |
 | Footer right | Activity age, then the session control. |
+
+### Flagged state marker
+
+A flagged, non-terminal card renders a marker for the wrapper's coarse
+`flagged_state` verdict. It is a pure function of that payload (`state` and
+`known`) — no card field such as `status`, `session_state`, `defer_date`,
+blockers or the hold reason chooses it. Each verdict gets one class:
+`flagged-state-broken` (`✖ broken`), `flagged-state-waiting` (`◷ waiting`),
+`flagged-state-waiting-on-operator` (`✋ waiting on you`), and
+`flagged-state-unknown` (`? state unknown`) when the wrapper sent no known
+verdict. A `running` or `excluded` state renders nothing, and so does an
+unflagged card or an older payload with no `flagged_state`. When the card also
+renders the hold chip the marker sits inside that `.hold-reason` span; otherwise
+it gets its own `.card-flagged-state` row.
 
 ## Column order
 
 `bucketCards` places every card in a column in this order: active → upcoming → deferred → held.
 
 - **upcoming** — a `defer_date` inside the upcoming window. Server-set.
-- **deferred** — a `defer_date` beyond the window. Server-set, and mutually exclusive with `upcoming`. The deferred group sinks below the upcoming cards and above the held ones, so a row parked far out stays visible at the bottom of its own column instead of vanishing.
+- **deferred** — a `defer_date` beyond the window. Server-set, and mutually exclusive with `upcoming`. The deferred group sinks below the upcoming cards and above the held ones, so a row parked far out stays visible at the bottom of its own column instead of vanishing (unless the column is bounded — see § Row bound).
 - **held** — `status: hold`, always last.
 
 A deferred or held card is never placed in Done: parked work is not finished work, so such a card whose phase is `done` falls back to Todo.
 
 Widening the Upcoming window past a row's defer date moves it from the deferred group into the upcoming group — one rule with two renderings, not two independent checks.
+
+## Row bound
+
+The board renders every row while the filter matches at most `ROW_BUDGET` (600) cards. Above that it renders at most `COLUMN_CAP` (80) per column and puts a `Show N more (M hidden)` control under the column, which reveals the next `REVEAL_PAGE` (200) rows on each activation. The bound keeps the DOM proportional to the visible board rather than to the vault: a five-vault filter with `next` and `backlog` selected matched ~2,800 rows and cost ~47,000 DOM nodes before it existed.
+
+This is the one case where a parked row is not visible at the bottom of its column: above the budget a column shows its first 80 rows in bucket order, so a deferred row beyond that sits behind the reveal control. Below the budget nothing is hidden, and the default filter (~490 rows) renders in full.
 
 ## The session control
 
@@ -82,6 +103,24 @@ the right edge. No card kind renders a `.status-badge`: the column is the phase.
 React escapes every interpolated value, so the old `escapeHtml` / `escapeJsAttr`
 pair is gone with the string-built markup. A page-derived value never reaches a
 raw HTML sink: the component has no `dangerouslySetInnerHTML`.
+
+## Stop control
+
+`StopControl` (`frontend/src/components/StopControl.tsx`) is the one Stop button
+shared by task, goal and topic cards; it renders while the card's session is
+live and calls `POST /api/{kind}/{id}/stop`, which the wrapper serves as
+`POST /api/1.0/stop`. The endpoint clears the page's `running` field and closes
+the session; it never touches the flag. A stopped flagged row therefore has
+`running` set again by the next tick and is reopened — the Stop button's tooltip
+says so ("Stop reopens this flagged row on the next tick") — while an unflagged
+row stays closed and keeps the plain "Stop this session and close it" tooltip.
+The warning is a tooltip only: the card renders no separate line beside the
+button.
+
+The `⏹ stopped` chip is driven by the card's `stopped` field, which the board
+reads from the page through vault-cli's `isStopped`: an explicit `running: false`
+(a new Stop) or the legacy `stopped`/`stop_date` pair. An absent `running` is not
+stopped, so a page that predates the cutover renders unchanged.
 
 ## Test coverage
 

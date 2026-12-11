@@ -98,6 +98,10 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 		CompletedDate:   deref(t.CompletedDate),
 		Goals:           t.Goals,
 		Flag:            v.Flag,
+		FlagSetBy:       t.FlagSetBy,
+		FlagSetAt:       deref(t.FlagSetAt),
+		Stopped:         t.Stopped,
+		StopDate:        deref(t.StopDate),
 		BlockedBy:       t.BlockedBy,
 	}
 }
@@ -149,7 +153,14 @@ func (l *listOperation) goals(
 			Vault:           g.Vault,
 			ClaudeSessionID: deref(g.ClaudeSessionID),
 			DeferDate:       deref(g.DeferDate),
-			Flag:            g.Flag,
+			// A goal's finish date lives under `completed:`; carried in the
+			// item's CompletedDate so the board windows every kind by one field.
+			CompletedDate: g.Completed,
+			Flag:          g.Flag,
+			FlagSetBy:     g.FlagSetBy,
+			FlagSetAt:     deref(g.FlagSetAt),
+			Stopped:       g.Stopped,
+			StopDate:      deref(g.StopDate),
 		})
 	}
 	return items
@@ -184,6 +195,7 @@ func (l *listOperation) topics(
 			Vault:           t.Vault,
 			ClaudeSessionID: deref(t.ClaudeSessionID),
 			DeferDate:       deref(t.DeferDate),
+			CompletedDate:   t.Completed,
 			Goals:           t.Goals,
 			Flag:            t.Flag,
 		})

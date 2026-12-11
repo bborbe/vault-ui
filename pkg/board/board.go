@@ -21,8 +21,10 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
+	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
+	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -35,14 +37,13 @@ const LookbackHours = 8
 // Vault is a resolved vault the board reads from. Name is the display name
 // (vault-ui's `vault_name`), while VaultName is the underlying vault-cli name.
 type Vault struct {
-	Name              string
-	VaultName         string
-	Path              string
-	TasksFolder       string
-	GoalsFolder       string
-	TopicsFolder      string
-	ClaudeScript      string
-	SessionProjectDir string
+	Name         string
+	VaultName    string
+	Path         string
+	TasksFolder  string
+	GoalsFolder  string
+	TopicsFolder string
+	ClaudeScript string
 }
 
 // StorageConfig returns the vault-cli storage config for the vault's read
@@ -77,6 +78,11 @@ type SessionSignals interface {
 	// here that is absent from RegistrySessionIDs is one the store reports not
 	// live.
 	SeenSessionIDs(ctx context.Context) []string
+	// SeenLocalSessionIDs returns the store-seen ids whose row carried location
+	// `local` — sessions that ran on this host. One of them that is in neither
+	// live set is provably dead and resumable here, so the classifier reads it
+	// quiet; a `pod` row is deliberately absent and keeps indeterminate.
+	SeenLocalSessionIDs(ctx context.Context) map[string]struct{}
 	// RegistryLocation returns the location the live set carries for sessionID,
 	// or "" when the session is not in it or its location is empty.
 	RegistryLocation(ctx context.Context, sessionID string) string
@@ -92,7 +98,7 @@ type SessionSignals interface {
 // refreshes have been published, which the task-list snapshot reads to detect
 // that a new session snapshot is available.
 type SessionProbe interface {
-	TranscriptMtime(ctx context.Context, sessionID, projectDir, projectsRoot string) *libtime.DateTime
+	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
 	Generation() uint64
 }
 
@@ -125,11 +131,19 @@ type Deps struct {
 	// Source supplies the vault-api task items the board derives jira, mode and
 	// Open Questions from — the fields its list rows do not carry. A nil value
 	// means those fields are empty (tests only).
-	Source  *vaultapi.Source
-	HomeDir string
+	Source *vaultapi.Source
 	// Holds supplies claude-wrapper's hold reason for each flagged row. A nil
 	// value means every card carries a null hold (tests, or the feature off).
 	Holds openable.Lookup
+	// FlaggedStates supplies claude-wrapper's coarse verdict for each flagged
+	// row. A nil value means every card carries a null flagged_state (tests, or
+	// the feature off).
+	FlaggedStates flaggedstate.Lookup
+	// StandDown decides whether a task's or goal's Stop mark is still in force,
+	// so a stopped-but-live card shows as stopped after a reload. A nil value
+	// means every card reads not stopped (tests, or the feature off).
+	// Production wires it in pkg/factory/api.go.
+	StandDown standdown.Order
 	// OnPublish is called when a background task-list rebuild publishes rows
 	// that differ from the ones the key last served. A warm read no longer blocks
 	// on its rebuild, so this is the only thing that tells an open client the new
@@ -154,6 +168,9 @@ type Board interface {
 	// SourceUnavailable reports whether the vault-api source's last poll failed;
 	// the board keeps serving last-good rows and the frontend shows a banner.
 	SourceUnavailable() bool
+	// SourceStarting reports whether the source is unavailable only because
+	// vault-api is still building its first index.
+	SourceStarting() bool
 }
 
 // SourceUnavailable reports the vault-api source's reachability.
@@ -164,36 +181,46 @@ func (b *board) SourceUnavailable() bool {
 	return b.source.Unavailable()
 }
 
+// SourceStarting reports whether vault-api is still booting.
+func (b *board) SourceStarting() bool {
+	if b.source == nil {
+		return false
+	}
+	return b.source.Starting()
+}
+
 type board struct {
-	vaults   VaultsProvider
-	ops      OpsProvider
-	launch   launchregistry.Registry
-	clock    libtime.CurrentDateTimeGetter
-	signals  SessionSignals
-	sessions SessionProbe
-	index    IndexRevisions
-	panes    PanesResolver
-	source   *vaultapi.Source
-	homeDir  string
-	holds    openable.Lookup
-	snapshot *taskSnapshotStore
-	bodies   *taskBodyCache
+	vaults        VaultsProvider
+	ops           OpsProvider
+	launch        launchregistry.Registry
+	clock         libtime.CurrentDateTimeGetter
+	signals       SessionSignals
+	sessions      SessionProbe
+	index         IndexRevisions
+	panes         PanesResolver
+	source        *vaultapi.Source
+	holds         openable.Lookup
+	flaggedStates flaggedstate.Lookup
+	stand         standdown.Order
+	snapshot      *taskSnapshotStore
+	bodies        *taskBodyCache
 }
 
 // New returns a Board backed by the given dependencies.
 func New(deps Deps) Board {
 	b := &board{
-		vaults:   deps.Vaults,
-		ops:      deps.Ops,
-		launch:   deps.Launch,
-		clock:    deps.Clock,
-		signals:  deps.Signals,
-		sessions: deps.Sessions,
-		index:    deps.Index,
-		panes:    deps.Panes,
-		source:   deps.Source,
-		homeDir:  deps.HomeDir,
-		holds:    deps.Holds,
+		vaults:        deps.Vaults,
+		ops:           deps.Ops,
+		launch:        deps.Launch,
+		clock:         deps.Clock,
+		signals:       deps.Signals,
+		sessions:      deps.Sessions,
+		index:         deps.Index,
+		panes:         deps.Panes,
+		source:        deps.Source,
+		holds:         deps.Holds,
+		flaggedStates: deps.FlaggedStates,
+		stand:         deps.StandDown,
 	}
 	b.snapshot = newTaskSnapshotStore(taskSnapshotParams{
 		Build:       b.buildTaskRows,
@@ -213,11 +240,13 @@ func New(deps Deps) Board {
 }
 
 // transcriptProbe returns the transcript probe the board classifies with. A nil
-// Sessions dependency keeps the direct-probe behaviour, so a board built
-// without a snapshot still works.
+// Sessions dependency answers nil — "no transcript signal" — so a board built
+// without a snapshot still works and no request reaches for a deleted default.
 func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
 	if b.sessions == nil {
-		return activity.TranscriptMtime
+		return func(context.Context, string) *libtime.DateTime {
+			return nil
+		}
 	}
 	return b.sessions.TranscriptMtime
 }
@@ -272,6 +301,15 @@ const (
 	holdKindTopic = "topic"
 )
 
+// stoppedFor reports whether the item's Stop mark is in force; with no
+// StandDown wired every card reads not stopped.
+func (b *board) stoppedFor(item ops.TaskListItem) bool {
+	if b.stand == nil {
+		return false
+	}
+	return b.stand.Stopped(item)
+}
+
 // holdFor joins the wrapper's held rows to a board row by (vault, kind, name).
 // The wrapper names a vault by its vault-cli name, which the board carries as
 // VaultName; the display name is tried as well so a vault whose two names
@@ -287,6 +325,25 @@ func (b *board) holdFor(vault Vault, kind, name string) *api.HoldResponse {
 		return b.holds.Hold(vault.Name, kind, name)
 	}
 	return nil
+}
+
+// flaggedStateFor joins the wrapper's flagged-state verdicts to a board row by
+// (session id, vault, kind, name). The wrapper names a vault by its vault-cli
+// name, which the board carries as VaultName; the display name is tried as well
+// so a vault whose two names differ still joins. It always returns a non-nil
+// response for a flagged row: an unresolved row is {"state":"","known":false},
+// which the card reads as unknown.
+func (b *board) flaggedStateFor(
+	vault Vault, kind, name, sessionID string,
+) *api.FlaggedStateResponse {
+	if b.flaggedStates == nil {
+		return nil
+	}
+	state, known := b.flaggedStates.State(sessionID, vault.VaultName, kind, name)
+	if !known && state == "" && vault.Name != vault.VaultName {
+		state, known = b.flaggedStates.State(sessionID, vault.Name, kind, name)
+	}
+	return &api.FlaggedStateResponse{State: state, Known: known}
 }
 
 // holdsSignalName is the pseudo-vault name the held-set generation travels

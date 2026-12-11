@@ -8,14 +8,14 @@
 // Retention invariant for claude_session_id: a valid UUID is never overwritten
 // with a different value and never cleared except by the explicit session reset
 // or when THIS instance launched it (the launch registry records the launch) and
-// its transcript file is gone — a dead local session. A UUID is never cleared
-// for an assignee mismatch or a foreign transcript-missing alone: either may
-// describe a session running on a peer machine and must be retained. A non-UUID
-// display name may be repaired to its resolved UUID; on the task path an
-// unresolvable display name is left on disk untouched (the goal path clears it,
-// the one deliberate divergence). An EMPTY claude_session_id may be re-bound
+// claude-wrapper does not know the session at all — a dead local session. A UUID
+// is never cleared for an assignee mismatch or an unknown session alone: either
+// may describe a session running on a peer machine and must be retained. A
+// non-UUID display name may be repaired to its resolved UUID; on the task path
+// an unresolvable display name is left on disk untouched (the goal path clears
+// it, the one deliberate divergence). An EMPTY claude_session_id may be re-bound
 // from the task title when exactly one session runs right now under that title
-// AND its transcript lives in this vault's Claude project dir.
+// AND the wrapper reports that session's working directory as this vault's.
 //
 // Vault operations are injected through VaultOps, one instance per vault; the
 // sweep never reads or writes a vault file itself and never spawns vault-cli.
@@ -25,8 +25,6 @@ package cleanup
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -35,7 +33,6 @@ import (
 	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 )
@@ -91,6 +88,13 @@ type VaultOps interface {
 // VaultOpsFactory builds the ops for one vault.
 type VaultOpsFactory func(vault Vault) VaultOps
 
+// PassConfig is one pass's resolved vault set together with the ops factory
+// built from that same config.
+type PassConfig struct {
+	Vaults []Vault
+	OpsFor VaultOpsFactory
+}
+
 // Vault is the per-vault config the sweep iterates.
 type Vault struct {
 	Name              string
@@ -99,17 +103,48 @@ type Vault struct {
 	SessionProjectDir string
 }
 
+// Session is the wrapper's view of one session the sweep consults: the id and
+// the working directory it runs in. A session the wrapper lists at all — live or
+// exited — is retained; only an id the wrapper has never seen can be cleared.
+type Session struct {
+	ID  string
+	Cwd string
+}
+
+// sessionIndex is one pass's wrapper view, read once and shared by every pass.
+// names maps a live session's registered name to its id; byID carries every
+// session the wrapper knows, live or exited.
+type sessionIndex struct {
+	byID       map[string]Session
+	known      bool
+	names      map[string]string
+	namesKnown bool
+}
+
 // SweepParams carries every injectable dependency and every frozen value. None
 // of the durations is read from a wall clock inside the logic.
 type SweepParams struct {
-	Vaults         []Vault
-	OpsFor         VaultOpsFactory
+	Vaults []Vault
+	OpsFor VaultOpsFactory
+	// VaultsFor resolves the vault set and ops factory for one pass. RunLoop
+	// reuses one SweepParams for the process lifetime, so a frozen Vaults/OpsFor
+	// pair would keep a config edit out of the sweep until a restart. Nil keeps
+	// the static pair and exists only for the existing tests in this package;
+	// production always sets it.
+	VaultsFor      func(ctx context.Context) (PassConfig, error)
 	HomeDir        string
 	CurrentUser    string
 	LaunchRegistry launchregistry.Registry
 	SessionLock    sessionlock.Registry
-	LiveNames      func(ctx context.Context) map[string]string
-	ProcessScanner session.ProcessScanner
+	// LiveNames maps a live session's registered name to its id, and reports
+	// whether the read answered. A false second result is "cannot tell": every
+	// display name is retained rather than read as unresolvable.
+	LiveNames func(ctx context.Context) (map[string]string, bool)
+	// Sessions returns the wrapper's session index for one pass, keyed by
+	// session id, and whether the wrapper answered. It carries every session the
+	// wrapper knows, live or exited. An unanswered read must read as "cannot
+	// tell": the sweep then retains every binding it would otherwise clear.
+	Sessions func(ctx context.Context) (map[string]Session, bool)
 	// Now is a clock, read at each consumer (never a snapshot taken at
 	// construction): RunLoop reuses one SweepParams for the process lifetime, so
 	// a frozen instant would give every marker written after startup a negative
@@ -145,28 +180,83 @@ type sweep struct {
 	// lastFilesRead is the FilesRead total at the end of the previous pass, so
 	// each pass logs only the reads it caused.
 	lastFilesRead int64
+	// lastPassConfig is the last config that resolved successfully (or the
+	// static seed), reused when a reload fails.
+	lastPassConfig PassConfig
+	// passConfigSeeded records whether lastPassConfig was seeded from the static
+	// Vaults/OpsFor pair. The seed happens on first use so a first-pass reload
+	// failure still has a usable config.
+	passConfigSeeded bool
+	// retainedThisPass counts the items this pass deliberately left alone. The
+	// per-item reason is logged at V(2) and the total once per pass: a populated
+	// vault retains tens of thousands of items every pass, and one line each
+	// dominated the log (~38 000 lines, ~10 MB per pass; 469 MB in 10 h).
+	retainedThisPass int
+}
+
+// retain counts one item the pass left alone and logs the reason at V(2). Call
+// it instead of glog.Infof so a populated vault cannot bury the log.
+func (s *sweep) retain(format string, args ...interface{}) {
+	s.retainedThisPass++
+	glog.V(2).Infof("[Cleanup] Retaining "+format, args...)
+}
+
+// resolvePassConfig returns this pass's config. A nil VaultsFor keeps the static
+// pair (the package's own tests build SweepParams without it). A failed reload
+// logs a warning and reuses the last good pair, seeded from the static pair on
+// first use; a successful reload becomes the new last good pair.
+func (s *sweep) resolvePassConfig(ctx context.Context) PassConfig {
+	if s.params.VaultsFor == nil {
+		return PassConfig{Vaults: s.params.Vaults, OpsFor: s.params.OpsFor}
+	}
+	if !s.passConfigSeeded {
+		s.lastPassConfig = PassConfig{Vaults: s.params.Vaults, OpsFor: s.params.OpsFor}
+		s.passConfigSeeded = true
+	}
+	passCfg, err := s.params.VaultsFor(ctx)
+	if err != nil {
+		glog.Warningf(
+			"[Cleanup] vault config reload failed, keeping previous config: %v",
+			err,
+		)
+		return s.lastPassConfig
+	}
+	s.lastPassConfig = passCfg
+	return passCfg
 }
 
 // Run executes one cleanup pass across every vault. A vault-level failure is
 // caught and logged so it cannot abort the remaining vaults; the returned error
 // is non-nil only when ctx is cancelled.
 func (s *sweep) Run(ctx context.Context) (int, error) {
-	// The live name -> session-id map, computed ONCE per sweep: it is a cached
-	// ps scan, and the re-bind pass asks it about every unbound task.
-	var liveNames map[string]string
+	// Resolve the vault set BEFORE the live-name scan and the vault loop: the
+	// reload must reach both this pass's vaults and this pass's ops.
+	passCfg := s.resolvePassConfig(ctx)
+
+	// The wrapper view, computed ONCE per sweep: the re-bind pass asks it about
+	// every unbound task and the clear gate about every bound one.
+	index := sessionIndex{byID: map[string]Session{}, names: map[string]string{}}
+	if s.params.Sessions != nil {
+		index.byID, index.known = s.params.Sessions(ctx)
+	}
 	if s.params.LiveNames != nil {
-		liveNames = s.params.LiveNames(ctx)
+		index.names, index.namesKnown = s.params.LiveNames(ctx)
 	}
 
 	cleared := 0
-	for _, vault := range s.params.Vaults {
+	s.retainedThisPass = 0
+	for _, vault := range passCfg.Vaults {
 		if err := ctx.Err(); err != nil {
 			return cleared, errors.Wrap(ctx, err, "cleanup cancelled")
 		}
-		cleared += s.runVault(ctx, vault, liveNames)
+		cleared += s.runVault(ctx, vault, passCfg.OpsFor(vault), index)
 	}
 
 	glog.Infof("[Cleanup] registry size=%d", s.params.LaunchRegistry.Size())
+	glog.Infof(
+		"[Cleanup] Retained %d item(s) this pass (reasons at -v=2)",
+		s.retainedThisPass,
+	)
 	glog.Infof("[Cleanup] Pass complete: cleared %d stale session(s)", cleared)
 	if s.params.FilesRead != nil {
 		total := s.params.FilesRead()
@@ -203,37 +293,38 @@ func (s *sweep) RunLoop(ctx context.Context) error {
 // goal pass for one vault. A vault-level list failure is caught and logged; the
 // goal pass carries its own catch so a goal-list failure never aborts the task
 // pass that already completed.
-func (s *sweep) runVault(ctx context.Context, vault Vault, liveNames map[string]string) int {
-	ops := s.params.OpsFor(vault)
-
+func (s *sweep) runVault(
+	ctx context.Context,
+	vault Vault,
+	ops VaultOps,
+	index sessionIndex,
+) int {
 	tasks, err := s.listTasks(ctx, ops)
 	if err != nil {
 		glog.Errorf("[Cleanup] Exception processing vault %s: %v", vault.Name, err)
 		return 0
 	}
 
-	projectDir := DeriveClaudeProjectDir(s.params.HomeDir, vault.Path, vault.SessionProjectDir)
-
 	cleared := 0
-	cleared += s.clearStaleTaskSessions(ctx, vault, ops, tasks, projectDir, liveNames)
+	cleared += s.clearStaleTaskSessions(ctx, vault, ops, tasks, index)
 	// Every branch above operates on tasks that carry a session id, so a task
 	// with an EMPTY claude_session_id is invisible to the rest of the sweep.
-	s.rebindEmptySessionIDs(ctx, vault, ops, tasks, projectDir, liveNames)
-	cleared += s.runGoalPass(ctx, vault, ops, projectDir, liveNames)
+	s.rebindEmptySessionIDs(ctx, vault, ops, tasks, index)
+	cleared += s.runGoalPass(ctx, vault, ops, index)
 	cleared += s.runTopicPass(ctx, vault, ops)
 	return cleared
 }
 
 // clearStaleTaskSessions reproduces the main task pass: for each task with a
 // non-empty claude_session_id, repair or retain a display name, or clear a dead
-// local session (a launch this instance recorded plus an absent transcript).
+// local session (a launch this instance recorded and a session the wrapper does
+// not know).
 func (s *sweep) clearStaleTaskSessions(
 	ctx context.Context,
 	vault Vault,
 	ops VaultOps,
 	tasks []Item,
-	projectDir string,
-	liveNames map[string]string,
+	index sessionIndex,
 ) int {
 	cleared := 0
 	for _, task := range tasks {
@@ -257,11 +348,11 @@ func (s *sweep) clearStaleTaskSessions(
 		if !sessionresolver.IsUUID(sessionID) {
 			// The task path never falls through to the clear block: a repaired
 			// display name is written and an unresolvable one is retained.
-			_ = s.repairDisplayName(ctx, vault, ops, task, sessionID, projectDir, liveNames, false)
+			_ = s.repairDisplayName(ctx, vault, ops, task, sessionID, index, false)
 			continue
 		}
 
-		if !s.shouldClearUUID(vault, task, sessionID, projectDir, false) {
+		if !s.shouldClearUUID(vault, task, sessionID, index, false) {
 			continue
 		}
 		if s.clearItemSession(ctx, vault, ops, task, sessionID, false) {
@@ -277,8 +368,7 @@ func (s *sweep) runGoalPass(
 	ctx context.Context,
 	vault Vault,
 	ops VaultOps,
-	projectDir string,
-	liveNames map[string]string,
+	index sessionIndex,
 ) int {
 	goals, err := s.listGoals(ctx, ops)
 	if err != nil {
@@ -294,7 +384,7 @@ func (s *sweep) runGoalPass(
 	}
 
 	cleared := 0
-	cleared += s.clearStaleGoalSessions(ctx, vault, ops, goals, projectDir, liveNames)
+	cleared += s.clearStaleGoalSessions(ctx, vault, ops, goals, index)
 	return cleared
 }
 
@@ -337,8 +427,7 @@ func (s *sweep) clearStaleGoalSessions(
 	vault Vault,
 	ops VaultOps,
 	goals []Item,
-	projectDir string,
-	liveNames map[string]string,
+	index sessionIndex,
 ) int {
 	cleared := 0
 	for _, goal := range goals {
@@ -360,12 +449,12 @@ func (s *sweep) clearStaleGoalSessions(
 		}
 
 		if !sessionresolver.IsUUID(sessionID) {
-			if !s.repairDisplayName(ctx, vault, ops, goal, sessionID, projectDir, liveNames, true) {
+			if !s.repairDisplayName(ctx, vault, ops, goal, sessionID, index, true) {
 				continue // repaired
 			}
 			// Unresolvable goal display name: fall through to the clear block.
 		} else {
-			if !s.shouldClearUUID(vault, goal, sessionID, projectDir, true) {
+			if !s.shouldClearUUID(vault, goal, sessionID, index, true) {
 				continue
 			}
 		}
@@ -386,11 +475,26 @@ func (s *sweep) repairDisplayName(
 	vault Vault,
 	ops VaultOps,
 	item Item,
-	sessionID, projectDir string,
-	liveNames map[string]string,
+	sessionID string,
+	index sessionIndex,
 	isGoal bool,
 ) bool {
-	resolved, ok := sessionresolver.ResolveSessionID(ctx, sessionID, projectDir, liveNames)
+	if !index.namesKnown {
+		// The live-name read did not answer. An outage is not evidence the
+		// display name is wrong, so it is retained — the same rule the UUID path
+		// applies to an unanswered session read. Clearing here would wipe every
+		// goal's display name on a wrapper liveness failure.
+		s.retain(
+			"unresolved display-name session '%s' from %s %s in vault %s:"+
+				" the wrapper did not answer",
+			sessionID,
+			kindName(isGoal),
+			item.ID,
+			vault.Name,
+		)
+		return false
+	}
+	resolved, ok := sessionresolver.ResolveSessionID(ctx, sessionID, index.names)
 	if !ok {
 		if isGoal {
 			glog.Infof(
@@ -401,8 +505,8 @@ func (s *sweep) repairDisplayName(
 			)
 			return true
 		}
-		glog.Infof(
-			"[Cleanup] Retaining unresolved display-name session '%s' from task %s in vault %s",
+		s.retain(
+			"unresolved display-name session '%s' from task %s in vault %s",
 			sessionID,
 			item.ID,
 			vault.Name,
@@ -442,13 +546,15 @@ func (s *sweep) repairDisplayName(
 }
 
 // shouldClearUUID reproduces the shared UUID gate: a foreign assignee is
-// retained FIRST, then a present transcript is retained, then a launch-registry
-// record (this instance launched it and the transcript is gone) falls through to
-// the clear block, and otherwise the session is retained as non-local.
-func (s *sweep) shouldClearUUID(vault Vault, item Item, sessionID, projectDir string, isGoal bool) bool {
+// retained FIRST, then a session claude-wrapper knows (live or exited) is
+// retained, then a launch-registry record (this instance launched it and the
+// wrapper has never heard of it) falls through to the clear block, and otherwise
+// the session is retained as non-local. An unanswered wrapper read is "cannot
+// tell" and retains.
+func (s *sweep) shouldClearUUID(vault Vault, item Item, sessionID string, index sessionIndex, isGoal bool) bool {
 	if item.Assignee != "" && item.Assignee != s.params.CurrentUser {
-		glog.Infof(
-			"[Cleanup] Retaining foreign-assignee session %s on %s %s: assignee %s, current user %s",
+		s.retain(
+			"foreign-assignee session %s on %s %s: assignee %s, current user %s",
 			sessionID,
 			kindName(isGoal),
 			item.ID,
@@ -457,16 +563,28 @@ func (s *sweep) shouldClearUUID(vault Vault, item Item, sessionID, projectDir st
 		)
 		return false
 	}
-	if fileExists(filepath.Join(projectDir, sessionID+".jsonl")) {
+	if _, known := index.byID[sessionID]; known {
+		// The wrapper lists the session: a running or resumable session is
+		// retained whatever the launch registry says.
+		return false
+	}
+	if !index.known {
+		s.retain(
+			"non-local session %s on %s %s in vault %s: the wrapper did not answer",
+			sessionID,
+			kindName(isGoal),
+			item.ID,
+			vault.Name,
+		)
 		return false
 	}
 	if _, known := s.params.LaunchRegistry.State(vault.Name, item.ID); known {
-		// This instance launched it and the transcript is gone: a dead local
-		// session — fall through to the clear block.
+		// This instance launched it and the wrapper has never heard of it: a dead
+		// local session — fall through to the clear block.
 		return true
 	}
-	glog.Infof(
-		"[Cleanup] Retaining non-local session %s on %s %s in vault %s",
+	s.retain(
+		"non-local session %s on %s %s in vault %s",
 		sessionID,
 		kindName(isGoal),
 		item.ID,
@@ -805,12 +923,6 @@ func kindName(isGoal bool) string {
 		return "goal"
 	}
 	return "task"
-}
-
-// fileExists reports whether path exists, matching Python's Path.exists().
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 // ctxDone reports whether ctx has been cancelled, so a long per-item loop can

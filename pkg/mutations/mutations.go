@@ -28,15 +28,15 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/queue"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sigterm"
+	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
@@ -103,15 +103,11 @@ type ConfigProvider interface {
 // OpsFactory builds the vault-cli operation set for one vault.
 type OpsFactory func(vault vaultconfig.Vault) vaultui.OpSet
 
-// PaneResolver resolves a live session id to its WezTerm pane id.
-type PaneResolver interface {
-	Resolve(ctx context.Context, sessionID string) (string, bool)
-}
-
-// JumpClient reads the shared jump credential and performs the pane jump.
+// JumpClient activates the pane a session runs in. It is addressed by session
+// id, not by pane id: the wrapper resolves the pane itself and holds any
+// credential.
 type JumpClient interface {
-	ReadToken() (string, bool)
-	Perform(ctx context.Context, paneID, token string) error
+	Jump(ctx context.Context, sessionID string) error
 }
 
 // Deps are the mutation service's injected dependencies.
@@ -125,12 +121,14 @@ type Deps struct {
 	Pending      PendingRecorder
 	Queue        WriteQueue
 	Clock        libtime.CurrentDateTimeGetter
-	Scanner      session.ProcessScanner
-	Signaler     sigterm.Signaler
-	Pane         PaneResolver
+	Terminator   terminate.Terminator
 	Jump         JumpClient
-	HomeDir      string
 	WatcherNames func(ctx context.Context) []string
+	// LiveNames maps a live session's registered name to its id and reports
+	// whether the read answered. The session-set route resolves a typed display
+	// name through it; a name no live session carries, or an unanswered read, is
+	// stored verbatim. A nil value disables the lookup.
+	LiveNames func(ctx context.Context) (map[string]string, bool)
 }
 
 // Service is the mutating board service.
@@ -167,6 +165,14 @@ type Service interface {
 	AssignGoalToMe(ctx context.Context, vault, goalID string) (api.AssignResponse, error)
 	ClearTaskSession(ctx context.Context, vault, taskID string) (api.SessionClearResponse, error)
 	ClearGoalSession(ctx context.Context, vault, goalID string) (api.SessionClearResponse, error)
+	UpdateTopicStatus(
+		ctx context.Context, vault, topicID string, req api.UpdateStatusRequest,
+	) (api.StatusUpdateResponse, error)
+	ExecuteTopicCommand(
+		ctx context.Context, vault, topicID string, req api.ExecuteCommandRequest,
+	) (api.TopicCommandResponse, error)
+	AssignTopicToMe(ctx context.Context, vault, topicID string) (api.AssignResponse, error)
+	ClearTopicSession(ctx context.Context, vault, topicID string) (api.SessionClearResponse, error)
 	SetTaskSession(
 		ctx context.Context, vault, taskID string, req api.UpdateSessionRequest,
 	) (api.SessionSetResponse, error)
@@ -403,59 +409,57 @@ func (s *service) startingMarker(vaultName, itemID, fileMarker string) string {
 	return fileMarker
 }
 
-// listGoals returns every goal in the vault, mirroring list_goals(show_all=True).
-func (s *service) listGoals(
-	ctx context.Context, vault vaultconfig.Vault,
-) ([]ops.TaskListItem, error) {
-	return s.opsForVault(vault).List.Execute(
-		ctx, vault.Path, vault.Name, vault.GoalsFolder, nil, true, "", "",
-	)
-}
-
 // findGoal returns the goal row with the given id, or false when absent.
+//
+// The row is read by name through the single-row show op, never by scanning
+// the goal list: vault-cli's list omits a row stopped after its flag even with
+// showAll, while the board still renders that card — so a list scan 404s the
+// card's own Jump / Resume / Take-over buttons.
 func (s *service) findGoal(
 	ctx context.Context, vault vaultconfig.Vault, goalID string,
 ) (ops.TaskListItem, bool, error) {
-	goals, err := s.listGoals(ctx, vault)
-	if err != nil {
-		return ops.TaskListItem{}, false, err
-	}
-	for _, goal := range goals {
-		if goal.Name == goalID {
-			return goal, true, nil
-		}
-	}
-	return ops.TaskListItem{}, false, nil
-}
-
-// listTopics returns every topic in the vault, mirroring list_goals(show_all=True).
-func (s *service) listTopics(
-	ctx context.Context, vault vaultconfig.Vault,
-) ([]ops.TaskListItem, error) {
-	return s.opsForVault(vault).List.Execute(
-		ctx, vault.Path, vault.Name, vault.TopicsFolder, nil, true, "", "",
-	)
+	return showByName(ctx, s.opsForVault(vault).GoalShow, vault, goalID)
 }
 
 // findTopic returns the topic row with the given id, or false when absent.
 //
 // A vault with no topics folder has no topics: the guard is load-bearing, not
-// cosmetic — listing an empty directory name would walk the vault root and
-// could match an unrelated task or goal that happens to share the name.
+// cosmetic — resolving against an empty directory name would search the vault
+// root and could match an unrelated task or goal that happens to share the name.
+// Like findGoal, it reads the row by name rather than through the filtered list.
 func (s *service) findTopic(
 	ctx context.Context, vault vaultconfig.Vault, topicID string,
 ) (ops.TaskListItem, bool, error) {
 	if vault.TopicsFolder == "" {
 		return ops.TaskListItem{}, false, nil
 	}
-	topics, err := s.listTopics(ctx, vault)
+	return showByName(ctx, s.opsForVault(vault).TopicShow, vault, topicID)
+}
+
+// showByName reads one goal or topic row by its exact name.
+//
+// vault-cli's show falls back to a substring match when no file carries the
+// exact name, so the resolved name is compared against id: only an exact match
+// is the row. An id carrying a path separator never names a row in the folder.
+func showByName(
+	ctx context.Context, show ops.EntityShowOperation, vault vaultconfig.Vault, id string,
+) (ops.TaskListItem, bool, error) {
+	if id == "" || strings.ContainsAny(id, `/\`) {
+		return ops.TaskListItem{}, false, nil
+	}
+	detail, err := show.Execute(ctx, vault.Path, vault.Name, id)
 	if err != nil {
-		return ops.TaskListItem{}, false, err
-	}
-	for _, topic := range topics {
-		if topic.Name == topicID {
-			return topic, true, nil
+		if errors.Is(err, storage.ErrNotFound) {
+			return ops.TaskListItem{}, false, nil
 		}
+		return ops.TaskListItem{}, false, errors.Wrapf(ctx, err, "show %s", id)
 	}
-	return ops.TaskListItem{}, false, nil
+	if detail.Name != id {
+		return ops.TaskListItem{}, false, nil
+	}
+	return ops.TaskListItem{
+		Name:            detail.Name,
+		Vault:           detail.Vault,
+		ClaudeSessionID: detail.Fields["claude_session_id"],
+	}, true, nil
 }
