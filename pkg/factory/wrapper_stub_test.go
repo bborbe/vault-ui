@@ -40,3 +40,9 @@ func (stubWrapperClient) Jump(context.Context, string) (wrapperapi.Jump, error) 
 func (stubWrapperClient) Liveness(context.Context) ([]wrapperapi.Liveness, error) {
 	return nil, nil
 }
+
+func (stubWrapperClient) Terminate(
+	context.Context, string, string,
+) (wrapperapi.Terminate, error) {
+	return wrapperapi.Terminate{}, nil
+}

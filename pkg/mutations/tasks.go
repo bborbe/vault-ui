@@ -273,12 +273,12 @@ func (s *service) ResumeTaskCommand(
 func (s *service) terminateLaunch(
 	ctx context.Context, sessionID, itemName string,
 ) (string, bool) {
-	return terminate.TerminateLaunchProcess(ctx, s.deps.Scanner, s.deps.Signaler, sessionID, itemName)
+	return terminate.TerminateLaunchProcess(ctx, s.deps.Terminator, sessionID, itemName)
 }
 
 // terminateResumed SIGTERMs the live claude process pinning sessionID.
 func (s *service) terminateResumed(ctx context.Context, sessionID string) bool {
-	return terminate.TerminateResumedSession(ctx, s.deps.Scanner, s.deps.Signaler, sessionID)
+	return terminate.TerminateResumedSession(ctx, s.deps.Terminator, sessionID)
 }
 
 // Item kinds a session route can address. The take-over helpers take one of

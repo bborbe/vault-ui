@@ -15,6 +15,7 @@
 package wrapperapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -38,6 +39,10 @@ const DefaultTimeout = 5 * time.Second
 // LivenessLive is the liveness value the wrapper reports for a live session.
 const LivenessLive = "live"
 
+// Terminated is the result token the wrapper answers when it signalled the
+// session's process. Every other token means nothing was signalled.
+const Terminated = "terminated"
+
 // ReasonNoPane is the symbolic reason a 404 carries when the session has no
 // pane, as reported by IsNotFound.
 const ReasonNoPane = "no-pane"
@@ -48,6 +53,21 @@ const ReasonNotFound = "not_found"
 
 // SessionsPath is the wrapper's session list endpoint.
 const sessionsPath = "/api/1.0/sessions"
+
+// terminatePath is the wrapper's targeted session termination endpoint.
+const terminatePath = "/api/1.0/terminate"
+
+// Terminate is the wrapper's answer to a terminate request. Result is one of
+// `terminated`, `already-gone` or a `refused:` token; Terminated is true only
+// for the first. SessionID is the id the wrapper resolved, which is the
+// request's own id unless the name fallback found a different one.
+type Terminate struct {
+	SessionID  string `json:"session_id"`
+	PID        int    `json:"pid"`
+	Terminated bool   `json:"terminated"`
+	Result     string `json:"result"`
+	Detail     string `json:"detail"`
+}
 
 // Session is one live claude-wrapper session. Only the fields vault-ui reads
 // are declared.
@@ -140,6 +160,11 @@ type Client interface {
 	// Jump posts POST /api/1.0/sessions/{id}/jump. A session with no pane yields
 	// a *NotFoundError whose Code is ReasonNoPane.
 	Jump(ctx context.Context, sessionID string) (Jump, error)
+	// Terminate posts POST /api/1.0/terminate, the wrapper's targeted session
+	// termination. name is the fallback target for a card whose launch has not
+	// recorded a session id yet; the wrapper resolves the id first and uses the
+	// name only when the id is not registered.
+	Terminate(ctx context.Context, sessionID, name string) (Terminate, error)
 	// Liveness reads GET /api/1.0/liveness.
 	Liveness(ctx context.Context) ([]Liveness, error)
 }
@@ -226,6 +251,41 @@ func (c *httpClient) Liveness(ctx context.Context) ([]Liveness, error) {
 	return liveness, nil
 }
 
+// Terminate performs one POST of a targeted session termination.
+func (c *httpClient) Terminate(
+	ctx context.Context, sessionID, name string,
+) (Terminate, error) {
+	payload := map[string]string{}
+	if sessionID != "" {
+		payload["session_id"] = sessionID
+	}
+	if name != "" {
+		payload["name"] = name
+	}
+	var terminated Terminate
+	if err := c.post(ctx, terminatePath, payload, &terminated); err != nil {
+		return Terminate{}, err
+	}
+	return terminated, nil
+}
+
+// post performs one POST with payload as the JSON body and decodes the reply
+// into out. The wrapper's fleet routes refuse a non-JSON content type, so the
+// header is set here rather than left to a caller to remember.
+func (c *httpClient) post(ctx context.Context, path string, payload any, out any) error {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "marshal %s body", path)
+	}
+	request, err := http.NewRequestWithContext(
+		ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(encoded))
+	if err != nil {
+		return errors.Wrapf(ctx, err, "build request %s", path)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return c.decode(ctx, path, request, out)
+}
+
 // sessionPath builds a session endpoint path with the id escaped as one
 // segment, so an id containing a slash cannot change the route.
 func sessionPath(sessionID string) string {
@@ -248,9 +308,20 @@ func (c *httpClient) do(ctx context.Context, method, path string, out any) error
 	if err != nil {
 		return errors.Wrapf(ctx, err, "build request %s", path)
 	}
+	return c.decode(ctx, path, request, out)
+}
+
+// decode sends a prepared request and decodes its JSON reply into out, mapping
+// a 404 onto a *NotFoundError and any other non-2xx onto a plain error.
+func (c *httpClient) decode(
+	ctx context.Context,
+	path string,
+	request *http.Request,
+	out any,
+) error {
 	response, err := c.client.Do(request)
 	if err != nil {
-		return errors.Wrapf(ctx, err, "%s %s", method, path)
+		return errors.Wrapf(ctx, err, "%s %s", request.Method, path)
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)
