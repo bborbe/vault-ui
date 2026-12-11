@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.150.8
 
 - refactor: **vault-ui no longer imports vault-cli's task frontmatter set/clear operations.** The board's task field writes move into `pkg/fieldwrite`, a faithful port of vault-cli's set/clear: the same blocked_by/metrics_sessions/todo-planning/provenance refusals, flag provenance and status promotion, displaced-session append, one-step close-out fields, phase-regression guard and single `WriteTask`. The write still lands through the vault-api storage wrapper, so vault-api stays the single writer. `pkg/vaultconfig`'s own config parser aliases its yaml import so the frontmatter-access grep no longer matches the board's config. Change set: `pkg/fieldwrite/`, `pkg/ops.go`, `pkg/factory/factory.go`, `pkg/factory/cleanup.go`, `pkg/mutations/{flags,phases,tasks}.go`, `pkg/vaultconfig/vaultconfig.go`, their tests, `CHANGELOG.md`. Task: D54A18AF-6C43-4644-BFED-CBD203931949
 
