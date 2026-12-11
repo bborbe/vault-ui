@@ -417,8 +417,7 @@ h1 {
     color: #888;
 }
 
-.sync-row-failed .sync-state,
-.sync-row-timed_out .sync-state {
+.sync-row-failed .sync-state {
     color: #f44336;
 }
 

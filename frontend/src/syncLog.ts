@@ -1,15 +1,15 @@
 // syncLog is the visible twin of App's pending-write overlay: one entry per
-// optimistic write the board is still waiting on, plus the writes that ended
-// badly. A write that lands simply leaves the log; a refused or timed-out write
-// stays for LINGER_MS so the operator sees it instead of the card silently
-// snapping back.
+// optimistic write whose echo has not landed yet, plus the writes that ended
+// badly. A write that lands simply leaves the log; a refused write stays for
+// LINGER_MS so the operator sees it instead of the card silently snapping back.
 //
-// Since a write settles on its own 202 (docs/optimistic-writes.md), App no
-// longer creates a `waiting` entry: the badge shows only writes that ended
-// badly. The state stays in the machine because it is what `fail` and `timeOut`
-// transition out of, and addWaiting is how the tests build such an entry.
+// App's optimistic() creates the entry on the 202 and the write's own agreeing
+// row_changed (or a caught-up load) ends it, so the badge counts writes whose
+// file rewrite is still outstanding. The overlay's 30 s expiry drops an entry
+// silently: the 202 already confirmed acceptance, so a slow or lost echo is not
+// a failed write and must never turn the badge red.
 
-export type SyncState = "waiting" | "failed" | "timed_out";
+export type SyncState = "waiting" | "failed";
 
 export interface SyncEntry {
   key: string;
@@ -25,7 +25,7 @@ export type SyncLevel = "none" | "ok" | "slow" | "failed";
 
 // A write still waiting after SLOW_MS turns the badge amber.
 export const SLOW_MS = 10000;
-// A failed or timed-out entry stays visible this long after it ended.
+// A failed entry stays visible this long after it ended.
 export const LINGER_MS = 60000;
 
 // addWaiting records a newly queued write, replacing any entry for the same
@@ -43,13 +43,11 @@ export function addWaiting(
   ];
 }
 
-// settle drops the entry for a write the server has caught up with. A
-// timed-out entry is dropped too: the overlay's clock ran out, but a later
-// read or event showing the written value proves the write landed, so the
-// row must not keep claiming it failed.
+// settle drops the entry for a write the server has caught up with, or whose
+// overlay clock ran out without a verdict. A failed entry is left alone: a late
+// confirmation does not erase a refusal the operator was already shown.
 export function settle(log: SyncEntry[], key: string): SyncEntry[] {
-  const settles = (entry: SyncEntry) =>
-    entry.key === key && (entry.state === "waiting" || entry.state === "timed_out");
+  const settles = (entry: SyncEntry) => entry.key === key && entry.state === "waiting";
   return log.some(settles) ? log.filter((entry) => !settles(entry)) : log;
 }
 
@@ -77,11 +75,6 @@ export function fail(
   const next = end(log, key, "failed", now, reason);
   if (next !== log) return next;
   return [...log, { key, title, fields: {}, startedAt: now, state: "failed", reason, endedAt: now }];
-}
-
-// timeOut marks a write the server never confirmed within the overlay's life.
-export function timeOut(log: SyncEntry[], key: string, now: number): SyncEntry[] {
-  return end(log, key, "timed_out", now);
 }
 
 // prune forgets ended entries older than LINGER_MS.

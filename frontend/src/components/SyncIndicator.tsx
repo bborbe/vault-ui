@@ -4,7 +4,6 @@ import { describeFields, summarize, type SyncEntry } from "../syncLog";
 const STATE_LABEL: Record<SyncEntry["state"], string> = {
   waiting: "waiting",
   failed: "✗ failed",
-  timed_out: "⚠ timed out",
 };
 
 function age(ms: number): string {
