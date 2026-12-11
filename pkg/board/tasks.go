@@ -7,6 +7,7 @@ package board
 import (
 	"context"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -332,6 +333,12 @@ type taskRowSignals struct {
 	seenIDs     []string
 	resumeIDs   []string
 	liveUnknown bool
+	// transcripts answers this build's transcript probes, at most one call per
+	// distinct session id. One row asks the same question twice — the session
+	// badge and the activity date — and many rows can bind to one session, so a
+	// per-build memo is what keeps a list request to one lookup per session
+	// instead of one per row.
+	transcripts *transcriptMemo
 }
 
 // taskRowSignals reads the vault's session precompute.
@@ -341,7 +348,44 @@ func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 		seenIDs:     b.signals.SeenSessionIDs(ctx),
 		resumeIDs:   b.signals.ResumeSessionIDs(ctx),
 		liveUnknown: !b.signals.LiveIDsKnown(),
+		transcripts: &transcriptMemo{
+			probe:  b.transcriptProbe(),
+			values: map[string]*libtime.DateTime{},
+		},
 	}
+}
+
+// transcriptMemo implements activity.TranscriptMtimeGetter over one build,
+// holding each session's answer so the row that asks twice and the rows that
+// share a session all cost one lookup. A nil answer is memoized too, so an
+// absent transcript is asked about once, not once per row.
+type transcriptMemo struct {
+	probe  activity.TranscriptMtimeGetter
+	mu     sync.Mutex
+	values map[string]*libtime.DateTime
+}
+
+// TranscriptMtime returns the memoized transcript mtime for the session,
+// probing on the first ask.
+func (m *transcriptMemo) TranscriptMtime(
+	ctx context.Context,
+	sessionID string,
+) *libtime.DateTime {
+	m.mu.Lock()
+	if value, ok := m.values[sessionID]; ok {
+		m.mu.Unlock()
+		return value
+	}
+	m.mu.Unlock()
+
+	// The probe is called outside the lock: it is an HTTP round trip, and two
+	// concurrent first asks for one session both probing is harmless and bounded.
+	value := m.probe(ctx, sessionID)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.values[sessionID] = value
+	return value
 }
 
 // finishedStatuses are the statuses whose rows carry no session that can move
@@ -359,25 +403,6 @@ var finishedStatuses = map[string]bool{
 // is registered live still renders live — while costing no HTTP round trip.
 func noTranscriptProbe(context.Context, string) *libtime.DateTime {
 	return nil
-}
-
-// onceProbe answers a row's first probe call and reuses its result for the
-// second. One row asks the same question twice — ClassifySessionState for the
-// session badge and ComputeActivityDateWith for the activity date — and the
-// row must cost at most one lookup.
-func onceProbe(probe activity.TranscriptMtimeGetter) activity.TranscriptMtimeGetter {
-	var (
-		called bool
-		value  *libtime.DateTime
-	)
-	return func(ctx context.Context, sessionID string) *libtime.DateTime {
-		if called {
-			return value
-		}
-		called = true
-		value = probe(ctx, sessionID)
-		return value
-	}
 }
 
 // deriveTaskRow builds one snapshot row from a list item and the page-derived
@@ -401,11 +426,20 @@ func (b *board) deriveTaskRow(
 	// 34,006 of them finished, and 8,480 distinct session ids turned one list
 	// request into 8,480 wrapper calls and a dropped response. Only the open rows
 	// (~250 there) can render a session badge, so only they need the probe.
-	probe := b.transcriptProbe()
-	if finishedStatuses[item.Status] {
+	var probe activity.TranscriptMtimeGetter = b.transcriptProbe()
+	if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+		// No probe can answer anything here: a finished row's session is over, and
+		// an unbound row has no session to ask about. Answering nil without the
+		// call also keeps the build allocation-free for these rows — the speed
+		// guard builds 105,000 of them.
 		probe = noTranscriptProbe
+	} else {
+		// The method value, not the memo: TranscriptMtimeGetter is a func type, so
+		// only a func is assignable. This costs one closure per probing row, and
+		// the finished and unbound rows above — the whole of the speed guard's
+		// 105,000 — take the branch that allocates nothing.
+		probe = sig.transcripts.TranscriptMtime
 	}
-	probe = onceProbe(probe)
 	state := session.ClassifySessionState(ctx, session.ClassifyParams{
 		SessionID:          item.ClaudeSessionID,
 		Now:                b.clock.Now().UTC(),

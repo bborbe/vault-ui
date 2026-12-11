@@ -2675,6 +2675,12 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 				i.Status = "in_progress"
 				i.ClaudeSessionID = "s-open"
 			}),
+			// A second row on the same session: the build memoizes per session id,
+			// so this row costs no second probe.
+			item("OpenAgain", func(i *ops.TaskListItem) {
+				i.Status = "in_progress"
+				i.ClaudeSessionID = "s-open"
+			}),
 		)
 		h.sessions = &fakeProbe{}
 		h.build()
@@ -2683,9 +2689,9 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 			Statuses: []string{"completed", "aborted", "hold", "in_progress"},
 		})
 		Expect(err).NotTo(HaveOccurred())
-		// Held and in_progress still render a session badge, so they probe once
-		// each; the completed and aborted rows must not probe at all. A vault that
-		// keeps its history made this the whole cost of a list request.
+		// Two open sessions (s-hold, s-open) across three open rows, and no probe
+		// at all for the completed and aborted rows. A vault that keeps its
+		// history made the per-row probe the whole cost of a list request.
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(2))
 	})
 
