@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.150.3
 
 - perf: **the board bounds its rendered rows, so a broad filter no longer builds a 47,000-node DOM.** Every row was rendered for every filter: the default five-vault filter (492 rows) cost 9,481 DOM nodes, and adding `next` + `backlog` cost 2,798 rows / 47,709 nodes. The board now renders every row while the filter matches at most 600 cards, and above that renders at most 80 per column with a `Show N more (M hidden)` control that reveals the next 200 on each activation. The default view is unchanged (it stays under the budget), and every matched row stays reachable. `Board.tsx` exports `ROW_BUDGET`, `COLUMN_CAP` and `REVEAL_PAGE`; `docs/frontend-card-render.md` § Row bound records the contract. Task: 8ae355b0-262f-4afe-96ef-68c0c43219a3
 
