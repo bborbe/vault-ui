@@ -329,10 +329,11 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 // the session id sets and the transcript probe are the same for every row of a
 // vault, so reading them inside the loop would repeat the work for no reason.
 type taskRowSignals struct {
-	registryIDs []string
-	seenIDs     []string
-	resumeIDs   []string
-	liveUnknown bool
+	registryIDs  []string
+	seenIDs      []string
+	seenLocalIDs map[string]struct{}
+	resumeIDs    []string
+	liveUnknown  bool
 	// transcripts answers this build's transcript probes, at most one call per
 	// distinct session id. One row asks the same question twice — the session
 	// badge and the activity date — and many rows can bind to one session, so a
@@ -344,10 +345,11 @@ type taskRowSignals struct {
 // taskRowSignals reads the vault's session precompute.
 func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 	return taskRowSignals{
-		registryIDs: b.signals.RegistrySessionIDs(ctx),
-		seenIDs:     b.signals.SeenSessionIDs(ctx),
-		resumeIDs:   b.signals.ResumeSessionIDs(ctx),
-		liveUnknown: !b.signals.LiveIDsKnown(),
+		registryIDs:  b.signals.RegistrySessionIDs(ctx),
+		seenIDs:      b.signals.SeenSessionIDs(ctx),
+		seenLocalIDs: b.signals.SeenLocalSessionIDs(ctx),
+		resumeIDs:    b.signals.ResumeSessionIDs(ctx),
+		liveUnknown:  !b.signals.LiveIDsKnown(),
 		transcripts: &transcriptMemo{
 			probe:  b.transcriptProbe(),
 			values: map[string]*libtime.DateTime{},
@@ -441,14 +443,15 @@ func (b *board) deriveTaskRow(
 		probe = sig.transcripts.TranscriptMtime
 	}
 	state := session.ClassifySessionState(ctx, session.ClassifyParams{
-		SessionID:          item.ClaudeSessionID,
-		Now:                b.clock.Now().UTC(),
-		LiveWindow:         session.DefaultLiveWindow,
-		ResumeSessionIDs:   sig.resumeIDs,
-		RegistrySessionIDs: sig.registryIDs,
-		SeenSessionIDs:     sig.seenIDs,
-		LiveIDsUnknown:     sig.liveUnknown,
-		TranscriptMtime:    probe,
+		SessionID:           item.ClaudeSessionID,
+		Now:                 b.clock.Now().UTC(),
+		LiveWindow:          session.DefaultLiveWindow,
+		ResumeSessionIDs:    sig.resumeIDs,
+		RegistrySessionIDs:  sig.registryIDs,
+		SeenSessionIDs:      sig.seenIDs,
+		SeenLocalSessionIDs: sig.seenLocalIDs,
+		LiveIDsUnknown:      sig.liveUnknown,
+		TranscriptMtime:     probe,
 	})
 	return taskSnapshotRow{
 		item:         item,
@@ -568,6 +571,7 @@ func (b *board) refreshTaskRows(
 ) ([]taskSnapshotRow, error) {
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
+	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -588,14 +592,15 @@ func (b *board) refreshTaskRows(
 		state := session.ClassifySessionState(
 			ctx,
 			session.ClassifyParams{
-				SessionID:          item.ClaudeSessionID,
-				Now:                b.clock.Now().UTC(),
-				LiveWindow:         session.DefaultLiveWindow,
-				ResumeSessionIDs:   resumeIDs,
-				RegistrySessionIDs: registryIDs,
-				SeenSessionIDs:     seenIDs,
-				LiveIDsUnknown:     liveIDsUnknown,
-				TranscriptMtime:    b.transcriptProbe(),
+				SessionID:           item.ClaudeSessionID,
+				Now:                 b.clock.Now().UTC(),
+				LiveWindow:          session.DefaultLiveWindow,
+				ResumeSessionIDs:    resumeIDs,
+				RegistrySessionIDs:  registryIDs,
+				SeenSessionIDs:      seenIDs,
+				SeenLocalSessionIDs: seenLocalIDs,
+				LiveIDsUnknown:      liveIDsUnknown,
+				TranscriptMtime:     b.transcriptProbe(),
 			},
 		)
 		refreshed[i].sessionState = sessionStatePtr(state)

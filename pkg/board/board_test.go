@@ -132,8 +132,11 @@ func (c *seamCounter) get() int {
 type fakeSignals struct {
 	registry []heartbeat.Session
 	// seen is the store's seen ids; the zero value leaves recency unguarded.
-	seen   []string
-	resume []string
+	seen []string
+	// seenLocal is the subset of seen the store reported as running on this
+	// host; the zero value keeps every store-seen session indeterminate.
+	seenLocal []string
+	resume    []string
 	// unknown is "cannot tell": the live-session source could not be reached. It
 	// is the negative so the zero value keeps the pre-existing, known behaviour.
 	unknown bool
@@ -154,6 +157,14 @@ func (f fakeSignals) RegistrySessionIDs(_ context.Context) []string {
 
 func (f fakeSignals) SeenSessionIDs(_ context.Context) []string {
 	return f.seen
+}
+
+func (f fakeSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
+	local := make(map[string]struct{}, len(f.seenLocal))
+	for _, id := range f.seenLocal {
+		local[id] = struct{}{}
+	}
+	return local
 }
 
 func (f fakeSignals) RegistryLocation(_ context.Context, sessionID string) string {

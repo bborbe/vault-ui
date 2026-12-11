@@ -112,6 +112,12 @@ type Listing struct {
 	// for every id here: a session the store has seen but no longer reports live
 	// is dead, not merely stale.
 	SeenIDs []string
+	// SeenLocations maps every seen id to the location its row carried ("" when
+	// the row carried none). It is what separates a dead session that ran on this
+	// host — resumable, so its card may offer Resume — from one that ran in a pod
+	// or on another machine, where a local resume cannot reach it and the card
+	// must stay indeterminate.
+	SeenLocations map[string]string
 }
 
 // LiveSessions lists one store read: its live sessions and every id it has
@@ -131,16 +137,18 @@ func (s *store) LiveSessions(ctx context.Context) (Listing, bool) {
 
 	sessions := make([]Session, 0, len(rows))
 	seenIDs := make([]string, 0, len(rows))
+	seenLocations := make(map[string]string, len(rows))
 	for _, row := range rows {
 		if row.SessionID == "" {
 			continue
 		}
 		seenIDs = append(seenIDs, row.SessionID)
+		seenLocations[row.SessionID] = row.Location
 		if row.Live {
 			sessions = append(sessions, Session{ID: row.SessionID, Location: row.Location})
 		}
 	}
-	return Listing{Live: sessions, SeenIDs: seenIDs}, true
+	return Listing{Live: sessions, SeenIDs: seenIDs, SeenLocations: seenLocations}, true
 }
 
 // IsLive reports whether the store lists one session as live. A 404 is

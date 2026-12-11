@@ -196,6 +196,10 @@ func (benchSignals) SeenSessionIDs(context.Context) []string {
 	return nil
 }
 
+func (benchSignals) SeenLocalSessionIDs(context.Context) map[string]struct{} {
+	return nil
+}
+
 func (benchSignals) RegistryLocation(_ context.Context, sessionID string) string {
 	if sessionID == benchLiveSessionID {
 		return benchRegistryLoc

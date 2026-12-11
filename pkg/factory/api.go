@@ -339,8 +339,9 @@ func CreateSessionSnapshot(
 	return sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
 		Registry: func(ctx context.Context) (heartbeat.Listing, bool) {
 			return heartbeat.Listing{
-				Live:    state.Sessions(ctx),
-				SeenIDs: state.SeenIDs(ctx),
+				Live:          state.Sessions(ctx),
+				SeenIDs:       state.SeenIDs(ctx),
+				SeenLocations: state.SeenLocations(ctx),
 			}, state.LiveIDsKnown()
 		},
 		LiveIDs: session.NewWrapperLiveIDs(client),

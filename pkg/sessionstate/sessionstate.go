@@ -26,6 +26,7 @@ package sessionstate
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -50,6 +51,10 @@ type State interface {
 	// result is never nil and never aliases the internal state. MarkUnknown keeps
 	// the last known ids, so "cannot tell" does not erase what the store knew.
 	SeenIDs(ctx context.Context) []string
+	// SeenLocations returns every seen id's store location ("" when the row
+	// carried none), copied. It is what tells a dead session that ran on this
+	// host from one that ran in a pod, where a local resume cannot reach it.
+	SeenLocations(ctx context.Context) map[string]string
 	// LiveIDsKnown reports whether those sessions are authoritative. It is false
 	// after a read that could not reach the store — "cannot tell", which a
 	// caller must not read as "nothing is live". It starts true (an empty set is
@@ -67,14 +72,20 @@ type State interface {
 
 // NewState creates an empty, authoritative State.
 func NewState() State {
-	return &state{sessions: []heartbeat.Session{}, seenIDs: []string{}, known: true}
+	return &state{
+		sessions:      []heartbeat.Session{},
+		seenIDs:       []string{},
+		seenLocations: map[string]string{},
+		known:         true,
+	}
 }
 
 type state struct {
-	mu       sync.RWMutex
-	sessions []heartbeat.Session
-	seenIDs  []string
-	known    bool
+	mu            sync.RWMutex
+	sessions      []heartbeat.Session
+	seenIDs       []string
+	seenLocations map[string]string
+	known         bool
 }
 
 // Sessions returns a copy of the current live sessions. The result is never nil
@@ -91,6 +102,17 @@ func (s *state) SeenIDs(_ context.Context) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]string{}, s.seenIDs...)
+}
+
+// SeenLocations returns a copy of every seen id's store location.
+func (s *state) SeenLocations(_ context.Context) map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	locations := make(map[string]string, len(s.seenLocations))
+	for id, location := range s.seenLocations {
+		locations[id] = location
+	}
+	return locations
 }
 
 // LiveIDsKnown reports whether the current set is authoritative.
@@ -112,14 +134,17 @@ func (s *state) LiveIDsKnown() bool {
 func (s *state) Replace(listing heartbeat.Listing) bool {
 	normalized := normalize(listing.Live)
 	seen := normalizeSeenIDs(listing.SeenIDs)
+	seenLocations := normalizeSeenLocations(listing.SeenLocations)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	changed := !s.known ||
 		!slices.Equal(s.sessions, normalized) ||
-		!slices.Equal(s.seenIDs, seen)
+		!slices.Equal(s.seenIDs, seen) ||
+		!maps.Equal(s.seenLocations, seenLocations)
 	s.sessions = normalized
 	s.seenIDs = seen
+	s.seenLocations = seenLocations
 	s.known = true
 	return changed
 }
@@ -154,6 +179,19 @@ func normalize(sessions []heartbeat.Session) []heartbeat.Session {
 	slices.SortFunc(normalized, func(a, b heartbeat.Session) int {
 		return strings.Compare(a.ID, b.ID)
 	})
+	return normalized
+}
+
+// normalizeSeenLocations drops empty ids, so a payload that omits a location for
+// a row it also omits entirely compares equal to one that never carried it.
+func normalizeSeenLocations(locations map[string]string) map[string]string {
+	normalized := make(map[string]string, len(locations))
+	for id, location := range locations {
+		if id == "" {
+			continue
+		}
+		normalized[id] = location
+	}
 	return normalized
 }
 
