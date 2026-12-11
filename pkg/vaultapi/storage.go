@@ -7,6 +7,7 @@ package vaultapi
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,6 +54,7 @@ func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
 	// flag value itself moved (a re-toggle writes only the timestamp).
 	delete(fields, "flag_set_by")
 	delete(fields, "flag_set_at")
+	cleared = dropCascadedFlagProvenance(cleared)
 	if body, changed := changedBody(prev, string(task.Content)); changed {
 		fields["body"] = body
 	}
@@ -117,6 +119,7 @@ type goalStorage struct {
 func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	prev, _ := s.disk.FindGoalByName(ctx, s.vaultPath, goal.Name)
 	fields, cleared := changedFields(previousMap(prev), goal.RawMap())
+	cleared = dropCascadedFlagProvenance(cleared)
 	id := rowID(identifierOf(goal.RawMap(), "goal_identifier"), goal.Name)
 	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
 		return s.writer.ApproveGoal(ctx, id, approvedBy)
@@ -165,6 +168,7 @@ type topicStorage struct {
 func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) error {
 	prev, _ := s.disk.FindTopicByName(ctx, s.vaultPath, topic.Name)
 	fields, cleared := changedFields(previousMap(prev), topic.RawMap())
+	cleared = dropCascadedFlagProvenance(cleared)
 	id := rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name)
 	for _, key := range cleared {
 		if err := s.writer.DeleteTopicField(ctx, id, key); err != nil {
@@ -241,6 +245,27 @@ func changedFields(previous, next map[string]any) (map[string]any, []string) {
 	}
 	sort.Strings(cleared)
 	return fields, cleared
+}
+
+// dropCascadedFlagProvenance removes flag_set_by/flag_set_at from the clear list
+// when the flag itself is being cleared in the same write.
+//
+// vault-api's DELETE of `flag` removes both provenance keys in that one write
+// (handler.delete_field.go clearKeyAndFlagProvenance), so a separate DELETE for
+// them is redundant — and harmful. The guard that admits a provenance clear
+// re-reads the document from the vault working tree, and that tree only learns of
+// the flag clear when git-ai-sync pulls the git-rest commit, seconds to minutes
+// later. Sent back-to-back, the provenance DELETE reads a `flag: true` the first
+// request already cleared and vault-api answers 400 field_not_clearable: the
+// board's unflag is refused even though the flag is gone on the remote. Keeping
+// the cascade to the one `flag` request removes the read that can be stale.
+func dropCascadedFlagProvenance(cleared []string) []string {
+	if !slices.Contains(cleared, "flag") {
+		return cleared
+	}
+	return slices.DeleteFunc(cleared, func(key string) bool {
+		return key == "flag_set_by" || key == "flag_set_at"
+	})
 }
 
 // identityField reports a page's own identity keys, which a PATCH must never
