@@ -13,6 +13,7 @@ import (
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
+	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/cleanup"
@@ -137,6 +138,23 @@ func createCleanupSweepParams(
 		LaunchRegistry: launches,
 		SessionLock:    locks,
 		LiveNames:      session.NewWrapperLiveNames(wrapper),
+		Sessions: func(ctx context.Context) (map[string]cleanup.Session, bool) {
+			sessions, err := wrapper.Sessions(ctx)
+			if err != nil {
+				// "Cannot tell" must never read as "no session exists": the
+				// sweep retains every binding it would otherwise clear.
+				glog.Warningf("[Cleanup] Cannot read wrapper sessions: %v", err)
+				return map[string]cleanup.Session{}, false
+			}
+			index := make(map[string]cleanup.Session, len(sessions))
+			for _, wrapperSession := range sessions {
+				index[wrapperSession.ID] = cleanup.Session{
+					ID:  wrapperSession.ID,
+					Cwd: wrapperSession.Cwd,
+				}
+			}
+			return index, true
+		},
 		// A clock, not a snapshot: RunLoop reuses one SweepParams for the whole
 		// process lifetime, so a frozen instant would never clear a marker written
 		// after startup.

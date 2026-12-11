@@ -99,7 +99,7 @@ func execute(ctx context.Context) error {
 		return errors.Wrap(ctx, err, "root frontend dist")
 	}
 	apiHandler := factory.CreateAPIHandler(
-		loader, configPath, wrapperClient, paneResolver, launches, locks, homeDir, readiness,
+		loader, configPath, wrapperClient, paneResolver, launches, locks, readiness,
 		manager, hub, sessionSnapshot, writeQueue, vaultSource, holds, flaggedStates, dist,
 	)
 

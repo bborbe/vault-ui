@@ -7,7 +7,6 @@ package mutations
 import (
 	"context"
 	stderrors "errors"
-	"os"
 	"strings"
 	"time"
 
@@ -19,7 +18,6 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 	"github.com/bborbe/vault-ui/pkg/terminate"
@@ -862,21 +860,22 @@ func (s *service) SetTaskSession(
 	}
 	storedValue := req.ClaudeSessionID
 	if !sessionresolver.IsUUID(storedValue) {
-		if homeDir, homeErr := os.UserHomeDir(); homeErr == nil {
-			projectDir := cleanup.DeriveClaudeProjectDir(
-				homeDir, resolved.Path, resolved.SessionProjectDir,
-			)
-			if resolvedID, found := sessionresolver.ResolveSessionID(
-				ctx, storedValue, projectDir, map[string]string{},
-			); found {
-				storedValue = resolvedID
+		if s.deps.LiveNames != nil {
+			names, known := s.deps.LiveNames(ctx)
+			if known {
+				if resolvedID, found := sessionresolver.ResolveSessionID(
+					ctx, storedValue, names,
+				); found {
+					storedValue = resolvedID
+				}
 			}
 		} else {
-			// Without a home dir the name→UUID lookup cannot run, so the display
-			// name is stored verbatim. Say so rather than dropping it silently.
+			// Without a live-name source the name→UUID lookup cannot run, so the
+			// display name is stored verbatim. Say so rather than dropping it
+			// silently.
 			glog.Warningf(
-				"[Mutations] Cannot resolve home dir for the session-name lookup: %v",
-				homeErr,
+				"[Mutations] No live-name source is wired: storing session name %q verbatim",
+				storedValue,
 			)
 		}
 	}

@@ -182,32 +182,21 @@ func newVault(vaultPath string) cleanup.Vault {
 	return cleanup.Vault{Name: "personal", Path: vaultPath, TasksFolder: "24 Tasks"}
 }
 
-// liveNamesFunc returns a LiveNames func serving a fixed map.
-func liveNamesFunc(names map[string]string) func(context.Context) map[string]string {
-	return func(context.Context) map[string]string { return names }
+// liveNamesFunc returns a LiveNames func serving a fixed map from an answered read.
+func liveNamesFunc(names map[string]string) func(context.Context) (map[string]string, bool) {
+	return func(context.Context) (map[string]string, bool) { return names, true }
 }
 
-// noLiveNames is the empty live map.
-func noLiveNames() func(context.Context) map[string]string {
+// noLiveNames is the empty live map from an answered read.
+func noLiveNames() func(context.Context) (map[string]string, bool) {
 	return liveNamesFunc(map[string]string{})
 }
 
-// writeTranscript creates <projectDir>/<sessionID>.jsonl under homeDir.
-func writeTranscript(homeDir, vaultPath, sessionID string) string {
-	projectDir := cleanup.DeriveClaudeProjectDir(homeDir, vaultPath, "")
-	ExpectWithOffset(1, os.MkdirAll(projectDir, 0o750)).To(Succeed())
-	path := filepath.Join(projectDir, sessionID+".jsonl")
-	ExpectWithOffset(1, os.WriteFile(path, []byte("{}\n"), 0o600)).To(Succeed())
-	return path
-}
-
-// writeTitledTranscript writes a transcript whose current custom title is title.
-func writeTitledTranscript(homeDir, vaultPath, sessionID, title string) {
-	projectDir := cleanup.DeriveClaudeProjectDir(homeDir, vaultPath, "")
-	ExpectWithOffset(1, os.MkdirAll(projectDir, 0o750)).To(Succeed())
-	path := filepath.Join(projectDir, sessionID+".jsonl")
-	line := `{"type":"custom-title","customTitle":"` + title + `"}` + "\n"
-	ExpectWithOffset(1, os.WriteFile(path, []byte(line), 0o600)).To(Succeed())
+// unknownLiveNames is a liveness outage: an empty map and "cannot tell".
+func unknownLiveNames() func(context.Context) (map[string]string, bool) {
+	return func(context.Context) (map[string]string, bool) {
+		return map[string]string{}, false
+	}
 }
 
 // seedMarker writes a task file carrying claude_session_started and loads it into
@@ -224,13 +213,23 @@ func seedMarker(
 
 // sweepFixture bundles the injectable dependencies a test needs to assert on.
 type sweepFixture struct {
-	params cleanup.SweepParams
-	ops    *fakeOps
-	reg    launchregistry.Registry
-	lock   sessionlock.Registry
-	clock  libtime.CurrentDateTime
-	home   string
-	vault  cleanup.Vault
+	params   cleanup.SweepParams
+	ops      *fakeOps
+	reg      launchregistry.Registry
+	lock     sessionlock.Registry
+	clock    libtime.CurrentDateTime
+	sessions map[string]cleanup.Session
+	vault    cleanup.Vault
+}
+
+// sessionIndex answers the wrapper view the sweep consults.
+func (f *sweepFixture) sessionIndex(context.Context) (map[string]cleanup.Session, bool) {
+	return f.sessions, true
+}
+
+// addSession registers a session claude-wrapper knows, running in cwd.
+func (f *sweepFixture) addSession(id, cwd string) {
+	f.sessions[id] = cleanup.Session{ID: id, Cwd: cwd}
 }
 
 // newFixture builds a SweepParams with every dependency wired and the frozen
@@ -253,7 +252,11 @@ func newFixture(
 		factory = func(cleanup.Vault) cleanup.VaultOps { return ops }
 	}
 
-	params := cleanup.SweepParams{
+	f := &sweepFixture{
+		ops: ops, reg: reg, lock: lock, clock: clock,
+		sessions: map[string]cleanup.Session{}, vault: vault,
+	}
+	f.params = cleanup.SweepParams{
 		Vaults:             []cleanup.Vault{vault},
 		OpsFor:             factory,
 		HomeDir:            home,
@@ -261,6 +264,7 @@ func newFixture(
 		LaunchRegistry:     reg,
 		SessionLock:        lock,
 		LiveNames:          noLiveNames(),
+		Sessions:           f.sessionIndex,
 		Now:                clock,
 		MarkerTTL:          cleanup.DefaultMarkerTTL,
 		OrphanGrace:        cleanup.DefaultOrphanGrace,
@@ -268,11 +272,7 @@ func newFixture(
 		LockAcquireTimeout: cleanup.DefaultLockAcquireTimeout,
 		CleanupInterval:    cleanup.DefaultCleanupInterval,
 	}
-
-	return &sweepFixture{
-		params: params, ops: ops, reg: reg, lock: lock,
-		clock: clock, home: home, vault: vault,
-	}
+	return f
 }
 
 func (f *sweepFixture) sweep() cleanup.Sweep {
@@ -304,7 +304,7 @@ var _ = Describe("CleanupSweep main task pass", func() {
 			}
 			f := newFixture([]cleanup.Item{task}, nil, vaultPath, nil)
 			f.reg.Begin(f.vault.Name, task.ID, "task")
-			writeTranscript(f.home, vaultPath, testUUID)
+			f.addSession(testUUID, vaultPath)
 
 			Expect(runSweep(f)).To(Equal(0))
 			Expect(f.ops.callsOf("clearTask")).To(BeEmpty())
@@ -335,7 +335,7 @@ var _ = Describe("CleanupSweep main task pass", func() {
 		vaultPath := GinkgoT().TempDir()
 		task := cleanup.Item{ID: "t", Title: "T", Assignee: "alice", ClaudeSessionID: testUUID}
 		f := newFixture([]cleanup.Item{task}, nil, vaultPath, nil)
-		writeTranscript(f.home, vaultPath, testUUID)
+		f.addSession(testUUID, vaultPath)
 
 		Expect(runSweep(f)).To(Equal(0))
 		Expect(f.ops.callsOf("clearTask")).To(BeEmpty())
@@ -363,7 +363,7 @@ var _ = Describe("CleanupSweep main task pass", func() {
 		vaultPath := GinkgoT().TempDir()
 		task := cleanup.Item{ID: "t", Title: "T", Assignee: "alice", ClaudeSessionID: "my-title"}
 		f := newFixture([]cleanup.Item{task}, nil, vaultPath, nil)
-		writeTitledTranscript(f.home, vaultPath, testUUID, "my-title")
+		f.params.LiveNames = liveNamesFunc(map[string]string{"my-title": testUUID})
 
 		Expect(runSweep(f)).To(Equal(0))
 		sets := f.ops.callsOf("setTask")
@@ -472,6 +472,27 @@ var _ = Describe("CleanupSweep goal pass", func() {
 		Expect(clears[1].key).To(Equal("claude_session_started"))
 	})
 
+	It("retains a goal display name when the liveness read did not answer", func() {
+		vaultPath := GinkgoT().TempDir()
+		goal := cleanup.Item{ID: "g", Title: "G", Assignee: "alice", ClaudeSessionID: "ai-knowledge-sharing"}
+		f := newFixture(nil, []cleanup.Item{goal}, vaultPath, nil)
+		f.params.LiveNames = unknownLiveNames()
+
+		Expect(runSweep(f)).To(Equal(0))
+		Expect(f.ops.callsOf("clearGoal")).To(BeEmpty())
+		Expect(f.ops.callsOf("setGoal")).To(BeEmpty())
+	})
+
+	It("retains a task display name when the liveness read did not answer", func() {
+		vaultPath := GinkgoT().TempDir()
+		task := cleanup.Item{ID: "t", Title: "T", Assignee: "alice", ClaudeSessionID: "ai-knowledge-sharing"}
+		f := newFixture([]cleanup.Item{task}, nil, vaultPath, nil)
+		f.params.LiveNames = unknownLiveNames()
+
+		Expect(runSweep(f)).To(Equal(0))
+		expectNoMutations(f)
+	})
+
 	It("retains a foreign-assignee goal even with a registry record", func() {
 		vaultPath := GinkgoT().TempDir()
 		goal := cleanup.Item{ID: "g", Title: "G", Assignee: "bob", ClaudeSessionID: testUUID}
@@ -570,31 +591,5 @@ var _ = Describe("CleanupSweep topic marker pass", func() {
 		Expect(f.ops.callsOf("clearTopic")).To(HaveLen(1))
 		_, present := f.reg.State(f.vault.Name, topic.ID)
 		Expect(present).To(BeFalse())
-	})
-})
-
-var _ = Describe("DeriveClaudeProjectDir", func() {
-	It("derives from vaultPath when session_project_dir is empty", func() {
-		home := "/Users/me"
-		Expect(cleanup.DeriveClaudeProjectDir(home, "/Users/me/vault", "")).
-			To(Equal("/Users/me/.claude/projects/-Users-me-vault"))
-	})
-
-	It("encodes the session override", func() {
-		home := "/Users/me"
-		Expect(cleanup.DeriveClaudeProjectDir(home, "/Users/me/vault", "/Users/me/other")).
-			To(Equal("/Users/me/.claude/projects/-Users-me-other"))
-	})
-
-	It("expands a tilde in the session dir", func() {
-		home := "/Users/me"
-		Expect(cleanup.DeriveClaudeProjectDir(home, "/Users/me/vault", "~/Documents/Obsidian/Personal")).
-			To(Equal("/Users/me/.claude/projects/-Users-me-Documents-Obsidian-Personal"))
-	})
-
-	It("returns the projects root for an empty vault and session dir", func() {
-		home := "/Users/me"
-		Expect(cleanup.DeriveClaudeProjectDir(home, "", "")).
-			To(Equal("/Users/me/.claude/projects"))
 	})
 })

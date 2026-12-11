@@ -124,6 +124,11 @@ type Deps struct {
 	Terminator   terminate.Terminator
 	Jump         JumpClient
 	WatcherNames func(ctx context.Context) []string
+	// LiveNames maps a live session's registered name to its id and reports
+	// whether the read answered. The session-set route resolves a typed display
+	// name through it; a name no live session carries, or an unanswered read, is
+	// stored verbatim. A nil value disables the lookup.
+	LiveNames func(ctx context.Context) (map[string]string, bool)
 }
 
 // Service is the mutating board service.

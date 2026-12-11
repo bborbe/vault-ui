@@ -76,7 +76,7 @@ type countingProbe struct {
 	value *libtime.DateTime
 }
 
-func (p *countingProbe) Probe(_ context.Context, _, _, _ string) *libtime.DateTime {
+func (p *countingProbe) Probe(_ context.Context, _ string) *libtime.DateTime {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls++
@@ -381,18 +381,8 @@ var _ = Describe("SessionSnapshot", func() {
 	})
 
 	Describe("TranscriptMtime", func() {
-		var (
-			projectDir   string
-			projectsRoot string
-		)
-
-		BeforeEach(func() {
-			projectDir = "/vault/projects/-vault"
-			projectsRoot = "/vault/projects"
-		})
-
 		It("returns nil for a blank session id without probing", func() {
-			Expect(snapshot.TranscriptMtime(ctx, "", projectDir, projectsRoot)).To(BeNil())
+			Expect(snapshot.TranscriptMtime(ctx, "")).To(BeNil())
 			Expect(probe.callCount()).To(Equal(0))
 		})
 
@@ -403,14 +393,14 @@ var _ = Describe("SessionSnapshot", func() {
 				Clock:    fixedClock(),
 			})
 			Expect(bare.RefreshOnce(ctx)).To(Succeed())
-			Expect(bare.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)).To(BeNil())
+			Expect(bare.TranscriptMtime(ctx, liveSessionID)).To(BeNil())
 		})
 
 		It("probes a missing transcript once per refresh window and caches the nil", func() {
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 
-			Expect(snapshot.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)).To(BeNil())
-			Expect(snapshot.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)).To(BeNil())
+			Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).To(BeNil())
+			Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).To(BeNil())
 			Expect(probe.callCount()).To(Equal(1))
 		})
 
@@ -420,14 +410,14 @@ var _ = Describe("SessionSnapshot", func() {
 			probe.value = mtime.Ptr()
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 
-			Expect(snapshot.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)).
+			Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).
 				To(Equal(mtime.Ptr()))
-			Expect(snapshot.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)).
+			Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).
 				To(Equal(mtime.Ptr()))
 			Expect(probe.callCount()).To(Equal(1))
 
 			// A different session is a different cache entry.
-			Expect(snapshot.TranscriptMtime(ctx, otherID, projectDir, projectsRoot)).
+			Expect(snapshot.TranscriptMtime(ctx, otherID)).
 				To(Equal(mtime.Ptr()))
 			Expect(probe.callCount()).To(Equal(2))
 		})
@@ -438,12 +428,12 @@ var _ = Describe("SessionSnapshot", func() {
 			probe.value = libtime.DateTime(baseTime.Add(-time.Minute)).UTC().Ptr()
 
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
-			snapshot.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)
+			snapshot.TranscriptMtime(ctx, liveSessionID)
 			Expect(probe.callCount()).To(Equal(1))
 
 			clock.now = libtime.DateTime(baseTime.Add(2 * time.Minute)).UTC()
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
-			snapshot.TranscriptMtime(ctx, liveSessionID, projectDir, projectsRoot)
+			snapshot.TranscriptMtime(ctx, liveSessionID)
 			Expect(probe.callCount()).To(Equal(2))
 		})
 	})

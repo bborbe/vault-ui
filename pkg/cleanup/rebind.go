@@ -7,6 +7,7 @@ package cleanup
 import (
 	"context"
 	"path/filepath"
+	"strings"
 
 	"github.com/bborbe/errors"
 	"github.com/golang/glog"
@@ -38,8 +39,7 @@ func (s *sweep) rebindEmptySessionIDs(
 	vault Vault,
 	ops VaultOps,
 	tasks []Item,
-	projectDir string,
-	liveNames map[string]string,
+	index sessionIndex,
 ) {
 	for _, task := range tasks {
 		if ctxDone(ctx) {
@@ -76,7 +76,7 @@ func (s *sweep) rebindEmptySessionIDs(
 			continue
 		}
 		// Only a session running RIGHT NOW may re-bind an empty field.
-		resolved, live := liveNames[task.Title]
+		resolved, live := index.names[task.Title]
 		if !live {
 			glog.V(2).Infof(
 				"[Cleanup] Not re-binding task %s in vault %s: no live session carries title '%s'",
@@ -86,13 +86,14 @@ func (s *sweep) rebindEmptySessionIDs(
 			)
 			continue
 		}
-		// The live map carries no vault component, so a live session belonging to
-		// a same-titled task in ANOTHER vault satisfies the gate above. The
-		// transcript's location is the only per-vault evidence available.
-		if !fileExists(filepath.Join(projectDir, resolved+".jsonl")) {
+		// The live name map carries no vault component, so a live session
+		// belonging to a same-titled task in ANOTHER vault satisfies the gate
+		// above. The working directory the wrapper reports is the per-vault
+		// evidence that tells them apart.
+		if !s.sessionRunsInVault(vault, resolved, index) {
 			glog.V(2).Infof(
-				"[Cleanup] Not re-binding task %s in vault %s: session %s has no transcript"+
-					" in this vault's project dir",
+				"[Cleanup] Not re-binding task %s in vault %s: session %s does not run"+
+					" in this vault",
 				task.ID,
 				vault.Name,
 				resolved,
@@ -102,6 +103,35 @@ func (s *sweep) rebindEmptySessionIDs(
 
 		s.rebindUnderLock(ctx, vault, ops, task, resolved)
 	}
+}
+
+// sessionRunsInVault reports whether the working directory claude-wrapper
+// reports for the session is this vault's. The live name map carries no vault
+// component, so the wrapper's cwd is what tells two same-titled vaults apart. An
+// unknown session, an empty cwd, or a wrapper that did not answer is not
+// evidence and does not re-bind.
+func (s *sweep) sessionRunsInVault(vault Vault, sessionID string, index sessionIndex) bool {
+	session, ok := index.byID[sessionID]
+	if !ok || session.Cwd == "" {
+		return false
+	}
+	expected := vault.Path
+	if vault.SessionProjectDir != "" {
+		expected = expandUser(vault.SessionProjectDir, s.params.HomeDir)
+	}
+	return filepath.Clean(session.Cwd) == filepath.Clean(expected)
+}
+
+// expandUser expands a leading "~" to homeDir, matching Python's
+// Path.expanduser() for the home-directory case.
+func expandUser(path, homeDir string) string {
+	if path == "~" {
+		return homeDir
+	}
+	if strings.HasPrefix(path, "~/") {
+		return filepath.Join(homeDir, path[2:])
+	}
+	return path
 }
 
 // rebindUnderLock acquires the per-task lock under LockAcquireTimeout and, once

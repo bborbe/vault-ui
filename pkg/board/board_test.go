@@ -188,7 +188,7 @@ type fakeProbe struct {
 
 func (f *fakeProbe) TranscriptMtime(
 	_ context.Context,
-	sessionID, _, _ string,
+	sessionID string,
 ) *libtime.DateTime {
 	f.transcriptCalls.inc()
 	f.mu.Lock()

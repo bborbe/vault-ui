@@ -17,7 +17,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/cleanup"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
@@ -329,23 +328,19 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 // the session id sets and the transcript probe are the same for every row of a
 // vault, so reading them inside the loop would repeat the work for no reason.
 type taskRowSignals struct {
-	projectDir   string
-	projectsRoot string
-	registryIDs  []string
-	seenIDs      []string
-	resumeIDs    []string
-	liveUnknown  bool
+	registryIDs []string
+	seenIDs     []string
+	resumeIDs   []string
+	liveUnknown bool
 }
 
 // taskRowSignals reads the vault's session precompute.
-func (b *board) taskRowSignals(ctx context.Context, vault Vault) taskRowSignals {
+func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 	return taskRowSignals{
-		projectDir:   cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir),
-		projectsRoot: "",
-		registryIDs:  b.signals.RegistrySessionIDs(ctx),
-		seenIDs:      b.signals.SeenSessionIDs(ctx),
-		resumeIDs:    b.signals.ResumeSessionIDs(ctx),
-		liveUnknown:  !b.signals.LiveIDsKnown(),
+		registryIDs: b.signals.RegistrySessionIDs(ctx),
+		seenIDs:     b.signals.SeenSessionIDs(ctx),
+		resumeIDs:   b.signals.ResumeSessionIDs(ctx),
+		liveUnknown: !b.signals.LiveIDsKnown(),
 	}
 }
 
@@ -358,11 +353,11 @@ var finishedStatuses = map[string]bool{
 	"aborted":   true,
 }
 
-// noTranscriptProbe answers "no transcript signal" without a wrapper call or a
-// filesystem scan. It is passed in place of the real probe for a finished row,
-// so the row still classifies against the in-memory live sets — a finished row
-// whose session id is registered live still renders live — while costing no I/O.
-func noTranscriptProbe(context.Context, string, string, string) *libtime.DateTime {
+// noTranscriptProbe answers "no transcript signal" without a wrapper call. It is
+// passed in place of the real probe for a finished row, so the row still
+// classifies against the in-memory live sets — a finished row whose session id
+// is registered live still renders live — while costing no HTTP round trip.
+func noTranscriptProbe(context.Context, string) *libtime.DateTime {
 	return nil
 }
 
@@ -375,15 +370,12 @@ func onceProbe(probe activity.TranscriptMtimeGetter) activity.TranscriptMtimeGet
 		called bool
 		value  *libtime.DateTime
 	)
-	return func(
-		ctx context.Context,
-		sessionID, projectDir, projectsRoot string,
-	) *libtime.DateTime {
+	return func(ctx context.Context, sessionID string) *libtime.DateTime {
 		if called {
 			return value
 		}
 		called = true
-		value = probe(ctx, sessionID, projectDir, projectsRoot)
+		value = probe(ctx, sessionID)
 		return value
 	}
 }
@@ -404,12 +396,11 @@ func (b *board) deriveTaskRow(
 	blockers := b.uncompletedBlockers(statuses, item.BlockedBy)
 	// A finished row's session state cannot move the board, so it is classified
 	// without the transcript probe. The probe is not cheap: it is one
-	// claude-wrapper HTTP call per distinct session id, with a filepath.Glob over
-	// every project directory behind a wrapper miss. A vault that keeps its whole
-	// history pays it per historical row — private-agent holds 34,274 rows, 34,006
-	// of them finished, and 8,480 distinct session ids turned one list request
-	// into 8,480 wrapper calls and a dropped response. Only the open rows (~250
-	// there) can render a session badge, so only they need the probe.
+	// claude-wrapper HTTP call per distinct session id. A vault that keeps its
+	// whole history pays it per historical row — private-agent holds 34,274 rows,
+	// 34,006 of them finished, and 8,480 distinct session ids turned one list
+	// request into 8,480 wrapper calls and a dropped response. Only the open rows
+	// (~250 there) can render a session badge, so only they need the probe.
 	probe := b.transcriptProbe()
 	if finishedStatuses[item.Status] {
 		probe = noTranscriptProbe
@@ -417,8 +408,6 @@ func (b *board) deriveTaskRow(
 	probe = onceProbe(probe)
 	state := session.ClassifySessionState(ctx, session.ClassifyParams{
 		SessionID:          item.ClaudeSessionID,
-		ProjectDir:         sig.projectDir,
-		ProjectsRoot:       sig.projectsRoot,
 		Now:                b.clock.Now().UTC(),
 		LiveWindow:         session.DefaultLiveWindow,
 		ResumeSessionIDs:   sig.resumeIDs,
@@ -442,8 +431,6 @@ func (b *board) deriveTaskRow(
 			probe,
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
-			sig.projectDir,
-			sig.projectsRoot,
 		),
 		jira:          fields.jira,
 		mode:          fields.mode,
@@ -545,9 +532,6 @@ func (b *board) refreshTaskRows(
 	vault Vault,
 	rows []taskSnapshotRow,
 ) ([]taskSnapshotRow, error) {
-	projectDir := cleanup.DeriveClaudeProjectDir(b.homeDir, vault.Path, vault.SessionProjectDir)
-	projectsRoot := ""
-
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
@@ -571,8 +555,6 @@ func (b *board) refreshTaskRows(
 			ctx,
 			session.ClassifyParams{
 				SessionID:          item.ClaudeSessionID,
-				ProjectDir:         projectDir,
-				ProjectsRoot:       projectsRoot,
 				Now:                b.clock.Now().UTC(),
 				LiveWindow:         session.DefaultLiveWindow,
 				ResumeSessionIDs:   resumeIDs,
@@ -599,8 +581,6 @@ func (b *board) refreshTaskRows(
 			b.transcriptProbe(),
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
-			projectDir,
-			projectsRoot,
 		)
 	}
 	if b.panes != nil && len(sessionIDs) > 0 {
