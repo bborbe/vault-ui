@@ -153,7 +153,7 @@ func (s *goalStorage) FindGoalByName(
 	if err == nil {
 		return goal, nil
 	}
-	if resolved, ok := resolveSluggedFilename(vaultPath, s.goalsDir, name); ok {
+	if resolved, ok := ResolveSluggedFilename(vaultPath, s.goalsDir, name); ok {
 		if bySlug, slugErr := s.disk.FindGoalByName(ctx, vaultPath, resolved); slugErr == nil {
 			return bySlug, nil
 		}
@@ -162,14 +162,25 @@ func (s *goalStorage) FindGoalByName(
 }
 
 // NewTopicStorage returns a storage.TopicStorage whose writes go through w.
-func NewTopicStorage(disk storage.TopicStorage, w Writer, vaultPath, vault string) storage.TopicStorage {
-	return &topicStorage{disk: disk, writer: w, vaultPath: vaultPath, vault: vault}
+// topicsDir is the vault's topics directory, used to resolve a slug to the page
+// name when the caller addressed the topic by slug.
+func NewTopicStorage(
+	disk storage.TopicStorage, w Writer, vaultPath, topicsDir, vault string,
+) storage.TopicStorage {
+	return &topicStorage{
+		disk:      disk,
+		writer:    w,
+		vaultPath: vaultPath,
+		topicsDir: topicsDir,
+		vault:     vault,
+	}
 }
 
 type topicStorage struct {
 	disk      storage.TopicStorage
 	writer    Writer
 	vaultPath string
+	topicsDir string
 	vault     string
 }
 
@@ -194,11 +205,22 @@ func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) erro
 	return s.writer.PatchTopic(ctx, s.vault, id, fields)
 }
 
-// FindTopicByName reads from the disk storage.
+// FindTopicByName reads from the disk storage. When the name does not resolve
+// it is retried as a slug: the board addresses a topic by slug while the file is
+// named by title, and every topic write fails at this lookup otherwise.
 func (s *topicStorage) FindTopicByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Topic, error) {
-	return s.disk.FindTopicByName(ctx, vaultPath, name)
+	topic, err := s.disk.FindTopicByName(ctx, vaultPath, name)
+	if err == nil {
+		return topic, nil
+	}
+	if resolved, ok := ResolveSluggedFilename(vaultPath, s.topicsDir, name); ok {
+		if bySlug, slugErr := s.disk.FindTopicByName(ctx, vaultPath, resolved); slugErr == nil {
+			return bySlug, nil
+		}
+	}
+	return nil, err
 }
 
 // ListTopics reads from the disk storage.

@@ -738,6 +738,16 @@ func (s *service) UpdateFlag(
 	if !ok {
 		return api.FlagUpdateResponse{}, newHTTPError(404, unknownVault(vault))
 	}
+	switch kind {
+	case "goal":
+		if guard := s.requireGoal(ctx, resolved, itemID); guard != nil {
+			return api.FlagUpdateResponse{}, guard
+		}
+	case "topic":
+		if guard := s.requireTopic(ctx, resolved, itemID); guard != nil {
+			return api.FlagUpdateResponse{}, guard
+		}
+	}
 	target, ok := s.flagTarget(resolved, kind, itemID)
 	if !ok {
 		return api.FlagUpdateResponse{}, newHTTPError(400, "unknown kind: "+kind)
