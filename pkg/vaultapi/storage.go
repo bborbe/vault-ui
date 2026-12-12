@@ -31,14 +31,15 @@ import (
 // NewTaskStorage returns a storage.TaskStorage whose writes go through w.
 // vaultPath is the vault the storage is configured for; it is the path the
 // diffing read uses.
-func NewTaskStorage(disk storage.TaskStorage, w Writer, vaultPath string) storage.TaskStorage {
-	return &taskStorage{disk: disk, writer: w, vaultPath: vaultPath}
+func NewTaskStorage(disk storage.TaskStorage, w Writer, vaultPath, vault string) storage.TaskStorage {
+	return &taskStorage{disk: disk, writer: w, vaultPath: vaultPath, vault: vault}
 }
 
 type taskStorage struct {
 	disk      storage.TaskStorage
 	writer    Writer
 	vaultPath string
+	vault     string
 }
 
 // WriteTask sends the changed frontmatter to vault-api instead of writing the
@@ -60,17 +61,17 @@ func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
 	}
 	id := rowID(task.TaskIdentifier(), task.Name)
 	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
-		return s.writer.ApproveTask(ctx, id, approvedBy)
+		return s.writer.ApproveTask(ctx, s.vault, id, approvedBy)
 	}
 	for _, key := range cleared {
-		if err := s.writer.DeleteTaskField(ctx, id, key); err != nil {
+		if err := s.writer.DeleteTaskField(ctx, s.vault, id, key); err != nil {
 			return err
 		}
 	}
 	if len(fields) == 0 {
 		return nil
 	}
-	return s.writer.PatchTask(ctx, id, fields)
+	return s.writer.PatchTask(ctx, s.vault, id, fields)
 }
 
 // FindTaskByName reads from the disk storage.
@@ -103,9 +104,9 @@ func (s *taskStorage) ListTasksTolerant(
 // goalsDir is the vault's goals directory, used to resolve a slug to the page
 // name when the caller addressed the goal by slug.
 func NewGoalStorage(
-	disk storage.GoalStorage, w Writer, vaultPath, goalsDir string,
+	disk storage.GoalStorage, w Writer, vaultPath, goalsDir, vault string,
 ) storage.GoalStorage {
-	return &goalStorage{disk: disk, writer: w, vaultPath: vaultPath, goalsDir: goalsDir}
+	return &goalStorage{disk: disk, writer: w, vaultPath: vaultPath, goalsDir: goalsDir, vault: vault}
 }
 
 type goalStorage struct {
@@ -113,6 +114,7 @@ type goalStorage struct {
 	writer    Writer
 	vaultPath string
 	goalsDir  string
+	vault     string
 }
 
 // WriteGoal sends the changed frontmatter to vault-api.
@@ -122,17 +124,17 @@ func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	cleared = dropCascadedFlagProvenance(cleared)
 	id := rowID(identifierOf(goal.RawMap(), "goal_identifier"), goal.Name)
 	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
-		return s.writer.ApproveGoal(ctx, id, approvedBy)
+		return s.writer.ApproveGoal(ctx, s.vault, id, approvedBy)
 	}
 	for _, key := range cleared {
-		if err := s.writer.DeleteGoalField(ctx, id, key); err != nil {
+		if err := s.writer.DeleteGoalField(ctx, s.vault, id, key); err != nil {
 			return err
 		}
 	}
 	if len(fields) == 0 {
 		return nil
 	}
-	return s.writer.PatchGoal(ctx, id, fields)
+	return s.writer.PatchGoal(ctx, s.vault, id, fields)
 }
 
 // FindGoalByName reads from the disk storage. When the name does not resolve it
@@ -154,14 +156,15 @@ func (s *goalStorage) FindGoalByName(
 }
 
 // NewTopicStorage returns a storage.TopicStorage whose writes go through w.
-func NewTopicStorage(disk storage.TopicStorage, w Writer, vaultPath string) storage.TopicStorage {
-	return &topicStorage{disk: disk, writer: w, vaultPath: vaultPath}
+func NewTopicStorage(disk storage.TopicStorage, w Writer, vaultPath, vault string) storage.TopicStorage {
+	return &topicStorage{disk: disk, writer: w, vaultPath: vaultPath, vault: vault}
 }
 
 type topicStorage struct {
 	disk      storage.TopicStorage
 	writer    Writer
 	vaultPath string
+	vault     string
 }
 
 // WriteTopic sends the changed frontmatter to vault-api.
@@ -171,14 +174,14 @@ func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) erro
 	cleared = dropCascadedFlagProvenance(cleared)
 	id := rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name)
 	for _, key := range cleared {
-		if err := s.writer.DeleteTopicField(ctx, id, key); err != nil {
+		if err := s.writer.DeleteTopicField(ctx, s.vault, id, key); err != nil {
 			return err
 		}
 	}
 	if len(fields) == 0 {
 		return nil
 	}
-	return s.writer.PatchTopic(ctx, id, fields)
+	return s.writer.PatchTopic(ctx, s.vault, id, fields)
 }
 
 // FindTopicByName reads from the disk storage.

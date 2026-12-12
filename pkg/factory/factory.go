@@ -52,6 +52,7 @@ func CreateConfigLoader(configPath string) config.Loader {
 // fakes for the session-spawning and publishing behaviour.
 func CreateOpSet(
 	vault *config.Vault,
+	vaultAPIName string,
 	currentDateTime libtime.CurrentDateTime,
 	publisher ops.EscalationPublisher,
 	starter ops.ClaudeSessionStarter,
@@ -66,14 +67,19 @@ func CreateOpSet(
 	// the single writer for a vault — while their reads keep delegating to disk.
 	// Every vault-cli operation below is unchanged: it computes the write, and the
 	// storage wrapper is what sends it.
+	//
+	// vaultAPIName is the vault's identity at vault-api, which resolves a write
+	// inside that ONE vault. It is not vault.Name: that is the config key, and the
+	// two differ whenever a vault is registered under another name.
 	taskStore := vaultapi.NewTaskStorage(
-		storage.NewTaskStorage(storageConfig), writer, vault.Path,
+		storage.NewTaskStorage(storageConfig), writer, vault.Path, vaultAPIName,
 	)
 	goalStore := vaultapi.NewGoalStorage(
 		storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GetGoalsDir(),
+		vaultAPIName,
 	)
 	topicStore := vaultapi.NewTopicStorage(
-		storage.NewTopicStorage(storageConfig), writer, vault.Path,
+		storage.NewTopicStorage(storageConfig), writer, vault.Path, vaultAPIName,
 	)
 	dailyStore := storage.NewDailyNoteStorage(storageConfig)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)

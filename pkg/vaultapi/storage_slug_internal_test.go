@@ -54,7 +54,7 @@ func TestGoalStorageFindGoalByNameFallsBackToTheSlug(t *testing.T) {
 	}
 
 	disk := &recordingGoalStorage{accept: "A Flag Starts the Work It Names"}
-	goalStorage := NewGoalStorage(disk, nil, vaultPath, goalsDir)
+	goalStorage := NewGoalStorage(disk, nil, vaultPath, goalsDir, "private-personal")
 
 	goal, err := goalStorage.FindGoalByName(
 		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
@@ -86,7 +86,7 @@ func TestGoalStorageFindGoalByNameDoesNotFallBackForAnUnknownSlug(t *testing.T) 
 	}
 
 	disk := &recordingGoalStorage{accept: "unreachable"}
-	goalStorage := NewGoalStorage(disk, nil, vaultPath, goalsDir)
+	goalStorage := NewGoalStorage(disk, nil, vaultPath, goalsDir, "private-personal")
 
 	if _, err := goalStorage.FindGoalByName(
 		context.Background(), vaultPath, "no-such-goal",
