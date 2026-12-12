@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the branch already contains the complete wrapper rewiring and direct-read deletions: JumpClient is addressed by session id (ErrNoPane→409, other→502), factory constructs one wrapperapi.Client feeding NewWrapperProbe/NewWrapperLiveIDs/NewWrapperResolver/NewWrapperJumper, the board, snapshot, cleanup and classifier use wrapper sources with nil probe meaning indeterminate, the legacy activity/pane/ps code is gone, docs and the Unreleased CHANGELOG entry are updated, the structural grep returns zero lines, and make precommit exits 0.'
+summary: Replaced all direct harness reads with claude-wrapper calls (wrapper probe, live ids, pane resolver/jumper), deleted the legacy ~/.claude/wezterm/ps code, and verified make precommit and the structural grep both pass.
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:33:28Z"
-completed: "2026-12-12T14:35:02Z"
+started: "2026-12-12T14:35:08Z"
+completed: "2026-12-12T14:36:31Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
