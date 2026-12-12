@@ -33,6 +33,14 @@ type recordWriter struct {
 	deletedTopic []string
 }
 
+// WriteDailyNote satisfies vaultapi.Writer; these specs never drive a daily-note
+// write, so it reports the route's no-op action.
+func (w *recordWriter) WriteDailyNote(
+	_ context.Context, _, _, _, _ string, _ bool,
+) (vaultapi.DailyNoteAction, error) {
+	return vaultapi.DailyNoteUnchanged, nil
+}
+
 func (w *recordWriter) PatchTask(_ context.Context, _, _ string, f map[string]any) error {
 	w.patchTask = append(w.patchTask, f)
 	return nil
