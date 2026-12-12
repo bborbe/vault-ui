@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired the board, mutation service, cleanup sweep and session snapshot to claude-wrapper (wrapper probe, live ids, pane resolver, session-id jumper), deleted the legacy ~/.claude/exec.Command direct reads and their tests, updated docs and CHANGELOG, and confirmed `make precommit` exits 0 with the structural grep returning no matches.
+summary: All session-state reads now come from claude-wrapper (wrapper probe, wrapper live ids, wrapper pane resolver/jumper, wrapper-backed cleanup source), the legacy ~/.claude/ps/wezterm direct reads are deleted, docs and CHANGELOG are updated, `make precommit` exits 0, and the structural grep over non-test Go returns zero lines.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T10:50:16Z"
-completed: "2026-12-12T10:52:50Z"
+started: "2026-12-12T10:52:55Z"
+completed: "2026-12-12T10:55:34Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
