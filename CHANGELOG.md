@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- refactor: **the three approve verbs are vault-ui's own, over vault-api.** `Approve`, `GoalApprove` and `TopicApprove` were built from `ops.New*ApproveOperation`, which computed the write in this process. They are now adapters in `pkg/factory` that read the page through the vault-api storage wrapper and call `ApproveTask`/`ApproveGoal`/`ApproveTopic`. The task approve still resolves the owner by precedence (`--assignee`, then the row's assignee, then `currentUser`) and patches it afterwards, because vault-api's approve route has only the approver to write when the row is unowned; an unresolvable owner is refused before the approve. Part of removing vault-ui's remaining vault-cli `ops`/`storage` imports. Change set: `pkg/factory/approve_adapter.go`, `pkg/factory/factory.go`, `CHANGELOG.md`. Task: 5e87a02c-1809-451b-a6d6-ce28e7c83d0a
 - refactor: **`pkg/handler` no longer imports vault-cli's storage package.** `storage.AnswerDelimiter` is copied into the handler as `answerDelimiter` — the separator the answer operation writes between an item's question and its answer — so the file's one value use is gone and its import with it. Part of removing vault-ui's remaining vault-cli `ops`/`storage` imports. Change set: `pkg/handler/api_mutations.go`, `CHANGELOG.md`. Task: 5e87a02c-1809-451b-a6d6-ce28e7c83d0a
 
 ## v0.151.1

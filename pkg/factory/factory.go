@@ -91,9 +91,15 @@ func CreateOpSet(
 		SetField:      fieldwrite.NewSet(taskStore, currentDateTime),
 		ClearField:    fieldwrite.NewClear(taskStore),
 		WorkOn:        ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
-		Approve:       ops.NewTaskApproveOperation(taskStore, currentDateTime),
-		GoalApprove:   ops.NewGoalApproveOperation(goalStore, currentDateTime),
-		TopicApprove:  ops.NewTopicApproveOperation(topicStore, currentDateTime),
+		Approve: &taskApproveAdapter{
+			store: taskStore, writer: writer, vault: vaultAPIName,
+		},
+		GoalApprove: &goalApproveAdapter{
+			store: goalStore, writer: writer, vault: vaultAPIName,
+		},
+		TopicApprove: &topicApproveAdapter{
+			store: topicStore, writer: writer, vault: vaultAPIName,
+		},
 		Answer:        ops.NewTaskAnswerOperation(taskStore),
 		Defer:         ops.NewDeferOperation(taskStore, dailyStore, currentDateTime),
 		Complete:      ops.NewCompleteOperation(taskStore, dailyStore, currentDateTime, interactionCounter, goalComplete),
