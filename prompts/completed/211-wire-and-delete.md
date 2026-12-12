@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified that the wrapper wiring is in place: the board, mutation service, and cleanup read session state through claude-wrapper, the legacy direct reads are deleted, both structural greps return zero matches, and make precommit passes.'
+summary: Wired all session-state reads to claude-wrapper, deleted the direct-read code, updated docs/CHANGELOG, and verified make precommit passes with the forbidden-pattern grep returning zero matches.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T15:11:52Z"
-completed: "2026-12-12T15:13:44Z"
+started: "2026-12-12T15:13:49Z"
+completed: "2026-12-12T15:15:33Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
