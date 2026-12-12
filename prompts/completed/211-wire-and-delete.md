@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: All session-state reads now flow through claude-wrapper and the direct harness reads are deleted; make precommit exits 0 and the structural grep returns zero matches.
+summary: 'Verified the wrapper rewiring and direct-read deletion: one claude-wrapper client now supplies the board''s probe, live ids, pane resolver and jumper, the legacy ~/.claude/ps/wezterm code is deleted, docs and CHANGELOG are updated, and make precommit passes with the structural grep returning zero lines.'
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T11:24:37Z"
-completed: "2026-12-12T11:26:58Z"
+started: "2026-12-12T11:27:03Z"
+completed: "2026-12-12T11:29:04Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
