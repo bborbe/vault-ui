@@ -351,7 +351,44 @@ func stubHandler() http.Handler {
 		}
 		stubPage(w, r)
 	})
+	// The write endpoint the board's queue calls. It answers 200 so a queued
+	// write can land, and 503 while a spec has armed failures — a 503 is
+	// transient, so the queue retries it, which is what the retry and
+	// write_failed specs need. A 4xx would be definitive and never retried.
+	mux.HandleFunc("/api/v1/tasks/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		stubWriteFailsMu.Lock()
+		remaining := stubWriteFails
+		if remaining > 0 {
+			stubWriteFails--
+		}
+		stubWriteFailsMu.Unlock()
+		if remaining > 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			writeStubJSON(w, `{"status":"starting"}`)
+			return
+		}
+		writeStubJSON(w, `{"status":"success"}`)
+	})
 	return mux
+}
+
+// stubWriteFailsMu guards stubWriteFails, the number of upcoming write requests
+// the stub answers 503. A spec arms it before a write and disarms it after.
+var stubWriteFailsMu sync.Mutex
+
+var stubWriteFails int
+
+// armStubWriteFailures makes the next n write requests answer 503, so a spec can
+// exhaust the queue's retry budget on demand instead of waiting for a loaded
+// machine.
+func armStubWriteFailures(n int) {
+	stubWriteFailsMu.Lock()
+	defer stubWriteFailsMu.Unlock()
+	stubWriteFails = n
 }
 
 // stubWikilinkPattern matches a [[target]] or [[target|alias]] wikilink.
