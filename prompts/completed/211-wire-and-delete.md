@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified that vault-ui's session-state reads are fully wired through claude-wrapper and the legacy ~/.claude/ps/wezterm direct-read code is deleted, with make precommit passing.
+summary: 'Verified the completed migration: all session-state reads go through claude-wrapper, legacy direct-read code and tests are deleted, docs and CHANGELOG updated, and make precommit passes.'
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T16:30:55Z"
-completed: "2026-12-12T16:32:46Z"
+started: "2026-12-12T16:32:51Z"
+completed: "2026-12-12T16:34:33Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
