@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified and completed wiring every session-state read through claude-wrapper and deleted the direct-read code; make precommit and the structural grep both pass.
+summary: 'Confirmed and validated the full migration: the board, mutation service and cleanup pass read session state only through claude-wrapper (NewWrapperProbe, NewWrapperLiveIDs, NewWrapperResolver, NewWrapperJumper), the direct-read code and tests are deleted, docs/CHANGELOG are updated, both structural grep gates return zero, and make precommit passes.'
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:06:46Z"
-completed: "2026-12-12T14:09:41Z"
+started: "2026-12-12T14:09:46Z"
+completed: "2026-12-12T14:12:09Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
