@@ -2,9 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## v0.151.0
+## Unreleased
 
 - fix: **a task take-over clears the page's `claude_session_started` marker, so the card returns to `▶ Resume`.** `TakeOverTask` passed `""` as `startingMarker`'s file-marker argument, and `startingMarker` returns that argument unless the launch registry reports `Finished` — so the guard read false on every call, the `terminateLaunch` / `clearStartingMarker` branch was unreachable, and each take-over fell through to `terminateResumed`, leaving the marker on disk and the card rendering as a resumed session. The route now reads the task's own `claude_session_started` and passes it, the shape the topic take-over already uses. `pkg/mutations/service_test.go` gains a `TakeOverTask starting path` spec that fails on the pre-fix tree with the marker still present and passes after. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/service_test.go`, `CHANGELOG.md`. Task: f95ecab1-eec5-41db-a599-c53f7f6e4b9d
+
+## v0.151.0
+
 - feat: **a board write names the vault its row belongs to, so tasks outside the primary vault can be edited.** vault-ui wraps one `vaultapi.Writer` per vault's op set, but the writer carried no vault name, and vault-api resolved every write through its primary index — so a flag toggle on a `private-trading`, `private-family` or `seibert-*` row answered `404 not_found` and never landed. Every `Writer` method now takes the vault (the registered vault-cli name, the same identity the list queries and the cleanup sweep already send) and the client adds it to the request as `?vault=`; the three page storages carry the vault they were built for and pass it on, so the write follows the same vault as the read that preceded it. An empty name keeps the primary — the single-vault deployment is unchanged. Change set: `pkg/vaultapi/write.go`, `pkg/vaultapi/storage.go`, `pkg/factory/factory.go`, `pkg/factory/mutations.go`, their tests, `CHANGELOG.md`. Task: 24501c35-8d8e-46d7-a802-ac04ff923d89
 
 ## v0.150.10
