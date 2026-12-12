@@ -79,7 +79,8 @@ func CreateOpSet(
 		vaultAPIName,
 	)
 	topicStore := vaultapi.NewTopicStorage(
-		storage.NewTopicStorage(storageConfig), writer, vault.Path, vaultAPIName,
+		storage.NewTopicStorage(storageConfig), writer, vault.Path, vault.GetTopicsDir(),
+		vaultAPIName,
 	)
 	dailyStore := storage.NewDailyNoteStorage(storageConfig)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)

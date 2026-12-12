@@ -163,6 +163,15 @@ func newQueuedFixture() *queuedFixture {
 		return f.apply("GoalClear", vaultPath, item, key, "")
 	}
 
+	// The goal and topic mutation routes resolve their target before enqueueing;
+	// the entity show double answers for the exact id it is asked for.
+	entityShow := &vcmocks.EntityShowOperation{}
+	entityShow.ExecuteStub = func(
+		_ context.Context, _, _, entityName string,
+	) (ops.EntityShowResult, error) {
+		return ops.EntityShowResult{Name: entityName}, nil
+	}
+
 	// Answer records each answer so a request carrying answers can be asserted
 	// against the queued write; its index is folded into the recorded value so a
 	// mistyped json tag cannot pass silently.
@@ -216,6 +225,8 @@ func newQueuedFixture() *queuedFixture {
 				Approve:    approve,
 				GoalSet:    goalSet,
 				GoalClear:  goalClear,
+				GoalShow:   entityShow,
+				TopicShow:  entityShow,
 			}
 		},
 		Launch:    launchregistry.NewRegistry(),

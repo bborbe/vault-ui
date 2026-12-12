@@ -184,6 +184,9 @@ func (s *service) UpdateGoalStatus(
 	if !ok {
 		return api.StatusUpdateResponse{}, newHTTPError(400, unknownVault(vault))
 	}
+	if guard := s.requireGoal(ctx, resolved, goalID); guard != nil {
+		return api.StatusUpdateResponse{}, guard
+	}
 	write := func(ctx context.Context) error {
 		if setErr := s.opsForVault(resolved).GoalSet.Execute(
 			ctx, resolved.Path, goalID, "status", req.Status, reason, gate, "",
@@ -219,6 +222,9 @@ func (s *service) ExecuteGoalCommand(
 	}
 	if !ok {
 		return api.GoalCommandResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	if guard := s.requireGoal(ctx, resolved, goalID); guard != nil {
+		return api.GoalCommandResponse{}, guard
 	}
 	set := s.opsForVault(resolved)
 	var runErr error
@@ -268,6 +274,9 @@ func (s *service) AssignGoalToMe(
 	if !ok {
 		return api.AssignResponse{}, newHTTPError(404, unknownVault(vault))
 	}
+	if guard := s.requireGoal(ctx, resolved, goalID); guard != nil {
+		return api.AssignResponse{}, guard
+	}
 	assignee := cfg.CurrentUser
 	write := func(ctx context.Context) error {
 		if setErr := s.opsForVault(resolved).GoalSet.Execute(
@@ -302,6 +311,9 @@ func (s *service) ClearGoalSession(
 	}
 	if !ok {
 		return api.SessionClearResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	if guard := s.requireGoal(ctx, resolved, goalID); guard != nil {
+		return api.SessionClearResponse{}, guard
 	}
 	write := func(ctx context.Context) error {
 		set := s.opsForVault(resolved)

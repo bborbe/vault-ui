@@ -440,7 +440,8 @@ func (s *service) findTopic(
 //
 // vault-cli's show falls back to a substring match when no file carries the
 // exact name, so the resolved name is compared against id: only an exact match
-// is the row. An id carrying a path separator never names a row in the folder.
+// — or a title whose slug is the id the board sent — is the row. An id carrying
+// a path separator never names a row in the folder.
 func showByName(
 	ctx context.Context, show ops.EntityShowOperation, vault vaultconfig.Vault, id string,
 ) (ops.TaskListItem, bool, error) {
@@ -454,7 +455,7 @@ func showByName(
 		}
 		return ops.TaskListItem{}, false, errors.Wrapf(ctx, err, "show %s", id)
 	}
-	if detail.Name != id {
+	if detail.Name != id && vaultapi.Slugify(detail.Name) != id {
 		return ops.TaskListItem{}, false, nil
 	}
 	return ops.TaskListItem{
@@ -462,4 +463,35 @@ func showByName(
 		Vault:           detail.Vault,
 		ClaudeSessionID: detail.Fields["claude_session_id"],
 	}, true, nil
+}
+
+// requireGoal answers the 404 a goal mutation carries when its target does not
+// resolve, exactly as RunGoal does. Without it a slug-addressed write is
+// enqueued against a page vault-cli cannot find and dropped with a
+// write_failed frame after the route already answered 202.
+func (s *service) requireGoal(
+	ctx context.Context, vault vaultconfig.Vault, goalID string,
+) *HTTPError {
+	_, found, err := s.findGoal(ctx, vault, goalID)
+	if err != nil {
+		return newHTTPError(500, err.Error())
+	}
+	if !found {
+		return newHTTPError(404, goalNotFound(goalID))
+	}
+	return nil
+}
+
+// requireTopic is requireGoal for a topic, mirroring RunTopic.
+func (s *service) requireTopic(
+	ctx context.Context, vault vaultconfig.Vault, topicID string,
+) *HTTPError {
+	_, found, err := s.findTopic(ctx, vault, topicID)
+	if err != nil {
+		return newHTTPError(500, err.Error())
+	}
+	if !found {
+		return newHTTPError(404, topicNotFound(topicID))
+	}
+	return nil
 }
