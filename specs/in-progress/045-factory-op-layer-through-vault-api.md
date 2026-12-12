@@ -1,5 +1,7 @@
 ---
-status: draft
+status: approved
+approved: "2026-12-12T10:24:07Z"
+branch: dark-factory/factory-op-layer-through-vault-api
 ---
 
 ## Summary
