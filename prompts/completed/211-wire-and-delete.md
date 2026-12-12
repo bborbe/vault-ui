@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified the tree wires all session-state reads through claude-wrapper, deletes the direct ~/.claude and exec.Command code, updates docs and CHANGELOG, and passes make precommit and the structural grep.
+summary: 'Verified the branch already contains the complete wrapper rewiring and direct-read deletions: JumpClient is addressed by session id (ErrNoPane→409, other→502), factory constructs one wrapperapi.Client feeding NewWrapperProbe/NewWrapperLiveIDs/NewWrapperResolver/NewWrapperJumper, the board, snapshot, cleanup and classifier use wrapper sources with nil probe meaning indeterminate, the legacy activity/pane/ps code is gone, docs and the Unreleased CHANGELOG entry are updated, the structural grep returns zero lines, and make precommit exits 0.'
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:31:53Z"
-completed: "2026-12-12T14:33:24Z"
+started: "2026-12-12T14:33:28Z"
+completed: "2026-12-12T14:35:02Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
