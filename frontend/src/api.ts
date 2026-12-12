@@ -60,21 +60,50 @@ function queryString(query: BoardQuery): string {
 }
 
 // ApiError carries the HTTP status so a caller can tell a 409 take-over apart
-// from a real failure.
+// from a real failure, and the server's `detail` string when the body carries
+// one. vault-ui answers a refusal with {"detail": "..."} (writeDetail,
+// pkg/handler/api_common.go), which is what tells the operator what to do next.
 export class ApiError extends Error {
   status: number;
+  detail?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, detail?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
+}
+
+// errorDetail reads the {"detail": "..."} body a refusal carries. Any other
+// shape — no body, non-JSON, a FastAPI 422 detail list — yields undefined, so
+// the caller falls back to the status-code message instead of blanking the toast.
+async function errorDetail(response: Response): Promise<string | undefined> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    return typeof body.detail === "string" ? body.detail : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// errorText is what a caller shows the operator for a failed request: the
+// server's own refusal reason when it sent one, else the transport message.
+export function errorText(err: unknown): string {
+  if (err instanceof ApiError && err.detail !== undefined && err.detail !== "") {
+    return err.detail;
+  }
+  return err instanceof Error ? err.message : String(err);
 }
 
 async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal });
   if (!response.ok) {
-    throw new ApiError(`GET ${url} failed: ${response.status}`, response.status);
+    throw new ApiError(
+      `GET ${url} failed: ${response.status}`,
+      response.status,
+      await errorDetail(response),
+    );
   }
   return (await response.json()) as T;
 }
@@ -92,7 +121,11 @@ async function sendJSON<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    throw new ApiError(`${method} ${url} failed: ${response.status}`, response.status);
+    throw new ApiError(
+      `${method} ${url} failed: ${response.status}`,
+      response.status,
+      await errorDetail(response),
+    );
   }
   // A 204 carries no body; callers that expect one use a route that returns it.
   if (response.status === 204) {
