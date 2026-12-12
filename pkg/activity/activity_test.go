@@ -101,14 +101,14 @@ var _ = Describe("Activity", func() {
 		})
 	})
 
-	Describe("NewWrapperProbe", func() {
-		// probeFor serves one canned response and returns a probe wired to it.
-		// The request counter lets a spec prove that an empty session id never
-		// reaches the wrapper.
-		probeFor := func(
+	Describe("NewWrapperBatchProbe", func() {
+		// batchFor serves one canned response and returns a batch probe wired to
+		// it. The counter proves an empty id list never reaches the wrapper and
+		// that many ids cost one request.
+		batchFor := func(
 			status int,
 			body string,
-		) (activity.TranscriptMtimeGetter, *int) {
+		) (activity.BatchGetter, *int) {
 			requests := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests++
@@ -117,65 +117,92 @@ var _ = Describe("Activity", func() {
 				_, _ = w.Write([]byte(body))
 			}))
 			DeferCleanup(server.Close)
-			return activity.NewWrapperProbe(wrapperapi.NewClient(server.URL, server.Client())), &requests
+			return activity.NewWrapperBatchProbe(
+				wrapperapi.NewClient(server.URL, server.Client()),
+			), &requests
 		}
 
-		It("returns the instant carried by transcript_mtime", func() {
-			probe, _ := probeFor(http.StatusOK, `{
+		It("returns the instant carried by last_activity", func() {
+			batch, _ := batchFor(http.StatusOK, `{"activities":[{
 				"session_id": "`+sessionID+`",
-				"transcript_mtime": "2026-12-09T23:31:05+01:00",
-				"registry_location": null,
-				"last_activity": null
-			}`)
+				"last_activity": "2026-12-12T20:40:23Z"
+			}]}`)
 
-			result := probe(ctx, sessionID)
+			values := batch(ctx, []string{sessionID})
 
-			Expect(result).NotTo(BeNil())
-			expected, err := time.Parse(time.RFC3339, "2026-12-09T23:31:05+01:00")
+			Expect(values).To(HaveKey(sessionID))
+			expected, err := time.Parse(time.RFC3339, "2026-12-12T20:40:23Z")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Equal(libtime.DateTime(expected).UTC())).To(BeTrue())
+			Expect(values[sessionID].Equal(libtime.DateTime(expected).UTC())).To(BeTrue())
 		})
 
-		It("returns nil for a null transcript_mtime", func() {
-			probe, _ := probeFor(http.StatusOK, `{
-				"session_id": "`+sessionID+`",
-				"transcript_mtime": null,
-				"registry_location": null,
-				"last_activity": null
-			}`)
+		It("answers many ids in one request", func() {
+			batch, requests := batchFor(http.StatusOK, `{"activities":[
+				{"session_id":"a","last_activity":"2026-12-12T20:40:23Z"},
+				{"session_id":"b","last_activity":"2026-12-12T20:35:42Z"}
+			]}`)
 
-			Expect(probe(ctx, sessionID)).To(BeNil())
+			values := batch(ctx, []string{"a", "b"})
+
+			Expect(values).To(HaveLen(2))
+			Expect(*requests).To(Equal(1))
 		})
 
-		It("returns nil for an unknown session without treating it as a failure", func() {
-			probe, _ := probeFor(http.StatusNotFound,
-				`{"error":{"code":"Not Found","message":"session \"x\" not found"}}`)
+		It("omits a null last_activity", func() {
+			batch, _ := batchFor(http.StatusOK, `{"activities":[
+				{"session_id":"a","last_activity":null}
+			]}`)
 
-			Expect(probe(ctx, sessionID)).To(BeNil())
+			Expect(batch(ctx, []string{"a"})).NotTo(HaveKey("a"))
 		})
 
-		It("returns nil for an unparseable transcript_mtime", func() {
-			probe, _ := probeFor(http.StatusOK, `{
-				"session_id": "`+sessionID+`",
-				"transcript_mtime": "not-a-timestamp",
-				"registry_location": null,
-				"last_activity": null
-			}`)
+		It("omits an unparseable last_activity", func() {
+			batch, _ := batchFor(http.StatusOK, `{"activities":[
+				{"session_id":"a","last_activity":"not-a-timestamp"}
+			]}`)
 
-			Expect(probe(ctx, sessionID)).To(BeNil())
+			Expect(batch(ctx, []string{"a"})).NotTo(HaveKey("a"))
 		})
 
-		It("returns nil when the wrapper fails, so the board keeps rendering", func() {
-			probe, _ := probeFor(http.StatusInternalServerError, `{"error":{"code":"Internal"}}`)
+		It("returns nothing when the wrapper fails, so the board keeps rendering", func() {
+			batch, _ := batchFor(http.StatusInternalServerError, `{"error":{"code":"Internal"}}`)
 
-			Expect(probe(ctx, sessionID)).To(BeNil())
+			Expect(batch(ctx, []string{"a", "b"})).To(BeEmpty())
 		})
 
-		It("makes no request for an empty session id", func() {
-			probe, requests := probeFor(http.StatusOK, `{}`)
+		It("makes no request for an empty id list", func() {
+			batch, requests := batchFor(http.StatusOK, `{}`)
 
-			Expect(probe(ctx, "")).To(BeNil())
+			Expect(batch(ctx, nil)).To(BeEmpty())
 			Expect(*requests).To(Equal(0))
+		})
+	})
+
+	Describe("LazyGetter", func() {
+		It("asks for exactly the one id it was given", func() {
+			var asked []string
+			getter := activity.LazyGetter(
+				func(_ context.Context, ids []string) map[string]*libtime.DateTime {
+					asked = ids
+					return map[string]*libtime.DateTime{}
+				},
+			)
+
+			Expect(getter(ctx, "a")).To(BeNil())
+			Expect(asked).To(Equal([]string{"a"}))
+		})
+
+		It("returns nil for an empty session id without asking", func() {
+			called := false
+			getter := activity.LazyGetter(
+				func(_ context.Context, _ []string) map[string]*libtime.DateTime {
+					called = true
+					return nil
+				},
+			)
+
+			Expect(getter(ctx, "")).To(BeNil())
+			Expect(called).To(BeFalse())
 		})
 	})
 })

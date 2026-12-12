@@ -562,3 +562,79 @@ type staticOps struct{}
 func (staticOps) List(_ board.Vault) ops.ListOperation { return staticList{} }
 
 func (staticOps) TopicShow(_ board.Vault) ops.EntityShowOperation { return nil }
+
+// countingBatch counts batched activity reads and records the ids each read
+// named, so a spec can prove one read per refresh covering the whole set.
+type countingBatch struct {
+	mu    sync.Mutex
+	calls int
+	ids   [][]string
+	value map[string]*libtime.DateTime
+}
+
+func (b *countingBatch) Batch(_ context.Context, ids []string) map[string]*libtime.DateTime {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	b.ids = append(b.ids, append([]string{}, ids...))
+	return b.value
+}
+
+func (b *countingBatch) callCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls
+}
+
+var _ = Describe("SessionSnapshot activity prefetch", func() {
+	It("issues one batched read per refresh covering registry, live and seen ids", func() {
+		ctx := context.Background()
+		const seenOnlyID = "33333333-3333-3333-3333-333333333333"
+		live := &countingLiveIDs{ids: []string{liveSessionID}}
+		registry := &countingRegistry{
+			sessions: []heartbeat.Session{{ID: otherID}},
+			seen:     []string{seenOnlyID, liveSessionID},
+		}
+		batch := &countingBatch{}
+		snapshot := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
+			Registry: registry.Get,
+			LiveIDs:  live,
+			Batch:    batch.Batch,
+			Clock:    fixedClock(),
+			Waiter:   libtime.NewWaiterDuration(),
+		})
+
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+
+		// One read per refresh, never one per session.
+		Expect(batch.callCount()).To(Equal(2))
+		// The live id is named by both the live set and the seen set; it must be
+		// sent once.
+		Expect(batch.ids[0]).To(ConsistOf(liveSessionID, otherID, seenOnlyID))
+		Expect(batch.ids[0]).To(HaveLen(3))
+	})
+
+	It("serves the prefetched value without probing per session", func() {
+		ctx := context.Background()
+		mtime := libtime.DateTime(baseTime)
+		live := &countingLiveIDs{ids: []string{liveSessionID}}
+		registry := &countingRegistry{seen: []string{liveSessionID}}
+		probe := &countingProbe{}
+		batch := &countingBatch{value: map[string]*libtime.DateTime{liveSessionID: &mtime}}
+		snapshot := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
+			Registry: registry.Get,
+			LiveIDs:  live,
+			Probe:    probe.Probe,
+			Batch:    batch.Batch,
+			Clock:    fixedClock(),
+			Waiter:   libtime.NewWaiterDuration(),
+		})
+
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+
+		Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).NotTo(BeNil())
+		Expect(probe.callCount()).To(Equal(0), "a prefetched id must not fall through to the lazy probe")
+		Expect(batch.callCount()).To(Equal(1))
+	})
+})

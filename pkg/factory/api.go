@@ -330,6 +330,11 @@ func CreateSessionSnapshot(
 	state sessionstate.State,
 	client wrapperapi.Client,
 ) sessionsnapshot.Snapshot {
+	// One batched activity probe serves both seams: Batch fills the window's
+	// cache on each refresh, and Probe is the lazy fallback for a session the
+	// prefetch did not cover. Both go through GET /api/1.0/activity, so the
+	// per-session endpoint has no consumer left.
+	batchProbe := activity.NewWrapperBatchProbe(client)
 	return sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
 		Registry: func(ctx context.Context) (heartbeat.Listing, bool) {
 			return heartbeat.Listing{
@@ -339,7 +344,8 @@ func CreateSessionSnapshot(
 			}, state.LiveIDsKnown()
 		},
 		LiveIDs: session.NewWrapperLiveIDs(client),
-		Probe:   activity.NewWrapperProbe(client),
+		Probe:   activity.LazyGetter(batchProbe),
+		Batch:   batchProbe,
 		Clock:   libtime.NewCurrentDateTime(),
 		Waiter:  libtime.NewWaiterDuration(),
 	})

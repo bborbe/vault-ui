@@ -27,45 +27,82 @@ type TranscriptMtimeGetter func(
 	sessionID string,
 ) *libtime.DateTime
 
-// NewWrapperProbe returns a TranscriptMtimeGetter backed by claude-wrapper's
-// activity endpoint instead of a scan of the harness transcript directory.
+// BatchGetter answers many sessions' activity in one call.
 //
-// Every absence — an empty session id, an unknown session, a nil or empty
-// transcript_mtime, an unparseable timestamp, and any other wrapper failure —
-// yields nil rather than an error, because the seam's signature carries no
-// error and a wrapper outage must degrade to "no activity" instead of breaking
-// the board.
-func NewWrapperProbe(client wrapperapi.Client) TranscriptMtimeGetter {
-	return func(ctx context.Context, sessionID string) *libtime.DateTime {
-		if sessionID == "" {
+// The map is keyed by session id and carries only the ids that answered; an
+// absent id is "no activity". The seam carries no error because a wrapper
+// outage must degrade to "no activity" rather than break the board.
+type BatchGetter func(
+	ctx context.Context,
+	sessionIDs []string,
+) map[string]*libtime.DateTime
+
+// NewWrapperBatchProbe returns a BatchGetter backed by claude-wrapper's
+// batched activity endpoint instead of one call per session.
+//
+// Every absence — an empty id list, an unknown session, a null or empty
+// last_activity, an unparseable timestamp, and any other wrapper failure —
+// yields no entry for that id, because the seam's signature carries no error
+// and a wrapper outage must degrade to "no activity" instead of breaking the
+// board.
+func NewWrapperBatchProbe(client wrapperapi.Client) BatchGetter {
+	return func(ctx context.Context, sessionIDs []string) map[string]*libtime.DateTime {
+		if len(sessionIDs) == 0 {
 			return nil
 		}
-
-		answer, err := client.Activity(ctx, sessionID)
+		answer, err := client.ActivityBatch(ctx, sessionIDs)
 		if err != nil {
-			if _, notFound := wrapperapi.IsNotFound(err); notFound {
-				return nil
-			}
 			// A wrapper failure is an outage of the whole activity signal, not a
-			// per-session miss — surface it rather than hiding it at V(4).
-			glog.Warningf("[Activity] Cannot read activity for %s: %v", sessionID, err)
-			return nil
-		}
-		if answer.TranscriptMtime == nil || *answer.TranscriptMtime == "" {
-			return nil
-		}
-
-		parsed, parseErr := time.Parse(time.RFC3339, *answer.TranscriptMtime)
-		if parseErr != nil {
-			glog.V(4).Infof(
-				"[Activity] Cannot parse transcript_mtime %q for %s: %v",
-				*answer.TranscriptMtime,
-				sessionID,
-				parseErr,
+			// per-session miss — surface it once per batch rather than hiding it
+			// at V(4).
+			glog.Warningf(
+				"[Activity] Cannot read activity for %d sessions: %v",
+				len(sessionIDs),
+				err,
 			)
 			return nil
 		}
-		return libtime.DateTime(parsed.UTC()).Ptr()
+		values := make(map[string]*libtime.DateTime, len(answer))
+		for id, raw := range answer {
+			parsed, parseErr := time.Parse(time.RFC3339, raw)
+			if parseErr != nil {
+				glog.V(4).Infof(
+					"[Activity] Cannot parse last_activity %q for %s: %v",
+					raw,
+					id,
+					parseErr,
+				)
+				continue
+			}
+			values[id] = libtime.DateTime(parsed.UTC()).Ptr()
+		}
+		return values
+	}
+}
+
+// MapGetter serves a prefetched batch as a TranscriptMtimeGetter, so a caller
+// that fetched many sessions in one request answers each lookup from memory
+// instead of issuing one request per session.
+func MapGetter(values map[string]*libtime.DateTime) TranscriptMtimeGetter {
+	return func(_ context.Context, sessionID string) *libtime.DateTime {
+		if sessionID == "" {
+			return nil
+		}
+		return values[sessionID]
+	}
+}
+
+// LazyGetter adapts a BatchGetter to the per-session seam by asking for one id.
+//
+// It is the fallback for a session the prefetch did not cover. It still uses
+// the batched route, so no caller reaches the per-session endpoint — the point
+// of the seam is that the per-session route has no consumer left.
+func LazyGetter(batch BatchGetter) TranscriptMtimeGetter {
+	return func(ctx context.Context, sessionID string) *libtime.DateTime {
+		if sessionID == "" || batch == nil {
+			return nil
+		}
+		return batch(ctx, []string{sessionID})[sessionID]
 	}
 }
 
