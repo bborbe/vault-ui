@@ -10,12 +10,12 @@ import (
 	"strings"
 )
 
-// slugify reduces a page title to the identifier the board addresses it by:
+// Slugify reduces a page title to the identifier the board addresses it by:
 // lowercase, every run of non-alphanumerics collapsed to one hyphen, no leading
 // or trailing hyphen. "A Flag Starts the Work It Names" becomes
 // "a-flag-starts-the-work-it-names", which is the id vault-api's goal list
 // reports for that page.
-func slugify(title string) string {
+func Slugify(title string) string {
 	var builder strings.Builder
 	previousHyphen := true
 	for _, r := range strings.ToLower(title) {
@@ -31,11 +31,11 @@ func slugify(title string) string {
 	return strings.TrimSuffix(builder.String(), "-")
 }
 
-// resolveSluggedFilename finds the page name whose slug matches id. The board
+// ResolveSluggedFilename finds the page name whose slug matches id. The board
 // addresses a goal by its slug while the file is named by its title, and
 // vault-cli resolves by filename, so a slug lookup misses. Returns false when no
 // page in the directory slugs to id, or when the directory cannot be read.
-func resolveSluggedFilename(vaultPath, dir, id string) (string, bool) {
+func ResolveSluggedFilename(vaultPath, dir, id string) (string, bool) {
 	entries, err := os.ReadDir(filepath.Join(vaultPath, dir))
 	if err != nil {
 		return "", false
@@ -45,7 +45,7 @@ func resolveSluggedFilename(vaultPath, dir, id string) (string, bool) {
 			continue
 		}
 		name := strings.TrimSuffix(entry.Name(), ".md")
-		if slugify(name) == id {
+		if Slugify(name) == id {
 			return name, true
 		}
 	}

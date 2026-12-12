@@ -98,7 +98,7 @@ func apiFixture() (config.Loader, string, string) {
 	vaultDir := tempDir()
 	Expect(os.MkdirAll(filepath.Join(vaultDir, "24 Tasks"), 0750)).To(Succeed())
 	Expect(os.MkdirAll(filepath.Join(vaultDir, "23 Goals"), 0750)).To(Succeed())
-	writeFile(vaultDir, "24 Tasks/Task A.md", "---\nstatus: next\n---\n# Task A\n")
+	writeFile(vaultDir, "24 Tasks/Task A.md", "---\nstatus: next\nphase: planning\n---\n# Task A\n")
 	writeFile(vaultDir, "23 Goals/Goal A.md", "---\nstatus: in_progress\n---\n# Goal A\n")
 
 	configDir := tempDir()

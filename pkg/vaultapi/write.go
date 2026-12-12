@@ -49,6 +49,13 @@ type Writer interface {
 	PatchTopic(ctx context.Context, vault, id string, fields map[string]any) error
 	ApproveTopic(ctx context.Context, vault, id, approvedBy string) error
 	DeleteTopicField(ctx context.Context, vault, id, key string) error
+
+	// WriteDailyNote splices one entry into a daily note and reports what the
+	// route did. The route is the only writer of a daily note; the board's
+	// WorkOn/Defer/Complete go through it rather than rewriting the page.
+	WriteDailyNote(
+		ctx context.Context, vault, date, section, entry string, remove bool,
+	) (DailyNoteAction, error)
 }
 
 // WriteError reports a non-2xx answer from a write endpoint, carrying the code
@@ -167,6 +174,19 @@ func (c *client) deleteField(ctx context.Context, vault, path, key string) error
 // body is drained so the connection is reusable, and a refusal's body is kept in
 // the error because vault-api's error text names the guard that refused.
 func (c *client) write(ctx context.Context, method, path string, payload any) error {
+	return c.writeInto(ctx, method, path, payload, nil)
+}
+
+// writeInto issues the write and decodes a 2xx body into out when out is
+// non-nil. A non-2xx answer becomes a WriteError carrying vault-api's own body,
+// so a caller can surface the refusal reason.
+func (c *client) writeInto(
+	ctx context.Context,
+	method string,
+	path string,
+	payload any,
+	out any,
+) error {
 	// The deadline covers the whole write — the fault hook's sleep included —
 	// so a fault-injected delay really does overshoot it. A client Timeout alone
 	// bounds only the request and would let the sleep pass unmeasured.
@@ -208,6 +228,11 @@ func (c *client) write(ctx context.Context, method, path string, payload any) er
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 8*1024))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return WriteError{Code: response.StatusCode, Body: strings.TrimSpace(string(body))}
+	}
+	if out != nil {
+		if err := json.Unmarshal(body, out); err != nil {
+			return errors.Wrapf(ctx, err, "decode %s %s response", method, path)
+		}
 	}
 	return nil
 }

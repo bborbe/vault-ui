@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
+	"github.com/bborbe/vault-ui/pkg/dailynote"
 	"github.com/bborbe/vault-ui/pkg/entitywrite"
 	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/handler"
@@ -80,18 +81,35 @@ func CreateOpSet(
 		vaultAPIName,
 	)
 	topicStore := vaultapi.NewTopicStorage(
-		storage.NewTopicStorage(storageConfig), writer, vault.Path, vaultAPIName,
+		storage.NewTopicStorage(storageConfig), writer, vault.Path, vault.GetTopicsDir(),
+		vaultAPIName,
 	)
-	dailyStore := storage.NewDailyNoteStorage(storageConfig)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
+	// The three daily-note-writing ops are built with a storage whose write goes
+	// through vault-api's daily-note route, so no board path rewrites the page.
+	dailyOps := dailynote.NewOps(dailynote.Deps{
+		TaskStorage:        taskStore,
+		GoalStorage:        goalStore,
+		StorageConfig:      storageConfig,
+		CurrentDateTime:    currentDateTime,
+		UUIDGenerator:      uuidGenerator,
+		Starter:            starter,
+		Resumer:            resumer,
+		LauncherFactory:    launcherFactory,
+		InteractionCounter: interactionCounter,
+		GoalComplete:       goalComplete,
+		Writer:             writer,
+		VaultPath:          vault.Path,
+		VaultName:          vaultAPIName,
+	})
 	return vaultui.OpSet{
 		TaskStorage: taskStore,
 		GoalStorage: goalStore,
 		Show:        ops.NewShowOperation(taskStore),
 		SetField:    fieldwrite.NewSet(taskStore, currentDateTime),
 		ClearField:  fieldwrite.NewClear(taskStore),
-		WorkOn:      ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
+		WorkOn:      dailyOps.WorkOn,
 		Approve: &taskApproveAdapter{
 			store: taskStore, writer: writer, vault: vaultAPIName,
 		},
@@ -102,15 +120,15 @@ func CreateOpSet(
 			store: topicStore, writer: writer, vault: vaultAPIName,
 		},
 		Answer:        ops.NewTaskAnswerOperation(taskStore),
-		Defer:         ops.NewDeferOperation(taskStore, dailyStore, currentDateTime),
-		Complete:      ops.NewCompleteOperation(taskStore, dailyStore, currentDateTime, interactionCounter, goalComplete),
+		Defer:         dailyOps.Defer,
+		Complete:      dailyOps.Complete,
 		GoalSet:       entitywrite.NewGoalSet(goalStore, currentDateTime),
-		GoalShow:      ops.NewGoalShowOperation(goalStore),
+		GoalShow:      NewGoalShow(goalStore),
 		GoalClear:     entitywrite.NewGoalClear(goalStore),
 		GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, currentDateTime, uuidGenerator, starter, resumer),
 		GoalDefer:     ops.NewGoalDeferOperation(goalStore, currentDateTime),
 		GoalComplete:  goalComplete,
-		TopicShow:     ops.NewTopicShowOperation(topicStore),
+		TopicShow:     NewTopicShow(topicStore),
 		TopicSet:      entitywrite.NewTopicSet(topicStore, currentDateTime),
 		TopicClear:    entitywrite.NewTopicClear(topicStore),
 		TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
