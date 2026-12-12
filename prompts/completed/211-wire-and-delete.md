@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the wrapper rewiring and deletion are complete: no non-test Go code holds a ~/.claude path or runs exec.Command, all session-state reads go through claude-wrapper, legacy code is deleted, docs and CHANGELOG updated, and make precommit passes.'
+summary: Wired all session-state reads (transcript probe, live ids, pane resolution, jumps, cleanup) through claude-wrapper and deleted the direct-read code, so non-test Go contains no exec.Command or ~/.claude path; precommit passes.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T15:52:28Z"
-completed: "2026-12-12T15:53:49Z"
+started: "2026-12-12T15:53:54Z"
+completed: "2026-12-12T15:55:32Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
