@@ -1,5 +1,5 @@
 ---
-status: prompted
+status: generating
 approved: "2026-12-12T10:24:07Z"
 generating: "2026-12-12T10:32:00Z"
 prompted: "2026-12-12T10:47:51Z"
