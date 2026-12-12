@@ -1,7 +1,13 @@
 ---
-status: approved
+status: completed
+summary: Verified the claude-wrapper wiring and deleted direct harness reads are in place (merged in v0.144.0), confirmed both validation gates pass, and added the required CHANGELOG Unreleased entry.
+execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
+dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
+started: "2026-12-12T10:32:03Z"
+completed: "2026-12-12T10:39:37Z"
+branch: dark-factory/211-wire-and-delete
 ---
 
 # Wire the wrapper and delete the direct reads
