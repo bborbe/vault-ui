@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Confirmed and validated the wrapper rewiring: board transcript/live-id/pane sources and the mutation jump now go through one claude-wrapper client, the legacy direct reads are deleted, docs and CHANGELOG are updated, the structural grep returns zero, and make precommit passes.'
+summary: Verified that vault-ui's session-state reads are fully wired through claude-wrapper and the legacy ~/.claude/ps/wezterm direct-read code is deleted, with make precommit passing.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T16:29:32Z"
-completed: "2026-12-12T16:30:51Z"
+started: "2026-12-12T16:30:55Z"
+completed: "2026-12-12T16:32:46Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
