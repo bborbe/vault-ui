@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired the board, mutation service, and cleanup sweep to claude-wrapper and deleted the direct harness reads, leaving no exec.Command or ~/.claude path in non-test Go; make precommit passes.
+summary: Verified and completed wiring every session-state read through claude-wrapper and deleted the direct-read code; make precommit and the structural grep both pass.
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:04:13Z"
-completed: "2026-12-12T14:06:41Z"
+started: "2026-12-12T14:06:46Z"
+completed: "2026-12-12T14:09:41Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
