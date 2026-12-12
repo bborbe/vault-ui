@@ -201,7 +201,17 @@ func (s *service) TakeOverTask(
 	}
 	sessionID := task.ClaudeSessionID
 	terminated := false
-	if s.startingMarker(vault, taskID, "") != "" {
+	// The status cache does not index claude_session_started, so startingMarker
+	// falls through to an empty file fallback when handed "" — which routes an
+	// in-flight launch down the resume branch and leaves the marker on disk.
+	// Read the task's own marker instead, as the topic take-over does.
+	fileMarker := ""
+	if stored, findErr := set.TaskStorage.FindTaskByName(
+		ctx, resolved.Path, task.Name,
+	); findErr == nil {
+		fileMarker = stored.GetString("claude_session_started")
+	}
+	if s.startingMarker(vault, taskID, fileMarker) != "" {
 		var resolvedID string
 		resolvedID, terminated = s.terminateLaunch(ctx, sessionID, task.Name)
 		if resolvedID != "" {
