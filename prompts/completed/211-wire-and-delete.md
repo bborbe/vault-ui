@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the completed wrapper migration: all session-state reads go through claude-wrapper, legacy ~/.claude/ps/wezterm code is deleted, structural grep is clean, and make precommit passes.'
+summary: All session-state reads are wired through claude-wrapper and the direct-read code is deleted, with make precommit and the structural exec/.claude grep gate both passing.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T10:45:35Z"
-completed: "2026-12-12T10:47:56Z"
+started: "2026-12-12T10:48:01Z"
+completed: "2026-12-12T10:50:07Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
