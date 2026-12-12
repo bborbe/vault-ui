@@ -121,6 +121,12 @@ type goalStorage struct {
 func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	prev, _ := s.disk.FindGoalByName(ctx, s.vaultPath, goal.Name)
 	fields, cleared := changedFields(previousMap(prev), goal.RawMap())
+	// vault-cli records the flag's provenance alongside it, but vault-api's
+	// goal/topic PATCH writes flag_set_by and flag_set_at itself from the flag
+	// value and refuses them as named fields (entityAllowedFields excludes both).
+	// They are never sent, whether or not the flag value itself moved.
+	delete(fields, "flag_set_by")
+	delete(fields, "flag_set_at")
 	cleared = dropCascadedFlagProvenance(cleared)
 	id := rowID(identifierOf(goal.RawMap(), "goal_identifier"), goal.Name)
 	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
@@ -171,6 +177,10 @@ type topicStorage struct {
 func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) error {
 	prev, _ := s.disk.FindTopicByName(ctx, s.vaultPath, topic.Name)
 	fields, cleared := changedFields(previousMap(prev), topic.RawMap())
+	// The provenance keys are vault-api's to write from the flag value, on the
+	// same terms as WriteGoal.
+	delete(fields, "flag_set_by")
+	delete(fields, "flag_set_at")
 	cleared = dropCascadedFlagProvenance(cleared)
 	id := rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name)
 	for _, key := range cleared {
