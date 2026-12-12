@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Confirmed the wrapper wiring and legacy-read deletion are complete: board/mutations/cleanup use claude-wrapper, deleted symbols are gone, tests pass, and the structural grep is clean.'
+summary: 'Verified the wrapper wiring and direct-read deletion are complete: all session-state reads now come from claude-wrapper, legacy activity/pane/ps code is deleted, docs and CHANGELOG are updated, and both the structural grep and make precommit pass.'
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T15:29:49Z"
-completed: "2026-12-12T15:32:13Z"
+started: "2026-12-12T15:32:18Z"
+completed: "2026-12-12T15:34:04Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
