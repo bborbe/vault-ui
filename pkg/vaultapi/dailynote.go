@@ -71,7 +71,7 @@ func (c *client) WriteDailyNote(
 // overwrite is the exact behaviour this adapter exists to remove.
 func NewDailyNoteStorage(
 	disk storage.DailyNoteStorage,
-	w DailyNoteWriter,
+	w Writer,
 	vaultPath string,
 	vault string,
 ) storage.DailyNoteStorage {
@@ -80,7 +80,7 @@ func NewDailyNoteStorage(
 
 type dailyNoteStorage struct {
 	disk      storage.DailyNoteStorage
-	writer    DailyNoteWriter
+	writer    Writer
 	vaultPath string
 	vault     string
 }

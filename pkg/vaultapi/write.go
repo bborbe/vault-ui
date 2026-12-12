@@ -49,14 +49,6 @@ type Writer interface {
 	ApproveTopic(ctx context.Context, vault, id, approvedBy string) error
 	DeleteTopicField(ctx context.Context, vault, id, key string) error
 
-	// DailyNoteWriter is the daily-note write surface. It is its own interface so
-	// the daily-note storage depends on one method rather than the whole Writer.
-	DailyNoteWriter
-}
-
-// DailyNoteWriter is the one write the daily-note storage needs. Keeping it
-// separate lets the storage be built and tested against a single-method double.
-type DailyNoteWriter interface {
 	// WriteDailyNote splices one entry into a daily note and reports what the
 	// route did. The route is the only writer of a daily note; the board's
 	// WorkOn/Defer/Complete go through it rather than rewriting the page.

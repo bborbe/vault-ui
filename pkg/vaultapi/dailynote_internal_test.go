@@ -18,6 +18,8 @@ type dailyNoteCall struct {
 
 // dailyNoteRecorder answers a canned action and records every call.
 type dailyNoteRecorder struct {
+	// Writer is embedded nil; only WriteDailyNote is ever called.
+	Writer
 	calls  []dailyNoteCall
 	action DailyNoteAction
 }
