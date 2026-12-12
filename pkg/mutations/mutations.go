@@ -28,12 +28,12 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
+	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/terminate"
@@ -450,7 +450,7 @@ func showByName(
 	}
 	detail, err := show.Execute(ctx, vault.Path, vault.Name, id)
 	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
+		if errors.Is(err, pageerr.ErrNotFound) {
 			return ops.TaskListItem{}, false, nil
 		}
 		return ops.TaskListItem{}, false, errors.Wrapf(ctx, err, "show %s", id)
