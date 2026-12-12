@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified the branch wires all session state through claude-wrapper, deletes the direct ~/.claude and exec.Command reads, updates docs and CHANGELOG, and passes precommit and the structural grep.
+summary: Verified the tree wires all session-state reads through claude-wrapper, deletes the direct ~/.claude and exec.Command code, updates docs and CHANGELOG, and passes make precommit and the structural grep.
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:30:12Z"
-completed: "2026-12-12T14:31:48Z"
+started: "2026-12-12T14:31:53Z"
+completed: "2026-12-12T14:33:24Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
