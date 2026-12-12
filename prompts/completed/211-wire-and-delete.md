@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired all session-state reads through claude-wrapper and deleted the legacy direct-read code, with the structural grep and make precommit both passing.
+summary: All harness reads now go through claude-wrapper (probe, live ids, pane resolver/jumper, cleanup live names), legacy direct-read code is deleted, docs and CHANGELOG updated, and make precommit plus the structural grep gate pass.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T16:14:27Z"
-completed: "2026-12-12T16:15:58Z"
+started: "2026-12-12T16:16:03Z"
+completed: "2026-12-12T16:17:56Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
