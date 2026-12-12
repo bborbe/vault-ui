@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Replaced the harness direct reads with claude-wrapper calls and deleted the legacy transcript/registry/wezterm/ps code; make precommit passes and the structural grep is clean.
+summary: Verified the claude-wrapper rewiring and deletion of all direct harness reads are complete in the tree, with make precommit and the structural grep both passing.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T12:13:31Z"
-completed: "2026-12-12T12:17:01Z"
+started: "2026-12-12T12:17:07Z"
+completed: "2026-12-12T12:20:29Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
