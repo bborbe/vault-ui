@@ -86,12 +86,12 @@ func CreateOpSet(
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
 	return vaultui.OpSet{
-		TaskStorage:   taskStore,
-		GoalStorage:   goalStore,
-		Show:          ops.NewShowOperation(taskStore),
-		SetField:      fieldwrite.NewSet(taskStore, currentDateTime),
-		ClearField:    fieldwrite.NewClear(taskStore),
-		WorkOn:        ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
+		TaskStorage: taskStore,
+		GoalStorage: goalStore,
+		Show:        ops.NewShowOperation(taskStore),
+		SetField:    fieldwrite.NewSet(taskStore, currentDateTime),
+		ClearField:  fieldwrite.NewClear(taskStore),
+		WorkOn:      ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, currentDateTime, uuidGenerator, starter, resumer, launcherFactory, nil),
 		Approve: &taskApproveAdapter{
 			store: taskStore, writer: writer, vault: vaultAPIName,
 		},
