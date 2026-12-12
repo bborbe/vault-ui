@@ -37,13 +37,17 @@ func (p *mutationConfigProvider) Load(ctx context.Context) (*vaultconfig.Config,
 }
 
 // vaultCLIConfig maps a resolved vault to the vault-cli config.Vault the ops
-// constructors take.
+// constructors take. DailyDir is set from the vault's resolved daily folder:
+// vault-cli's storage config derives its daily-note read directory from
+// GetDailyDir(), which defaults to "Daily Notes" when the field is unset, so
+// omitting it made the read path disagree with vault-api's write path.
 func vaultCLIConfig(vault vaultconfig.Vault) *config.Vault {
 	return &config.Vault{
 		Path:              vault.Path,
 		Name:              vault.Name,
 		TasksDir:          vault.TasksFolder,
 		GoalsDir:          vault.GoalsFolder,
+		DailyDir:          vault.DailyFolder,
 		TopicsDir:         vault.TopicsFolder,
 		ClaudeScript:      vault.ClaudeScript,
 		SessionProjectDir: vault.SessionProjectDir,
