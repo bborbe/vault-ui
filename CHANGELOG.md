@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.152.1
 
 - refactor: **`pkg/mutations` no longer imports vault-cli's storage package.** The 404 mapping classified vault-cli's `storage.ErrNotFound`, so the route layer could not answer "this page does not exist" without importing the package the page is read through. vault-ui now carries its own sentinel in `pkg/pageerr`, and every operation a route calls translates the read error at its boundary: `pkg/fieldwrite`'s clear and the goal/topic show adapters in `pkg/factory` (`NewGoalShow` / `NewTopicShow`). Behaviour is unchanged — a missing page still answers 404 — but the identity of the error no longer ties the route layer to vault-cli. Change set: `pkg/pageerr/`, `pkg/factory/show_adapter.go`, `pkg/factory/factory.go`, `pkg/fieldwrite/fieldwrite.go`, `pkg/mutations/{mutations,tasks}.go`, their tests, `CHANGELOG.md`. Task: 5e87a02c-1809-451b-a6d6-ce28e7c83d0a
 
