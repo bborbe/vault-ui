@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.151.1
 
 - fix: **a task take-over clears the page's `claude_session_started` marker, so the card returns to `▶ Resume`.** `TakeOverTask` passed `""` as `startingMarker`'s file-marker argument, and `startingMarker` returns that argument unless the launch registry reports `Finished` — so the guard read false on every call, the `terminateLaunch` / `clearStartingMarker` branch was unreachable, and each take-over fell through to `terminateResumed`, leaving the marker on disk and the card rendering as a resumed session. The route now reads the task's own `claude_session_started` and passes it, the shape the topic take-over already uses. `pkg/mutations/service_test.go` gains a `TakeOverTask starting path` spec that fails on the pre-fix tree with the marker still present and passes after. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/service_test.go`, `CHANGELOG.md`. Task: f95ecab1-eec5-41db-a599-c53f7f6e4b9d
 
