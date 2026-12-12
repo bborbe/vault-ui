@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: All session-state reads now go through claude-wrapper (activity probe, live ids, pane resolver/jumper, cleanup live names, terminator); the direct ~/.claude/ps/wezterm code is deleted, docs and CHANGELOG updated, and make precommit plus the structural grep pass.
+summary: All session-state reads now go through claude-wrapper and the direct ~/.claude/ps/wezterm code is deleted; make precommit and the structural grep both pass.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T15:07:43Z"
-completed: "2026-12-12T15:09:26Z"
+started: "2026-12-12T15:09:31Z"
+completed: "2026-12-12T15:11:47Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
