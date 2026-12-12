@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified the claude-wrapper wiring is complete and the direct harness reads are deleted; make precommit passes and the non-test direct-read grep is clean.
+summary: Wired all session-state reads through claude-wrapper, deleted the direct ~/.claude/exec.Command reads and their dead code, updated docs and CHANGELOG; make precommit and the structural grep both pass.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T16:01:58Z"
-completed: "2026-12-12T16:03:28Z"
+started: "2026-12-12T16:03:33Z"
+completed: "2026-12-12T16:05:01Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
