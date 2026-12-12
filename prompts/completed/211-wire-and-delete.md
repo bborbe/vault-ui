@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired claude-wrapper into the board, mutation service, and cleanup, deleted the direct ~/.claude/ps/wezterm reads, and verified make precommit and the structural grep both pass.
+summary: 'Verified the completed wrapper wiring: the board, mutation service, and cleanup read session state from claude-wrapper, JumpClient jumps by session id with ErrNoPane mapped to 409, the direct ~/.claude/ps/wezterm code is deleted, docs and the Unreleased CHANGELOG entry are updated, and both make precommit and the structural grep guard pass.'
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T13:52:14Z"
-completed: "2026-12-12T13:53:54Z"
+started: "2026-12-12T13:53:59Z"
+completed: "2026-12-12T13:55:18Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
