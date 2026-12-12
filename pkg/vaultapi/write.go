@@ -167,6 +167,11 @@ func (c *client) deleteField(ctx context.Context, vault, path, key string) error
 // body is drained so the connection is reusable, and a refusal's body is kept in
 // the error because vault-api's error text names the guard that refused.
 func (c *client) write(ctx context.Context, method, path string, payload any) error {
+	// The deadline covers the whole write — the fault hook's sleep included —
+	// so a fault-injected delay really does overshoot it. A client Timeout alone
+	// bounds only the request and would let the sleep pass unmeasured.
+	ctx, cancel := context.WithTimeout(ctx, writeDeadline())
+	defer cancel()
 	var reader io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)

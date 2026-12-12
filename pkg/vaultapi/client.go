@@ -43,10 +43,14 @@ const writeTimeout = 20 * time.Second
 // waiting for a loaded machine to produce the same effect by accident.
 const writeTimeoutEnv = "VAULT_UI_WRITE_TIMEOUT"
 
-// writeFaultDelayEnv arms a one-shot delay on the first mutating request of the
-// process. Paired with a short writeTimeoutEnv it makes exactly one apply time
-// out and the retry succeed, which is the only way to exercise the retry path
-// on demand — a load-based trigger fires only sometimes and cannot be asserted.
+// writeFaultDelayEnv arms a one-shot delay before the first mutating request of
+// the process. Paired with a short writeTimeoutEnv it makes exactly one apply
+// overshoot and the retry succeed, which is the only way to exercise the retry
+// path on demand — a load-based trigger fires only sometimes and cannot be
+// asserted. The delay is covered by the write deadline, which `write` derives
+// from writeDeadline at the top of the call, so it really does overshoot; a
+// client Timeout alone would bound only the request and let the sleep pass
+// unmeasured.
 const writeFaultDelayEnv = "VAULT_UI_WRITE_FAULT_DELAY"
 
 // faultDelayArmed is true until the first mutating request has consumed the
