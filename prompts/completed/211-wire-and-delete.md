@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired all session-state reads through claude-wrapper and deleted the legacy direct-read code; make precommit and the structural grep gate both pass.
+summary: Confirmed every session-state read comes from claude-wrapper, no direct ~/.claude/exec.Command reads remain, docs and CHANGELOG are updated, and make precommit passes.
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:24:03Z"
-completed: "2026-12-12T14:25:40Z"
+started: "2026-12-12T14:25:45Z"
+completed: "2026-12-12T14:27:21Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
