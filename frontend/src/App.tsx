@@ -186,7 +186,7 @@ export default function App() {
     const timer = window.setInterval(() => {
       const current = Date.now();
       // An expiry re-reads the board so a write that landed late reconciles.
-      if (expirePending(pending.current, expired.current, current, setSyncLog)) {
+      if (expirePending(pending.current, expired.current, current)) {
         void loadRef.current();
       }
       for (const [key, entry] of expired.current) {
@@ -355,7 +355,7 @@ export default function App() {
       () => {
         // Prune expired pending entries before gating: a write whose row_changed
         // never arrived must not hold the gate shut forever.
-        expirePending(pending.current, expired.current, Date.now(), setSyncLog);
+        expirePending(pending.current, expired.current, Date.now());
         if (pending.current.size > 0) return;
         void loadRef.current();
       },
