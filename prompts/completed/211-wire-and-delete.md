@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the wrapper rewiring is complete: board, mutations, cleanup and snapshot read from claude-wrapper; direct reads deleted; make precommit passes and the structural guard returns zero lines.'
+summary: Wired every session-state read through claude-wrapper (probe, live ids, pane resolver, jumper, cleanup names) and deleted the direct-read code, leaving zero exec.Command/~/.claude references in non-test Go; make precommit passes.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T11:09:41Z"
-completed: "2026-12-12T11:11:09Z"
+started: "2026-12-12T11:11:13Z"
+completed: "2026-12-12T11:12:55Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
