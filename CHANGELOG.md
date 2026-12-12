@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.152.3
 
 - fix: **a task flag write on a row whose phase is still `todo` is refused on the request path instead of being accepted and failing later.** Setting the flag composes a `next → in_progress` status promotion, which vault-api refuses while the phase is not past todo — so the board answered `202` and the queued write failed seconds later with `approval_required` buried in a WARNING burn file. `UpdateFlag` now reads the row's phase through `opsForVault(...).Show` (the read the phase route's own guard already makes) and answers the same `409 approval_required` with the approve route, for `kind: task` + `flag: true` only, and only when the row's status is one the promotion composes from (`next`, `backlog`, or the legacy `todo` alias) — so a phase-todo row already past those statuses composes nothing and is not refused. An unset phase is refused too, matching vault-api's `phasePastTodo`, and a failed read is fail-open. Clear writes and the goal/topic kinds are untouched. Change set: `pkg/mutations/flagguard.go`, `pkg/mutations/tasks.go`, `pkg/handler/queued_writes_test.go`, `pkg/factory/api_test.go`, `docs/optimistic-writes.md`, `CHANGELOG.md`. Task: 0a52bb8e-e693-4201-bb54-83b0accd9aa9
 
