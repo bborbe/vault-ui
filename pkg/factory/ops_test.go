@@ -471,6 +471,45 @@ var _ = Describe("CreateOpSet", func() {
 		})
 	})
 
+	Context("approve verbs", func() {
+		It("approves a todo task and writes the owner resolved from currentUser", func() {
+			vaultDir := tempVault()
+			writeFile(vaultDir, "Tasks/Inbox Task.md",
+				"---\nstatus: next\nphase: todo\npage_type: task\n---\n# Inbox Task\n")
+			set := createOpSet(vaultDir)
+
+			_, err := set.Approve.Execute(
+				ctx, vaultDir, "Inbox Task", "test", "operator", "", "bborbe",
+			)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(frontmatterValue(vaultDir, "Tasks/Inbox Task.md", "approved_by")).
+				To(Equal("operator"))
+			Expect(frontmatterValue(vaultDir, "Tasks/Inbox Task.md", "phase")).
+				To(Equal("planning"))
+			// vault-api's approve route writes only the approver when the row is
+			// unowned, so the owner resolved from currentUser is the adapter's
+			// own follow-up write.
+			Expect(frontmatterValue(vaultDir, "Tasks/Inbox Task.md", "assignee")).
+				To(Equal("bborbe"))
+		})
+
+		It("refuses an unowned task before writing anything", func() {
+			vaultDir := tempVault()
+			writeFile(vaultDir, "Tasks/Inbox Task.md",
+				"---\nstatus: next\nphase: todo\npage_type: task\n---\n# Inbox Task\n")
+			set := createOpSet(vaultDir)
+			before := snapshotVault(vaultDir)
+
+			_, err := set.Approve.Execute(
+				ctx, vaultDir, "Inbox Task", "test", "operator", "", "",
+			)
+
+			Expect(err).To(HaveOccurred())
+			Expect(snapshotVault(vaultDir)).To(Equal(before))
+		})
+	})
+
 	Context("write-op errors surface", func() {
 		It("returns an error and leaves the vault untouched for a missing entity", func() {
 			vaultDir := tempVault()
