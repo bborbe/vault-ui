@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the wrapper rewiring and direct-read deletion: the board, mutation service, and cleanup read session state from claude-wrapper, the legacy activity/pane/ps code is gone, docs and CHANGELOG are updated, and make precommit plus the structural grep pass.'
+summary: 'Verified and completed the wrapper rewiring: board, mutations, and cleanup read session state from claude-wrapper, legacy activity/pane/ps direct-read code is deleted, docs and CHANGELOG are updated, and make precommit plus the structural grep pass.'
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T15:01:41Z"
-completed: "2026-12-12T15:03:25Z"
+started: "2026-12-12T15:03:30Z"
+completed: "2026-12-12T15:05:33Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
