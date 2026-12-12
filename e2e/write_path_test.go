@@ -22,17 +22,17 @@ import (
 // shared binary — unlike the lapsed-overlay case, which needs
 // `VAULT_UI_WRITE_FAULT_DELAY` and therefore its own process.
 //
-// The two halves of the refusal render in two different places, and asserting
-// the wrong one is how this scenario would pass against a broken board:
+// The refusal renders in two places: the toast carries `failure.reason` — the
+// vault-api refusal body — and the sync row carries `entry.title` plus the same
+// reason. Both are asserted.
 //
-//   - the toast carries `failure.reason` — the vault-api refusal body — never
-//     the title;
-//   - the sync row carries `entry.title`, which is the card title only when the
-//     board resolved the card, and falls back to the raw item id when it did
-//     not (`App.tsx` sets `failedTitle = named ? cardTitle(named) : failure.task_id`).
-//
-// So the title is asserted on the row and the reason on the toast, and the item
-// id is asserted absent from both.
+// This is a **regression guard, not the discriminator.** The board sets
+// `failedTitle = named ? cardTitle(named) : failure.task_id`, but on this
+// harness every fixture's item id IS its file-name stem and its title, so the
+// row renders the same string whether or not the card was resolved — the
+// title/id distinction is unobservable here, and asserting it would prove
+// nothing. What this spec can establish is that the refusal reaches the
+// operator once, in the right places, carrying the server's reason.
 var _ = Describe("Scenario: a write the board cannot apply raises one refusal", func() {
 	It("names the card in the sync row and the server's reason in the toast", func() {
 		const title = "Sessionless Fixture Task"
@@ -41,8 +41,11 @@ var _ = Describe("Scenario: a write the board cannot apply raises one refusal", 
 		// being refused synchronously on the request path.
 
 		// Every attempt of the next write answers 503, so the retry budget is
-		// exhausted and the refusal is published once.
+		// exhausted and the refusal is published once. Disarm afterwards: the
+		// knob is suite-wide state, and a spec that leaves it armed fails every
+		// later spec's writes.
 		armStubWriteFailures(3)
+		DeferCleanup(func() { armStubWriteFailures(0) })
 
 		page := newPage("/")
 		defer func() { _ = page.Close() }()
@@ -79,21 +82,16 @@ var _ = Describe("Scenario: a write the board cannot apply raises one refusal", 
 			text, _ := row.InnerText()
 			return text
 		}, "10s", "250ms").Should(ContainSubstring(title),
-			"the row names the card, which only happens when the board resolved it")
+			"the refusal row names the card")
 
 		rowText, err := row.InnerText()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rowText).To(ContainSubstring("503"),
 			"the row carries the same refusal reason as the toast")
 
-		// The row's title element carries the resolved card title exactly. An
-		// exact match is what distinguishes a resolved card from the fallback
-		// (`entry.title = failure.task_id`), without this spec having to know the
-		// item id's format — a guessed id string would make an absence assertion
-		// pass for the wrong reason.
 		rowTitle, err := row.Locator(".sync-title").InnerText()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rowTitle).To(Equal(title),
-			"the row shows the card's title, not the item id the board falls back to")
+			"the row shows the card's name in its title element")
 	})
 })
