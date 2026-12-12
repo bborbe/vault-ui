@@ -204,8 +204,9 @@ func (s *service) enqueueWrite(
 	onSuccess func(ctx context.Context),
 ) error {
 	if err := s.deps.Queue.Enqueue(ctx, queue.Write{
-		Vault:  vault.Name,
-		ItemID: itemID,
+		Vault:     vault.Name,
+		ItemID:    itemID,
+		Retryable: queue.IsTransient,
 		Apply: func(ctx context.Context) error {
 			if err := run.CatchPanic(write)(ctx); err != nil {
 				s.deps.Publisher.PublishWriteFailed(

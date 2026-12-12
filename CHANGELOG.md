@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **a queued write is no longer lost after a single timeout, and the write path no longer shares the list read's deadline.** One `http.Client` carried `requestTimeout` (5 s) for every call, so a mutating request issued while vault-api was slow was abandoned at the read deadline — the request had already been answered `202`, the queue logged the failure at WARNING into a burn file, and the click vanished. The write path now has its own client with a 20 s ceiling (`writeTimeout`), and the queue retries a transient failure three times with a 1 s / 2 s backoff (`queue.Write.Retryable`, `queue.IsTransient`). A refusal is never retried: vault-api answered, and repeating the request cannot change its decision. Two env knobs (`VAULT_UI_WRITE_TIMEOUT`, `VAULT_UI_WRITE_FAULT_DELAY`) let a scratch instance make one apply overshoot deterministically, so the retry path is exercisable without waiting for a loaded machine. Change set: `pkg/vaultapi/client.go`, `pkg/vaultapi/write.go`, `pkg/queue/queue.go`, `pkg/queue/retry_test.go`, `pkg/mutations/mutations.go`, `CHANGELOG.md`. Task: e0623d40-518b-4053-a72d-a0432a5c28eb
+
 ## v0.151.2
 
 - fix: **a goal or topic flag write no longer sends `flag_set_by`/`flag_set_at` to vault-api.** vault-api's goal/topic PATCH writes the provenance itself from the flag value and refuses both keys as named fields (`entityAllowedFields` excludes them), so the wrapper's diff — which includes them because vault-cli's operation composes them onto the page — was answered `400 unknown_field` and the toggle never landed. `WriteGoal` and `WriteTopic` now drop the two keys exactly as `WriteTask` already did. Change set: `pkg/vaultapi/storage.go`, `CHANGELOG.md`. Task: 5e87a02c-1809-451b-a6d6-ce28e7c83d0a

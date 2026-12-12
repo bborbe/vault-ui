@@ -25,7 +25,10 @@ package queue
 import (
 	"context"
 	stderrors "errors"
+	"net"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
@@ -43,6 +46,44 @@ type Write struct {
 	// consumer calls it with the consumer context passed to Consume — never
 	// with the context passed to Enqueue.
 	Apply run.Func
+	// Retryable decides whether a failed Apply may be attempted again. A nil
+	// predicate means never retry, which is the safe default for a caller that
+	// has not thought about idempotence.
+	Retryable func(error) bool
+}
+
+const (
+	// writeAttempts is the total number of applies one write gets, the first
+	// attempt included.
+	writeAttempts = 3
+	// writeBackoffBase is multiplied by the attempt number, so the waits are
+	// 1 s and 2 s — long enough for a momentarily slow vault-api to recover,
+	// short enough that a write still lands inside SC3's 30 s window.
+	writeBackoffBase = time.Second
+)
+
+// IsTransient reports whether a failed apply is worth another attempt: the
+// vault was not reached, or its answer never arrived. A refusal is not
+// transient — vault-api answered, and repeating the same request cannot change
+// its decision — so an HTTP refusal is never retried.
+func IsTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	if stderrors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if stderrors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	// The mutations layer flattens some errors into an HTTPError that carries
+	// the text alone, so the chain no longer holds the transport error. Both
+	// markers below are written by net/http and cannot appear in a vault-api
+	// refusal, which is what makes the text check safe rather than a guess.
+	text := err.Error()
+	return strings.Contains(text, "context deadline exceeded") ||
+		strings.Contains(text, "Client.Timeout exceeded")
 }
 
 // ErrClosed is returned (wrapped) by Enqueue once Consume has returned.
@@ -224,14 +265,50 @@ func (q *queue) drain(ctx context.Context, vault string) {
 
 // applyOne applies one write. A panic or an error is logged and swallowed: the
 // consumer must survive both so the writes behind it still run.
+//
+// A transient failure is retried writeAttempts times with a growing backoff,
+// because the alternative — the behaviour this replaced — was to drop the
+// operator's write after a single 5 s overshoot while the request had already
+// been answered 202. A refusal is never retried: the answer would be identical.
 func (q *queue) applyOne(ctx context.Context, vault string, write Write) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			glog.Errorf("write queue vault=%s item=%s panicked: %v", vault, write.ItemID, recovered)
 		}
 	}()
-	if err := write.Apply(ctx); err != nil {
+	err := write.Apply(ctx)
+	for attempt := 1; shouldRetry(write, err, attempt); attempt++ {
+		glog.Warningf(
+			"write queue vault=%s item=%s retrying (attempt %d of %d): %v",
+			vault, write.ItemID, attempt, writeAttempts, err,
+		)
+		if !sleepCtx(ctx, time.Duration(attempt)*writeBackoffBase) {
+			break
+		}
+		err = write.Apply(ctx)
+	}
+	if err != nil {
 		glog.Warningf("write queue vault=%s item=%s failed: %v", vault, write.ItemID, err)
+	}
+}
+
+// shouldRetry reports whether another attempt is allowed after attempt failed.
+func shouldRetry(write Write, err error, attempt int) bool {
+	if err == nil || write.Retryable == nil || attempt >= writeAttempts {
+		return false
+	}
+	return write.Retryable(err)
+}
+
+// sleepCtx waits d and reports false when ctx was cancelled first.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

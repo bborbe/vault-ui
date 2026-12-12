@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -182,7 +183,19 @@ func (c *client) write(ctx context.Context, method, path string, payload any) er
 		request.Header.Set("Content-Type", "application/json")
 	}
 	c.authorize(request)
-	response, err := c.http.Do(request)
+	// The fault hook fires at most once per process. It sits before the request
+	// so a scratch instance can make this apply overshoot its deadline without a
+	// loaded machine and without touching a live board.
+	if delay := takeFaultDelay(); delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Wrap(ctx, ctx.Err(), "write fault delay cancelled")
+		case <-timer.C:
+		}
+	}
+	response, err := c.httpWrite.Do(request)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "%s %s", method, path)
 	}
