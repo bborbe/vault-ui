@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.151.0
 
 - feat: **a board write names the vault its row belongs to, so tasks outside the primary vault can be edited.** vault-ui wraps one `vaultapi.Writer` per vault's op set, but the writer carried no vault name, and vault-api resolved every write through its primary index — so a flag toggle on a `private-trading`, `private-family` or `seibert-*` row answered `404 not_found` and never landed. Every `Writer` method now takes the vault (the registered vault-cli name, the same identity the list queries and the cleanup sweep already send) and the client adds it to the request as `?vault=`; the three page storages carry the vault they were built for and pass it on, so the write follows the same vault as the read that preceded it. An empty name keeps the primary — the single-vault deployment is unchanged. Change set: `pkg/vaultapi/write.go`, `pkg/vaultapi/storage.go`, `pkg/factory/factory.go`, `pkg/factory/mutations.go`, their tests, `CHANGELOG.md`. Task: 24501c35-8d8e-46d7-a802-ac04ff923d89
 
