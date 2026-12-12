@@ -1,7 +1,8 @@
 ---
-status: draft
+status: approved
 spec: [045-factory-op-layer-through-vault-api]
 created: "2026-12-12T11:25:00Z"
+queued: "2026-12-12T11:54:47Z"
 branch: dark-factory/factory-op-layer-through-vault-api
 task: ced153c4-2f95-5874-a2f9-1b1aa9752cfd
 ---
