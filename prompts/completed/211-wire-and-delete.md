@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified the claude-wrapper rewiring and deletion of all direct harness reads are complete in the tree, with make precommit and the structural grep both passing.
+summary: 'Verified the wrapper rewiring and direct-read deletion are complete: board, mutation, snapshot, and cleanup all read session state via claude-wrapper, legacy code is deleted, and make precommit passes with the structural grep returning zero lines.'
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T12:17:07Z"
-completed: "2026-12-12T12:20:29Z"
+started: "2026-12-12T12:20:34Z"
+completed: "2026-12-12T12:23:12Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
