@@ -106,7 +106,7 @@ Do not re-derive this.
 | `storage.NewConfigFromVault` | not vault I/O — plain struct |
 | `ops.NewTaskAnswerOperation`, the nine daily-note constructors, `NewShowOperation`/`NewGoalShowOperation`/`NewTopicShowOperation` | excluded — keep |
 
-`vaultapi.Writer` (`pkg/vaultapi/write.go`) carries the nine write methods. **No list method is needed by this spec**: the write path resolves name→id through the reader already passed to `CreateOpSet`, and the Show operations that would need `List*` are out of scope.
+`vaultapi.Writer` (`pkg/vaultapi/write.go`) carries the nine write methods. **No list method is needed by this spec**: the write path resolves name→id through the reader this spec adds to `CreateOpSet`, and the Show operations that would need `List*` are out of scope.
 
 ### Plumbing
 
