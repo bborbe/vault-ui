@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.152.0
 
 - fix: **a goal or topic mutation the board addresses by slug now resolves to the page title before vault-cli looks it up, and answers 404 when nothing matches instead of a silent 202 that drops the write.** The board sends the slug (`a-flag-starts-the-work-it-names`) while the file is named by its title; vault-cli resolves by filename, so a slug lookup missed and the queued write failed with a `write_failed` frame after the route had already answered 202. The goal half already had a slug fallback in `goalStorage.FindGoalByName`; `topicStorage.FindTopicByName` now mirrors it, both using the one exported `vaultapi.ResolveSluggedFilename`. `NewTopicStorage` gains a `topicsDir` parameter (wired from `vault.GetTopicsDir()`), `showByName` accepts a row whose title slugs to the id, and `UpdateFlag`, `UpdatePhase`, `UpdateGoalStatus`, `UpdateTopicStatus`, `ExecuteGoalCommand`, `ExecuteTopicCommand`, `AssignGoalToMe`, `AssignTopicToMe`, `ClearGoalSession` and `ClearTopicSession` resolve the target first and answer the same 404 `RunGoal`/`RunTopic` do. Task mutations are unchanged. Change set: `pkg/vaultapi/slug.go`, `pkg/vaultapi/storage.go`, `pkg/factory/factory.go`, `pkg/mutations/{mutations,goals,topics,tasks,phases}.go`, their tests, `CHANGELOG.md`.
 
