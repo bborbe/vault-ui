@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.152.4
 
 - fix: **a refused synchronous write now shows the server's reason in the toast, not just the status code.** A write the board refuses on the request path answers `{"detail": "..."}` (`writeDetail`, `pkg/handler/api_common.go`), and the frontend discarded it: `ApiError` carried only the status and `App.tsx` toasted `(err as Error).message`, so the operator saw `PATCH /api/tasks/<id>/flag?vault=<v> failed: 409` and never the `approval_required: refusing status transition … use POST /api/v1/tasks/{id}/approve` the body carries. `ApiError` now carries the parsed `detail` and both throw sites (`getJSON`, `sendJSON`) read it; the new `errorText` helper returns the detail when present and falls back to the transport message, and every synchronous failure site in `App.tsx` renders through it — so an absent or unparseable body still shows the status-code message instead of blanking the toast. Change set: `frontend/src/api.ts`, `frontend/src/App.tsx`, `frontend/src/App.test.tsx`, `CHANGELOG.md`. Task: bb40c7a8-fe45-4845-ac5e-cdac9201c2a6
 
