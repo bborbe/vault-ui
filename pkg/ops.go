@@ -12,16 +12,13 @@ import (
 )
 
 // OpSet is the full set of vault-cli operations the backend needs, wired once
-// from a single vault. List is used with the tasks, goals, and topics
-// directories (the directory is passed to Execute, not to the constructor).
+// from a single vault.
 //
 // TaskStorage and GoalStorage are the same stores the operations are built
-// from, exposed so a route can load a *domain.Task and resolve its launcher
-// through vault-cli's ops.ResolveTaskLauncher.
+// from, exposed so a route can load a *domain.Task and resolve its launcher.
 type OpSet struct {
 	TaskStorage   storage.TaskStorage
 	GoalStorage   storage.GoalStorage
-	List          ops.ListOperation
 	Show          ops.ShowOperation
 	SetField      fieldwrite.SetOperation
 	ClearField    fieldwrite.ClearOperation

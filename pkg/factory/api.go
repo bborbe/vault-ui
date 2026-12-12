@@ -18,7 +18,6 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
@@ -78,8 +77,7 @@ func (p *vaultProvider) Vaults(ctx context.Context) ([]board.Vault, error) {
 }
 
 // opsProvider builds the vault-cli read operations for a vault. List reads are
-// served from the local vault-api — the single page parser; TopicShow stays on
-// disk until the topic detail path moves to vault-api too.
+// served from the local vault-api — the single page parser.
 type opsProvider struct {
 	source *vaultapi.Source
 }
@@ -92,10 +90,6 @@ func (p opsProvider) List(vault board.Vault) ops.ListOperation {
 		vault.GoalsFolder,
 		vault.TopicsFolder,
 	)
-}
-
-func (opsProvider) TopicShow(vault board.Vault) ops.EntityShowOperation {
-	return ops.NewTopicShowOperation(storage.NewTopicStorage(vault.StorageConfig()))
 }
 
 // CreateWrapperClient returns the claude-wrapper client every session-state

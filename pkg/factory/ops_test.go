@@ -91,21 +91,8 @@ func snapshotVault(dir string) map[string]string {
 }
 
 // createOpSet builds the real op set from the fixture vault, with fakes for the
-// session-spawning and publishing dependencies. Its list operation reads disk
-// directly, the mutation path's behaviour.
+// session-spawning and publishing dependencies.
 func createOpSet(vaultDir string) vaultui.OpSet {
-	vault := mustVault(vaultDir)
-	return createOpSetWithListStore(
-		vaultDir,
-		storage.NewPageStorage(storage.NewConfigFromVault(vault)),
-	)
-}
-
-// createOpSetWithListStore builds the real op set with the given list store, so
-// a test can route the list operation through the page index.
-func createOpSetWithListStore(
-	vaultDir string, listStore storage.PageStorage,
-) vaultui.OpSet {
 	vault := mustVault(vaultDir)
 
 	starter := &mocks.ClaudeSessionStarter{}
@@ -118,7 +105,6 @@ func createOpSetWithListStore(
 	return factory.CreateOpSet(
 		vault,
 		"private-personal",
-		listStore,
 		libtime.NewCurrentDateTime(),
 		publisher,
 		starter,
@@ -129,6 +115,16 @@ func createOpSetWithListStore(
 			return starter, resumer
 		},
 		newDiskWriter(vault),
+	)
+}
+
+// listOperation builds the vault-cli list operation over the fixture vault's
+// disk pages. The board serves this read through vault-api in production; here
+// the disk store is the same read, so the list semantics stay vault-cli's.
+func listOperation(vaultDir string) ops.ListOperation {
+	vault := mustVault(vaultDir)
+	return ops.NewListOperation(
+		storage.NewPageStorage(storage.NewConfigFromVault(vault)),
 	)
 }
 
@@ -239,7 +235,6 @@ var _ = Describe("CreateOpSet", func() {
 	It("populates every operation", func() {
 		set := createOpSet(tempVault())
 
-		Expect(set.List).NotTo(BeNil())
 		Expect(set.Show).NotTo(BeNil())
 		Expect(set.SetField).NotTo(BeNil())
 		Expect(set.ClearField).NotTo(BeNil())
@@ -264,9 +259,10 @@ var _ = Describe("CreateOpSet", func() {
 	Context("read ops against the temp vault", func() {
 		It("lists the task under the tasks dir", func() {
 			vaultDir := tempVault()
-			set := createOpSet(vaultDir)
 
-			items, err := set.List.Execute(ctx, vaultDir, "test", "Tasks", nil, true, "", "")
+			items, err := listOperation(vaultDir).Execute(
+				ctx, vaultDir, "test", "Tasks", nil, true, "", "",
+			)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(items).To(HaveLen(1))
@@ -299,14 +295,17 @@ var _ = Describe("CreateOpSet", func() {
 	Context("goal and topic listing reuse the generic list op", func() {
 		It("returns two distinct result sets for two directories", func() {
 			vaultDir := tempVault()
-			set := createOpSet(vaultDir)
 
-			goals, err := set.List.Execute(ctx, vaultDir, "test", "Goals", nil, true, "", "")
+			goals, err := listOperation(vaultDir).Execute(
+				ctx, vaultDir, "test", "Goals", nil, true, "", "",
+			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(goals).To(HaveLen(1))
 			Expect(goals[0].Name).To(Equal("Goal A"))
 
-			topics, err := set.List.Execute(ctx, vaultDir, "test", "23 Topics", nil, true, "", "")
+			topics, err := listOperation(vaultDir).Execute(
+				ctx, vaultDir, "test", "23 Topics", nil, true, "", "",
+			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(topics).To(HaveLen(1))
 			Expect(topics[0].Name).To(Equal("Topic A"))
@@ -363,7 +362,6 @@ var _ = Describe("CreateOpSet", func() {
 			set := factory.CreateOpSet(
 				vault,
 				"private-personal",
-				storage.NewPageStorage(storage.NewConfigFromVault(vault)),
 				libtime.NewCurrentDateTime(),
 				ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
 				starter,
