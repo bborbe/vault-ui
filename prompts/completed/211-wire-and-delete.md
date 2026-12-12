@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired every remaining session-state read through claude-wrapper (activity probe, live ids, pane resolver/jumper, cleanup live names), deleted the legacy direct-read code, updated docs/CHANGELOG, and confirmed make precommit and the zero-match structural grep both pass.
+summary: Wired all session-state reads (transcript probe, live ids, pane resolver, jumper, cleanup names) to claude-wrapper and deleted the legacy ~/.claude/ps/wezterm direct-read code; the forbidden-pattern gate returns no matches and make precommit passes.
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T13:41:10Z"
-completed: "2026-12-12T13:42:51Z"
+started: "2026-12-12T13:42:56Z"
+completed: "2026-12-12T13:46:10Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
