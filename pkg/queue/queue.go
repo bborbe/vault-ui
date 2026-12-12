@@ -50,6 +50,11 @@ type Write struct {
 	// predicate means never retry, which is the safe default for a caller that
 	// has not thought about idempotence.
 	Retryable func(error) bool
+	// Failed runs once, after the last attempt has failed. It is where the
+	// caller reports the refusal: a write that is retried must not announce a
+	// failure for an attempt a retry superseded, so the per-attempt path stays
+	// silent and only this reports.
+	Failed func(error)
 }
 
 const (
@@ -289,6 +294,9 @@ func (q *queue) applyOne(ctx context.Context, vault string, write Write) {
 	}
 	if err != nil {
 		glog.Warningf("write queue vault=%s item=%s failed: %v", vault, write.ItemID, err)
+		if write.Failed != nil {
+			write.Failed(err)
+		}
 	}
 }
 
