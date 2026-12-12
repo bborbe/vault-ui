@@ -374,7 +374,7 @@ func NewTopicSetForTest(
 	store storage.TopicStorage, w vaultapi.Writer, vault *config.Vault,
 ) ops.EntitySetOperation {
 	return entitywrite.NewTopicSet(
-		vaultapi.NewTopicStorage(store, w, vault.Path, "test"),
+		vaultapi.NewTopicStorage(store, w, vault.Path, vault.GetTopicsDir(), "test"),
 		libtime.NewCurrentDateTime(),
 	)
 }
@@ -390,5 +390,5 @@ func NewGoalClearForTest(
 func NewTopicClearForTest(
 	store storage.TopicStorage, w vaultapi.Writer, vault *config.Vault,
 ) ops.EntityClearOperation {
-	return entitywrite.NewTopicClear(vaultapi.NewTopicStorage(store, w, vault.Path, "test"))
+	return entitywrite.NewTopicClear(vaultapi.NewTopicStorage(store, w, vault.Path, vault.GetTopicsDir(), "test"))
 }
