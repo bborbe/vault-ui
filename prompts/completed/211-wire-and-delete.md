@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired the claude-wrapper client into the board, mutation service, cleanup, and session snapshot, and deleted the direct harness reads; make precommit and the structural guard both pass.
+summary: Replaced all direct harness reads with claude-wrapper clients, deleted the legacy activity/pane/process-read code, updated docs and CHANGELOG, and verified make precommit and the structural grep pass.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T16:18:01Z"
-completed: "2026-12-12T16:19:26Z"
+started: "2026-12-12T16:19:31Z"
+completed: "2026-12-12T16:21:07Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
