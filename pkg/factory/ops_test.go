@@ -22,6 +22,7 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/factory"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 const (
@@ -207,6 +208,109 @@ func (d *diskWriter) PatchTopic(ctx context.Context, vault, id string, fields ma
 
 func (d *diskWriter) ApproveTopic(ctx context.Context, vault, id, approvedBy string) error {
 	return d.PatchTopic(ctx, vault, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
+}
+
+// WriteDailyNote applies the route's one-entry splice to the temp vault's daily
+// note, so a spec driving WorkOn/Defer/Complete sees the page vault-api would
+// have written.
+func (d *diskWriter) WriteDailyNote(
+	ctx context.Context, _, date, section, entry string, remove bool,
+) (vaultapi.DailyNoteAction, error) {
+	path := filepath.Join(d.vault.Path, d.vault.GetDailyDir(), date+".md")
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	content := string(raw)
+	updated := applyDailyNoteWrite(content, section, entry, remove)
+	if updated == content {
+		return vaultapi.DailyNoteUnchanged, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
+		return "", err
+	}
+	return vaultapi.DailyNoteAppended, nil
+}
+
+// applyDailyNoteWrite mirrors vault-api's spliceDailyNote: the window is the
+// named section when it exists and the whole page otherwise, identity is the
+// entry's leading wikilink, and an absent page is the entry alone.
+func applyDailyNoteWrite(content, section, entry string, remove bool) string {
+	if content == "" {
+		if remove {
+			return content
+		}
+		return entry + "\n"
+	}
+	lines := strings.Split(content, "\n")
+	name := strings.ToLower(strings.TrimSpace(section))
+	start := -1
+	for i, line := range lines {
+		low := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(low, "## "+name) || strings.HasPrefix(low, "### "+name) {
+			start = i
+			break
+		}
+	}
+	from, to := 0, len(lines)
+	if start >= 0 {
+		from, to = start+1, len(lines)
+		for i := start + 1; i < len(lines); i++ {
+			if strings.HasPrefix(strings.TrimSpace(lines[i]), "##") {
+				to = i
+				break
+			}
+		}
+	}
+	target := dailyNoteWikilinkTarget(entry)
+	own := func(line string) bool {
+		return target != "" && strings.Contains(line, "[["+target+"]]")
+	}
+	if remove {
+		kept := make([]string, 0, len(lines))
+		removed := false
+		for i, line := range lines {
+			if i >= from && i < to && own(line) {
+				removed = true
+				continue
+			}
+			kept = append(kept, line)
+		}
+		if !removed {
+			return content
+		}
+		return strings.Join(kept, "\n")
+	}
+	for i := from; i < to; i++ {
+		if own(lines[i]) {
+			out := append([]string{}, lines...)
+			out[i] = entry
+			return strings.Join(out, "\n")
+		}
+	}
+	if start < 0 {
+		return strings.TrimRight(content, "\n") + "\n" + entry + "\n"
+	}
+	out := append([]string{}, lines[:to]...)
+	out = append(out, entry)
+	out = append(out, lines[to:]...)
+	return strings.Join(out, "\n")
+}
+
+func dailyNoteWikilinkTarget(entry string) string {
+	opening := strings.Index(entry, "[[")
+	if opening < 0 {
+		return ""
+	}
+	rest := entry[opening+2:]
+	closing := strings.Index(rest, "]]")
+	if closing < 0 {
+		return ""
+	}
+	return rest[:closing]
 }
 
 func (d *diskWriter) DeleteTopicField(ctx context.Context, vault, id, key string) error {
