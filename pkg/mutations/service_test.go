@@ -21,6 +21,7 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
+	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
@@ -261,11 +262,11 @@ func opsFactory(
 			GoalComplete:  goalComplete,
 			TopicSet:      ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:    ops.NewTopicClearOperation(topicStore),
-			TopicShow:     ops.NewTopicShowOperation(topicStore),
+			TopicShow:     factory.NewTopicShow(topicStore),
 			TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
 			TopicDefer:    ops.NewTopicDeferOperation(topicStore, clock),
 			TopicComplete: topicComplete,
-			GoalShow:      ops.NewGoalShowOperation(goalStore),
+			GoalShow:      factory.NewGoalShow(goalStore),
 			GoalApprove:   ops.NewGoalApproveOperation(goalStore, clock),
 			TopicApprove:  ops.NewTopicApproveOperation(topicStore, clock),
 		}
@@ -312,9 +313,9 @@ func opsFactoryWithStarter(
 			GoalWorkOn:   ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
 			TopicSet:     ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:   ops.NewTopicClearOperation(topicStore),
-			TopicShow:    ops.NewTopicShowOperation(topicStore),
+			TopicShow:    factory.NewTopicShow(topicStore),
 			TopicWorkOn:  ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
-			GoalShow:     ops.NewGoalShowOperation(goalStore),
+			GoalShow:     factory.NewGoalShow(goalStore),
 			GoalApprove:  ops.NewGoalApproveOperation(goalStore, clock),
 			TopicApprove: ops.NewTopicApproveOperation(topicStore, clock),
 		}
