@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Rewired the board, mutation service, and cleanup to read session state from claude-wrapper, deleted the direct ~/.claude/ps/wezterm reads and their tests, and updated docs/CHANGELOG.
+summary: Confirmed the direct harness reads are replaced by claude-wrapper calls (activity probe, live ids, pane resolver, jumper, live names) with the legacy transcript/registry/wezterm/ps code deleted, nil probes classifying as indeterminate, docs updated, and CHANGELOG Unreleased entry present; precommit and the structural grep both pass.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T11:31:22Z"
-completed: "2026-12-12T11:33:37Z"
+started: "2026-12-12T11:35:34Z"
+completed: "2026-12-12T11:37:51Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
