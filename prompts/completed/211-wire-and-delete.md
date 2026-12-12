@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified that vault-ui's non-test code now reads all session state through claude-wrapper, with the legacy activity/pane/ps direct-read code deleted, docs and CHANGELOG updated, and make precommit passing (exit 0).
+summary: Replaced all direct harness reads with claude-wrapper calls, deleted the legacy activity/pane/ps code, updated docs and CHANGELOG, and verified precommit passes with the structural grep clean.
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:27:25Z"
-completed: "2026-12-12T14:28:52Z"
+started: "2026-12-12T14:28:57Z"
+completed: "2026-12-12T14:30:06Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
