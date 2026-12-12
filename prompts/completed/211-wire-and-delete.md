@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified the branch wires every session-state reader to claude-wrapper (wrapper probe, live ids, pane resolver/jumper, cleanup liveness) with the legacy direct reads and their supporting code deleted; make precommit and the structural grep both pass.
+summary: Replaced vault-ui's direct harness reads with claude-wrapper calls (probe, live ids, pane resolver/jumper, cleanup liveness) and deleted the legacy filesystem/ps/wezterm code, with precommit and the structural grep both passing.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T15:45:09Z"
-completed: "2026-12-12T15:47:00Z"
+started: "2026-12-12T15:47:05Z"
+completed: "2026-12-12T15:49:04Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
