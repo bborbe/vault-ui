@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified and completed the wrapper migration: all session-state reads, pane resolution/jumps, and cleanup now go through claude-wrapper, legacy direct-read code is deleted, docs/changelog updated, and make precommit passes.'
+summary: 'Verified the wrapper rewiring: all direct harness reads are gone, JumpClient is session-id addressed with 409/502 mapping, live ids/probe/resolver/jumper come from claude-wrapper, deleted legacy code and tests are removed, docs updated, and make precommit plus the structural grep both pass.'
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T11:40:14Z"
-completed: "2026-12-12T11:41:45Z"
+started: "2026-12-12T11:41:51Z"
+completed: "2026-12-12T11:44:10Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
