@@ -16,7 +16,6 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
 
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/mutations"
@@ -25,6 +24,13 @@ import (
 // statusEnum is the canonical status allowlist (UpdateStatusRequest). The order
 // and text are the contract of the FastAPI 422 body.
 var statusEnum = []string{"next", "in_progress", "backlog", "completed", "hold", "aborted"}
+
+// answerDelimiter mirrors vault-cli's storage.AnswerDelimiter. It is copied
+// rather than imported because vault-ui's non-test code may not import
+// vault-cli's storage package. The value is the separator the answer operation
+// writes between an item's question and its answer, so a drift here would let a
+// delimiter-bearing answer pass validation and corrupt the item's line.
+const answerDelimiter = " → **"
 
 // requireVault reads the required `vault` query parameter, writing the FastAPI
 // 422 body when it is absent.
@@ -115,7 +121,7 @@ func unrecordableAnswerReason(answer string) string {
 	for _, bad := range []struct{ seq, why string }{
 		{"\n", "contains a line break"},
 		{"\r", "contains a line break"},
-		{storage.AnswerDelimiter, "contains the question/answer delimiter"},
+		{answerDelimiter, "contains the question/answer delimiter"},
 		{"**", "contains **, which closes the emphasis it is written in"},
 	} {
 		if strings.Contains(answer, bad.seq) {
