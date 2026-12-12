@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/handler"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 )
 
 // CreateReadiness returns the service readiness gate, which starts not-ready.
@@ -63,6 +64,8 @@ func CreateOpSet(
 	uuidGenerator func() string,
 	launcherFactory ops.LauncherFactory,
 	writer vaultapi.Writer,
+	reader vaultapiread.PageReader,
+	source *vaultapi.Source,
 ) vaultui.OpSet {
 	storageConfig := storage.NewConfigFromVault(vault)
 	// The three page storages are wrapped so a write persists through vault-api —
@@ -106,7 +109,7 @@ func CreateOpSet(
 	return vaultui.OpSet{
 		TaskStorage: taskStore,
 		GoalStorage: goalStore,
-		Show:        ops.NewShowOperation(taskStore),
+		Show:        vaultapiread.NewTaskShow(reader, source, vaultAPIName, vault.GetTasksDir()),
 		SetField:    fieldwrite.NewSet(taskStore, currentDateTime),
 		ClearField:  fieldwrite.NewClear(taskStore),
 		WorkOn:      dailyOps.WorkOn,
@@ -123,12 +126,12 @@ func CreateOpSet(
 		Defer:         dailyOps.Defer,
 		Complete:      dailyOps.Complete,
 		GoalSet:       entitywrite.NewGoalSet(goalStore, currentDateTime),
-		GoalShow:      NewGoalShow(goalStore),
+		GoalShow:      vaultapiread.NewGoalShow(reader, source, vaultAPIName, vault.GetGoalsDir()),
 		GoalClear:     entitywrite.NewGoalClear(goalStore),
 		GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, currentDateTime, uuidGenerator, starter, resumer),
 		GoalDefer:     ops.NewGoalDeferOperation(goalStore, currentDateTime),
 		GoalComplete:  goalComplete,
-		TopicShow:     NewTopicShow(topicStore),
+		TopicShow:     vaultapiread.NewTopicShow(reader, source, vaultAPIName, vault.GetTopicsDir()),
 		TopicSet:      entitywrite.NewTopicSet(topicStore, currentDateTime),
 		TopicClear:    entitywrite.NewTopicClear(topicStore),
 		TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),

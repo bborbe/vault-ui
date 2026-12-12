@@ -8,6 +8,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -116,7 +117,25 @@ func createOpSet(vaultDir string) vaultui.OpSet {
 			return starter, resumer
 		},
 		newDiskWriter(vault),
+		diskPageReader{vaultDir},
+		nil,
 	)
+}
+
+// diskPageReader serves vault-api Page reads from the temp vault's files so a
+// test can keep asserting read behaviour without a live service.
+type diskPageReader struct{ root string }
+
+func (r diskPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.Page, error) {
+	data, err := os.ReadFile(filepath.Join(r.root, pagePath))
+	if err != nil {
+		return nil, vaultapi.NotFoundError{Message: err.Error()}
+	}
+	return &vaultapi.Page{
+		Path:    pagePath,
+		Name:    strings.TrimSuffix(path.Base(pagePath), ".md"),
+		Content: string(data),
+	}, nil
 }
 
 // listOperation builds the vault-cli list operation over the fixture vault's
@@ -477,6 +496,8 @@ var _ = Describe("CreateOpSet", func() {
 					return starter, resumer
 				},
 				newDiskWriter(vault),
+				diskPageReader{vaultDir},
+				nil,
 			)
 
 			result, err := set.WorkOn.Execute(
