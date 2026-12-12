@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired the board, mutation service and cleanup pass to claude-wrapper via NewWrapperProbe/NewWrapperLiveIDs/NewWrapperResolver/NewWrapperJumper, deleted the legacy activity, pane and ps direct-read code, rewrote tests and docs, and validated with make precommit (exit 0) plus the structural grep (no matches).
+summary: Verified and confirmed the wrapper wiring and deletion of direct harness reads; all requirements hold and make precommit passes with zero matches for the structural guard.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T12:05:48Z"
-completed: "2026-12-12T12:07:50Z"
+started: "2026-12-12T12:07:55Z"
+completed: "2026-12-12T12:09:57Z"
 branch: dark-factory/211-wire-and-delete
 ---
 

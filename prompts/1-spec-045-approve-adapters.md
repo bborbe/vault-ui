@@ -4,6 +4,19 @@ status: draft
 created: "2026-12-12T13:10:00Z"
 ---
 
+<!--
+REVIEWER NOTE (open question surfaced from the spec, not resolved by it):
+The spec's Plumbing says "No list method is needed by this spec: the write path
+resolves name→id through the reader this spec adds to CreateOpSet." This prompt
+implements that reader as an OpReader over vaultapi.Client's existing
+ListTasks/ListGoals/ListTopics, because (a) the Client is the only read surface
+already available, (b) the spec's Plumbing names the "reader" as the name→id
+source, and (c) the approve AC's owner precedence needs the row's Assignee,
+which only a list row carries. This does NOT add a List* method to
+vaultapi.Writer. If the reviewer intended a by-name (non-list) reader instead,
+that is a different interface and should be settled before approve.
+-->
+
 # Approve adapters over vaultapi.Writer
 
 <summary>
