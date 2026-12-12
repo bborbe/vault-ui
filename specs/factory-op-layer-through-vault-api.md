@@ -22,16 +22,17 @@ Every operation in `pkg/factory` that vault-api can serve is constructed from a 
 - The nine daily-note operations (`WorkOn`, `GoalWorkOn`, `TopicWorkOn`, `Defer`, `GoalDefer`, `TopicDefer`, `Complete`, `GoalComplete`, `TopicComplete`) — they keep their current construction and `storage.NewDailyNoteStorage`.
 - **`Answer` stays on the local layer.** Its read-modify-write parses the Open Questions section with `storage.ParseOpenQuestions` / `storage.AnswerDelimiter`, and re-homing that parser is a `storage` dependency move this task excludes. `PATCH /api/v1/tasks/{id}` accepts a `body` key, but sending an answer as a bare body would replace the whole task body. A separate task may port the parser.
 - `storage.NewTaskStorage` / `NewGoalStorage` / `NewTopicStorage` and their `vaultapi.New*Storage` wrappers — the read side of those stores is out of scope.
+- **`TopicShow` stays on the local layer.** `pkg/mutations/topics.go:141` and `pkg/factory/cleanup.go:320` read `Fields["claude_session_started"]`, which `vaultapi.Topic` does not carry and `Client.Page` cannot supply (it returns the body only). An empty marker routes an in-flight launch down the resume branch, so supplying it from a lossy endpoint would silently change session lifecycle.
 - `pkg/board`, `pkg/fieldwrite`, `pkg/vaultapi`, `pkg/websocket`, `pkg/standdown`, `pkg/ops.go` — handled outside this spec.
 - Adding any vault-api endpoint.
 - Any change to what the board renders or to write semantics, other than the `approved_at` clock provenance named in Constraints.
 
 ## Acceptance Criteria
 
-- [ ] `grep -rnE 'ops\.New[A-Za-z]*Operation\(' pkg/ --include='*.go' | grep -v '_test.go'` returns **exactly ten** lines, all in `pkg/factory/factory.go`: the nine daily-note constructors plus `NewTaskAnswerOperation`. Repo-wide, so moving a constructor into a new file does not pass. Evidence: the command's stdout pasted into the PR body.
-- [ ] `grep -rnE 'ops\.New(TaskApprove|GoalApprove|TopicApprove|GoalSet|TopicSet|GoalClear|TopicClear|Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` returns **0 lines** repo-wide. Evidence: the command's stdout.
-- [ ] No routed adapter is a wrapper: `grep -rn 'vault-cli/pkg/ops' pkg/factory/*.go | grep -v '_test.go'` returns only the lines AC1 accounts for, and every new adapter constructor's signature takes `vaultapi.Writer` and/or `vaultapi.Client` plus `libtime.CurrentDateTime` — never a `storage.*Storage`. Evidence: the constructor signatures quoted in the PR body.
-- [ ] **Approve class — approver resolution pinned.** A `vaultapi.Writer` double test drives `Approve` with four cases: `assignee="X"` → `ApproveTask` receives `"X"`; `assignee=""` with the row's existing assignee `"Y"` → receives `"Y"`; both empty → receives `currentUser`; none of the three → the operation returns an error and **no** `ApproveTask` call is recorded. The same four cases run for `GoalApprove` and `TopicApprove`. Evidence: the asserted call records and the zero-call assertion.
+- [ ] `grep -rnE 'ops\.New[A-Za-z]*Operation\(' pkg/ --include='*.go' | grep -v '_test.go'` returns **exactly eleven** lines, all in `pkg/factory/factory.go`: the nine daily-note constructors, `NewTaskAnswerOperation`, and `NewTopicShowOperation`. Repo-wide, so moving a constructor into a new file does not pass. Evidence: the command's stdout pasted into the PR body.
+- [ ] `grep -rnE 'ops\.New(TaskApprove|GoalApprove|TopicApprove|GoalSet|TopicSet|GoalClear|TopicClear|Show|GoalShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` returns **0 lines** repo-wide. Evidence: the command's stdout.
+- [ ] No new disk store is constructed: `grep -rnE 'storage\.New[A-Za-z]*Storage\(' pkg/ --include='*.go' | grep -v '_test.go'` returns **exactly four** lines — `NewTaskStorage`, `NewGoalStorage`, `NewTopicStorage`, `NewDailyNoteStorage`, all in `pkg/factory/factory.go`. A routed adapter may not wrap a disk store. Evidence: the command's stdout.
+- [ ] **Approve class — approver and owner are separate.** A `vaultapi.Writer` double test drives `Approve`: `ApproveTask` receives the caller's `approvedBy` (which `pkg/mutations` passes as `"operator"`); a task whose `assignee` is empty additionally gets `PatchTask` carrying the owner resolved by precedence (`assignee` → the row's existing assignee → `currentUser`); when none resolves, the operation returns an error with **no** `ApproveTask` call recorded. `GoalApprove` and `TopicApprove` take no `assignee` and no `currentUser` — their tests assert `ApproveGoal` / `ApproveTopic` receive `approvedBy` and that no owner write is made. Evidence: the asserted call records and the zero-call assertion.
 - [ ] **Set/clear class — the real parity behaviours.** A `vaultapi.Writer` double test asserts:
   - a terminal `GoalSet` delivers `aborted_reason`, `gate_successor` and `phase` to `PatchGoal`; a terminal `TopicSet` delivers only the caller's field and **no** close-out keys;
   - a `claude_session_id` set appends the displaced owner to `metrics_sessions`;
@@ -39,7 +40,7 @@ Every operation in `pkg/factory` that vault-api can serve is constructed from a 
   - the three refusals (a `blocked_by` set, a direct flag-provenance write, a `todo`→`planning` write) each return an error with **nothing written**;
   - `GoalClear` / `TopicClear` call `DeleteGoalField` / `DeleteTopicField` with the expected key.
   Evidence: the asserted field maps, the zero-write assertions, and the delete keys.
-- [ ] **Show class — split by return type.** A `vaultapi.Client` double returning one row drives `Show` and the returned `TaskDetail` carries `Name`, `Status`, `Phase`, `Assignee` and `ClaudeSessionID` — the fields `pkg/mutations` reads. The same double drives `GoalShow` and `TopicShow`; their `EntityShowResult` carries `Name`, `Vault`, and `Fields["status"|"phase"|"assignee"|"claude_session_id"]`. Evidence: the asserted struct fields.
+- [ ] **Show class — split by return type.** A `vaultapi.Client` double returning one row drives `Show` and the returned `TaskDetail` carries `Name`, `Status`, `Phase`, `Assignee` and `ClaudeSessionID` — the fields `pkg/mutations` reads. The same double drives `GoalShow`; its `EntityShowResult` carries `Name`, `Vault`, and `Fields["status"|"phase"|"assignee"|"claude_session_id"]`. A row the client reports missing returns "not found, no error", so `clearFailure` still answers 404 rather than 500. Evidence: the asserted struct fields and the not-found case.
 - [ ] **Error mapping** — a `vaultapi.Writer` double returning `vaultapi.WriteError{Code: 404}` makes the mutation route answer **404, not 500**. Evidence: the handler test's status assertion.
 - [ ] `make test` exits 0 and its summary line is quoted in the PR body. Evidence: the `ok`/`FAIL` summary, not "CI passed".
 - [ ] `make precommit` exits 0 and its final line is quoted in the PR body.
@@ -90,9 +91,10 @@ The set operations' real guards, measured against vault-cli `v0.211.0` (the vers
 
 The adapters therefore need `libtime.CurrentDateTime` for the timestamps they stamp.
 
-### The one intended semantic change
+### The two intended semantic changes
 
-`approved_at` now comes from **vault-api's clock**, not the injected `currentDateTime`. The approve endpoint takes only an approver and stamps its own time. This is intended and is the only semantic delta.
+1. `approved_at` now comes from **vault-api's clock**, not the injected `currentDateTime`. The approve endpoint takes only an approver and stamps its own time.
+2. **A vault-api refusal answers its own status.** Today an approve failure is hardcoded 500 (`pkg/mutations/tasks.go:606`) and a clear failure maps `storage.ErrNotFound` → 404 else 500 (`tasks.go:33`). After the rewiring a `vaultapi.WriteError` carries vault-api's status, so a 404 surfaces as 404 rather than 500. This is intended; DB5's "matches today's mapping" means the *caller-visible class*, not the literal status.
 
 ### Endpoint inventory (verbatim, measured 2026-12-12 at `v0.151.1` / `49d1950`)
 
