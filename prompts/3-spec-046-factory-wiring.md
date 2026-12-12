@@ -70,7 +70,7 @@ Docs to follow (in-container paths):
    func (r sourceReader) Page(ctx context.Context, vaultName, pagePath string) (*vaultapiread.Page, error)
    ```
    Project each `vaultapi.Task` to `vaultapiread.Row{Name: t.Title, Vault: t.Vault, Path: t.Path, Status: t.Status, Phase: t.Phase, Assignee: t.Assignee, ClaudeSessionID: derefString(t.ClaudeSessionID)}`; Goals and Topics the same with their own `Title/Vault/Path/Status/Phase/Assignee/ClaudeSessionID`.
-   `Page` calls `r.source.Client().Page(ctx, vaultName, pagePath)`. If `stderrors.As(err, &vaultapi.NotFoundError{})` is true, return `nil, vaultapiread.ErrNotFound`; any other error returns unchanged; on success return `&vaultapiread.Page{Vault: p.Vault, Path: p.Path, Name: p.Name, Content: p.Content}`.
+   `Page` calls `r.source.Client().Page(ctx, vaultName, pagePath)`. Classify the not-found value with `var nf vaultapi.NotFoundError; if stderrors.As(err, &nf) { return nil, vaultapiread.ErrNotFound }`; any other error returns unchanged; on success return `&vaultapiread.Page{Vault: p.Vault, Path: p.Path, Name: p.Name, Content: p.Content}`.
 
    b. `taskShowAdapter` implements `ops.ShowOperation`:
    ```go
