@@ -26,8 +26,8 @@ export function caughtUp(card: unknown, fields: Record<string, unknown>): boolea
 // echo is not a failure — but it is not a settled write either, and dropping
 // the row made the badge go quiet while the write was still in flight, which is
 // what let a lost write look like a finished one. The row stays `waiting` until
-// the write's own `row_changed`, a `write_failed` frame, or `prune` at
-// LINGER_MS ends it.
+// the write's own `row_changed`, a `write_failed` frame, or the expired entry's
+// LINGER_MS runs out — `prune` never ends a `waiting` row on its own.
 export function expirePending(
   pending: Map<string, PendingWrite>,
   expired: Map<string, ExpiredWrite>,

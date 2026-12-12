@@ -216,9 +216,9 @@ func (s *service) enqueueWrite(
 			onSuccess(ctx)
 			return nil
 		},
-		Failed: func(err error) {
+		Failed: func(ctx context.Context, err error) {
 			s.deps.Publisher.PublishWriteFailed(
-				context.Background(), vault.Name, itemKind, itemID, failureReason(err),
+				ctx, vault.Name, itemKind, itemID, failureReason(err),
 			)
 		},
 	}); err != nil {

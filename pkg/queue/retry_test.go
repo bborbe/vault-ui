@@ -87,7 +87,7 @@ var _ = Describe("Retry", func() {
 			ItemID:    "retry-exhausted",
 			Retryable: queue.IsTransient,
 			Apply: func(context.Context) error {
-				counter.next()
+				_ = counter.next()
 				return errors.Wrap(context.Background(), context.DeadlineExceeded, "apply")
 			},
 		})).To(Succeed())
@@ -106,7 +106,7 @@ var _ = Describe("Retry", func() {
 			ItemID:    "refused",
 			Retryable: queue.IsTransient,
 			Apply: func(context.Context) error {
-				counter.next()
+				_ = counter.next()
 				return stderrors.New("vault-api write refused: status 409 approval_required")
 			},
 		})).To(Succeed())
@@ -124,7 +124,7 @@ var _ = Describe("Retry", func() {
 			Vault:  "private-personal",
 			ItemID: "no-predicate",
 			Apply: func(context.Context) error {
-				counter.next()
+				_ = counter.next()
 				return errors.Wrap(context.Background(), context.DeadlineExceeded, "apply")
 			},
 		})).To(Succeed())

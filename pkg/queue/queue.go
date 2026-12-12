@@ -53,8 +53,9 @@ type Write struct {
 	// Failed runs once, after the last attempt has failed. It is where the
 	// caller reports the refusal: a write that is retried must not announce a
 	// failure for an attempt a retry superseded, so the per-attempt path stays
-	// silent and only this reports.
-	Failed func(error)
+	// silent and only this reports. It takes the consumer context so the
+	// caller publishes under it instead of inventing a background one.
+	Failed func(ctx context.Context, err error)
 }
 
 const (
@@ -282,7 +283,7 @@ func (q *queue) applyOne(ctx context.Context, vault string, write Write) {
 		}
 	}()
 	err := write.Apply(ctx)
-	for attempt := 1; shouldRetry(write, err, attempt); attempt++ {
+	for attempt := 1; shouldRetry(write, err, attempt) && ctx.Err() == nil; attempt++ {
 		glog.Warningf(
 			"write queue vault=%s item=%s retrying (attempt %d of %d): %v",
 			vault, write.ItemID, attempt, writeAttempts, err,
@@ -295,7 +296,7 @@ func (q *queue) applyOne(ctx context.Context, vault string, write Write) {
 	if err != nil {
 		glog.Warningf("write queue vault=%s item=%s failed: %v", vault, write.ItemID, err)
 		if write.Failed != nil {
-			write.Failed(err)
+			write.Failed(ctx, err)
 		}
 	}
 }
