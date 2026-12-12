@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Session-state reads now come from claude-wrapper (transcript probe, live ids, pane resolver, jump-by-session-id, cleanup live names), the legacy direct-read code and ps/wezterm paths are deleted, docs and CHANGELOG are updated, and make precommit plus the structural grep pass.
+summary: Verified that vault-ui's board, mutation service, and cleanup pass now read session state through claude-wrapper, that the legacy direct-read code is deleted, that docs and CHANGELOG describe the wrapper-backed behavior, and that make precommit plus the structural grep both pass.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T15:19:18Z"
-completed: "2026-12-12T15:22:42Z"
+started: "2026-12-12T15:22:48Z"
+completed: "2026-12-12T15:24:17Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
