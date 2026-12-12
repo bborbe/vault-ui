@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
+	"github.com/bborbe/vault-ui/pkg/entitywrite"
 	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/handler"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -103,15 +104,15 @@ func CreateOpSet(
 		Answer:        ops.NewTaskAnswerOperation(taskStore),
 		Defer:         ops.NewDeferOperation(taskStore, dailyStore, currentDateTime),
 		Complete:      ops.NewCompleteOperation(taskStore, dailyStore, currentDateTime, interactionCounter, goalComplete),
-		GoalSet:       ops.NewGoalSetOperation(goalStore, currentDateTime),
+		GoalSet:       entitywrite.NewGoalSet(goalStore, currentDateTime),
 		GoalShow:      ops.NewGoalShowOperation(goalStore),
-		GoalClear:     ops.NewGoalClearOperation(goalStore),
+		GoalClear:     entitywrite.NewGoalClear(goalStore),
 		GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, currentDateTime, uuidGenerator, starter, resumer),
 		GoalDefer:     ops.NewGoalDeferOperation(goalStore, currentDateTime),
 		GoalComplete:  goalComplete,
 		TopicShow:     ops.NewTopicShowOperation(topicStore),
-		TopicSet:      ops.NewTopicSetOperation(topicStore, currentDateTime),
-		TopicClear:    ops.NewTopicClearOperation(topicStore),
+		TopicSet:      entitywrite.NewTopicSet(topicStore, currentDateTime),
+		TopicClear:    entitywrite.NewTopicClear(topicStore),
 		TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
 		TopicDefer:    ops.NewTopicDeferOperation(topicStore, currentDateTime),
 		TopicComplete: topicComplete,
