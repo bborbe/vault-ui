@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.151.2
 
 - fix: **a goal or topic flag write no longer sends `flag_set_by`/`flag_set_at` to vault-api.** vault-api's goal/topic PATCH writes the provenance itself from the flag value and refuses both keys as named fields (`entityAllowedFields` excludes them), so the wrapper's diff — which includes them because vault-cli's operation composes them onto the page — was answered `400 unknown_field` and the toggle never landed. `WriteGoal` and `WriteTopic` now drop the two keys exactly as `WriteTask` already did. Change set: `pkg/vaultapi/storage.go`, `CHANGELOG.md`. Task: 5e87a02c-1809-451b-a6d6-ce28e7c83d0a
 - refactor: **goal and topic set/clear are vault-ui's own, over vault-api.** `GoalSet`, `TopicSet`, `GoalClear` and `TopicClear` were built from `ops.New*Operation`, which computed the write in this process. They now live in `pkg/entitywrite`, a faithful port of vault-cli's goal and topic frontmatter writes over the vault-api storage wrapper: the same three refusals, the same goal one-step close-out fields, the same displaced-session append, the same flag provenance and status promotion, and the same single `WriteGoal`/`WriteTopic`. Part of removing vault-ui's remaining vault-cli `ops`/`storage` imports. Change set: `pkg/entitywrite/`, `pkg/factory/factory.go`, `CHANGELOG.md`. Task: 5e87a02c-1809-451b-a6d6-ce28e7c83d0a
