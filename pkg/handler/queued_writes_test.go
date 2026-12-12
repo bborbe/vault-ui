@@ -504,6 +504,21 @@ var _ = Describe("Queued frontmatter writes", func() {
 	It("SC2 — a flag write past todo still queues and applies", func() {
 		f := newQueuedFixture()
 		f.showPhase = "planning"
+		f.showStatus = "next"
+
+		Expect(f.do(
+			http.MethodPatch, "/api/tasks/TaskOne/flag?vault=personal",
+			`{"flag":true}`,
+		).Code).To(Equal(http.StatusAccepted))
+
+		f.drain("personal")
+		Expect(f.appliedValuesIn(f.personalDir, "flag")).To(Equal([]string{"true"}))
+	})
+
+	It("a todo row whose status composes no promotion is not refused", func() {
+		f := newQueuedFixture()
+		f.showPhase = "todo"
+		f.showStatus = "in_progress"
 
 		Expect(f.do(
 			http.MethodPatch, "/api/tasks/TaskOne/flag?vault=personal",

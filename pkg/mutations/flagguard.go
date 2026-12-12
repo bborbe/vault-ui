@@ -39,6 +39,10 @@ func phasePastTodo(phase string) bool {
 // guards, instead of in an asynchronous write_failed frame minutes later. A row
 // the read cannot resolve, or one whose status composes no promotion at all, is
 // left to the write, which reports its own failure.
+//
+// The status set mirrors promoteStatusOnFlag's switch. TaskDetail.Status is
+// already normalized, so a raw todo arrives as next; the todo case is kept as a
+// defensive mirror of the promotion's own predicate, not as a live path.
 func (s *service) flagPhaseGuard(
 	ctx context.Context, resolved vaultconfig.Vault, taskID string,
 ) *HTTPError {
