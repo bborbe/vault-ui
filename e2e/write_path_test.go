@@ -39,7 +39,6 @@ var _ = Describe("Scenario: a write the board cannot apply raises one refusal", 
 		// The seeded row is `status: in_progress` / `phase: execution`, so a flag
 		// write composes no status promotion and reaches the queue instead of
 		// being refused synchronously on the request path.
-		const itemID = "sessionless-fixture-task"
 
 		// Every attempt of the next write answers 503, so the retry budget is
 		// exhausted and the refusal is published once.
@@ -71,8 +70,6 @@ var _ = Describe("Scenario: a write the board cannot apply raises one refusal", 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(toastText).To(ContainSubstring("503"),
 			"the toast carries the vault-api refusal body, not just the status word")
-		Expect(toastText).NotTo(ContainSubstring(itemID),
-			"the toast must never fall back to the item id")
 		Expect(toastText).NotTo(ContainSubstring(title),
 			"the toast carries failure.reason only; the title belongs to the sync row")
 
@@ -88,7 +85,15 @@ var _ = Describe("Scenario: a write the board cannot apply raises one refusal", 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rowText).To(ContainSubstring("503"),
 			"the row carries the same refusal reason as the toast")
-		Expect(rowText).NotTo(ContainSubstring(itemID),
-			"the row must not fall back to the item id")
+
+		// The row's title element carries the resolved card title exactly. An
+		// exact match is what distinguishes a resolved card from the fallback
+		// (`entry.title = failure.task_id`), without this spec having to know the
+		// item id's format — a guessed id string would make an absence assertion
+		// pass for the wrong reason.
+		rowTitle, err := row.Locator(".sync-title").InnerText()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rowTitle).To(Equal(title),
+			"the row shows the card's title, not the item id the board falls back to")
 	})
 })
