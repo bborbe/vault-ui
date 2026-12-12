@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the wrapper wiring and deletion of direct harness reads: JumpClient is session-id addressed with ErrNoPane→409 and other errors→502, the board/snapshot/cleanup/mutations share one claude-wrapper client, all legacy ~/.claude/wezterm/ps code is deleted, docs and the Unreleased CHANGELOG entry are updated, and both make precommit and the structural grep pass.'
+summary: Wired the board, mutation service, session snapshot and cleanup sweep to claude-wrapper, deleted the direct ~/.claude/exec.Command/ps/wezterm reads, updated docs and changelog; make precommit and the structural grep both pass.
 execution_id: 01365b90-c491-5d43-93bf-bab0794fc9fb-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:56:11Z"
-completed: "2026-12-12T14:59:58Z"
+started: "2026-12-12T15:00:04Z"
+completed: "2026-12-12T15:01:36Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
