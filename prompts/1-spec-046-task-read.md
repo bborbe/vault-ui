@@ -1,7 +1,8 @@
 ---
-spec: ["046-show-through-vault-api"]
 status: draft
+spec: [046-show-through-vault-api]
 created: "2026-12-12T18:00:00Z"
+branch: dark-factory/show-through-vault-api
 ---
 
 # Task read over the vault-api client: cache-first, page fallback
