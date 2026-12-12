@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: All session-state readers (board probe, live ids, pane resolver/jumper, cleanup live names, mutation jump) now go through the shared claude-wrapper client with the legacy ~/.claude/ps/wezterm code deleted; docs and CHANGELOG updated, and make precommit plus the structural guard both pass.
+summary: Wired the board, mutation service, and cleanup sweep to claude-wrapper and deleted the direct harness reads, leaving no exec.Command or ~/.claude path in non-test Go; make precommit passes.
 execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T14:02:08Z"
-completed: "2026-12-12T14:04:08Z"
+started: "2026-12-12T14:04:13Z"
+completed: "2026-12-12T14:06:41Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
