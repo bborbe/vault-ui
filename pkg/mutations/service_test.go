@@ -949,6 +949,19 @@ var _ = Describe("Mutation service", func() {
 		})
 	})
 
+	// The task's own page carries claude_session_started, which the status cache
+	// does not index — so startingMarker fell through to an empty file fallback
+	// on every take-over, routing an in-flight launch down the resume branch and
+	// leaving the marker on disk.
+	Describe("TakeOverTask starting path", func() {
+		It("returns the resume command and clears the marker", func() {
+			result, err := h.service.TakeOverTask(ctx, "personal", taskFourID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.SessionID).To(Equal(uuidOne))
+			Expect(h.readTask(taskFourID)).NotTo(ContainSubstring("claude_session_started"))
+		})
+	})
+
 	Describe("TakeOverGoal", func() {
 		It("returns the resume command for a live session", func() {
 			result, err := h.service.TakeOverGoal(ctx, "personal", goalTwoID)
