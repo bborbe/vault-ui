@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Session-state reads (transcript probe, live ids, pane resolve/jump, cleanup live names) now all come from claude-wrapper via a single shared client, the direct ~/.claude/exec.Command code is deleted, nil probes classify indeterminate, docs and CHANGELOG are updated, and make precommit passes.
-execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
+summary: 'Verified the wrapper rewiring and direct-read deletion: board, mutations, cleanup and snapshot now read session state from claude-wrapper, legacy activity/pane/ps code is gone, docs and CHANGELOG are updated, and make precommit passes.'
+execution_id: bdf8df4f-c732-52f5-8804-745c00b78c40-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T12:32:15Z"
-completed: "2026-12-12T12:35:30Z"
+started: "2026-12-12T13:37:03Z"
+completed: "2026-12-12T13:41:05Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
