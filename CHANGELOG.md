@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- refactor: **`pkg/handler` no longer imports vault-cli's storage package.** `storage.AnswerDelimiter` is copied into the handler as `answerDelimiter` — the separator the answer operation writes between an item's question and its answer — so the file's one value use is gone and its import with it. Part of removing vault-ui's remaining vault-cli `ops`/`storage` imports. Change set: `pkg/handler/api_mutations.go`, `CHANGELOG.md`. Task: 5e87a02c-1809-451b-a6d6-ce28e7c83d0a
+
 ## v0.151.1
 
 - fix: **a task take-over clears the page's `claude_session_started` marker, so the card returns to `▶ Resume`.** `TakeOverTask` passed `""` as `startingMarker`'s file-marker argument, and `startingMarker` returns that argument unless the launch registry reports `Finished` — so the guard read false on every call, the `terminateLaunch` / `clearStartingMarker` branch was unreachable, and each take-over fell through to `terminateResumed`, leaving the marker on disk and the card rendering as a resumed session. The route now reads the task's own `claude_session_started` and passes it, the shape the topic take-over already uses. `pkg/mutations/service_test.go` gains a `TakeOverTask starting path` spec that fails on the pre-fix tree with the marker still present and passes after. Change set: `pkg/mutations/tasks.go`, `pkg/mutations/service_test.go`, `CHANGELOG.md`. Task: f95ecab1-eec5-41db-a599-c53f7f6e4b9d
