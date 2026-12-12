@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Confirmed the direct harness reads are replaced by claude-wrapper calls (activity probe, live ids, pane resolver, jumper, live names) with the legacy transcript/registry/wezterm/ps code deleted, nil probes classifying as indeterminate, docs updated, and CHANGELOG Unreleased entry present; precommit and the structural grep both pass.
+summary: 'Verified the wrapper rewiring is complete: all session-state reads (transcript probe, live ids, pane resolution/jump, cleanup live names) come from claude-wrapper, the direct-read code is deleted, docs and CHANGELOG are updated, make precommit exits 0, and the structural grep returns zero matches.'
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T11:35:34Z"
-completed: "2026-12-12T11:37:51Z"
+started: "2026-12-12T11:37:56Z"
+completed: "2026-12-12T11:40:08Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
