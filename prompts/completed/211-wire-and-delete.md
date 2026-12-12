@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Wired all session-state reads (board probe, live ids, pane resolver, jumper, cleanup) through claude-wrapper and deleted the legacy direct-read code, with docs and CHANGELOG updated.
+summary: 'Confirmed the claude-wrapper rewiring and legacy direct-read deletions are fully in place: JumpClient jumps by session id (ErrNoPane→409, other→502), the board/snapshot/cleanup/mutations all source state from one wrapperapi.Client, the legacy activity/pane/ps code is deleted, docs and CHANGELOG updated; make precommit exits 0 and the structural grep returns zero lines.'
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T12:26:11Z"
-completed: "2026-12-12T12:29:21Z"
+started: "2026-12-12T12:29:26Z"
+completed: "2026-12-12T12:32:10Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
