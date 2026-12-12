@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the wrapper rewiring and direct-read deletion: one claude-wrapper client now supplies the board''s probe, live ids, pane resolver and jumper, the legacy ~/.claude/ps/wezterm code is deleted, docs and CHANGELOG are updated, and make precommit passes with the structural grep returning zero lines.'
+summary: 'Verified the wrapper wiring is complete: vault-ui''s non-test Go code has no direct harness reads, deleted symbols are gone, tests pass, and the structural grep returns zero lines.'
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T11:27:03Z"
-completed: "2026-12-12T11:29:04Z"
+started: "2026-12-12T11:29:08Z"
+completed: "2026-12-12T11:31:18Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
