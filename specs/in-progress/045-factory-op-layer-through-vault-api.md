@@ -1,7 +1,9 @@
 ---
-status: approved
+status: generating
 approved: "2026-12-12T10:24:07Z"
+generating: "2026-12-12T10:32:00Z"
 branch: dark-factory/factory-op-layer-through-vault-api
+task: ced153c4-2f95-5874-a2f9-1b1aa9752cfd
 ---
 
 ## Summary
