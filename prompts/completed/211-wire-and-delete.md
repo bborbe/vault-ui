@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: 'Verified the claude-wrapper rewiring and legacy-read deletion are complete: non-test Go holds no ~/.claude path or exec.Command, board/mutations/cleanup read from the wrapper, legacy symbols are gone, docs and CHANGELOG are updated, and make precommit passes.'
+summary: Completed the claude-wrapper wiring and deleted the direct harness reads, with make precommit and the structural guard both passing.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T10:57:21Z"
-completed: "2026-12-12T10:58:52Z"
+started: "2026-12-12T10:58:57Z"
+completed: "2026-12-12T11:00:53Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
