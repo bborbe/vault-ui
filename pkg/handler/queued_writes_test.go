@@ -79,6 +79,7 @@ type queuedFixture struct {
 	showErr       error
 	showSessionID string
 	showPhase     string
+	showStatus    string
 	setFailKey    string
 	setFailErr    error
 	setPanicKey   string
@@ -120,7 +121,8 @@ func newQueuedFixture() *queuedFixture {
 			return ops.TaskDetail{}, f.showErr
 		}
 		return ops.TaskDetail{
-			Name: taskName, Phase: f.showPhase, ClaudeSessionID: f.showSessionID,
+			Name: taskName, Phase: f.showPhase, Status: f.showStatus,
+			ClaudeSessionID: f.showSessionID,
 		}, nil
 	}
 
@@ -386,12 +388,14 @@ type queuedRoute struct {
 	body   string
 	block  string
 	want   string
+	phase  string
 }
 
 var _ = Describe("Queued frontmatter writes", func() {
 	DescribeTable("AC1 — 202 before the vault write lands",
 		func(route queuedRoute) {
 			f := newQueuedFixture()
+			f.showPhase = route.phase
 			f.blockKeySet(route.block)
 
 			recorder := f.do(route.method, route.target, route.body)
@@ -424,6 +428,7 @@ var _ = Describe("Queued frontmatter writes", func() {
 			body:   `{}`,
 			block:  "flag",
 			want:   `{"status":"success","task_id":"TaskOne","flag":true}`,
+			phase:  "planning",
 		}),
 		Entry("assign task", queuedRoute{
 			method: http.MethodPatch,
@@ -468,6 +473,7 @@ var _ = Describe("Queued frontmatter writes", func() {
 
 	It("AC2 — applies one vault's writes in order without blocking another vault", func() {
 		f := newQueuedFixture()
+		f.showPhase = "planning"
 		f.blockKeySet("phase")
 
 		Expect(f.do(
@@ -493,6 +499,19 @@ var _ = Describe("Queued frontmatter writes", func() {
 		f.drain("work")
 		Expect(f.appliedValuesIn(f.personalDir, "phase")).
 			To(Equal([]string{"execution", "done"}))
+	})
+
+	It("SC2 — a flag write past todo still queues and applies", func() {
+		f := newQueuedFixture()
+		f.showPhase = "planning"
+
+		Expect(f.do(
+			http.MethodPatch, "/api/tasks/TaskOne/flag?vault=personal",
+			`{"flag":true}`,
+		).Code).To(Equal(http.StatusAccepted))
+
+		f.drain("personal")
+		Expect(f.appliedValuesIn(f.personalDir, "flag")).To(Equal([]string{"true"}))
 	})
 
 	It("AC3 — publishes the frame and marks dirty only after the write", func() {
@@ -733,6 +752,16 @@ var _ = Describe("Queued frontmatter writes", func() {
 			http.MethodPatch, "/api/tasks/TaskOne/phase?vault=personal",
 			`{"phase":"execution","answers":[{"index":1,"answer":"yes"}]}`,
 			http.StatusBadRequest, "discards them"),
+		Entry("flag write on a todo row",
+			func(f *queuedFixture) { f.showPhase = "todo"; f.showStatus = "next" },
+			http.MethodPatch, "/api/tasks/TaskOne/flag?vault=personal",
+			`{"flag":true}`,
+			http.StatusConflict, "approval_required"),
+		Entry("flag write on a row with no phase",
+			func(f *queuedFixture) { f.showStatus = "next" },
+			http.MethodPatch, "/api/tasks/TaskOne/flag?vault=personal",
+			`{"flag":true}`,
+			http.StatusConflict, "POST /api/v1/tasks/{id}/approve"),
 	)
 })
 

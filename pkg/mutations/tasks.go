@@ -756,6 +756,11 @@ func (s *service) UpdateFlag(
 	if req.Flag != nil {
 		flag = *req.Flag
 	}
+	if kind == "task" && flag && !selftestSkipFlagWrite() {
+		if guard := s.flagPhaseGuard(ctx, resolved, itemID); guard != nil {
+			return api.FlagUpdateResponse{}, guard
+		}
+	}
 	write := func(ctx context.Context) error {
 		if flag && !selftestSkipFlagWrite() {
 			if setErr := target.ops.SetField.Execute(
