@@ -204,19 +204,22 @@ func (s *service) enqueueWrite(
 	onSuccess func(ctx context.Context),
 ) error {
 	if err := s.deps.Queue.Enqueue(ctx, queue.Write{
-		Vault:  vault.Name,
-		ItemID: itemID,
+		Vault:     vault.Name,
+		ItemID:    itemID,
+		Retryable: queue.IsTransient,
 		Apply: func(ctx context.Context) error {
 			if err := run.CatchPanic(write)(ctx); err != nil {
-				s.deps.Publisher.PublishWriteFailed(
-					ctx, vault.Name, itemKind, itemID, failureReason(err),
-				)
 				return errors.Wrapf(
 					ctx, err, "apply %s write %s in vault %s", itemKind, itemID, vault.Name,
 				)
 			}
 			onSuccess(ctx)
 			return nil
+		},
+		Failed: func(err error) {
+			s.deps.Publisher.PublishWriteFailed(
+				context.Background(), vault.Name, itemKind, itemID, failureReason(err),
+			)
 		},
 	}); err != nil {
 		return errors.Wrapf(ctx, err, "enqueue %s write %s in vault %s", itemKind, itemID, vault.Name)

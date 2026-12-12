@@ -93,8 +93,17 @@ wake-ups. Its fields are:
   error.
 
 The file keeps its previous value, so the next read returns it; a partial write
-is picked up by the watcher on its own. There is no retry — the operator acts
-again.
+is picked up by the watcher on its own.
+
+A **transient** failure is retried: the queue gives one write three attempts with
+a 1 s / 2 s backoff, so a single slow answer from vault-api no longer costs the
+operator the click. What counts as transient is narrow today — a request that
+timed out, or one whose answer never arrived. A **refusal** is never retried:
+vault-api answered, and repeating the request cannot change its decision.
+
+The `write_failed` frame is published once, after the last attempt. A write that
+retried and then succeeded publishes nothing: a per-attempt frame would show a
+refusal that the retry contradicted.
 
 ## Board overlay
 

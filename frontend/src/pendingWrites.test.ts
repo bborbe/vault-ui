@@ -17,32 +17,33 @@ function harness() {
 describe("pendingWrites", () => {
   it("keeps a write pending until its overlay runs out", () => {
     const h = harness();
-    expect(expirePending(h.pending, h.expired, T0 + 29999, h.setSyncLog)).toBe(false);
+    expect(expirePending(h.pending, h.expired, T0 + 29999)).toBe(false);
     expect(h.pending.size).toBe(1);
     expect(h.log()[0].state).toBe("waiting");
   });
 
-  it("drops the badge row when the overlay runs out, keeping the write for the re-read", () => {
+  it("keeps claiming the write when the overlay runs out, keeping it for the re-read", () => {
     const h = harness();
-    expect(expirePending(h.pending, h.expired, T0 + 30000, h.setSyncLog)).toBe(true);
-    // The 202 already confirmed acceptance, so a slow echo leaves the list
-    // silently instead of claiming the write failed.
-    expect(h.log()).toHaveLength(0);
+    expect(expirePending(h.pending, h.expired, T0 + 30000)).toBe(true);
+    // A slow echo is not a failure, but it is not a settled write either: the
+    // row keeps claiming it until the frame or the linger ends it, so a lost
+    // write cannot look like a finished one.
+    expect(h.log()).toHaveLength(1);
+    expect(h.log()[0].state).toBe("waiting");
     expect(h.expired.get("k1")?.fields).toEqual({ flag: true });
   });
 
-  it("recognises a write that landed after its overlay expired, without a badge row", () => {
+  it("recognises a write that landed after its overlay expired", () => {
     const h = harness();
-    expirePending(h.pending, h.expired, T0 + 30000, h.setSyncLog);
+    expirePending(h.pending, h.expired, T0 + 30000);
     const card = { flag: true };
     const entry = h.expired.get("k1");
     expect(entry && caughtUp(card, entry.fields)).toBe(true);
-    expect(h.log()).toHaveLength(0);
   });
 
   it("keeps the write in the expired set when the re-read still differs", () => {
     const h = harness();
-    expirePending(h.pending, h.expired, T0 + 30000, h.setSyncLog);
+    expirePending(h.pending, h.expired, T0 + 30000);
     const card = { flag: false };
     const entry = h.expired.get("k1");
     expect(entry && caughtUp(card, entry.fields)).toBe(false);
