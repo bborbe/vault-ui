@@ -18,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -29,6 +30,63 @@ const DefaultBaseURL = "http://127.0.0.1:9091"
 // requestTimeout bounds one list read. The board serves last-known rows on a
 // timeout, so this is the ceiling before the unavailable state is entered.
 const requestTimeout = 5 * time.Second
+
+// writeTimeout bounds one mutating request. A write has no last-known-value
+// fallback: abandoning it at the read deadline loses the operator's click,
+// while a read that times out only shows a slightly older list. So the write
+// path gets its own, longer ceiling and its own client — one shared
+// http.Client imposes the read deadline on every write.
+const writeTimeout = 20 * time.Second
+
+// writeTimeoutEnv overrides writeTimeout on a scratch instance. It exists so a
+// fault-injection run can make an apply overshoot deterministically instead of
+// waiting for a loaded machine to produce the same effect by accident.
+const writeTimeoutEnv = "VAULT_UI_WRITE_TIMEOUT"
+
+// writeFaultDelayEnv arms a one-shot delay before the first mutating request of
+// the process. Paired with a short writeTimeoutEnv it makes exactly one apply
+// overshoot and the retry succeed, which is the only way to exercise the retry
+// path on demand — a load-based trigger fires only sometimes and cannot be
+// asserted. The delay is covered by the write deadline, which `write` derives
+// from writeDeadline at the top of the call, so it really does overshoot; a
+// client Timeout alone would bound only the request and let the sleep pass
+// unmeasured.
+const writeFaultDelayEnv = "VAULT_UI_WRITE_FAULT_DELAY"
+
+// faultDelayArmed is true until the first mutating request has consumed the
+// delay, so the hook affects one apply and never the whole run.
+var faultDelayArmed atomic.Bool
+
+func init() {
+	faultDelayArmed.Store(true)
+}
+
+// writeDeadline is the write client's ceiling, overridable for fault injection.
+func writeDeadline() time.Duration {
+	raw := os.Getenv(writeTimeoutEnv)
+	if raw == "" {
+		return writeTimeout
+	}
+	parsed, err := time.ParseDuration(raw)
+	if err != nil || parsed <= 0 {
+		return writeTimeout
+	}
+	return parsed
+}
+
+// takeFaultDelay returns the one-shot delay and consumes it. It returns zero
+// for every call after the first, and zero when the variable is unset or
+// unparseable, so a production process never sleeps here.
+func takeFaultDelay() time.Duration {
+	if !faultDelayArmed.CompareAndSwap(true, false) {
+		return 0
+	}
+	parsed, err := time.ParseDuration(os.Getenv(writeFaultDelayEnv))
+	if err != nil || parsed <= 0 {
+		return 0
+	}
+	return parsed
+}
 
 // Config is the client's base URL and the shared gateway credential.
 type Config struct {
@@ -282,6 +340,10 @@ type client struct {
 	baseURL       string
 	gatewaySecret string
 	http          *http.Client
+	// httpWrite carries the longer write deadline. Reads keep http: a list read
+	// falls back to the board's last-known rows, a write has nothing to fall
+	// back to, so the two cannot share one ceiling.
+	httpWrite *http.Client
 }
 
 // authorize adds the shared gateway credential when one is configured. Every
@@ -305,17 +367,22 @@ func New(cfg Config) Client {
 // the write endpoints inherit the same timeout and cross-host redirect refusal.
 func newClient(cfg Config) *client {
 	base, parseErr := url.Parse(cfg.BaseURL)
+	refuseCrossHost := func(req *http.Request, _ []*http.Request) error {
+		if parseErr != nil || base == nil || req.URL.Host != base.Host {
+			return stderrors.New("refusing cross-host redirect to " + req.URL.String())
+		}
+		return nil
+	}
 	return &client{
 		baseURL:       cfg.BaseURL,
 		gatewaySecret: cfg.GatewaySecret,
 		http: &http.Client{
-			Timeout: requestTimeout,
-			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-				if parseErr != nil || base == nil || req.URL.Host != base.Host {
-					return stderrors.New("refusing cross-host redirect to " + req.URL.String())
-				}
-				return nil
-			},
+			Timeout:       requestTimeout,
+			CheckRedirect: refuseCrossHost,
+		},
+		httpWrite: &http.Client{
+			Timeout:       writeDeadline(),
+			CheckRedirect: refuseCrossHost,
 		},
 	}
 }

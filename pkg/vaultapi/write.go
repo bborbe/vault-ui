@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -186,6 +187,11 @@ func (c *client) writeInto(
 	payload any,
 	out any,
 ) error {
+	// The deadline covers the whole write — the fault hook's sleep included —
+	// so a fault-injected delay really does overshoot it. A client Timeout alone
+	// bounds only the request and would let the sleep pass unmeasured.
+	ctx, cancel := context.WithTimeout(ctx, writeDeadline())
+	defer cancel()
 	var reader io.Reader
 	if payload != nil {
 		encoded, err := json.Marshal(payload)
@@ -202,7 +208,19 @@ func (c *client) writeInto(
 		request.Header.Set("Content-Type", "application/json")
 	}
 	c.authorize(request)
-	response, err := c.http.Do(request)
+	// The fault hook fires at most once per process. It sits before the request
+	// so a scratch instance can make this apply overshoot its deadline without a
+	// loaded machine and without touching a live board.
+	if delay := takeFaultDelay(); delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Wrap(ctx, ctx.Err(), "write fault delay cancelled")
+		case <-timer.C:
+		}
+	}
+	response, err := c.httpWrite.Do(request)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "%s %s", method, path)
 	}
