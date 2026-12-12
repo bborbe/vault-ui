@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Confirmed the claude-wrapper rewiring and deletion of vault-ui's direct harness reads are complete; make precommit and the structural grep both pass with zero matches.
+summary: 'Completed the wrapper migration: all session-state reads (board, mutations, cleanup) now come from claude-wrapper, the legacy direct-read code and tests are deleted, docs/CHANGELOG are updated, and make precommit plus the structural grep gate pass.'
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T11:13:00Z"
-completed: "2026-12-12T11:14:38Z"
+started: "2026-12-12T11:14:43Z"
+completed: "2026-12-12T11:16:29Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
