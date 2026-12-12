@@ -45,7 +45,7 @@ Read these before writing anything:
 <requirements>
 1. Create the approve adapters in `pkg/factory` (e.g. a new `pkg/factory/approve.go`). They may be unexported, but expose constructor functions so the final wiring prompt can build them, e.g. `NewApproveOperation`, `NewGoalApproveOperation`, `NewTopicApproveOperation`. Each constructor takes:
    - `writer vaultapi.Writer`
-   - `reader` — the three-method list reader. Declare a package-local interface (e.g. `opReader`) with `ListTasks(ctx context.Context, query url.Values) ([]vaultapi.Task, error)`, `ListGoals(ctx context.Context) ([]vaultapi.Goal, error)`, `ListTopics(ctx context.Context) ([]vaultapi.Topic, error)`. `vaultapi.Client` satisfies it; `cleanupLister` in `pkg/factory/cleanup.go` has the identical shape, so you may reuse it instead of redeclaring.
+   - `reader` — the three-method list reader. Declare an interface (name it `OpReader` so the exported `CreateOpSet` and external test fakes read cleanly) with `ListTasks(ctx context.Context, query url.Values) ([]vaultapi.Task, error)`, `ListGoals(ctx context.Context) ([]vaultapi.Goal, error)`, `ListTopics(ctx context.Context) ([]vaultapi.Topic, error)`. `vaultapi.Client` satisfies it; `cleanupLister` in `pkg/factory/cleanup.go` has the identical shape, so reusing it is an acceptable alternative.
    - `vaultAPIName string` — the vault-api identity every write names (the value `CreateOpSet` already threads to the storage wrappers).
    Approve does NOT take `libtime.CurrentDateTime`: the approval timestamp is vault-api's clock (declared delta 1). Do not stamp a time here.
 
@@ -68,7 +68,7 @@ Read these before writing anything:
 
 5. Error propagation: never swallow a `vaultapi.WriteError`. Return it wrapped (e.g. `errors.Wrapf(ctx, err, "approve %s %s", ...)`) so `pkg/mutations` can classify it with `errors.As` in a later prompt. A transport error likewise propagates wrapped.
 
-6. Tests (new file `pkg/factory/approve_adapters_test.go`, package `factory_test`, Ginkgo/Gomega like the sibling tests). Build a fake `opReader` returning in-memory `vaultapi.Task`/`Goal`/`Topic` rows, and a recording `vaultapi.Writer` double that appends every call (approve/patch) to a slice and records its arguments. Cover:
+6. Tests (new file `pkg/factory/approve_adapters_test.go`, package `factory_test`, Ginkgo/Gomega like the sibling tests). Build a fake `OpReader` returning in-memory `vaultapi.Task`/`Goal`/`Topic` rows, and a recording `vaultapi.Writer` double that appends every call (approve/patch) to a slice and records its arguments. Cover:
    - `ApproveTask` receives the caller's `approvedBy` (`"operator"` in the mutations path).
    - A task whose `assignee` is empty, with `currentUser` set, additionally gets `PatchTask` carrying `{"assignee": currentUser}`.
    - Precedence: a non-empty caller `assignee` wins over the row's assignee; the row's assignee wins over `currentUser`; a row already carrying the resolved owner produces NO `PatchTask`.

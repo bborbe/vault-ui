@@ -1,12 +1,12 @@
 ---
 status: completed
-summary: Verified the claude-wrapper wiring and deleted direct harness reads are in place (merged in v0.144.0), confirmed both validation gates pass, and added the required CHANGELOG Unreleased entry.
+summary: Wired all session-state reads through claude-wrapper (probe, live ids, pane resolver, jumper) and deleted the legacy ~/.claude/ps/wezterm direct reads; converted the classification test to an in-memory probe and corrected stale docs.
 execution_id: ced153c4-2f95-5874-a2f9-1b1aa9752cfd-exec-211-wire-and-delete
 dark-factory-version: dev
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
-started: "2026-12-12T10:32:03Z"
-completed: "2026-12-12T10:39:37Z"
+started: "2026-12-12T10:39:44Z"
+completed: "2026-12-12T10:45:31Z"
 branch: dark-factory/211-wire-and-delete
 ---
 
