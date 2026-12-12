@@ -12,12 +12,12 @@ import (
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/launcher"
+	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 	"github.com/bborbe/vault-ui/pkg/terminate"
@@ -30,7 +30,7 @@ import (
 // distinction is what makes a failed clear diagnosable — a blanket 404 hid every
 // cause behind "Task not found".
 func clearFailure(err error, taskID string) error {
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, pageerr.ErrNotFound) {
 		return newHTTPError(404, taskNotFound(taskID))
 	}
 	return newHTTPError(500, err.Error())
