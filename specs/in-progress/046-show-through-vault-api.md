@@ -1,6 +1,8 @@
 ---
-status: approved
+status: prompted
 approved: "2026-12-12T13:30:57Z"
+generating: "2026-12-12T16:11:07Z"
+prompted: "2026-12-12T16:11:07Z"
 branch: dark-factory/show-through-vault-api
 ---
 
