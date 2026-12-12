@@ -116,6 +116,52 @@ describe("App", () => {
     });
   });
 
+  describe("when a synchronous write is refused", () => {
+    // A refusal answered on the request path carries {"detail": "..."} — the
+    // body writeDetail builds (pkg/handler/api_common.go). The board must show
+    // it, because the detail is what names the next action.
+    function refuseWith(json: () => Promise<unknown>) {
+      const routes = routeMock({
+        "/api/tasks": tasks,
+        "/api/source-status": { unavailable: false },
+        "/api/vaults": [{ name: "private-personal", source: true }],
+        "/api/assignees": { named: [], has_unassigned: false },
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          if (init?.method === "PATCH") {
+            return Promise.resolve({ ok: false, status: 409, json });
+          }
+          return routes(url);
+        }),
+      );
+    }
+
+    it("renders the server's detail, not only the status code", async () => {
+      refuseWith(async () => ({
+        detail:
+          'approval_required: refusing status transition "next" -> "in_progress" while phase is "todo"',
+      }));
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(
+        await screen.findByText(/approval_required: refusing status transition/),
+      ).toHaveClass("toast", "error");
+    });
+
+    it("falls back to the status-code message when the body is not JSON", async () => {
+      refuseWith(async () => {
+        throw new SyntaxError("Unexpected token < in JSON");
+      });
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(
+        await screen.findByText("PATCH /api/tasks/Migrate/flag?vault=private-personal failed: 409"),
+      ).toHaveClass("toast", "error");
+    });
+  });
+
   describe("when the server refuses a queued write", () => {
     // FakeEventSource stands in for the stream jsdom lacks; the test emits
     // events by name, exactly as the server's `event:` line names them.

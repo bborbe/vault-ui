@@ -178,19 +178,25 @@ export default function App() {
   }, []);
 
   // The sync badge's clock. It runs only while the badge shows something: it
-  // ages the rows, drops a write whose overlay expired without any event or
-  // read noticing (the silently lost echo), and forgets ended rows.
+  // ages the rows, ends a write whose overlay expired and whose LINGER_MS ran
+  // out with no verdict, and forgets ended rows.
   const syncActive = syncLog.length > 0;
   useEffect(() => {
     if (!syncActive) return;
     const timer = window.setInterval(() => {
       const current = Date.now();
       // An expiry re-reads the board so a write that landed late reconciles.
-      if (expirePending(pending.current, expired.current, current, setSyncLog)) {
+      if (expirePending(pending.current, expired.current, current)) {
         void loadRef.current();
       }
       for (const [key, entry] of expired.current) {
-        if (current - entry.at >= LINGER_MS) expired.current.delete(key);
+        if (current - entry.at >= LINGER_MS) {
+          expired.current.delete(key);
+          // The linger is where a write with no verdict finally stops claiming
+          // the row. Nothing else ends it: the overlay's expiry deliberately
+          // leaves the row `waiting`, and prune keeps `waiting` rows forever.
+          setSyncLog((log) => settle(log, key));
+        }
       }
       setSyncLog((log) => prune(log, current));
       setSyncNow(current);
@@ -223,7 +229,6 @@ export default function App() {
       if (entry.until < now) {
         pending.current.delete(key);
         expired.current.set(key, { fields: entry.fields, at: now });
-        setSyncLog((log) => settle(log, key));
         return;
       }
       if (card) Object.assign(card, entry.fields);
@@ -264,7 +269,7 @@ export default function App() {
         setError(null);
       } catch (err) {
         if (seq === loadSeq.current && (err as Error).name !== "AbortError") {
-          setError((err as Error).message);
+          setError(api.errorText(err));
         }
       }
       try {
@@ -355,7 +360,7 @@ export default function App() {
       () => {
         // Prune expired pending entries before gating: a write whose row_changed
         // never arrived must not hold the gate shut forever.
-        expirePending(pending.current, expired.current, Date.now(), setSyncLog);
+        expirePending(pending.current, expired.current, Date.now());
         if (pending.current.size > 0) return;
         void loadRef.current();
       },
@@ -535,7 +540,7 @@ export default function App() {
             task_title: item.title ?? "",
           });
         } catch (err) {
-          addToast((err as Error).message, true);
+          addToast(api.errorText(err), true);
         }
         return;
       }
@@ -563,7 +568,7 @@ export default function App() {
           void loadRef.current();
           return;
         }
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
         void loadRef.current();
       }
     },
@@ -590,7 +595,7 @@ export default function App() {
         optimistic(viewKind, card, { claude_session_started: null });
         void loadRef.current();
       } catch (err) {
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
         optimistic(viewKind, card, { claude_session_started: null });
         void loadRef.current();
       }
@@ -608,7 +613,7 @@ export default function App() {
       try {
         await api.jumpToPane(routeFor(viewKind), id, vaultOf(card));
       } catch (err) {
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
       }
     },
     [addToast],
@@ -641,7 +646,7 @@ export default function App() {
         const result = await api.updateFlag(routeFor(viewKind), writeID(card), !current, vaultOf(card));
         optimistic(viewKind, card, { flag: result.flag });
       } catch (err) {
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
       }
     },
     [addToast, optimistic],
@@ -653,7 +658,7 @@ export default function App() {
         const result = await api.assignToMe(routeFor(viewKind), writeID(card), vaultOf(card));
         optimistic(viewKind, card, { assignee: result.assignee });
       } catch (err) {
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
       }
     },
     [addToast, optimistic],
@@ -688,7 +693,7 @@ export default function App() {
         setTopic({ topic: topicCard, detail, error: null });
       } catch (err) {
         if (openTopicID.current !== topicCard.id) return;
-        setTopic({ topic: topicCard, detail: null, error: (err as Error).message });
+        setTopic({ topic: topicCard, detail: null, error: api.errorText(err) });
       }
     },
     [],
@@ -731,7 +736,7 @@ export default function App() {
         addToast(message);
         optimistic(viewKind, card, { status: result.new_status });
       } catch (err) {
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
       }
     },
     [addToast, optimistic],
@@ -759,7 +764,7 @@ export default function App() {
         setSession(data);
       } catch (err) {
         setLoading(false);
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
       }
     },
     [addToast],
@@ -774,7 +779,7 @@ export default function App() {
             await api.clearSession(routeFor(viewKind), writeID(card), vaultOf(card));
             optimistic(viewKind, card, { claude_session_id: null, claude_session_started: null });
           } catch (err) {
-            addToast((err as Error).message, true);
+            addToast(api.errorText(err), true);
           }
           return;
         }
@@ -790,7 +795,7 @@ export default function App() {
             addToast(action === "complete_goal" ? "Goal completed" : "Goal deferred to tomorrow");
             void loadRef.current();
           } catch (err) {
-            addToast((err as Error).message, true);
+            addToast(api.errorText(err), true);
           }
           return;
         }
@@ -806,7 +811,7 @@ export default function App() {
             addToast(action === "complete_topic" ? "Topic completed" : "Topic deferred to tomorrow");
             void loadRef.current();
           } catch (err) {
-            addToast((err as Error).message, true);
+            addToast(api.errorText(err), true);
           }
           return;
         }
@@ -877,7 +882,7 @@ export default function App() {
         const result = await api.updatePhase(routeFor(kind), writeID(card), phase, vaultOf(card), answers);
         optimistic(kind, card, { phase: result.phase });
       } catch (err) {
-        addToast((err as Error).message, true);
+        addToast(api.errorText(err), true);
       }
     },
     [addToast, ask, cards, optimistic],
@@ -892,7 +897,7 @@ export default function App() {
       setAssigneeOptions({ named: options.named ?? [], hasUnassigned: Boolean(options.has_unassigned) });
       addToast(`Config reloaded — ${result.vaults?.length ?? 0} vaults`);
     } catch (err) {
-      addToast((err as Error).message, true);
+      addToast(api.errorText(err), true);
       await loadRef.current();
     }
   }, [addToast, refreshVaults, state.vaults]);
