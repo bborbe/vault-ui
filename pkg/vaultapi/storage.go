@@ -7,7 +7,6 @@ package vaultapi
 import (
 	"context"
 	stderrors "errors"
-	"io/fs"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -113,20 +112,21 @@ func (s *taskStorage) FindTaskByName(
 			if err != nil {
 				return nil, findError(ctx, err, name)
 			}
-			return taskFromPage(ctx, page)
+			return taskFromPage(ctx, s.vaultPath, page)
 		}
 	}
 	page, err := s.reader.Page(ctx, s.vault, s.tasksDir+"/"+name+".md")
 	if err != nil {
 		return nil, findError(ctx, err, name)
 	}
-	return taskFromPage(ctx, page)
+	return taskFromPage(ctx, s.vaultPath, page)
 }
 
-// ListTasks reads every task page in the tasks directory through the reader. An
-// unreadable page is skipped, matching vault-cli's ListTasks.
+// ListTasks reads every task page through the reader, skipping an unreadable
+// page the way vault-cli's ListTasks does. It reads the source's rows so the
+// full frontmatter reaches the caller.
 func (s *taskStorage) ListTasks(ctx context.Context, vaultPath string) ([]*domain.Task, error) {
-	tasks, _, err := s.listTasks(ctx, vaultPath)
+	tasks, _, err := s.listTasks(ctx)
 	return tasks, err
 }
 
@@ -134,19 +134,19 @@ func (s *taskStorage) ListTasks(ctx context.Context, vaultPath string) ([]*domai
 func (s *taskStorage) ListTasksStrict(
 	ctx context.Context, vaultPath string,
 ) ([]*domain.Task, error) {
-	paths, err := pagePaths(vaultPath, s.tasksDir)
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "walk tasks")
+	if s.source == nil {
+		return nil, nil
 	}
-	tasks := make([]*domain.Task, 0, len(paths))
-	for _, rel := range paths {
-		page, pageErr := s.reader.Page(ctx, s.vault, rel)
+	rows := s.source.Tasks(s.vault)
+	tasks := make([]*domain.Task, 0, len(rows))
+	for _, row := range rows {
+		page, pageErr := s.reader.Page(ctx, s.vault, row.Path)
 		if pageErr != nil {
-			return nil, errors.Wrapf(ctx, pageErr, "read task %s", rel)
+			return nil, errors.Wrapf(ctx, pageErr, "read task %s", row.Path)
 		}
-		task, parseErr := taskFromPage(ctx, page)
+		task, parseErr := taskFromPage(ctx, s.vaultPath, page)
 		if parseErr != nil {
-			return nil, errors.Wrapf(ctx, parseErr, "parse task %s", rel)
+			return nil, errors.Wrapf(ctx, parseErr, "parse task %s", row.Path)
 		}
 		tasks = append(tasks, task)
 	}
@@ -157,29 +157,30 @@ func (s *taskStorage) ListTasksStrict(
 func (s *taskStorage) ListTasksTolerant(
 	ctx context.Context, vaultPath string,
 ) ([]*domain.Task, []string, error) {
-	return s.listTasks(ctx, vaultPath)
+	return s.listTasks(ctx)
 }
 
-// listTasks reads every task page, returning the readable set and the skipped
-// page paths.
+// listTasks reads every task page from the source's rows, returning the
+// readable set and the names of the pages it skipped. A nil source serves no
+// tasks rather than panicking.
 func (s *taskStorage) listTasks(
-	ctx context.Context, vaultPath string,
+	ctx context.Context,
 ) ([]*domain.Task, []string, error) {
-	paths, err := pagePaths(vaultPath, s.tasksDir)
-	if err != nil {
-		return nil, nil, errors.Wrap(ctx, err, "walk tasks")
+	if s.source == nil {
+		return nil, nil, nil
 	}
-	tasks := make([]*domain.Task, 0, len(paths))
+	rows := s.source.Tasks(s.vault)
+	tasks := make([]*domain.Task, 0, len(rows))
 	var skipped []string
-	for _, rel := range paths {
-		page, pageErr := s.reader.Page(ctx, s.vault, rel)
+	for _, row := range rows {
+		page, pageErr := s.reader.Page(ctx, s.vault, row.Path)
 		if pageErr != nil {
-			skipped = append(skipped, rel)
+			skipped = append(skipped, row.Title)
 			continue
 		}
-		task, parseErr := taskFromPage(ctx, page)
+		task, parseErr := taskFromPage(ctx, s.vaultPath, page)
 		if parseErr != nil {
-			skipped = append(skipped, rel)
+			skipped = append(skipped, row.Title)
 			continue
 		}
 		tasks = append(tasks, task)
@@ -244,26 +245,28 @@ func (s *goalStorage) FindGoalByName(
 ) (*domain.Goal, error) {
 	page, err := s.reader.Page(ctx, s.vault, s.goalsDir+"/"+name+".md")
 	if err == nil {
-		return goalFromPage(ctx, page)
+		return goalFromPage(ctx, s.vaultPath, page)
 	}
 	if resolved, ok := ResolveSluggedFilename(s.vaultPath, s.goalsDir, name); ok {
 		if bySlug, slugErr := s.reader.Page(
 			ctx, s.vault, s.goalsDir+"/"+resolved+".md",
 		); slugErr == nil {
-			return goalFromPage(ctx, bySlug)
+			return goalFromPage(ctx, s.vaultPath, bySlug)
 		}
 	}
 	return nil, findError(ctx, err, name)
 }
 
 // NewTopicStorage returns a storage.TopicStorage whose reads go through reader
-// and whose writes go through w. topicsDir is the vault's topics directory, used
-// to resolve a slug to the page name when the caller addressed the topic by slug.
+// and whose writes go through w. source resolves a board id to a page path for
+// the list reads; topicsDir is the vault's topics directory, used to resolve a
+// slug to the page name when the caller addressed the topic by slug.
 func NewTopicStorage(
-	reader PageReader, w Writer, vaultPath, topicsDir, vault string,
+	reader PageReader, source *Source, w Writer, vaultPath, topicsDir, vault string,
 ) storage.TopicStorage {
 	return &topicStorage{
 		reader:    reader,
+		source:    source,
 		writer:    w,
 		vaultPath: vaultPath,
 		topicsDir: topicsDir,
@@ -273,6 +276,7 @@ func NewTopicStorage(
 
 type topicStorage struct {
 	reader    PageReader
+	source    *Source
 	writer    Writer
 	vaultPath string
 	topicsDir string
@@ -308,34 +312,35 @@ func (s *topicStorage) FindTopicByName(
 ) (*domain.Topic, error) {
 	page, err := s.reader.Page(ctx, s.vault, s.topicsDir+"/"+name+".md")
 	if err == nil {
-		return topicFromPage(ctx, page)
+		return topicFromPage(ctx, s.vaultPath, page)
 	}
 	if resolved, ok := ResolveSluggedFilename(s.vaultPath, s.topicsDir, name); ok {
 		if bySlug, slugErr := s.reader.Page(
 			ctx, s.vault, s.topicsDir+"/"+resolved+".md",
 		); slugErr == nil {
-			return topicFromPage(ctx, bySlug)
+			return topicFromPage(ctx, s.vaultPath, bySlug)
 		}
 	}
 	return nil, findError(ctx, err, name)
 }
 
-// ListTopics reads every topic page in the topics directory through the reader.
-// An unreadable page is skipped, matching vault-cli's ListTopics.
+// ListTopics reads every topic page through the reader, walking the source's
+// rows. An unreadable page is skipped, matching vault-cli's ListTopics. A nil
+// source serves no topics rather than panicking.
 func (s *topicStorage) ListTopics(
 	ctx context.Context, vaultPath string,
 ) ([]*domain.Topic, error) {
-	paths, err := pagePaths(vaultPath, s.topicsDir)
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "walk topics")
+	if s.source == nil {
+		return nil, nil
 	}
-	topics := make([]*domain.Topic, 0, len(paths))
-	for _, rel := range paths {
-		page, pageErr := s.reader.Page(ctx, s.vault, rel)
+	rows := s.source.Topics(s.vault)
+	topics := make([]*domain.Topic, 0, len(rows))
+	for _, row := range rows {
+		page, pageErr := s.reader.Page(ctx, s.vault, row.Path)
 		if pageErr != nil {
 			continue
 		}
-		topic, parseErr := topicFromPage(ctx, page)
+		topic, parseErr := topicFromPage(ctx, s.vaultPath, page)
 		if parseErr != nil {
 			continue
 		}
@@ -345,41 +350,54 @@ func (s *topicStorage) ListTopics(
 }
 
 // taskFromPage builds the vault-cli task from a vault-api page. A page with no
-// frontmatter is an error, matching the old disk read.
-func taskFromPage(ctx context.Context, page *Page) (*domain.Task, error) {
+// frontmatter is an error, matching the old disk read. FilePath is the absolute
+// path the WorkOn launch prompt embeds, so vaultPath is joined with the
+// vault-relative page path.
+func taskFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Task, error) {
 	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "parse task frontmatter")
 	}
 	return domain.NewTask(
 		data,
-		domain.FileMetadata{Name: page.Name, FilePath: page.Path},
+		domain.FileMetadata{
+			Name:     page.Name,
+			FilePath: filepath.Join(vaultPath, page.Path),
+		},
 		domain.Content(page.Content),
 	), nil
 }
 
-// goalFromPage builds the vault-cli goal from a vault-api page.
-func goalFromPage(ctx context.Context, page *Page) (*domain.Goal, error) {
+// goalFromPage builds the vault-cli goal from a vault-api page, joining vaultPath
+// with the vault-relative page path for the absolute FilePath.
+func goalFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Goal, error) {
 	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "parse goal frontmatter")
 	}
 	return domain.NewGoal(
 		data,
-		domain.FileMetadata{Name: page.Name, FilePath: page.Path},
+		domain.FileMetadata{
+			Name:     page.Name,
+			FilePath: filepath.Join(vaultPath, page.Path),
+		},
 		domain.Content(page.Content),
 	), nil
 }
 
-// topicFromPage builds the vault-cli topic from a vault-api page.
-func topicFromPage(ctx context.Context, page *Page) (*domain.Topic, error) {
+// topicFromPage builds the vault-cli topic from a vault-api page, joining
+// vaultPath with the vault-relative page path for the absolute FilePath.
+func topicFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Topic, error) {
 	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "parse topic frontmatter")
 	}
 	return domain.NewTopic(
 		data,
-		domain.FileMetadata{Name: page.Name, FilePath: page.Path},
+		domain.FileMetadata{
+			Name:     page.Name,
+			FilePath: filepath.Join(vaultPath, page.Path),
+		},
 		domain.Content(page.Content),
 	), nil
 }
@@ -392,35 +410,6 @@ func findError(ctx context.Context, err error, name string) error {
 		return errors.Wrapf(ctx, storage.ErrNotFound, "%s", name)
 	}
 	return err
-}
-
-// pagePaths returns the vault-relative paths of every .md file under dir,
-// walking subdirectories the way vault-cli's list reads do. A missing directory
-// yields no paths.
-func pagePaths(vaultPath, dir string) ([]string, error) {
-	root := filepath.Join(vaultPath, dir)
-	var paths []string
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			return nil
-		}
-		rel, relErr := filepath.Rel(vaultPath, path)
-		if relErr != nil {
-			return relErr
-		}
-		paths = append(paths, filepath.ToSlash(rel))
-		return nil
-	})
-	if err != nil {
-		if stderrors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return paths, nil
 }
 
 // previousMap returns the previous page's frontmatter, or an empty map when the

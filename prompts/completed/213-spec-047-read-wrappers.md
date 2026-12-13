@@ -1,14 +1,15 @@
 ---
 status: completed
 spec: [047-vault-ui-reads-through-vault-api]
-summary: Moved the task/goal/topic/daily-note storage wrappers off disk onto the vault-api page endpoint and rewired the factory, keeping write paths and interfaces unchanged.
+summary: Moved task/goal/topic/daily-note storage-wrapper reads onto vault-api's page endpoint, with source-row listing and absolute FilePath mapping, and rewired the factory and tests.
 execution_id: vault-ui-exec-213-spec-047-read-wrappers
 dark-factory-version: v0.201.3
 created: "2026-12-13T18:32:27Z"
-queued: "2026-12-13T21:16:03Z"
-started: "2026-12-13T21:17:17Z"
-completed: "2026-12-13T21:46:50Z"
+queued: "2026-12-13T22:17:12Z"
+started: "2026-12-13T22:20:52Z"
+completed: "2026-12-13T22:37:04Z"
 branch: dark-factory/vault-ui-reads-through-vault-api
+task: 640f0c4c-45bb-4801-8fd0-0f3114a63798
 ---
 
 # Read wrappers onto the vault-api page endpoint
@@ -63,29 +64,30 @@ Read these before making changes.
    ) storage.GoalStorage
 
    func NewTopicStorage(
-       reader PageReader, w Writer, vaultPath, topicsDir, vault string,
+       reader PageReader, source *Source, w Writer, vaultPath, topicsDir, vault string,
    ) storage.TopicStorage
    ```
-   Struct fields become `reader PageReader`, `source *Source` (task only), `writer Writer`, `vaultPath`, the folder, `vault`. Remove every `disk storage.*` field — the AC1 probe `grep -nE '^[[:space:]]+disk[[:space:]]+storage\.' pkg/vaultapi/*.go` must print 0 lines.
+   Struct fields become `reader PageReader`, `source *Source` (task and topic; goal needs none — `GoalStorage` has no list method), `writer Writer`, `vaultPath`, the folder, `vault`. Remove every `disk storage.*` field — the AC1 probe `grep -nE '^[[:space:]]+disk[[:space:]]+storage\.' pkg/vaultapi/*.go` must print 0 lines.
 
 3. Implement `FindTaskByName`, `FindGoalByName`, `FindTopicByName` as a live page request that builds the vault-cli domain object from the page content. Add one shared helper per type, e.g.:
    ```go
-   func taskFromPage(ctx context.Context, page *Page) (*domain.Task, error) {
+   func taskFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Task, error) {
        data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
        if err != nil {
            return nil, errors.Wrap(ctx, err, "parse task frontmatter")
        }
-       return domain.NewTask(data, domain.FileMetadata{Name: page.Name, FilePath: page.Path}, domain.Content(page.Content)), nil
+       return domain.NewTask(data, domain.FileMetadata{Name: page.Name, FilePath: filepath.Join(vaultPath, page.Path)}, domain.Content(page.Content)), nil
    }
    ```
+   Call it as `taskFromPage(ctx, s.vaultPath, page)` (and the Goal/Topic equivalents): `FilePath` must stay the **absolute** path the WorkOn launch prompt embeds (`vault-cli pkg/ops/workon.go:289,574`), so join `vaultPath` with the vault-relative `page.Path` — do not pass `page.Path` alone.
    and the `domain.NewGoal`/`domain.NewTopic` equivalents. `storage.ParseFrontmatterMap` returns an error when the page has no frontmatter — this matches the old disk read (`readEntityComponentsFromPath` → `parseToFrontmatterMap` errored the same way), so keep that error path.
-   - Task lookup: when `source != nil`, scan `source.Tasks(s.vault)` for the row whose `Title == name` or `Slugify(Title) == name` or `ID == name`, and read `Page(s.vault, row.Path)`; when no row matches or `source == nil`, read `Page(s.vault, s.tasksDir+"/"+name+".md")` (the old exact-file case). A `NotFoundError` from `Page` is returned as-is (the caller already tolerates a find miss by diffing against an empty map).
+   - Task lookup: when `source != nil`, scan `source.Tasks(s.vault)` for the row whose `Title == name` or `Slugify(Title) == name` or `ID == name`, and read `Page(s.vault, row.Path)`; when no row matches or `source == nil`, read `Page(s.vault, s.tasksDir+"/"+name+".md")` (the old exact-file case). A `NotFoundError` from `Page` must be mapped to vault-cli's `storage.ErrNotFound` before returning (`return nil, errors.Wrapf(ctx, storage.ErrNotFound, "%s", name)`); every other error is returned wrapped. Do NOT return `vaultapi.NotFoundError` as-is: `pkg/fieldwrite`'s clear path passes the finder error through `pageerr.Translate`, which classifies only `storage.ErrNotFound`, so the session-clear route would flip its 404 to a 500. Apply the same mapping in `FindGoalByName`/`FindTopicByName`.
    - Goal lookup: read `Page(s.vault, s.goalsDir+"/"+name+".md")`; on error, if `ResolveSluggedFilename(s.vaultPath, s.goalsDir, name)` resolves a filename, retry `Page(s.vault, s.goalsDir+"/"+resolved+".md")`; return the original error if the retry misses. This preserves the slug fallback the old `FindGoalByName` did.
    - Topic lookup: identical to goal, with `s.topicsDir`.
 
 4. Change each write method's diff read to call the wrapper's own finder instead of the disk store: `prev, _ := s.FindTaskByName(ctx, s.vaultPath, task.Name)` (and the Goal/Topic equivalents). This is the "read each write does to diff the page it is about to change" — it must go through vault-api now. Leave the rest of `WriteTask`/`WriteGoal`/`WriteTopic` (the `changedFields`/`changedBody`/`cleared`/`Approve*`/`Patch*`/`Delete*` logic) byte-for-byte unchanged.
 
-5. Implement `ListTasks`, `ListTasksStrict`, `ListTasksTolerant` and `ListTopics` on the wrappers as stubs that return a clear error, e.g. `errors.Errorf(ctx, "list reads are served from the vault-api source cache, not this storage")`. They exist only to satisfy the `storage.*Storage` interfaces; no non-test caller invokes them (verify with `grep -rnE '\.ListTasks(Strict|Tolerant)?\(|\.ListTopics\(' pkg/ --include='*.go' | grep -v '_test.go'` — the only hits are `pkg/cleanup`'s own interface and `pkg/factory/cleanup.go`'s client, not these stores).
+5. Implement `ListTasks`, `ListTasksStrict`, `ListTasksTolerant` and `ListTopics` as **live reads, not error stubs**. `vault-cli@v0.211.0/pkg/ops/goal_complete.go` calls `taskStorage.ListTasks` (`linkedTaskMembers`, line 269) and `topicStorage.ListTopics` (`cascadeTopics`, line 159) through the interfaces, and `pkg/factory/factory.go:91` wires `GoalComplete` with these stores — a stub makes `complete-goal` return 500 and fails `pkg/mutations/service_test.go:958`. Build each task by reading `Page(s.vault, row.Path)` for every `source.Tasks(s.vault)` row (and each topic from `source.Topics(s.vault)`) so the full frontmatter, including `goal_close_exempt`, reaches the closure gate. When `source == nil`, return an empty list (never panic). `ListTasksStrict` returns the first read error; `ListTasksTolerant`/`ListTasks` skip a failed row and return its name in the warnings slice. Add a `PageReader`+`Source` fake test asserting `ListTasks` returns parsed `*domain.Task` rows (including a `goal_close_exempt: true` row) and `ListTasksTolerant` returns the skipped name.
 
 6. Rewrite the daily-note wrapper in `pkg/vaultapi/dailynote.go`. New constructor:
    ```go
@@ -102,13 +104,14 @@ Read these before making changes.
      ```go
      taskStore := vaultapi.NewTaskStorage(reader, source, writer, vault.Path, vault.GetTasksDir(), vaultAPIName)
      goalStore := vaultapi.NewGoalStorage(reader, writer, vault.Path, vault.GetGoalsDir(), vaultAPIName)
-     topicStore := vaultapi.NewTopicStorage(reader, writer, vault.Path, vault.GetTopicsDir(), vaultAPIName)
+     topicStore := vaultapi.NewTopicStorage(reader, source, writer, vault.Path, vault.GetTopicsDir(), vaultAPIName)
      ```
      `reader` is the `vaultapiread.PageReader` parameter; it satisfies `vaultapi.PageReader` structurally. Keep the 10 vault-cli op constructors (`ops.NewWorkOnOperation(...)` etc.) exactly as they are in this prompt — removing them is the next prompt's job.
    - In `pkg/dailynote/ops.go`, change `Deps`: drop `StorageConfig *storage.Config`; add `Reader vaultapi.PageReader` and `DailyDir string`. Build the store with `vaultapi.NewDailyNoteStorage(deps.Reader, deps.Writer, deps.VaultPath, deps.DailyDir, deps.VaultName)`. In `pkg/factory/factory.go` set `Reader: reader, DailyDir: vault.GetDailyDir()` in the `dailynote.Deps{...}` literal.
 
 8. Update every caller of the changed constructors so the tree compiles, keeping assertions intact:
    - `pkg/vaultapi/storage_internal_test.go` and `pkg/vaultapi/dailynote_internal_test.go`: replace the `stubTaskDisk{...}`/disk-store fakes with a `PageReader` fake that returns the same page content the stub disk returned; pass the new constructor arguments. Keep every existing assertion.
+   - `pkg/vaultapi/storage_slug_internal_test.go` and `pkg/vaultapi/storage_topic_slug_internal_test.go`: replace the `recordingGoalStorage`/`recordingTopicStorage` disk fake passed as the first constructor argument with a `PageReader` fake that serves the temp-dir page (`os.ReadFile(filepath.Join(root, pagePath))`, returning `vaultapi.NotFoundError` on a miss), and pass the new constructor arguments. Keep the slug-fallback assertion (first lookup by slug fails, second by resolved title succeeds).
    - `pkg/mutations/service_test.go`: replace `vaultapi.NewTaskStorage(storage.NewTaskStorage(storageConfig), writer, ...)` (and the Goal/Topic equivalents) with the reader-based constructors, passing the file's existing `diskPageReader{root: vault.Path}` as the reader and the folder names as `tasksDir`/`goalsDir`/`topicsDir`. Replace `storage.NewDailyNoteStorage(storageConfig)` with `vaultapi.NewDailyNoteStorage(diskPageReader{root: vault.Path}, writer, vault.Path, vault.DailyFolder, vault.VaultName)` (add `DailyFolder` to the test `vaultconfig.Vault` literal if absent). Keep every assertion; the vault-cli op constructors in these tests are untouched in this prompt.
    - `pkg/factory/adapter_internal_test.go`: pass a `diskPageReader{vault.Path}` (or equivalent) as the reader to `NewGoalStorage`/`NewTopicStorage`. Keep every assertion.
    - `pkg/factory/ops_test.go` `createOpSet`: pass `diskPageReader{vaultDir}` and a nil source to `CreateOpSet` is already the case for the reader/source params; verify the wrappers inside `CreateOpSet` now build from it (no change needed at the call site beyond what step 7 does).

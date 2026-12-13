@@ -48,7 +48,7 @@ func TestTopicStorageFindTopicByNameFallsBackToTheSlug(t *testing.T) {
 	}
 
 	reader := &recordingTopicPageReader{accept: "A Flag Starts the Work It Names"}
-	topicStorage := NewTopicStorage(reader, nil, vaultPath, topicsDir, "private-personal")
+	topicStorage := NewTopicStorage(reader, nil, nil, vaultPath, topicsDir, "private-personal")
 
 	topic, err := topicStorage.FindTopicByName(
 		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
@@ -80,7 +80,7 @@ func TestTopicStorageFindTopicByNameDoesNotFallBackForAnUnknownSlug(t *testing.T
 	}
 
 	reader := &recordingTopicPageReader{accept: "unreachable"}
-	topicStorage := NewTopicStorage(reader, nil, vaultPath, topicsDir, "private-personal")
+	topicStorage := NewTopicStorage(reader, nil, nil, vaultPath, topicsDir, "private-personal")
 
 	if _, err := topicStorage.FindTopicByName(
 		context.Background(), vaultPath, "no-such-topic",

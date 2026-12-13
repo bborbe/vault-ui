@@ -402,7 +402,7 @@ func NewTopicSetForTest(
 ) ops.EntitySetOperation {
 	return entitywrite.NewTopicSet(
 		vaultapi.NewTopicStorage(
-			adapterPageReader{vault.Path}, w, vault.Path, vault.GetTopicsDir(), "test",
+			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetTopicsDir(), "test",
 		),
 		libtime.NewCurrentDateTime(),
 	)
@@ -423,7 +423,7 @@ func NewTopicClearForTest(
 ) ops.EntityClearOperation {
 	return entitywrite.NewTopicClear(
 		vaultapi.NewTopicStorage(
-			adapterPageReader{vault.Path}, w, vault.Path, vault.GetTopicsDir(), "test",
+			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetTopicsDir(), "test",
 		),
 	)
 }

@@ -277,7 +277,7 @@ func opsFactory(
 			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
-			reader, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
+			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
 		)
 		dailyStore := vaultapi.NewDailyNoteStorage(
 			reader, writer, vault.Path, vault.DailyFolder, vault.VaultName,
@@ -331,7 +331,7 @@ func opsFactoryWithStarter(
 			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
-			reader, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
+			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
 		)
 		dailyStore := vaultapi.NewDailyNoteStorage(
 			reader, writer, vault.Path, vault.DailyFolder, vault.VaultName,

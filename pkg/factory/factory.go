@@ -81,7 +81,7 @@ func CreateOpSet(
 		reader, writer, vault.Path, vault.GetGoalsDir(), vaultAPIName,
 	)
 	topicStore := vaultapi.NewTopicStorage(
-		reader, writer, vault.Path, vault.GetTopicsDir(), vaultAPIName,
+		reader, source, writer, vault.Path, vault.GetTopicsDir(), vaultAPIName,
 	)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
