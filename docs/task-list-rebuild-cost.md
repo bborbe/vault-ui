@@ -511,6 +511,17 @@ synchronous path was added: the store cannot tell a pending-write revision from
 any other, and forcing one synchronously would reintroduce the blocking read this
 design removes.
 
+**Superseded 2026-12-13 — read-your-writes is now immediate.** The read path
+applies the pending overlay to the held rows a warm snapshot serves
+(`Overlay.PendingValues` via `Source.OverlayTaskItem`, called from
+`board.ListTasks` before its filters), so the triggering refetch reflects the
+written flag, assignee, phase, status and claude_session_id at once instead of
+showing the pre-write value; a recorded write also drops a held body through the
+body-cache signal vector (`Source.PendingVersion` folded into
+`taskSnapshotSignals`). The paragraph above describes the contract before that
+change. Row identity and the clock-derived fields the overlay does not carry
+still settle on the publish wake-up.
+
 **Test seam.** The background build is not observable from a read, so
 `taskSnapshotStore.WaitForBuilds` blocks until no key has a build in flight. The
 store's own specs use it after triggering a rebuild and then assert on what the
