@@ -127,6 +127,50 @@ var _ = Describe("Overlay", func() {
 	})
 })
 
+var _ = Describe("Overlay.PendingValues", func() {
+	var (
+		clock   libtime.CurrentDateTime
+		start   time.Time
+		overlay *Overlay
+	)
+	BeforeEach(func() {
+		start = time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		clock = libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(start))
+		overlay = NewOverlay(clock, DefaultPendingTTL)
+	})
+
+	It("lays the pending fields over matching values without consuming the entry", func() {
+		overlay.Record("v", KindTask, "T", PendingFields{
+			Flag: boolPtr(true), Assignee: strPtr("ben"),
+		})
+		// The build path has already overlaid the row, so the passed values match
+		// the pending ones. A consuming read would drop the entry here.
+		got := overlay.PendingValues("v", KindTask, "T", OverlayValues{
+			Flag: true, Assignee: "ben", Status: "next",
+		})
+		Expect(got).To(Equal(OverlayValues{Flag: true, Assignee: "ben", Status: "next"}))
+		before := overlay.Version("v")
+		_ = overlay.PendingValues("v", KindTask, "T", OverlayValues{Flag: true, Assignee: "ben"})
+		Expect(overlay.Len()).To(Equal(1))
+		Expect(overlay.Version("v")).To(Equal(before))
+	})
+
+	It("overlays a value vault-api has not caught up on", func() {
+		overlay.Record("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		Expect(overlay.PendingValues("v", KindTask, "T", OverlayValues{Flag: false}).Flag).To(BeTrue())
+	})
+
+	It("purges an expired entry and bumps the version", func() {
+		overlay.Record("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		before := overlay.Version("v")
+		clock.SetNow(libtime.DateTime(start.Add(DefaultPendingTTL)))
+		Expect(overlay.PendingValues("v", KindTask, "T", OverlayValues{Flag: false}).Flag).To(BeFalse())
+		Expect(overlay.Len()).To(Equal(0))
+		Expect(overlay.Version("v")).To(BeNumerically(">", before))
+	})
+})
+
 var _ = Describe("listOperation with pending writes", func() {
 	It("serves the pending value until vault-api catches up", func() {
 		source := NewSourceFromData(

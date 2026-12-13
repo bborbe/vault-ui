@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -349,6 +350,15 @@ type harness struct {
 	// flaggedStates is the claude-wrapper verdict lookup; nil leaves every
 	// flagged_state null.
 	flaggedStates flaggedstate.Lookup
+	// realOps, when set, backs the board's Ops with the real
+	// vaultapi.NewListOperation over the harness source, so the build path's
+	// TaskListItem overlay runs. The fake list bypasses it.
+	realOps bool
+	// blockedOps, when non-nil, gates the real list operation's Execute so a
+	// spec can hold a snapshot rebuild and prove the body cache invalidated on
+	// the pending version, not on a published rebuild.
+	blockedOps *atomic.Bool
+	releaseOps chan struct{}
 }
 
 func newHarness(entries ...ops.TaskListItem) *harness {
@@ -410,19 +420,98 @@ func pageWithFrontmatter(
 // build (re)constructs the board from the current fakes, so a test can mutate a
 // fake and rebuild.
 func (h *harness) build() {
+	opsDep := board.OpsProvider(fakeOps{list: *h.list, show: *h.show})
+	indexDep := board.IndexRevisions(h.index)
+	if h.realOps {
+		opsDep = realOpsProvider{source: h.source, vault: vault}
+		// The real source folds the pending-write overlay into Revision, so the
+		// snapshot key goes dirty on a recorded write exactly as in production.
+		indexDep = h.source
+		if h.blockedOps != nil {
+			opsDep = blockingOpsProvider{inner: opsDep, blocked: h.blockedOps, release: h.releaseOps}
+		}
+	}
 	h.board = board.New(board.Deps{
 		Vaults:        fakeVaults{vaults: h.vaults},
-		Ops:           fakeOps{list: *h.list, show: *h.show},
+		Ops:           opsDep,
 		Launch:        h.launch,
 		Clock:         libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
 		Signals:       h.signals,
 		Sessions:      h.sessions,
-		Index:         h.index,
+		Index:         indexDep,
 		Source:        h.source,
 		Holds:         h.holds,
 		FlaggedStates: h.flaggedStates,
 		StandDown:     standdown.NewOrder(),
 	})
+}
+
+// realOpsProvider backs the board's Ops with the real vaultapi.NewListOperation
+// over a source, so a spec drives the same build path production uses —
+// TaskListItem's build-time overlay — instead of the fake list, which returns
+// pre-built items and bypasses it.
+type realOpsProvider struct {
+	source *vaultapi.Source
+	vault  board.Vault
+}
+
+func (r realOpsProvider) List(board.Vault) ops.ListOperation {
+	return vaultapi.NewListOperation(r.source, r.vault.VaultName, r.vault.TasksFolder, "", "")
+}
+
+// useRealOps switches the board to the real list operation over its source and
+// rebuilds, so the build path's pending-write overlay actually runs.
+func (h *harness) useRealOps() {
+	h.realOps = true
+	h.build()
+}
+
+// useBlockingOps is useRealOps with the list operation's Execute gated: while
+// blocked is set, a rebuild blocks on release, so a spec can hold a snapshot
+// rebuild and prove the body cache invalidated on the pending version.
+func (h *harness) useBlockingOps(blocked *atomic.Bool, release chan struct{}) {
+	h.realOps = true
+	h.blockedOps = blocked
+	h.releaseOps = release
+	h.build()
+}
+
+// blockingOpsProvider wraps a real OpsProvider and gates Execute on blocked.
+type blockingOpsProvider struct {
+	inner   board.OpsProvider
+	blocked *atomic.Bool
+	release chan struct{}
+}
+
+func (b blockingOpsProvider) List(v board.Vault) ops.ListOperation {
+	return blockingList{inner: b.inner.List(v), blocked: b.blocked, release: b.release}
+}
+
+// blockingList blocks Execute while blocked is set, until release closes or the
+// context ends.
+type blockingList struct {
+	inner   ops.ListOperation
+	blocked *atomic.Bool
+	release chan struct{}
+}
+
+func (b blockingList) Execute(
+	ctx context.Context,
+	vaultPath, vaultName, pagesDir string,
+	statusFilters []string,
+	showAll bool,
+	assigneeFilter, goalFilter string,
+) ([]ops.TaskListItem, error) {
+	if b.blocked.Load() {
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return b.inner.Execute(
+		ctx, vaultPath, vaultName, pagesDir, statusFilters, showAll, assigneeFilter, goalFilter,
+	)
 }
 
 // usePages primes the board's vault-api source from the given pages — the

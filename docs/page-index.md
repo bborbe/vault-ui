@@ -112,23 +112,27 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
   stored bytes: no row walk, no projection and no marshal. A miss is built by the
   existing path and the result is held.
 - **What it is keyed by.** The published-rows signals of the vaults the query
-  selects, plus every query parameter that changes the body, including
-  `upcoming_hours` and `session_live`.
+  selects, each selected vault's pending-write overlay version, plus every query
+  parameter that changes the body, including `upcoming_hours` and `session_live`.
 - **When it is discarded.** A held body is discarded when the published-rows
-  signal of a vault **the query selects** advances. A rebuild that reproduces
-  identical rows leaves the signal — and the held body — alone; a rebuild that
-  changes a rendered row advances the signal and discards the affected queries'
-  bodies. A change in a vault the query does **not** select discards nothing for
-  that query. The bare query selects every configured vault, so a genuine change
-  in any of them discards it, and a change to the configured set discards it too.
+  signal of a vault **the query selects** advances, or when a board write is
+  recorded — the pending-write version moves, so the body is re-rendered through
+  the read path that overlays held rows before any rebuild publishes. A rebuild
+  that reproduces identical rows leaves the signal — and the held body — alone; a
+  rebuild that changes a rendered row advances the signal and discards the
+  affected queries' bodies. A change in a vault the query does **not** select
+  discards nothing for that query. The bare query selects every configured vault,
+  so a genuine change in any of them discards it, and a change to the configured
+  set discards it too.
   The clock crossing the next instant at which `upcoming`, `recently_completed`
   or the recently-completed phase override can change drops the body; that
   instant is derived from the request's clock reading and its upcoming-hours
   window, not from a timer. A discarded body is never served again.
 - **What it does not change.** The decoded JSON is identical to what the board
-  produced before; only how it is served changes. `GET /api/assignees` reads
-  vault-api's assignee endpoint (plus the pending-write overlay) rather than the
-  published rows, and never touches the body cache.
+  produced before, except in the pending-write window, where the read path now
+  overlays the written fields; only how it is served changes. `GET /api/assignees`
+  reads vault-api's assignee endpoint (plus the pending-write overlay) rather than
+  the published rows, and never touches the body cache.
 - **The wire shape.** The gzip form is served with `Content-Encoding: gzip` when
   the request negotiates gzip, and the identity form otherwise. The header
   `Vary: Accept-Encoding` is set on every task-list response, so a shared cache

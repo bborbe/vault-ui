@@ -106,6 +106,26 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 	}
 }
 
+// OverlayTaskItem returns the item with its pending board-write fields laid
+// over it, without consuming the pending entry. It is the read path's
+// counterpart to TaskListItem's build-time overlay: a warm task-list snapshot
+// serves rows built before a write, so the board applies this to them before
+// filtering and rendering. It uses PendingValues, not Apply, because Apply's
+// drop-on-match would consume the entry on a row the build path already
+// overlaid and let the next rebuild republish the pre-write row.
+func OverlayTaskItem(source *Source, vaultName string, item ops.TaskListItem) ops.TaskListItem {
+	v := source.pending.PendingValues(vaultName, KindTask, item.Name, OverlayValues{
+		Flag: item.Flag, Assignee: item.Assignee, Phase: item.Phase, Status: item.Status,
+		ClaudeSessionID: item.ClaudeSessionID,
+	})
+	item.Flag = v.Flag
+	item.Assignee = v.Assignee
+	item.Phase = v.Phase
+	item.Status = v.Status
+	item.ClaudeSessionID = v.ClaudeSessionID
+	return item
+}
+
 // tasks maps the vault's cached tasks onto list items.
 func (l *listOperation) tasks(
 	name string,
