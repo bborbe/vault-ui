@@ -1,6 +1,21 @@
 # Release process
 
-vault-ui releases through the maintainer fleet: `.maintainer.yaml` sets `release.autoRelease: true`, so once a PR merges to `master` with a non-empty `## Unreleased` section, the `github-releaser-agent` rewrites the heading, commits `release vX.Y.Z`, tags and pushes. There is no manual release step and no install step to gate.
+vault-ui releases through the maintainer fleet: `.maintainer.yaml` sets `release.autoRelease: true`, so once a PR merges to `master` with a non-empty `## Unreleased` section, the `github-releaser-agent` rewrites the heading, commits `release vX.Y.Z`, tags and pushes. The tag and the Release object are the bot's; attaching the signed assets is one local step (below).
+
+## Attaching the signed assets — a local step
+
+The Darwin binary is signed with the `bborbe local codesign` certificate from this Mac's login keychain, so that a `brew upgrade --cask` installs bytes whose designated requirement is still `identifier "de.bborbe.vault-ui" and certificate leaf = H"…"` — the thing TCC matches — instead of a `cdhash` that changes with every build. This repo is public, so the signing key is never a GitHub secret and there is no CI release job: `.github/workflows/release.yml` is deleted.
+
+After the bot has published the tag and the Release, on the Mac that holds the key and on the tagged commit:
+
+```bash
+make release         # goreleaser release --clean: signs, uploads assets, pushes the cask
+make release-check   # goreleaser release --snapshot --clean: builds and signs, publishes nothing
+```
+
+`scripts/release.sh` refuses before any build starts when the identity is absent from the login keychain or when `HEAD` is not tagged, so a release can never publish unsigned bytes. It takes both `GITHUB_TOKEN` and `HOMEBREW_TAP_TOKEN` from `gh auth token` — no second credential is stored. Signing happens in `scripts/sign-darwin.sh`, wired as a GoReleaser build hook, so the archive, `checksums.txt` and the cask `sha256` all describe the signed bytes.
+
+The cask's postflight still strips `com.apple.quarantine`: the binary is signed but not notarized (no paid Apple Developer Program membership), so a quarantined copy would otherwise be blocked by Gatekeeper. Re-signing the installed Caskroom copy after install remains forbidden — the signature must come from the artifact.
 
 ## The scenario gate
 
