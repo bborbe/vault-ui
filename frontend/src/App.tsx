@@ -103,6 +103,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
   const [sourceStarting, setSourceStarting] = useState(false);
+  const [unavailableVaults, setUnavailableVaults] = useState<string[]>([]);
   const [connected, setConnected] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -277,6 +278,7 @@ export default function App() {
         if (seq !== loadSeq.current) return;
         setSourceUnavailable(status.unavailable);
         setSourceStarting(Boolean(status.starting));
+        setUnavailableVaults(status.unavailable_vaults ?? []);
       } catch {
         // A failing status endpoint is itself an outage; leave the banner as-is.
       }
@@ -961,6 +963,15 @@ export default function App() {
         data-testid="vault-api-starting"
       >
         vault-api starting — building its index, showing last-known data
+      </div>
+      <div
+        id="vault-api-vault-unavailable"
+        className={`banner${unavailableVaults.length > 0 ? "" : " hidden"}`}
+        data-testid="vault-api-vault-unavailable"
+      >
+        {unavailableVaults.length === 1
+          ? `vault-api cannot read vault "${unavailableVaults[0]}" — its index is unavailable`
+          : `vault-api cannot read vaults ${unavailableVaults.map((name) => `"${name}"`).join(", ")} — their indexes are unavailable`}
       </div>
       <div id="vault-no-source" className={`banner${noSource ? "" : " hidden"}`} data-testid="vault-no-source">
         {unserved.length === 1
