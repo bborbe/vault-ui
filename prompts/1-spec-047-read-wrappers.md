@@ -65,22 +65,23 @@ Read these before making changes.
 
 3. Implement `FindTaskByName`, `FindGoalByName`, `FindTopicByName` as a live page request that builds the vault-cli domain object from the page content. Add one shared helper per type, e.g.:
    ```go
-   func taskFromPage(ctx context.Context, page *Page) (*domain.Task, error) {
+   func taskFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Task, error) {
        data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
        if err != nil {
            return nil, errors.Wrap(ctx, err, "parse task frontmatter")
        }
-       return domain.NewTask(data, domain.FileMetadata{Name: page.Name, FilePath: page.Path}, domain.Content(page.Content)), nil
+       return domain.NewTask(data, domain.FileMetadata{Name: page.Name, FilePath: filepath.Join(vaultPath, page.Path)}, domain.Content(page.Content)), nil
    }
    ```
+   Call it as `taskFromPage(ctx, s.vaultPath, page)` (and the Goal/Topic equivalents): `FilePath` must stay the **absolute** path the WorkOn launch prompt embeds (`vault-cli pkg/ops/workon.go:289,574`), so join `vaultPath` with the vault-relative `page.Path` — do not pass `page.Path` alone.
    and the `domain.NewGoal`/`domain.NewTopic` equivalents. `storage.ParseFrontmatterMap` returns an error when the page has no frontmatter — this matches the old disk read (`readEntityComponentsFromPath` → `parseToFrontmatterMap` errored the same way), so keep that error path.
-   - Task lookup: when `source != nil`, scan `source.Tasks(s.vault)` for the row whose `Title == name` or `Slugify(Title) == name` or `ID == name`, and read `Page(s.vault, row.Path)`; when no row matches or `source == nil`, read `Page(s.vault, s.tasksDir+"/"+name+".md")` (the old exact-file case). A `NotFoundError` from `Page` is returned as-is (the caller already tolerates a find miss by diffing against an empty map).
+   - Task lookup: when `source != nil`, scan `source.Tasks(s.vault)` for the row whose `Title == name` or `Slugify(Title) == name` or `ID == name`, and read `Page(s.vault, row.Path)`; when no row matches or `source == nil`, read `Page(s.vault, s.tasksDir+"/"+name+".md")` (the old exact-file case). A `NotFoundError` from `Page` must be mapped to vault-cli's `storage.ErrNotFound` before returning (`return nil, errors.Wrap(ctx, storage.ErrNotFound, "%s", name)`); every other error is returned wrapped. Do NOT return `vaultapi.NotFoundError` as-is: `pkg/fieldwrite`'s clear path passes the finder error through `pageerr.Translate`, which classifies only `storage.ErrNotFound`, so the session-clear route would flip its 404 to a 500. Apply the same mapping in `FindGoalByName`/`FindTopicByName`.
    - Goal lookup: read `Page(s.vault, s.goalsDir+"/"+name+".md")`; on error, if `ResolveSluggedFilename(s.vaultPath, s.goalsDir, name)` resolves a filename, retry `Page(s.vault, s.goalsDir+"/"+resolved+".md")`; return the original error if the retry misses. This preserves the slug fallback the old `FindGoalByName` did.
    - Topic lookup: identical to goal, with `s.topicsDir`.
 
 4. Change each write method's diff read to call the wrapper's own finder instead of the disk store: `prev, _ := s.FindTaskByName(ctx, s.vaultPath, task.Name)` (and the Goal/Topic equivalents). This is the "read each write does to diff the page it is about to change" — it must go through vault-api now. Leave the rest of `WriteTask`/`WriteGoal`/`WriteTopic` (the `changedFields`/`changedBody`/`cleared`/`Approve*`/`Patch*`/`Delete*` logic) byte-for-byte unchanged.
 
-5. Implement `ListTasks`, `ListTasksStrict`, `ListTasksTolerant` and `ListTopics` on the wrappers as stubs that return a clear error, e.g. `errors.Errorf(ctx, "list reads are served from the vault-api source cache, not this storage")`. They exist only to satisfy the `storage.*Storage` interfaces; no non-test caller invokes them (verify with `grep -rnE '\.ListTasks(Strict|Tolerant)?\(|\.ListTopics\(' pkg/ --include='*.go' | grep -v '_test.go'` — the only hits are `pkg/cleanup`'s own interface and `pkg/factory/cleanup.go`'s client, not these stores).
+5. Implement `ListTasks`, `ListTasksStrict`, `ListTasksTolerant` and `ListTopics` as **live reads, not error stubs**. `vault-cli@v0.211.0/pkg/ops/goal_complete.go` calls `taskStorage.ListTasks` (`linkedTaskMembers`, line 269) and `topicStorage.ListTopics` (`cascadeTopics`, line 159) through the interfaces, and `pkg/factory/factory.go:91` wires `GoalComplete` with these stores — a stub makes `complete-goal` return 500 and fails `pkg/mutations/service_test.go:958`. Build each task by reading `Page(s.vault, row.Path)` for every `source.Tasks(s.vault)` row (and each topic from `source.Topics(s.vault)`) so the full frontmatter, including `goal_close_exempt`, reaches the closure gate. If the per-row read is out of scope for this prompt, keep a working list source for these four methods and move the removal to the next prompt; do not ship an error stub.
 
 6. Rewrite the daily-note wrapper in `pkg/vaultapi/dailynote.go`. New constructor:
    ```go
