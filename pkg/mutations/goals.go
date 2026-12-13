@@ -36,9 +36,19 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 	}
 	set := s.opsForVault(resolved)
 	s.deps.Launch.Begin(vault, goalID, "goal")
+	// Start marks the row `running` before the headless turn blocks, so a request
+	// lost mid-turn still leaves the field the tick reads to reopen the session.
+	// Every error path below clears it again.
+	if err := set.GoalSet.Execute(
+		ctx, resolved.Path, goalID, "running", "true", "", "", "",
+	); err != nil {
+		s.deps.Launch.Finish(vault, goalID)
+		return api.SessionResponse{}, newHTTPError(500, err.Error())
+	}
 	if err := set.GoalSet.Execute(
 		ctx, resolved.Path, goalID, "claude_session_started", sessionStartedMarker(), "", "", "",
 	); err != nil {
+		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
 		s.deps.Launch.Finish(vault, goalID)
 		return api.SessionResponse{}, newHTTPError(500, err.Error())
 	}
@@ -48,6 +58,7 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 	)
 	if workErr != nil {
 		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "claude_session_started")
+		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
 		s.deps.Launch.Finish(vault, goalID)
 		if s.deps.Launch.WasTakenOver(vault, goalID) {
 			return api.SessionResponse{}, newHTTPError(
@@ -62,21 +73,15 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 	if setErr := set.GoalSet.Execute(
 		ctx, resolved.Path, goalID, "claude_session_id", result.SessionID, "", "", "",
 	); setErr != nil {
+		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
 		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
 	}
 	_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "claude_session_started")
 	if result.SessionID == "" {
+		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
 		return api.SessionResponse{}, newHTTPError(
 			500, "vault-cli goal work-on did not start a claude session: no warnings reported",
 		)
-	}
-	// Start sets `running`: the field the tick reads to decide a session should be
-	// alive here, so a crash or a daemon restart reopens this session. The flag is
-	// deliberately untouched.
-	if setErr := set.GoalSet.Execute(
-		ctx, resolved.Path, goalID, "running", "true", "", "", "",
-	); setErr != nil {
-		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
 	}
 	return sessionResponse(resolved, resolved.ClaudeScript, result.SessionID, goal.Name), nil
 }
