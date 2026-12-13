@@ -12,7 +12,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 )
 
-const entityFixture = "---\nstatus: in_progress\nassignee: bborbe\n" +
+const entityFixture = "---\nstatus: in_progress\nphase: execution\nassignee: bborbe\n" +
 	"claude_session_id: 3f2a1c4e-0000-4000-8000-00000000abcd\n" +
 	"claude_session_started: 2026-12-12T12:00:00Z\n---\n"
 
@@ -70,6 +70,7 @@ func assertEntityFields(
 	}
 	for key, want := range map[string]string{
 		"status":            "in_progress",
+		"phase":             "execution",
 		"assignee":          "bborbe",
 		"claude_session_id": "3f2a1c4e-0000-4000-8000-00000000abcd",
 	} {
