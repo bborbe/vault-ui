@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.1
 
 - fix: **a Start that dies mid-turn no longer leaves the row unmarked, so the tick reopens the session it should.** `RunTask`, `RunGoal` and `RunTopic` wrote `running: true` only after the headless work-on turn returned, on the request context — a client whose connection dropped during the ~6-minute turn cancelled that write, leaving no `running` behind and the row un-runnable. The write now lands immediately after the launch registry records the in-flight launch and before the turn blocks, and every error path that follows (failed launch marker, failed work-on, failed `claude_session_id` write, missing session id) clears it again, so a failed Start leaves no field behind. The duplicate tail write is gone: the field is written once, in one place. Change set: `pkg/mutations/{tasks,goals,topics}.go`, `pkg/mutations/service_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`.
 
