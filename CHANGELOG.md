@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.153.0
 
 - feat: **the board's three single-row reads answer from vault-api instead of a local file read.** `Show`, `GoalShow` and `TopicShow` were vault-cli operations reading the page in-process; they are now `pkg/vaultapiread` operations over the vault-api page client. A task already in the source cache costs no HTTP, a cache miss falls back to one by-name page request, and a goal/topic read resolves the route's slug against the cache before parsing `claude_session_id` / `claude_session_started` out of the page's raw content. A missing page still answers 404 through `pageerr.ErrNotFound`, and the task read normalizes the legacy `todo` status to `next`, which the approval's promotion depends on. `pkg/factory/show_adapter.go` is gone - the adapter maps the client's not-found itself. Change set: `pkg/vaultapiread/`, `pkg/factory/{factory,mutations,api,cleanup}.go`, `pkg/factory/show_adapter.go` (deleted), their tests, `CHANGELOG.md`. Task: a85f5bc7-0ab6-4182-8b57-eb78490c39e1
 
