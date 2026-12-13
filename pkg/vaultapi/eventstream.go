@@ -52,6 +52,11 @@ const (
 	// initialBackoff is the first reconnect delay; it doubles to maxBackoff.
 	initialBackoff = time.Second
 	maxBackoff     = 30 * time.Second
+	// readinessInterval is how often the board re-reads vault-api's readiness, so
+	// a vault whose index stopped building is named on the board and cleared
+	// again when it recovers. It is independent of the row stream: a denied scan
+	// pushes no row, so nothing else would ever surface it.
+	readinessInterval = 10 * time.Second
 )
 
 // EventPublisher publishes one typed SSE event by name.
@@ -134,7 +139,9 @@ func (e *EventStream) Run(ctx context.Context) error {
 	// Retry a failed full load while the stream stays connected. Without this,
 	// only a stream drop re-runs the load, so a transient failure (a timed-out
 	// post-write Refresh, say) leaves the banner up until the stream reconnects.
-	return run.CancelOnFirstFinish(ctx, e.reconnectLoop, e.retryFailedLoad)
+	// The readiness loop runs alongside both so a vault whose index stopped
+	// building is named without waiting for a row event.
+	return run.CancelOnFirstFinish(ctx, e.reconnectLoop, e.retryFailedLoad, e.watchReadiness)
 }
 
 // reconnectLoop reopens the event stream from the last applied sequence with a
@@ -202,6 +209,41 @@ func (e *EventStream) retryFailedLoad(ctx context.Context) error {
 		// Same untyped wake-up the initial load publishes, so open browsers
 		// re-read the now-loaded cache.
 		e.publish("board", []byte("{}"))
+	}
+}
+
+// watchReadiness re-reads vault-api's readiness on a fixed interval for ctx's
+// lifetime. A change in the set of attached vaults with no built index wakes the
+// open boards, so the "cannot read this vault" banner appears and clears without
+// waiting for a row event — a denied scan pushes no row. It reads once before
+// the first tick, so a board started while a vault is already down shows the
+// banner immediately.
+func (e *EventStream) watchReadiness(ctx context.Context) error {
+	ticker := time.NewTicker(readinessInterval)
+	defer ticker.Stop()
+	// lastFailure suppresses the repeat: a vault-api outage already logs its
+	// stream reconnects, and the same readiness error every 10 s would bury them.
+	var lastFailure string
+	for {
+		changed, err := e.source.RefreshReadiness(ctx)
+		if err != nil {
+			if err.Error() != lastFailure {
+				glog.Warningf("vault-api readiness: %v", err)
+				lastFailure = err.Error()
+			} else {
+				glog.V(2).Infof("vault-api readiness: %v", err)
+			}
+		} else {
+			lastFailure = ""
+			if changed {
+				e.publish("board", []byte("{}"))
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
 	}
 }
 

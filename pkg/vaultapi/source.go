@@ -38,7 +38,11 @@ import (
 // reads already take.
 type Source struct {
 	client Client
-	clock  libtime.CurrentDateTimeGetter
+	// readiness reads vault-api's /readiness. It is optional and nil for a
+	// list-only client (every fake in tests), which leaves the per-vault
+	// readiness signal empty rather than failing.
+	readiness ReadinessClient
+	clock     libtime.CurrentDateTimeGetter
 
 	// completedLookback is the completed-status window the poll requests. It
 	// mirrors board.LookbackHours: the board only renders a completed task that
@@ -70,6 +74,11 @@ type Source struct {
 	unavailable bool
 	starting    bool
 	streamDown  bool
+	// unavailableVaults is the last readiness read's `unavailable_vaults`: the
+	// attached vaults whose index has not built. Such a vault serves no rows,
+	// which reads exactly like a vault with nothing in it, so the board names it
+	// instead of staying silent.
+	unavailableVaults []string
 
 	// pending lays board writes vault-api has not reflected yet over the
 	// cached rows the list path serves.
@@ -80,13 +89,20 @@ type Source struct {
 // load and resyncs fill it. clock supplies the `now` the completed-status
 // lookback is measured from.
 func NewSource(client Client, clock libtime.CurrentDateTimeGetter) *Source {
-	return &Source{
+	s := &Source{
 		client:            client,
 		clock:             clock,
 		completedLookback: 8 * time.Hour,
 		revisions:         map[string]*vaultRevision{},
 		pending:           NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
 	}
+	// The readiness read is optional. Every list-only fake in tests implements
+	// Client and nothing else, and a Source without a readiness client simply
+	// carries no per-vault readiness signal. Production's client implements both.
+	if readinessClient, ok := client.(ReadinessClient); ok {
+		s.readiness = readinessClient
+	}
+	return s
 }
 
 // NewSourceFromData returns a Source primed with fixed data and a non-zero
@@ -460,6 +476,37 @@ func (s *Source) Starting() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.unavailable && s.starting
+}
+
+// RefreshReadiness reads vault-api's readiness and stores the attached vaults
+// whose index has not built. It reports whether the set changed, so the caller
+// can wake an open board only when there is something new to show. A failed read
+// keeps the previous set: readiness is advisory while the lists still load, and
+// blanking it would hide a vault that is still down.
+func (s *Source) RefreshReadiness(ctx context.Context) (bool, error) {
+	if s.readiness == nil {
+		return false, nil
+	}
+	readiness, err := s.readiness.Readiness(ctx)
+	if err != nil {
+		return false, errors.Wrap(ctx, err, "read readiness")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.Equal(s.unavailableVaults, readiness.UnavailableVaults) {
+		return false, nil
+	}
+	s.unavailableVaults = slices.Clone(readiness.UnavailableVaults)
+	return true, nil
+}
+
+// UnavailableVaults returns the attached vaults the last readiness read named as
+// having no built index. Nil means "no claim" — no readiness read has landed, or
+// the server predates the field — and must not read as "every vault is fine".
+func (s *Source) UnavailableVaults() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.unavailableVaults)
 }
 
 // setStreamDown records whether the event stream is currently disconnected.

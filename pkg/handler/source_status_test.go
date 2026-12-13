@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package handler_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/bborbe/vault-ui/pkg/handler"
+)
+
+// sourceStatusBody is the GET /api/source-status response as the frontend reads it.
+type sourceStatusBody struct {
+	Unavailable       bool     `json:"unavailable"`
+	Starting          bool     `json:"starting"`
+	UnavailableVaults []string `json:"unavailable_vaults"`
+}
+
+func readSourceStatus(b *fakeBoard) sourceStatusBody {
+	resp := httptest.NewRecorder()
+	handler.NewSourceStatusHandler(b).ServeHTTP(
+		resp,
+		httptest.NewRequest(http.MethodGet, "/api/source-status", nil),
+	)
+	ExpectWithOffset(1, resp.Code).To(Equal(http.StatusOK))
+	var body sourceStatusBody
+	ExpectWithOffset(1, json.Unmarshal(resp.Body.Bytes(), &body)).To(Succeed())
+	return body
+}
+
+var _ = Describe("Source status", func() {
+	It("names the vaults vault-api cannot index", func() {
+		body := readSourceStatus(&fakeBoard{unavailableVaults: []string{"seibert-personal"}})
+		Expect(body.Unavailable).To(BeFalse())
+		Expect(body.UnavailableVaults).To(Equal([]string{"seibert-personal"}))
+	})
+
+	It("reports an empty array, never null, when every vault is readable", func() {
+		body := readSourceStatus(&fakeBoard{})
+		Expect(body.UnavailableVaults).NotTo(BeNil())
+		Expect(body.UnavailableVaults).To(BeEmpty())
+	})
+})

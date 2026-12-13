@@ -120,6 +120,9 @@ func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/goals", "/api/v1/topics":
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"items":[]}`)
+	case "/readiness":
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ready":true}`)
 	default:
 		http.NotFound(w, r)
 	}
@@ -396,8 +399,10 @@ var _ = Describe("EventStream", func() {
 		fixture := newStreamFixture(srv)
 		defer fixture.stop()
 
-		// seq, two task queries, goals, topics, then the stream.
-		Eventually(srv.requestPaths, 2*time.Second).Should(HaveLen(6))
+		// seq, two task queries, goals, topics, then the stream — plus the
+		// readiness read the board's per-vault banner needs. The readiness loop
+		// repeats, so the sequence is asserted by position, not by a total.
+		Eventually(srv.requestPaths, 2*time.Second).Should(ContainElement("/readiness"))
 		paths := srv.requestPaths()
 		Expect(paths[0]).To(Equal(eventsSeqPath))
 		taskIdx := indexOfPath(paths, "/api/v1/tasks")

@@ -170,6 +170,9 @@ type Board interface {
 	// SourceStarting reports whether the source is unavailable only because
 	// vault-api is still building its first index.
 	SourceStarting() bool
+	// SourceUnavailableVaults names the attached vaults vault-api reports as
+	// having no built index. The board keeps serving; the frontend names them.
+	SourceUnavailableVaults() []string
 }
 
 // SourceUnavailable reports the vault-api source's reachability.
@@ -186,6 +189,14 @@ func (b *board) SourceStarting() bool {
 		return false
 	}
 	return b.source.Starting()
+}
+
+// SourceUnavailableVaults names the attached vaults vault-api cannot index.
+func (b *board) SourceUnavailableVaults() []string {
+	if b.source == nil {
+		return nil
+	}
+	return b.source.UnavailableVaults()
 }
 
 type board struct {
