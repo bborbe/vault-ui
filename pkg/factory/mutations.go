@@ -21,6 +21,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
@@ -55,9 +56,10 @@ func vaultCLIConfig(vault vaultconfig.Vault) *config.Vault {
 }
 
 // mutationOpsFactory builds a vault-cli op set for one resolved vault, wiring
-// the session starter and resumer from the vault's claude script.
-func mutationOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
-	return vaultOpsFactory(vault)
+// the session starter and resumer from the vault's claude script. The three
+// single-row reads go through the source's own vault-api client.
+func mutationOpsFactory(vault vaultconfig.Vault, source *vaultapi.Source) vaultui.OpSet {
+	return vaultOpsFactory(vault, source.Client(), source)
 }
 
 // apiVaultName is the vault's identity at vault-api, which a write names so the
@@ -73,7 +75,11 @@ func apiVaultName(vault vaultconfig.Vault) string {
 }
 
 // vaultOpsFactory builds the op set for one resolved vault.
-func vaultOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
+func vaultOpsFactory(
+	vault vaultconfig.Vault,
+	reader vaultapiread.PageReader,
+	source *vaultapi.Source,
+) vaultui.OpSet {
 	cliVault := vaultCLIConfig(vault)
 	locker := ops.NewSessionLocker()
 	starter := ops.NewClaudeSessionStarter(vault.ClaudeScript, locker)
@@ -96,6 +102,8 @@ func vaultOpsFactory(vault vaultconfig.Vault) vaultui.OpSet {
 		uuid.NewString,
 		launcherFactory,
 		defaultWriter(),
+		reader,
+		source,
 	)
 }
 
@@ -117,11 +125,12 @@ func CreateMutationService(
 	writeQueue mutations.WriteQueue,
 	refresher mutations.Refresher,
 	pending mutations.PendingRecorder,
+	source *vaultapi.Source,
 ) mutations.Service {
 	return mutations.New(mutations.Deps{
 		Config: &mutationConfigProvider{loader: loader, configPath: configPath},
 		Ops: func(vault vaultconfig.Vault) vaultui.OpSet {
-			return mutationOpsFactory(vault)
+			return mutationOpsFactory(vault, source)
 		},
 		Launch:     launches,
 		Locks:      locks,

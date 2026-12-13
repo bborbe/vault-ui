@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **the board's three single-row reads answer from vault-api instead of a local file read.** `Show`, `GoalShow` and `TopicShow` were vault-cli operations reading the page in-process; they are now `pkg/vaultapiread` operations over the vault-api page client. A task already in the source cache costs no HTTP, a cache miss falls back to one by-name page request, and a goal/topic read resolves the route's slug against the cache before parsing `claude_session_id` / `claude_session_started` out of the page's raw content. A missing page still answers 404 through `pageerr.ErrNotFound`, and the task read normalizes the legacy `todo` status to `next`, which the approval's promotion depends on. `pkg/factory/show_adapter.go` is gone - the adapter maps the client's not-found itself. Change set: `pkg/vaultapiread/`, `pkg/factory/{factory,mutations,api,cleanup}.go`, `pkg/factory/show_adapter.go` (deleted), their tests, `CHANGELOG.md`. Task: a85f5bc7-0ab6-4182-8b57-eb78490c39e1
+
 ## v0.152.5
 
 - fix: **the board's daily-note read path resolves the vault's configured `daily_dir` instead of the vault-cli default `Daily Notes`, so a work-on reads and writes the same page.** `pkg/factory/vaultCLIConfig` built the `config.Vault` the op set is constructed from without `DailyDir`, so `storage.NewConfigFromVault` → `GetDailyDir()` fell back to `Daily Notes` while the daily-note *write* goes to vault-api, which resolves its own `DAILY_DIR` (`60 Periodic Notes/Daily` on the live vault) — one operation with two directories. A work-on on a line that already exists in the configured page therefore found nothing there and appended a duplicate instead of flipping it. `vaultconfig.Vault` now carries `DailyFolder`, filled from `cliVault.GetDailyDir()` (mirroring `GoalsFolder`), and `vaultCLIConfig` sets `DailyDir` from it; a vault that declares no `daily_dir` still resolves to `Daily Notes`, unchanged. Change set: `pkg/vaultconfig/vaultconfig.go`, `pkg/factory/mutations.go`, `pkg/factory/mutations_internal_test.go`, `CHANGELOG.md`. Task: fbc73c07-0e10-4769-a96a-73056df15c60
