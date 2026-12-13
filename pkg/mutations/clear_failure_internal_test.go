@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault-ui/pkg/pageerr"
 )
 
 func TestClearFailureKeepsNotFoundForAMissingTask(t *testing.T) {
 	httpErr, ok := clearFailure(
-		errors.Wrap(context.Background(), storage.ErrNotFound, "clear"), "Some Task",
+		errors.Wrap(context.Background(), pageerr.ErrNotFound, "clear"), "Some Task",
 	).(*HTTPError)
 	if !ok {
 		t.Fatal("want an HTTPError")

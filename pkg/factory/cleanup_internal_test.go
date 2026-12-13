@@ -35,6 +35,10 @@ func (c *listClient) ListTopics(_ context.Context) ([]vaultapi.Topic, error) {
 	return c.topics, nil
 }
 
+func (c *listClient) Page(_ context.Context, _, _ string) (*vaultapi.Page, error) {
+	return nil, vaultapi.NotFoundError{Message: "not found"}
+}
+
 var _ cleanupLister = &listClient{}
 
 var _ = Describe("cleanup ops through vault-api", func() {

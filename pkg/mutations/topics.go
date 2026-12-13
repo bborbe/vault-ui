@@ -207,6 +207,9 @@ func (s *service) UpdateTopicStatus(
 	if !ok {
 		return api.StatusUpdateResponse{}, newHTTPError(400, unknownVault(vault))
 	}
+	if guard := s.requireTopic(ctx, resolved, topicID); guard != nil {
+		return api.StatusUpdateResponse{}, guard
+	}
 	write := func(ctx context.Context) error {
 		if setErr := s.opsForVault(resolved).TopicSet.Execute(
 			ctx, resolved.Path, topicID, "status", req.Status, reason, gate, "",
@@ -243,6 +246,9 @@ func (s *service) ExecuteTopicCommand(
 	}
 	if !ok {
 		return api.TopicCommandResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	if guard := s.requireTopic(ctx, resolved, topicID); guard != nil {
+		return api.TopicCommandResponse{}, guard
 	}
 	set := s.opsForVault(resolved)
 	var runErr error
@@ -284,6 +290,9 @@ func (s *service) AssignTopicToMe(
 	if !ok {
 		return api.AssignResponse{}, newHTTPError(404, unknownVault(vault))
 	}
+	if guard := s.requireTopic(ctx, resolved, topicID); guard != nil {
+		return api.AssignResponse{}, guard
+	}
 	assignee := cfg.CurrentUser
 	write := func(ctx context.Context) error {
 		if setErr := s.opsForVault(resolved).TopicSet.Execute(
@@ -319,6 +328,9 @@ func (s *service) ClearTopicSession(
 	}
 	if !ok {
 		return api.SessionClearResponse{}, newHTTPError(400, unknownVault(vault))
+	}
+	if guard := s.requireTopic(ctx, resolved, topicID); guard != nil {
+		return api.SessionClearResponse{}, guard
 	}
 	write := func(ctx context.Context) error {
 		set := s.opsForVault(resolved)

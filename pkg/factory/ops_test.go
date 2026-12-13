@@ -8,6 +8,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -22,6 +23,7 @@ import (
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/factory"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 const (
@@ -115,7 +117,25 @@ func createOpSet(vaultDir string) vaultui.OpSet {
 			return starter, resumer
 		},
 		newDiskWriter(vault),
+		diskPageReader{vaultDir},
+		nil,
 	)
+}
+
+// diskPageReader serves vault-api Page reads from the temp vault's files so a
+// test can keep asserting read behaviour without a live service.
+type diskPageReader struct{ root string }
+
+func (r diskPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.Page, error) {
+	data, err := os.ReadFile(filepath.Join(r.root, pagePath))
+	if err != nil {
+		return nil, vaultapi.NotFoundError{Message: err.Error()}
+	}
+	return &vaultapi.Page{
+		Path:    pagePath,
+		Name:    strings.TrimSuffix(path.Base(pagePath), ".md"),
+		Content: string(data),
+	}, nil
 }
 
 // listOperation builds the vault-cli list operation over the fixture vault's
@@ -207,6 +227,109 @@ func (d *diskWriter) PatchTopic(ctx context.Context, vault, id string, fields ma
 
 func (d *diskWriter) ApproveTopic(ctx context.Context, vault, id, approvedBy string) error {
 	return d.PatchTopic(ctx, vault, id, map[string]any{"approved_by": approvedBy, "phase": "planning"})
+}
+
+// WriteDailyNote applies the route's one-entry splice to the temp vault's daily
+// note, so a spec driving WorkOn/Defer/Complete sees the page vault-api would
+// have written.
+func (d *diskWriter) WriteDailyNote(
+	ctx context.Context, _, date, section, entry string, remove bool,
+) (vaultapi.DailyNoteAction, error) {
+	path := filepath.Join(d.vault.Path, d.vault.GetDailyDir(), date+".md")
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	content := string(raw)
+	updated := applyDailyNoteWrite(content, section, entry, remove)
+	if updated == content {
+		return vaultapi.DailyNoteUnchanged, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
+		return "", err
+	}
+	return vaultapi.DailyNoteAppended, nil
+}
+
+// applyDailyNoteWrite mirrors vault-api's spliceDailyNote: the window is the
+// named section when it exists and the whole page otherwise, identity is the
+// entry's leading wikilink, and an absent page is the entry alone.
+func applyDailyNoteWrite(content, section, entry string, remove bool) string {
+	if content == "" {
+		if remove {
+			return content
+		}
+		return entry + "\n"
+	}
+	lines := strings.Split(content, "\n")
+	name := strings.ToLower(strings.TrimSpace(section))
+	start := -1
+	for i, line := range lines {
+		low := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(low, "## "+name) || strings.HasPrefix(low, "### "+name) {
+			start = i
+			break
+		}
+	}
+	from, to := 0, len(lines)
+	if start >= 0 {
+		from, to = start+1, len(lines)
+		for i := start + 1; i < len(lines); i++ {
+			if strings.HasPrefix(strings.TrimSpace(lines[i]), "##") {
+				to = i
+				break
+			}
+		}
+	}
+	target := dailyNoteWikilinkTarget(entry)
+	own := func(line string) bool {
+		return target != "" && strings.Contains(line, "[["+target+"]]")
+	}
+	if remove {
+		kept := make([]string, 0, len(lines))
+		removed := false
+		for i, line := range lines {
+			if i >= from && i < to && own(line) {
+				removed = true
+				continue
+			}
+			kept = append(kept, line)
+		}
+		if !removed {
+			return content
+		}
+		return strings.Join(kept, "\n")
+	}
+	for i := from; i < to; i++ {
+		if own(lines[i]) {
+			out := append([]string{}, lines...)
+			out[i] = entry
+			return strings.Join(out, "\n")
+		}
+	}
+	if start < 0 {
+		return strings.TrimRight(content, "\n") + "\n" + entry + "\n"
+	}
+	out := append([]string{}, lines[:to]...)
+	out = append(out, entry)
+	out = append(out, lines[to:]...)
+	return strings.Join(out, "\n")
+}
+
+func dailyNoteWikilinkTarget(entry string) string {
+	opening := strings.Index(entry, "[[")
+	if opening < 0 {
+		return ""
+	}
+	rest := entry[opening+2:]
+	closing := strings.Index(rest, "]]")
+	if closing < 0 {
+		return ""
+	}
+	return rest[:closing]
 }
 
 func (d *diskWriter) DeleteTopicField(ctx context.Context, vault, id, key string) error {
@@ -373,6 +496,8 @@ var _ = Describe("CreateOpSet", func() {
 					return starter, resumer
 				},
 				newDiskWriter(vault),
+				diskPageReader{vaultDir},
+				nil,
 			)
 
 			result, err := set.WorkOn.Execute(
@@ -468,6 +593,45 @@ var _ = Describe("CreateOpSet", func() {
 				ctx, vaultDir, "Topic A", "assignee",
 			)).To(Succeed())
 			Expect(frontmatterValue(vaultDir, topicFile, "assignee")).To(BeEmpty())
+		})
+	})
+
+	Context("approve verbs", func() {
+		It("approves a todo task and writes the owner resolved from currentUser", func() {
+			vaultDir := tempVault()
+			writeFile(vaultDir, "Tasks/Inbox Task.md",
+				"---\nstatus: next\nphase: todo\npage_type: task\n---\n# Inbox Task\n")
+			set := createOpSet(vaultDir)
+
+			_, err := set.Approve.Execute(
+				ctx, vaultDir, "Inbox Task", "test", "operator", "", "bborbe",
+			)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(frontmatterValue(vaultDir, "Tasks/Inbox Task.md", "approved_by")).
+				To(Equal("operator"))
+			Expect(frontmatterValue(vaultDir, "Tasks/Inbox Task.md", "phase")).
+				To(Equal("planning"))
+			// vault-api's approve route writes only the approver when the row is
+			// unowned, so the owner resolved from currentUser is the adapter's
+			// own follow-up write.
+			Expect(frontmatterValue(vaultDir, "Tasks/Inbox Task.md", "assignee")).
+				To(Equal("bborbe"))
+		})
+
+		It("refuses an unowned task before writing anything", func() {
+			vaultDir := tempVault()
+			writeFile(vaultDir, "Tasks/Inbox Task.md",
+				"---\nstatus: next\nphase: todo\npage_type: task\n---\n# Inbox Task\n")
+			set := createOpSet(vaultDir)
+			before := snapshotVault(vaultDir)
+
+			_, err := set.Approve.Execute(
+				ctx, vaultDir, "Inbox Task", "test", "operator", "", "",
+			)
+
+			Expect(err).To(HaveOccurred())
+			Expect(snapshotVault(vaultDir)).To(Equal(before))
 		})
 	})
 

@@ -37,6 +37,7 @@ type Vault struct {
 	Path              string
 	TasksFolder       string
 	GoalsFolder       string
+	DailyFolder       string
 	VaultName         string
 	ClaudeScript      string
 	VaultCLIPath      string
@@ -83,6 +84,7 @@ func BuildVaultConfig(name string, cliVault *config.Vault, vaultName, vaultCLIPa
 		Path:              cliVault.Path,
 		TasksFolder:       cliVault.TasksDir,
 		GoalsFolder:       cliVault.GetGoalsDir(),
+		DailyFolder:       cliVault.GetDailyDir(),
 		VaultName:         vaultName,
 		ClaudeScript:      claudeScript,
 		VaultCLIPath:      vaultCLIPath,

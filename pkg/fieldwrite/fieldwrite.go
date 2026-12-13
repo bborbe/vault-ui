@@ -38,6 +38,8 @@ import (
 
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/storage"
+
+	"github.com/bborbe/vault-ui/pkg/pageerr"
 )
 
 // SetOperation sets one frontmatter field on a task.
@@ -197,7 +199,7 @@ func (o *clearOperation) Execute(
 ) error {
 	task, err := o.taskStorage.FindTaskByName(ctx, vaultPath, taskName)
 	if err != nil {
-		return errors.Wrap(ctx, err, "find task")
+		return pageerr.Translate(ctx, err)
 	}
 
 	task.ClearField(key)

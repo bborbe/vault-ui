@@ -18,8 +18,8 @@ func TestSlugifyMatchesTheBoardsGoalIds(t *testing.T) {
 		"2026 futures and Options":                                               "2026-futures-and-options",
 	}
 	for title, want := range cases {
-		if got := slugify(title); got != want {
-			t.Fatalf("slugify(%q) = %q, want %q", title, got, want)
+		if got := Slugify(title); got != want {
+			t.Fatalf("Slugify(%q) = %q, want %q", title, got, want)
 		}
 	}
 }
@@ -35,7 +35,7 @@ func TestResolveSluggedFilenameFindsTheTitleNamedFile(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	name, ok := resolveSluggedFilename(dir, "24 Goals", "a-flag-starts-the-work-it-names")
+	name, ok := ResolveSluggedFilename(dir, "24 Goals", "a-flag-starts-the-work-it-names")
 	if !ok {
 		t.Fatal("want the slug to resolve to the title-named file")
 	}
@@ -43,7 +43,7 @@ func TestResolveSluggedFilenameFindsTheTitleNamedFile(t *testing.T) {
 		t.Fatalf("resolved %q", name)
 	}
 
-	if _, ok := resolveSluggedFilename(dir, "24 Goals", "no-such-goal"); ok {
+	if _, ok := ResolveSluggedFilename(dir, "24 Goals", "no-such-goal"); ok {
 		t.Fatal("an unknown slug must not resolve")
 	}
 }

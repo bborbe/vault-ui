@@ -44,13 +44,17 @@ The checks that stay on the request path are the ones whose bodies are part of
 the API contract: request validation (missing vault, malformed body, an
 out-of-enum status and a malformed `answers` entry answer the 422 shape), an
 unknown vault, a dash-prefixed id, a missing close-out reason, an
-unset current user, and the three pre-write reads — assign-to-me's
+unset current user, and the four pre-write reads — assign-to-me's
 task-existence check (404), set-session's different-session overwrite check
-(409), and the phase route's owner check for the todo → planning move together
+(409), the phase route's owner check for the todo → planning move together
 with its refusal of answers that move cannot record (400, so an operator who is
 about to approve an ownerless task, or to send answers any other move would
 discard, is told before the request is accepted rather than through an
-asynchronous `write_failed` frame). Everything else — the vault-cli write and
+asynchronous `write_failed` frame), and the flag route's phase check (409, so a
+task flag write — which composes a `next → in_progress` promotion — on a row
+whose phase is still todo, or has no phase at all, is refused with
+`approval_required` and the approve route before the request is accepted).
+Everything else — the vault-cli write and
 the post-write side-effects — moves to the consumer.
 
 ## Frame timing
@@ -89,8 +93,17 @@ wake-ups. Its fields are:
   error.
 
 The file keeps its previous value, so the next read returns it; a partial write
-is picked up by the watcher on its own. There is no retry — the operator acts
-again.
+is picked up by the watcher on its own.
+
+A **transient** failure is retried: the queue gives one write three attempts with
+a 1 s / 2 s backoff, so a single slow answer from vault-api no longer costs the
+operator the click. What counts as transient is narrow today — a request that
+timed out, or one whose answer never arrived. A **refusal** is never retried:
+vault-api answered, and repeating the request cannot change its decision.
+
+The `write_failed` frame is published once, after the last attempt. A write that
+retried and then succeeded publishes nothing: a per-attempt frame would show a
+refusal that the retry contradicted.
 
 ## Board overlay
 

@@ -108,6 +108,16 @@ func (w *recordingWriter) SyncFromLocal(kind, name string) {
 	w.cache[kind+"/"+name] = w.readDisk(context.Background(), kind, name)
 }
 
+// WriteDailyNote satisfies vaultapi.Writer. This suite drives the board's
+// task/goal/topic writes; a daily-note write is recorded as a no-op so a spec
+// that reaches one still observes the call count without inventing a splice the
+// route owns.
+func (w *recordingWriter) WriteDailyNote(
+	_ context.Context, _, _, _, _ string, _ bool,
+) (vaultapi.DailyNoteAction, error) {
+	return vaultapi.DailyNoteUnchanged, nil
+}
+
 func (w *recordingWriter) PatchTask(ctx context.Context, vault, id string, fields map[string]any) error {
 	return w.patch(ctx, "task", id, fields)
 }

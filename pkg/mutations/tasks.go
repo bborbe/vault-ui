@@ -12,12 +12,12 @@ import (
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/launcher"
+	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
 	"github.com/bborbe/vault-ui/pkg/terminate"
@@ -30,7 +30,7 @@ import (
 // distinction is what makes a failed clear diagnosable — a blanket 404 hid every
 // cause behind "Task not found".
 func clearFailure(err error, taskID string) error {
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, pageerr.ErrNotFound) {
 		return newHTTPError(404, taskNotFound(taskID))
 	}
 	return newHTTPError(500, err.Error())
@@ -738,6 +738,16 @@ func (s *service) UpdateFlag(
 	if !ok {
 		return api.FlagUpdateResponse{}, newHTTPError(404, unknownVault(vault))
 	}
+	switch kind {
+	case "goal":
+		if guard := s.requireGoal(ctx, resolved, itemID); guard != nil {
+			return api.FlagUpdateResponse{}, guard
+		}
+	case "topic":
+		if guard := s.requireTopic(ctx, resolved, itemID); guard != nil {
+			return api.FlagUpdateResponse{}, guard
+		}
+	}
 	target, ok := s.flagTarget(resolved, kind, itemID)
 	if !ok {
 		return api.FlagUpdateResponse{}, newHTTPError(400, "unknown kind: "+kind)
@@ -745,6 +755,11 @@ func (s *service) UpdateFlag(
 	flag := true
 	if req.Flag != nil {
 		flag = *req.Flag
+	}
+	if kind == "task" && flag && !selftestSkipFlagWrite() {
+		if guard := s.flagPhaseGuard(ctx, resolved, itemID); guard != nil {
+			return api.FlagUpdateResponse{}, guard
+		}
 	}
 	write := func(ctx context.Context) error {
 		if flag && !selftestSkipFlagWrite() {

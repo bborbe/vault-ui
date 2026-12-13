@@ -171,6 +171,16 @@ func (s *service) UpdatePhase(
 	default:
 		return api.PhaseUpdateResponse{}, newHTTPError(400, "unknown kind: "+kind)
 	}
+	switch kind {
+	case "goal":
+		if guard := s.requireGoal(ctx, resolved, itemID); guard != nil {
+			return api.PhaseUpdateResponse{}, guard
+		}
+	case "topic":
+		if guard := s.requireTopic(ctx, resolved, itemID); guard != nil {
+			return api.PhaseUpdateResponse{}, guard
+		}
+	}
 	target, ok := s.phaseTargetFor(resolved, kind, itemID)
 	if !ok {
 		return api.PhaseUpdateResponse{}, newHTTPError(400, "unknown kind: "+kind)
