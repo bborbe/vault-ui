@@ -89,8 +89,27 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	if launcherErr != nil {
 		return api.SessionResponse{}, launcherErr
 	}
+	// Set `running` FIRST — before the approval, the started marker, the work-on
+	// and its daily-note flip. It is the last durable commitment of a work-on,
+	// but it must be the first WRITE: the earlier ordering set it last with no
+	// compensation, so a refusal on it left the work-on's frontmatter write and
+	// the daily-note flip applied while the response reported failure — a
+	// half-apply the caller retries into, re-appending a metrics_sessions entry
+	// (the flip itself is idempotent). Setting it first means a refusal on it
+	// leaves the task page and the daily note byte-identical. Every failure
+	// after it clears `running` again, so the row never stays marked live with
+	// no session. The flag is deliberately untouched.
+	clearRunning := func() {
+		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
+	}
+	if setErr := set.SetField.Execute(
+		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
+	); setErr != nil {
+		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
+	}
 	if task.Phase == "todo" {
 		if approveErr := approveAndQueue(ctx, resolved, set, taskID, cfg.CurrentUser); approveErr != nil {
+			clearRunning()
 			return api.SessionResponse{}, approveErr
 		}
 	}
@@ -98,6 +117,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	if err := set.SetField.Execute(
 		ctx, resolved.Path, taskID, "claude_session_started", sessionStartedMarker(), "", "", "", false,
 	); err != nil {
+		clearRunning()
 		s.deps.Launch.Finish(vault, taskID)
 		return api.SessionResponse{}, newHTTPError(500, err.Error())
 	}
@@ -107,6 +127,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	)
 	if workErr != nil {
 		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
+		clearRunning()
 		s.deps.Launch.Finish(vault, taskID)
 		if s.deps.Launch.WasTakenOver(vault, taskID) {
 			return api.SessionResponse{}, newHTTPError(
@@ -121,17 +142,10 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
 	sessionID := result.SessionID
 	if sessionID == "" {
+		clearRunning()
 		return api.SessionResponse{}, newHTTPError(
 			500, "vault-cli work-on did not start a claude session: no warnings reported",
 		)
-	}
-	// Start sets `running`: the field the tick reads to decide a session should be
-	// alive here, so a crash or a daemon restart reopens this session. The flag is
-	// deliberately untouched.
-	if setErr := set.SetField.Execute(
-		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
-	); setErr != nil {
-		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
 	}
 	return sessionResponse(resolved, script, sessionID, task.Name), nil
 }

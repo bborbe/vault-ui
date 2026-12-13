@@ -41,6 +41,12 @@ type recordingWriter struct {
 	cache map[string]string
 	calls []writerCall
 	fail  error
+	// failOnField refuses a patch that names one specific frontmatter key while
+	// letting every other write through, so a spec can force the LAST write of a
+	// multi-write mutation to fail and observe what the earlier writes left
+	// behind. FailWith (above) refuses everything, which cannot reproduce a
+	// half-apply: the first write fails and nothing is applied.
+	failOnField map[string]error
 }
 
 // writerCall is one write the board sent, whether or not it was applied.
@@ -59,12 +65,23 @@ func newRecordingWriter(vault vaultconfig.Vault) *recordingWriter {
 		TopicsDir: vault.TopicsFolder,
 	}
 	return &recordingWriter{
-		dir:    vault.Path,
-		tasks:  storage.NewTaskStorage(storageConfig),
-		goals:  storage.NewGoalStorage(storageConfig),
-		topics: storage.NewTopicStorage(storageConfig),
-		cache:  map[string]string{},
+		dir:         vault.Path,
+		tasks:       storage.NewTaskStorage(storageConfig),
+		goals:       storage.NewGoalStorage(storageConfig),
+		topics:      storage.NewTopicStorage(storageConfig),
+		cache:       map[string]string{},
+		failOnField: map[string]error{},
 	}
+}
+
+// FailOnField makes every following patch that names key fail with err and
+// change nothing, while every other write still applies. Use it to reproduce a
+// multi-write mutation whose LAST write is refused: FailWith would refuse the
+// first write and hide the half-apply the ordering is meant to prevent.
+func (w *recordingWriter) FailOnField(key string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.failOnField[key] = err
 }
 
 // FailWith makes every following write fail with err and change nothing. A
@@ -160,6 +177,11 @@ func (w *recordingWriter) patch(ctx context.Context, kind, id string, fields map
 	w.calls = append(w.calls, writerCall{Kind: kind, Op: "patch", ID: id, Fields: copyFields(fields)})
 	if w.fail != nil {
 		return w.fail
+	}
+	for key, ferr := range w.failOnField {
+		if _, ok := fields[key]; ok {
+			return ferr
+		}
 	}
 	return w.apply(ctx, kind, id, fields, nil)
 }

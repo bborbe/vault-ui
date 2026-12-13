@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	libtime "github.com/bborbe/time"
 	vcmocks "github.com/bborbe/vault-cli/mocks"
@@ -1435,6 +1436,31 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 		// Start sets `running` and leaves the flag alone.
 		Expect(h.readTask(taskOneID)).To(ContainSubstring("running: true"))
 		Expect(h.readTask(taskOneID)).NotTo(ContainSubstring("flag: true"))
+	})
+
+	It("leaves the task and daily note unchanged when the running write is refused", func() {
+		// `running` is the last write of RunTask. Forcing it to fail must leave
+		// both the task page and the daily note byte-identical: the work-on's
+		// frontmatter write and the daily-note flip must not have landed. On the
+		// pre-fix ordering (running last, no compensation) they do, and this spec
+		// fails — which is the half-apply the reorder prevents.
+		today := time.Now().Format("2006-01-02")
+		dailyPath := filepath.Join(h.dir, today+".md")
+		writeFile(dailyPath, "- [ ] [[TaskOne]]\n")
+		beforeTask := h.readTask(taskOneID)
+		beforeDaily, err := os.ReadFile(dailyPath)
+		Expect(err).NotTo(HaveOccurred())
+
+		h.writer.FailOnField("running", errors.New("vault-api refused running"))
+
+		_, runErr := h.service.RunTask(ctx, "personal", taskOneID)
+		Expect(runErr).To(HaveOccurred())
+		Expect(httpStatus(runErr)).To(Equal(500))
+
+		Expect(h.readTask(taskOneID)).To(Equal(beforeTask))
+		afterDaily, err := os.ReadFile(dailyPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(afterDaily)).To(Equal(string(beforeDaily)))
 	})
 
 	It("starts a goal session and stores the id on the goal", func() {
