@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.155.1
 
 - feat: **the Darwin binary is signed with the local `bborbe local codesign` identity before GoReleaser archives it, so a cask upgrade installs bytes whose designated requirement still matches the daemon's TCC grant.** An ad-hoc binary's requirement is its `cdhash`, which changes with every build, so every `brew upgrade --cask` handed the launchd job a new identity and a fresh privacy grant; signing with a fixed identifier makes the requirement `identifier "de.bborbe.vault-ui" and certificate leaf = H"…"`, which survives an upgrade. The release now runs on the Mac that holds the key — `make release` → `scripts/release.sh`, with `scripts/sign-darwin.sh` as a build hook — because this repo is public and the signing key is never a GitHub secret; the CI release workflow is deleted, and `make release-check` builds and signs every target without publishing. Change set: `.goreleaser.yaml`, `Makefile`, `scripts/release.sh`, `scripts/sign-darwin.sh`, `.github/workflows/release.yml` (deleted), `docs/release-process.md`, `CHANGELOG.md`. Task: e5b3c918-6f27-4a4d-b0c2-3d81f7a94e56
 
