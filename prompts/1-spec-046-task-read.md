@@ -1,0 +1,112 @@
+---
+spec: ["046-show-through-vault-api"]
+status: draft
+created: "2026-12-13T18:12:09Z"
+---
+
+<summary>
+- The board reads a single task through vault-api instead of reading the vault file in-process.
+- A task already in the in-memory source cache costs zero HTTP round-trips.
+- A task the cache does not hold (aborted, or completed outside the 8-hour lookback) falls back to exactly one by-name page request.
+- A task that does not exist reports vault-ui's own not-found sentinel, so the route layer can answer 404.
+- The task read returns the five fields its consumers read: name, status, phase, assignee, Claude session id.
+- The read lives in a new leaf package that cannot reach a file or vault-cli storage.
+- Existing routes and response shapes are unchanged.
+</summary>
+
+<objective>
+Add the leaf package `pkg/vaultapiread` with the shared vault-api read helpers and the single-task read, served from the `vaultapi.Source` cache with a by-name `vaultapi.Client.Page` fallback. The read returns `ops.TaskDetail` exactly as vault-cli's show operation did, so `pkg/mutations` and the route layer consume it unchanged.
+</objective>
+
+<context>
+Read these before writing anything.
+
+- `pkg/vaultapi/client.go` — the `Client` interface, `Page(ctx, vaultName, pagePath string) (*Page, error)`, the `Page` struct (`Vault`, `Path`, `Name`, `Content` string fields), and `NotFoundError` (returned as a value, classifiable with `stderrors.As`).
+- `pkg/vaultapi/source.go` — `Source.Tasks(vaultName string) []Task` and `NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source` (for a warm test source). The cached task carries `Title`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID *string`, `Vault`.
+- `pkg/vaultapi/slug.go` — `Slugify(title string) string`.
+- `pkg/pageerr/pageerr.go` — `pageerr.ErrNotFound`, the only not-found sentinel the route layer classifies.
+- `pkg/vaultapiread/` — this package is being created by this prompt. The branch may already carry it (the change is recorded in `CHANGELOG.md` under the released `v0.153.0` section). If the files below already match these requirements, verify each one against the code and do NOT rewrite working code; implement only what is missing or divergent.
+- vault-cli ops (`github.com/bborbe/vault-cli@v0.211.0`): `pkg/ops/show.go` declares `ShowOperation` and `TaskDetail`. Confirm the `TaskDetail` field names by reading the repo's existing use in `pkg/vaultapiread/task.go` if present, otherwise the module source.
+</context>
+
+<requirements>
+1. Create `pkg/vaultapiread/read.go` (package `vaultapiread`) carrying the package doc and the shared helpers. The package doc must state that the package is a leaf: it serves single-row reads from vault-api, has no filesystem access, and maps a client not-found to `pageerr.ErrNotFound`. Define:
+   ```go
+   // PageReader is the one vault-api read this package needs. vaultapi.Client satisfies it.
+   type PageReader interface {
+       Page(ctx context.Context, vaultName string, pagePath string) (*vaultapi.Page, error)
+   }
+
+   // mapReadError turns vault-api's not-found into vault-ui's sentinel and wraps every other error.
+   func mapReadError(ctx context.Context, err error) error {
+       var notFound vaultapi.NotFoundError
+       if stderrors.As(err, &notFound) {
+           return pageerr.ErrNotFound
+       }
+       return errors.Wrap(ctx, err, "read page")
+   }
+   ```
+   `mapReadError` uses `stderrors "errors"` for `As` and `github.com/bborbe/errors` for `Wrap`. Do not route the client error through `pageerr.Translate`: that helper only recognises vault-cli's `storage.ErrNotFound`, so a `vaultapi.NotFoundError` would pass through and reach the routes as a 500.
+
+2. In the same file implement `parseFrontmatter(content string) map[string]string`. It parses the leading `---\n`-delimited block:
+   - no leading `---\n` → empty map (not an error);
+   - no closing `\n---\n` → empty map (unterminated block);
+   - YAML unmarshal failure → empty map.
+   Use `yamlv3 "go.yaml.in/yaml/v3"` (`yamlv3.Unmarshal` into `map[string]any`). Render each value through `stringify`:
+   ```go
+   func stringify(value any) string {
+       if text, ok := value.(string); ok {
+           return text
+       }
+       return fmt.Sprintf("%v", value)
+   }
+   ```
+   This `%v` path is load-bearing: an unquoted YAML datetime (e.g. `claude_session_started: 2026-12-12T12:00:00Z`) parses to `time.Time`, and `%v` yields the string the callers expect.
+
+3. In the same file implement `deref(value *string) string` returning the pointed-to value or `""` for nil.
+
+4. Create `pkg/vaultapiread/task.go` (package `vaultapiread`) with:
+   ```go
+   // NewTaskShow returns the single-task read served from the source cache with a
+   // by-name page fallback. vaultName is the vault's identity at vault-api (not the
+   // board's config key); tasksFolder is the vault's tasks directory (e.g. "Tasks").
+   func NewTaskShow(
+       reader PageReader,
+       source *vaultapi.Source,
+       vaultName, tasksFolder string,
+   ) ops.ShowOperation
+   ```
+   with an unexported `taskShow` struct holding `reader PageReader`, `source *vaultapi.Source`, `vaultName string`, `tasksFolder string`.
+
+5. Implement `taskShow.Execute(ctx context.Context, vaultPath, vaultName, taskName string) (ops.TaskDetail, error)`:
+   - `vaultPath` and `vaultName` parameters are ignored; the read is keyed by the vault-api identity the constructor received.
+   - Cache first: if `s.source != nil`, iterate `s.source.Tasks(s.vaultName)`; on `task.Title == taskName || vaultapi.Slugify(task.Title) == taskName` return
+     `ops.TaskDetail{Name: task.Title, Status: normalizeStatus(task.Status), Phase: task.Phase, Assignee: task.Assignee, ClaudeSessionID: deref(task.ClaudeSessionID), Vault: task.Vault}` with a nil error.
+   - If `s.reader == nil` (only reachable after a cache miss) return `ops.TaskDetail{}, errors.Errorf(ctx, "no vault-api page reader configured")`.
+   - Page fallback: exactly one `s.reader.Page(ctx, s.vaultName, s.tasksFolder+"/"+taskName+".md")`. On error return `ops.TaskDetail{}, mapReadError(ctx, err)`.
+   - On success parse `parseFrontmatter(page.Content)` and return
+     `ops.TaskDetail{Name: page.Name, Status: normalizeStatus(fields["status"]), Phase: fields["phase"], Assignee: fields["assignee"], ClaudeSessionID: fields["claude_session_id"], Vault: page.Vault, Content: page.Content, FilePath: page.Path}`.
+
+6. Implement `normalizeStatus(status string) string` mapping the legacy `"todo"` to `"next"` and returning every other value unchanged. This is load-bearing: the approval promotion only advances a row whose read reports `next` or `backlog`, so returning the raw `todo` would silently stop an approved inbox row from leaving the todo bucket.
+
+7. Add `pkg/vaultapiread/task_test.go` (external package `vaultapiread_test`) with a `fakeReader` double implementing `PageReader` that counts its `Page` calls and returns a declared page or `vaultapi.NotFoundError` for an undeclared path. Cover:
+   - AC2 (`TestShowTaskCarriesFiveFields`): a reader returning a page whose content carries `status: in_progress`, `phase: execution`, `assignee: bborbe`, `claude_session_id: 3f2a1c4e-0000-4000-8000-00000000abcd`; assert all five `TaskDetail` fields and log them so the output quotes the assertions.
+   - AC4(a) (`TestShowTaskCacheHitMakesNoPageRequest`): a warm `vaultapi.Source` built with `vaultapi.NewSourceFromData` holding the task — the read makes **0** page calls; a read of a row absent from the source makes exactly **1** and returns `pageerr.ErrNotFound`. Log both call counts.
+   - AC4(c) (`TestShowTaskReportsNotFoundWithoutDiskFallback`): a row that exists on disk (write a temp vault file) but is absent from the source, with a reader that reports not-found — the read reports `errors.Is(err, pageerr.ErrNotFound)` and makes exactly one page call (no disk fallback).
+</requirements>
+
+<constraints>
+- The HTTP surface does not change: no route added, removed or re-shaped, and no status code changes.
+- `pkg/mutations` keeps consuming `ops.TaskDetail`; do not change its call sites in this prompt.
+- The implementation lives in `pkg/vaultapiread` and imports neither vault-cli's storage package nor a filesystem package (`os`, `io/fs`). Its DIRECT imports must not include `github.com/bborbe/vault-cli/pkg/storage`, `os`, or `io/fs`.
+- Follow the existing error idiom (`github.com/bborbe/errors`), never `fmt.Errorf`, never a bare `return err`.
+- Every exported identifier needs a GoDoc comment starting with its name.
+- Do NOT commit — dark-factory handles git.
+- Do NOT add a `## Unreleased` CHANGELOG entry for this change: it is already recorded under the released `v0.153.0` section.
+</constraints>
+
+<verification>
+Run `go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
+Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines.
+Run `go build ./pkg/vaultapiread/...` — must succeed.
+</verification>

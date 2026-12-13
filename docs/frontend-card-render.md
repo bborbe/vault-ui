@@ -122,6 +122,15 @@ reads from the page through vault-cli's `isStopped`: an explicit `running: false
 (a new Stop) or the legacy `stopped`/`stop_date` pair. An absent `running` is not
 stopped, so a page that predates the cutover renders unchanged.
 
+Start writes `running: true` **before** the headless work-on turn blocks, not
+after it. The field has to be on disk before the request can die with the turn:
+the tick reads it to reopen a session that died mid-turn, and a tail write after
+the turn never ran when the client's connection dropped, leaving the row
+unmarked and un-runnable. Every error path after that write — a failed launch
+marker, a failed work-on turn, a missing session id — clears `running` again, so
+a failed Start leaves no field behind and the card is not reopened for a session
+that never started. The field is written exactly once, at the start.
+
 ## Test coverage
 
 - `frontend/src/model.test.ts` — the pure contract: column mapping, sorting,

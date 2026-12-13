@@ -1,5 +1,5 @@
 ---
-status: generating
+status: approved
 approved: "2026-12-12T10:24:07Z"
 generating: "2026-12-13T17:52:38Z"
 branch: dark-factory/factory-op-layer-through-vault-api
