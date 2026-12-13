@@ -1439,11 +1439,11 @@ var _ = Describe("Mutation service session start (counterfeiter fakes)", func() 
 	})
 
 	It("leaves the task and daily note unchanged when the running write is refused", func() {
-		// `running` is the last write of RunTask. Forcing it to fail must leave
-		// both the task page and the daily note byte-identical: the work-on's
-		// frontmatter write and the daily-note flip must not have landed. On the
-		// pre-fix ordering (running last, no compensation) they do, and this spec
-		// fails — which is the half-apply the reorder prevents.
+		// On the pre-fix ordering `running` was the last write of RunTask, so
+		// forcing it to fail left the work-on's frontmatter write and the
+		// daily-note flip applied while the response reported failure. The fix
+		// sets `running` first; this spec asserts that half-apply is gone — both
+		// files stay byte-identical and the response is still 500.
 		today := time.Now().Format("2006-01-02")
 		dailyPath := filepath.Join(h.dir, today+".md")
 		writeFile(dailyPath, "- [ ] [[TaskOne]]\n")
