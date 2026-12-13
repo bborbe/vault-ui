@@ -15,7 +15,6 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/golang/glog"
 	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -67,25 +66,22 @@ func CreateOpSet(
 	reader vaultapiread.PageReader,
 	source *vaultapi.Source,
 ) vaultui.OpSet {
-	storageConfig := storage.NewConfigFromVault(vault)
-	// The three page storages are wrapped so a write persists through vault-api —
-	// the single writer for a vault — while their reads keep delegating to disk.
-	// Every vault-cli operation below is unchanged: it computes the write, and the
-	// storage wrapper is what sends it.
+	// The three page storages are wrapped so a read and a write both go through
+	// vault-api — the single reader and writer for a vault. Every vault-cli
+	// operation below is unchanged: it computes the write, and the storage wrapper
+	// is what reads the previous page and sends the change.
 	//
-	// vaultAPIName is the vault's identity at vault-api, which resolves a write
-	// inside that ONE vault. It is not vault.Name: that is the config key, and the
-	// two differ whenever a vault is registered under another name.
+	// vaultAPIName is the vault's identity at vault-api, which resolves a read and
+	// a write inside that ONE vault. It is not vault.Name: that is the config key,
+	// and the two differ whenever a vault is registered under another name.
 	taskStore := vaultapi.NewTaskStorage(
-		storage.NewTaskStorage(storageConfig), writer, vault.Path, vaultAPIName,
+		reader, source, writer, vault.Path, vault.GetTasksDir(), vaultAPIName,
 	)
 	goalStore := vaultapi.NewGoalStorage(
-		storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GetGoalsDir(),
-		vaultAPIName,
+		reader, writer, vault.Path, vault.GetGoalsDir(), vaultAPIName,
 	)
 	topicStore := vaultapi.NewTopicStorage(
-		storage.NewTopicStorage(storageConfig), writer, vault.Path, vault.GetTopicsDir(),
-		vaultAPIName,
+		reader, writer, vault.Path, vault.GetTopicsDir(), vaultAPIName,
 	)
 	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
 	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
@@ -94,7 +90,8 @@ func CreateOpSet(
 	dailyOps := dailynote.NewOps(dailynote.Deps{
 		TaskStorage:        taskStore,
 		GoalStorage:        goalStore,
-		StorageConfig:      storageConfig,
+		Reader:             reader,
+		DailyDir:           vault.GetDailyDir(),
 		CurrentDateTime:    currentDateTime,
 		UUIDGenerator:      uuidGenerator,
 		Starter:            starter,

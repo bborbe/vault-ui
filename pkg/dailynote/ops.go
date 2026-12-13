@@ -26,7 +26,8 @@ import (
 type Deps struct {
 	TaskStorage        storage.TaskStorage
 	GoalStorage        storage.GoalStorage
-	StorageConfig      *storage.Config
+	Reader             vaultapi.PageReader
+	DailyDir           string
 	CurrentDateTime    libtime.CurrentDateTime
 	UUIDGenerator      func() string
 	Starter            ops.ClaudeSessionStarter
@@ -47,13 +48,11 @@ type Ops struct {
 	Complete ops.CompleteOperation
 }
 
-// NewOps builds the three operations against a daily-note storage whose writes
-// go through vault-api. Reads still come from disk: the ops need the page they
-// are about to change.
+// NewOps builds the three operations against a daily-note storage whose reads
+// and writes both go through vault-api.
 func NewOps(deps Deps) Ops {
 	store := vaultapi.NewDailyNoteStorage(
-		storage.NewDailyNoteStorage(deps.StorageConfig),
-		deps.Writer, deps.VaultPath, deps.VaultName,
+		deps.Reader, deps.Writer, deps.VaultPath, deps.DailyDir, deps.VaultName,
 	)
 	return Ops{
 		WorkOn: ops.NewWorkOnOperation(

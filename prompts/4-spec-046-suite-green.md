@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T18:48:25Z"
+created: "2026-12-13T19:55:00Z"
 ---
 
 # Keep the full suite green
@@ -31,7 +31,7 @@ Read these before running anything.
 1. Run `make test`. It must exit 0. This runs the Go suite (including the new `pkg/vaultapiread` doubles and the factory op-set read test) with `-race`.
 2. Run `make precommit`. It must exit 0. This runs format, vet, the Go suite and the frontend checks. If a single target fails, fix that target and re-run only the failing target; re-run the full `make precommit` only once all individual targets pass.
 3. Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` and confirm it prints 0 lines (AC1).
-4. Do NOT run `make e2e` here: it needs Chromium and a free :9090, and it is the operator's host-side pre-merge gate (`docs/release-process.md`), not a container step. Note in the completion report that the operator must run it and quote its summary line in the PR body.
+4. Do NOT run `make e2e` here: it needs Chromium and a free port, and it is the operator's host-side pre-merge gate (`docs/release-process.md`), not a container step. Note in the completion report that the operator must run it and quote its summary line in the PR body.
 </requirements>
 
 <constraints>
@@ -48,5 +48,12 @@ Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go
 </verification>
 
 <!--
-Open question for the reviewer: the spec's Suggested Decomposition lists a fifth row, "Release and exercise the installed build" (AC8, Post-Deploy Rung-2). That row is entirely operator/host-only (`make e2e`, `brew upgrade --cask vault-ui`, `vault-ui --version`, three `curl` probes) and cannot run in the YOLO container. Per dark-factory convention (spec-writing.md § "Verification: container-executable vs operator-executable"; precedent prompts/completed/167 and 196), operator-only verification stays on the spec's operator-executable Verification rung and is verified by the spec-verifier/operator, NOT by a container prompt. No fifth prompt is emitted. If a human wants a written operator checklist, it should be added to the spec's operator rung, not a prompt.
+Open question for the reviewer: the spec's Suggested Decomposition lists a fifth row,
+"Release and exercise the installed build" (AC8, Post-Deploy Rung-2). That row is entirely
+operator/host-only (`make e2e`, `brew upgrade --cask vault-ui`, `vault-ui --version`, three
+`curl` probes) and cannot run in the YOLO container. Per dark-factory convention
+(spec-writing.md § "Verification: container-executable vs operator-executable"), operator-only
+verification stays on the spec's operator-executable Verification rung and is verified by the
+operator, NOT by a container prompt. No fifth prompt is emitted. If a written operator checklist
+is wanted, it belongs on the spec's operator rung, not a prompt.
 -->

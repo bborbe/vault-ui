@@ -6,14 +6,24 @@ package vaultapi
 
 import (
 	"context"
+	stderrors "errors"
+	"io/fs"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/bborbe/errors"
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/storage"
 )
+
+// PageReader is the one vault-api read the storage wrappers need. Client
+// satisfies it, and so does vaultapiread.PageReader structurally.
+type PageReader interface {
+	Page(ctx context.Context, vaultName string, pagePath string) (*Page, error)
+}
 
 // The wrappers below put vault-api on the persistence boundary. vault-cli's
 // operations keep computing a write — the guards, the phase advance, the
@@ -23,22 +33,36 @@ import (
 // vault-api stays the single writer and the write lands through git-rest with a
 // change event.
 //
-// Reads delegate to the disk storage. The board already reads through vault-api's
-// list endpoints; the reads a write operation needs (find the page it is about to
-// change, diff it) stay local because they must see the file the operation just
-// read, not a cached index row.
+// Reads go through vault-api's page endpoint too. The read a write operation
+// needs — find the page it is about to change, diff it — is a live page request,
+// so no non-test code reads a vault page from disk.
 
-// NewTaskStorage returns a storage.TaskStorage whose writes go through w.
-// vaultPath is the vault the storage is configured for; it is the path the
-// diffing read uses.
-func NewTaskStorage(disk storage.TaskStorage, w Writer, vaultPath, vault string) storage.TaskStorage {
-	return &taskStorage{disk: disk, writer: w, vaultPath: vaultPath, vault: vault}
+// NewTaskStorage returns a storage.TaskStorage whose reads go through reader and
+// whose writes go through w. vaultPath is the vault the storage is configured
+// for; it is retained for the finder signature. tasksDir is the vault's tasks
+// directory, used to resolve a name to a page path when the source has no row.
+func NewTaskStorage(
+	reader PageReader,
+	source *Source,
+	w Writer,
+	vaultPath, tasksDir, vault string,
+) storage.TaskStorage {
+	return &taskStorage{
+		reader:    reader,
+		source:    source,
+		writer:    w,
+		vaultPath: vaultPath,
+		tasksDir:  tasksDir,
+		vault:     vault,
+	}
 }
 
 type taskStorage struct {
-	disk      storage.TaskStorage
+	reader    PageReader
+	source    *Source
 	writer    Writer
 	vaultPath string
+	tasksDir  string
 	vault     string
 }
 
@@ -47,7 +71,7 @@ type taskStorage struct {
 // that key through PATCH — so it goes to POST …/approve, which writes the record,
 // the phase and the owner exactly as vault-cli's approve does.
 func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
-	prev, _ := s.disk.FindTaskByName(ctx, s.vaultPath, task.Name)
+	prev, _ := s.FindTaskByName(ctx, s.vaultPath, task.Name)
 	fields, cleared := changedFields(previousMap(prev), task.RawMap())
 	// vault-cli records the flag's provenance alongside it, but vault-api writes
 	// flag_set_by and flag_set_at itself from the flag value and refuses them as
@@ -74,43 +98,112 @@ func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
 	return s.writer.PatchTask(ctx, s.vault, id, fields)
 }
 
-// FindTaskByName reads from the disk storage.
+// FindTaskByName reads the page from vault-api. When the source holds a row for
+// name it is used to resolve the page path; otherwise the name is read as the
+// exact file in the tasks directory, the old disk lookup's case.
 func (s *taskStorage) FindTaskByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Task, error) {
-	return s.disk.FindTaskByName(ctx, vaultPath, name)
+	if s.source != nil {
+		for _, row := range s.source.Tasks(s.vault) {
+			if row.Title != name && Slugify(row.Title) != name && row.ID != name {
+				continue
+			}
+			page, err := s.reader.Page(ctx, s.vault, row.Path)
+			if err != nil {
+				return nil, findError(ctx, err, name)
+			}
+			return taskFromPage(ctx, page)
+		}
+	}
+	page, err := s.reader.Page(ctx, s.vault, s.tasksDir+"/"+name+".md")
+	if err != nil {
+		return nil, findError(ctx, err, name)
+	}
+	return taskFromPage(ctx, page)
 }
 
-// ListTasks reads from the disk storage.
+// ListTasks reads every task page in the tasks directory through the reader. An
+// unreadable page is skipped, matching vault-cli's ListTasks.
 func (s *taskStorage) ListTasks(ctx context.Context, vaultPath string) ([]*domain.Task, error) {
-	return s.disk.ListTasks(ctx, vaultPath)
+	tasks, _, err := s.listTasks(ctx, vaultPath)
+	return tasks, err
 }
 
-// ListTasksStrict reads from the disk storage.
+// ListTasksStrict reads every task page and fails on the first unreadable page.
 func (s *taskStorage) ListTasksStrict(
 	ctx context.Context, vaultPath string,
 ) ([]*domain.Task, error) {
-	return s.disk.ListTasksStrict(ctx, vaultPath)
+	paths, err := pagePaths(vaultPath, s.tasksDir)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "walk tasks")
+	}
+	tasks := make([]*domain.Task, 0, len(paths))
+	for _, rel := range paths {
+		page, pageErr := s.reader.Page(ctx, s.vault, rel)
+		if pageErr != nil {
+			return nil, errors.Wrapf(ctx, pageErr, "read task %s", rel)
+		}
+		task, parseErr := taskFromPage(ctx, page)
+		if parseErr != nil {
+			return nil, errors.Wrapf(ctx, parseErr, "parse task %s", rel)
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, nil
 }
 
-// ListTasksTolerant reads from the disk storage.
+// ListTasksTolerant reads every task page and names the ones it skipped.
 func (s *taskStorage) ListTasksTolerant(
 	ctx context.Context, vaultPath string,
 ) ([]*domain.Task, []string, error) {
-	return s.disk.ListTasksTolerant(ctx, vaultPath)
+	return s.listTasks(ctx, vaultPath)
 }
 
-// NewGoalStorage returns a storage.GoalStorage whose writes go through w.
-// goalsDir is the vault's goals directory, used to resolve a slug to the page
-// name when the caller addressed the goal by slug.
+// listTasks reads every task page, returning the readable set and the skipped
+// page paths.
+func (s *taskStorage) listTasks(
+	ctx context.Context, vaultPath string,
+) ([]*domain.Task, []string, error) {
+	paths, err := pagePaths(vaultPath, s.tasksDir)
+	if err != nil {
+		return nil, nil, errors.Wrap(ctx, err, "walk tasks")
+	}
+	tasks := make([]*domain.Task, 0, len(paths))
+	var skipped []string
+	for _, rel := range paths {
+		page, pageErr := s.reader.Page(ctx, s.vault, rel)
+		if pageErr != nil {
+			skipped = append(skipped, rel)
+			continue
+		}
+		task, parseErr := taskFromPage(ctx, page)
+		if parseErr != nil {
+			skipped = append(skipped, rel)
+			continue
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, skipped, nil
+}
+
+// NewGoalStorage returns a storage.GoalStorage whose reads go through reader and
+// whose writes go through w. goalsDir is the vault's goals directory, used to
+// resolve a slug to the page name when the caller addressed the goal by slug.
 func NewGoalStorage(
-	disk storage.GoalStorage, w Writer, vaultPath, goalsDir, vault string,
+	reader PageReader, w Writer, vaultPath, goalsDir, vault string,
 ) storage.GoalStorage {
-	return &goalStorage{disk: disk, writer: w, vaultPath: vaultPath, goalsDir: goalsDir, vault: vault}
+	return &goalStorage{
+		reader:    reader,
+		writer:    w,
+		vaultPath: vaultPath,
+		goalsDir:  goalsDir,
+		vault:     vault,
+	}
 }
 
 type goalStorage struct {
-	disk      storage.GoalStorage
+	reader    PageReader
 	writer    Writer
 	vaultPath string
 	goalsDir  string
@@ -119,7 +212,7 @@ type goalStorage struct {
 
 // WriteGoal sends the changed frontmatter to vault-api.
 func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
-	prev, _ := s.disk.FindGoalByName(ctx, s.vaultPath, goal.Name)
+	prev, _ := s.FindGoalByName(ctx, s.vaultPath, goal.Name)
 	fields, cleared := changedFields(previousMap(prev), goal.RawMap())
 	// vault-cli records the flag's provenance alongside it, but vault-api's
 	// goal/topic PATCH writes flag_set_by and flag_set_at itself from the flag
@@ -143,32 +236,34 @@ func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	return s.writer.PatchGoal(ctx, s.vault, id, fields)
 }
 
-// FindGoalByName reads from the disk storage. When the name does not resolve it
-// is retried as a slug: the board addresses a goal by slug while the file is
+// FindGoalByName reads the page from vault-api. When the name does not resolve
+// it is retried as a slug: the board addresses a goal by slug while the file is
 // named by title, and every goal write fails at this lookup otherwise.
 func (s *goalStorage) FindGoalByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Goal, error) {
-	goal, err := s.disk.FindGoalByName(ctx, vaultPath, name)
+	page, err := s.reader.Page(ctx, s.vault, s.goalsDir+"/"+name+".md")
 	if err == nil {
-		return goal, nil
+		return goalFromPage(ctx, page)
 	}
-	if resolved, ok := ResolveSluggedFilename(vaultPath, s.goalsDir, name); ok {
-		if bySlug, slugErr := s.disk.FindGoalByName(ctx, vaultPath, resolved); slugErr == nil {
-			return bySlug, nil
+	if resolved, ok := ResolveSluggedFilename(s.vaultPath, s.goalsDir, name); ok {
+		if bySlug, slugErr := s.reader.Page(
+			ctx, s.vault, s.goalsDir+"/"+resolved+".md",
+		); slugErr == nil {
+			return goalFromPage(ctx, bySlug)
 		}
 	}
-	return nil, err
+	return nil, findError(ctx, err, name)
 }
 
-// NewTopicStorage returns a storage.TopicStorage whose writes go through w.
-// topicsDir is the vault's topics directory, used to resolve a slug to the page
-// name when the caller addressed the topic by slug.
+// NewTopicStorage returns a storage.TopicStorage whose reads go through reader
+// and whose writes go through w. topicsDir is the vault's topics directory, used
+// to resolve a slug to the page name when the caller addressed the topic by slug.
 func NewTopicStorage(
-	disk storage.TopicStorage, w Writer, vaultPath, topicsDir, vault string,
+	reader PageReader, w Writer, vaultPath, topicsDir, vault string,
 ) storage.TopicStorage {
 	return &topicStorage{
-		disk:      disk,
+		reader:    reader,
 		writer:    w,
 		vaultPath: vaultPath,
 		topicsDir: topicsDir,
@@ -177,7 +272,7 @@ func NewTopicStorage(
 }
 
 type topicStorage struct {
-	disk      storage.TopicStorage
+	reader    PageReader
 	writer    Writer
 	vaultPath string
 	topicsDir string
@@ -186,7 +281,7 @@ type topicStorage struct {
 
 // WriteTopic sends the changed frontmatter to vault-api.
 func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) error {
-	prev, _ := s.disk.FindTopicByName(ctx, s.vaultPath, topic.Name)
+	prev, _ := s.FindTopicByName(ctx, s.vaultPath, topic.Name)
 	fields, cleared := changedFields(previousMap(prev), topic.RawMap())
 	// The provenance keys are vault-api's to write from the flag value, on the
 	// same terms as WriteGoal.
@@ -205,29 +300,127 @@ func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) erro
 	return s.writer.PatchTopic(ctx, s.vault, id, fields)
 }
 
-// FindTopicByName reads from the disk storage. When the name does not resolve
+// FindTopicByName reads the page from vault-api. When the name does not resolve
 // it is retried as a slug: the board addresses a topic by slug while the file is
 // named by title, and every topic write fails at this lookup otherwise.
 func (s *topicStorage) FindTopicByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Topic, error) {
-	topic, err := s.disk.FindTopicByName(ctx, vaultPath, name)
+	page, err := s.reader.Page(ctx, s.vault, s.topicsDir+"/"+name+".md")
 	if err == nil {
-		return topic, nil
+		return topicFromPage(ctx, page)
 	}
-	if resolved, ok := ResolveSluggedFilename(vaultPath, s.topicsDir, name); ok {
-		if bySlug, slugErr := s.disk.FindTopicByName(ctx, vaultPath, resolved); slugErr == nil {
-			return bySlug, nil
+	if resolved, ok := ResolveSluggedFilename(s.vaultPath, s.topicsDir, name); ok {
+		if bySlug, slugErr := s.reader.Page(
+			ctx, s.vault, s.topicsDir+"/"+resolved+".md",
+		); slugErr == nil {
+			return topicFromPage(ctx, bySlug)
 		}
 	}
-	return nil, err
+	return nil, findError(ctx, err, name)
 }
 
-// ListTopics reads from the disk storage.
+// ListTopics reads every topic page in the topics directory through the reader.
+// An unreadable page is skipped, matching vault-cli's ListTopics.
 func (s *topicStorage) ListTopics(
 	ctx context.Context, vaultPath string,
 ) ([]*domain.Topic, error) {
-	return s.disk.ListTopics(ctx, vaultPath)
+	paths, err := pagePaths(vaultPath, s.topicsDir)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "walk topics")
+	}
+	topics := make([]*domain.Topic, 0, len(paths))
+	for _, rel := range paths {
+		page, pageErr := s.reader.Page(ctx, s.vault, rel)
+		if pageErr != nil {
+			continue
+		}
+		topic, parseErr := topicFromPage(ctx, page)
+		if parseErr != nil {
+			continue
+		}
+		topics = append(topics, topic)
+	}
+	return topics, nil
+}
+
+// taskFromPage builds the vault-cli task from a vault-api page. A page with no
+// frontmatter is an error, matching the old disk read.
+func taskFromPage(ctx context.Context, page *Page) (*domain.Task, error) {
+	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "parse task frontmatter")
+	}
+	return domain.NewTask(
+		data,
+		domain.FileMetadata{Name: page.Name, FilePath: page.Path},
+		domain.Content(page.Content),
+	), nil
+}
+
+// goalFromPage builds the vault-cli goal from a vault-api page.
+func goalFromPage(ctx context.Context, page *Page) (*domain.Goal, error) {
+	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "parse goal frontmatter")
+	}
+	return domain.NewGoal(
+		data,
+		domain.FileMetadata{Name: page.Name, FilePath: page.Path},
+		domain.Content(page.Content),
+	), nil
+}
+
+// topicFromPage builds the vault-cli topic from a vault-api page.
+func topicFromPage(ctx context.Context, page *Page) (*domain.Topic, error) {
+	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "parse topic frontmatter")
+	}
+	return domain.NewTopic(
+		data,
+		domain.FileMetadata{Name: page.Name, FilePath: page.Path},
+		domain.Content(page.Content),
+	), nil
+}
+
+// findError maps a vault-api not-found to vault-cli's ErrNotFound so callers that
+// classify a miss with errors.Is keep working; every other error passes through.
+func findError(ctx context.Context, err error, name string) error {
+	var notFound NotFoundError
+	if stderrors.As(err, &notFound) {
+		return errors.Wrapf(ctx, storage.ErrNotFound, "%s", name)
+	}
+	return err
+}
+
+// pagePaths returns the vault-relative paths of every .md file under dir,
+// walking subdirectories the way vault-cli's list reads do. A missing directory
+// yields no paths.
+func pagePaths(vaultPath, dir string) ([]string, error) {
+	root := filepath.Join(vaultPath, dir)
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			return nil
+		}
+		rel, relErr := filepath.Rel(vaultPath, path)
+		if relErr != nil {
+			return relErr
+		}
+		paths = append(paths, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		if stderrors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return paths, nil
 }
 
 // previousMap returns the previous page's frontmatter, or an empty map when the

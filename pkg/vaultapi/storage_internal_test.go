@@ -13,15 +13,26 @@ import (
 	"github.com/bborbe/vault-cli/pkg/storage"
 )
 
-// stubTaskDisk serves the one read WriteTask performs — the previous page — and
-// leaves the rest of the storage interface nil, because WriteTask never calls it.
-type stubTaskDisk struct {
-	storage.TaskStorage
-	prev *domain.Task
+// stubTaskPage serves the one read WriteTask performs — the previous page — as a
+// vault-api page. It leaves every other read to the interface.
+type stubTaskPage struct {
+	content string
 }
 
-func (s stubTaskDisk) FindTaskByName(context.Context, string, string) (*domain.Task, error) {
-	return s.prev, nil
+func (s stubTaskPage) Page(context.Context, string, string) (*Page, error) {
+	return &Page{Name: "Alpha", Path: "Tasks/Alpha.md", Content: s.content}, nil
+}
+
+// taskPage renders a task's frontmatter as the page content the reader returns.
+func taskPage(t *testing.T, task *domain.Task) stubTaskPage {
+	t.Helper()
+	content, err := storage.SerializeFrontmatter(
+		context.Background(), task.RawMap(), string(task.Content),
+	)
+	if err != nil {
+		t.Fatalf("serialize task page: %v", err)
+	}
+	return stubTaskPage{content: content}
 }
 
 // recordingWriter captures the clear sequence WriteTask emits. The embedded
@@ -60,7 +71,7 @@ func TestWriteTaskNamesTheStorageVault(t *testing.T) {
 	)
 
 	writer := &recordingWriter{}
-	store := NewTaskStorage(stubTaskDisk{prev: previous}, writer, "/vault", "private-trading")
+	store := NewTaskStorage(taskPage(t, previous), nil, writer, "/vault", "Tasks", "private-trading")
 
 	if err := store.WriteTask(context.Background(), flagged); err != nil {
 		t.Fatalf("write task: %v", err)
@@ -104,7 +115,7 @@ func TestWriteTaskDoesNotDeleteProvenanceAfterFlagClear(t *testing.T) {
 	)
 
 	writer := &recordingWriter{}
-	store := NewTaskStorage(stubTaskDisk{prev: previous}, writer, "/vault", "private-personal")
+	store := NewTaskStorage(taskPage(t, previous), nil, writer, "/vault", "Tasks", "private-personal")
 
 	if err := store.WriteTask(context.Background(), cleared); err != nil {
 		t.Fatalf("write task: %v", err)

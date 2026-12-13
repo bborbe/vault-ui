@@ -36,32 +36,18 @@ func (w *dailyNoteRecorder) WriteDailyNote(
 	return w.action, nil
 }
 
-// memoryDailyNote is a storage.DailyNoteStorage that records whether its write
-// was ever called. A write landing here would mean the page was rewritten
-// locally, which is the behaviour the adapter exists to remove.
-type memoryDailyNote struct {
-	content     string
-	writeCalled bool
+// fakePageReader returns a canned page or error for every read, so the
+// production daily-note wrapper can be exercised with no disk dependency.
+type fakePageReader struct {
+	page *Page
+	err  error
 }
 
-func (s *memoryDailyNote) ReadDailyNote(
-	_ context.Context,
-	_ string,
-	_ string,
-) (string, error) {
-	return s.content, nil
+func (r fakePageReader) Page(_ context.Context, _, _ string) (*Page, error) {
+	return r.page, r.err
 }
 
-func (s *memoryDailyNote) WriteDailyNote(
-	_ context.Context,
-	_ string,
-	_ string,
-	content string,
-) error {
-	s.writeCalled = true
-	s.content = content
-	return nil
-}
+var _ PageReader = fakePageReader{}
 
 func TestDailyNoteChangesReplacesUnderTheLineHeading(t *testing.T) {
 	previous := "## Should\n- [ ] [[Alpha]]\n- [ ] [[Beta]]\n## Must\n- [ ] [[Gamma]]\n"
@@ -147,9 +133,11 @@ func TestDailyNoteChangesRefusesAWholePageRewrite(t *testing.T) {
 }
 
 func TestDailyNoteStorageSendsOnePutAndNeverWritesDisk(t *testing.T) {
-	disk := &memoryDailyNote{content: "## Should\n- [ ] [[Alpha]]\n- [ ] [[Beta]]\n"}
+	reader := fakePageReader{
+		page: &Page{Content: "## Should\n- [ ] [[Alpha]]\n- [ ] [[Beta]]\n"},
+	}
 	writer := &dailyNoteRecorder{action: DailyNoteReplaced}
-	store := NewDailyNoteStorage(disk, writer, "/vault", "private-personal")
+	store := NewDailyNoteStorage(reader, writer, "/vault", "Daily Notes", "private-personal")
 
 	err := store.WriteDailyNote(
 		context.Background(), "/vault", "2026-12-12",
@@ -158,9 +146,6 @@ func TestDailyNoteStorageSendsOnePutAndNeverWritesDisk(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
-	}
-	if disk.writeCalled {
-		t.Fatal("the disk store must never be written — the route is the only writer")
 	}
 	if len(writer.calls) != 1 {
 		t.Fatalf("want exactly 1 PUT, got %d", len(writer.calls))
@@ -174,9 +159,9 @@ func TestDailyNoteStorageSendsOnePutAndNeverWritesDisk(t *testing.T) {
 }
 
 func TestDailyNoteStorageRepeatedRemoveIsIdempotent(t *testing.T) {
-	disk := &memoryDailyNote{content: "## Should\n- [ ] [[Alpha]]\n"}
+	reader := fakePageReader{page: &Page{Content: "## Should\n- [ ] [[Alpha]]\n"}}
 	writer := &dailyNoteRecorder{action: DailyNoteUnchanged}
-	store := NewDailyNoteStorage(disk, writer, "/vault", "private-personal")
+	store := NewDailyNoteStorage(reader, writer, "/vault", "Daily Notes", "private-personal")
 	next := "## Should\n"
 
 	for i := 0; i < 2; i++ {
@@ -195,4 +180,42 @@ func TestDailyNoteStorageRepeatedRemoveIsIdempotent(t *testing.T) {
 			t.Fatalf("call %d: want remove=true, got %+v", i, call)
 		}
 	}
+}
+
+// TestDailyNoteStorageReadsThroughPageReader proves the production wrapper reads
+// through the page reader alone and that a missing page reads as empty previous
+// content, so the first write of a day still works.
+func TestDailyNoteStorageReadsThroughPageReader(t *testing.T) {
+	t.Run("returns the page content", func(t *testing.T) {
+		content := "## Must\n- [ ] [[Alpha]]\n"
+		store := NewDailyNoteStorage(
+			fakePageReader{page: &Page{Content: content}},
+			&dailyNoteRecorder{}, "/vault", "Daily Notes", "private-personal",
+		)
+
+		got, err := store.ReadDailyNote(context.Background(), "/vault", "2026-12-13")
+
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != content {
+			t.Fatalf("want the page content %q, got %q", content, got)
+		}
+	})
+
+	t.Run("returns empty when the page does not exist", func(t *testing.T) {
+		store := NewDailyNoteStorage(
+			fakePageReader{err: NotFoundError{Message: "daily note not found"}},
+			&dailyNoteRecorder{}, "/vault", "Daily Notes", "private-personal",
+		)
+
+		got, err := store.ReadDailyNote(context.Background(), "/vault", "2026-12-13")
+
+		if err != nil {
+			t.Fatalf("a missing daily note must read as empty, got error: %v", err)
+		}
+		if got != "" {
+			t.Fatalf("want empty previous content, got %q", got)
+		}
+	})
 }

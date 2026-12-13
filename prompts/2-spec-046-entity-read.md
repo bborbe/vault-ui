@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T18:48:25Z"
+created: "2026-12-13T19:55:00Z"
 ---
 
 # Serve the single-goal and single-topic reads from vault-api
@@ -30,7 +30,7 @@ Read these before writing anything.
 - `pkg/mutations/tasks.go` — `clearFailure(err error, taskID string) error` maps `pageerr.ErrNotFound` to HTTP 404 (`newHTTPError(404, ...)`) and every other error to 500.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-error-wrapping-guide.md` — the `bborbe/errors` wrapping idiom and sentinel-classification style.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-testing-guide.md` — external test packages and internal-package tests for unexported helpers.
-- vault-cli ops (`github.com/bborbe/vault-cli@v0.211.0`): `pkg/ops/frontmatter_entity.go` declares `EntityShowOperation` (`Execute(ctx, vaultPath, vaultName, entityName string) (EntityShowResult, error)`) and `EntityShowResult` (`Name`, `FilePath`, `Vault` string; `Fields map[string]string`; `FieldOrder []string`; `Content string`).
+- vault-cli ops (`github.com/bborbe/vault-cli v0.211.0`): `pkg/ops/frontmatter_entity.go` declares `EntityShowOperation` (`Execute(ctx, vaultPath, vaultName, entityName string) (EntityShowResult, error)`) and `EntityShowResult` (`Name`, `FilePath`, `Vault` string; `Fields map[string]string`; `FieldOrder []string`; `Content string`).
 
 IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/entity.go` and the not-found test already exist and match these requirements, verify each one and do NOT rewrite working code; implement only what is missing or divergent.
 </context>
@@ -97,5 +97,5 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 <verification>
 Run `go test ./pkg/vaultapiread/... -run 'ShowEntity|ParseFrontmatter' -v` — must exit 0 and its output must quote the goal and topic field maps including a non-empty `claude_session_started`.
 Run `go test ./pkg/mutations/... -run 'ShowEntityMapsClientNotFound' -v` — must exit 0.
-Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result).
+Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
 </verification>

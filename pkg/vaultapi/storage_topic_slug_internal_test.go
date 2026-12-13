@@ -6,44 +6,32 @@ package vaultapi
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
 )
 
-// recordingTopicStorage answers only for the name it is told to accept and
+// recordingTopicPageReader answers only for the name it is told to accept and
 // records every lookup it receives. A double that succeeds for any input would
 // let the slug fallback pass without ever being exercised.
-type recordingTopicStorage struct {
+type recordingTopicPageReader struct {
 	accept string
 	calls  []string
 }
 
-func (r *recordingTopicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) error {
-	return errors.New("not used by this test")
-}
-
-func (r *recordingTopicStorage) FindTopicByName(
-	ctx context.Context, vaultPath string, name string,
-) (*domain.Topic, error) {
+func (r *recordingTopicPageReader) Page(
+	_ context.Context, _ string, pagePath string,
+) (*Page, error) {
+	name := strings.TrimSuffix(filepath.Base(pagePath), ".md")
 	r.calls = append(r.calls, name)
 	if name != r.accept {
-		return nil, errors.New("topic not found: " + name)
+		return nil, NotFoundError{Message: "topic not found: " + name}
 	}
-	return domain.NewTopic(map[string]any{"page_type": "topic"}, domain.FileMetadata{}, ""), nil
+	return &Page{Name: name, Path: pagePath, Content: "---\npage_type: topic\n---\n"}, nil
 }
 
-func (r *recordingTopicStorage) ListTopics(
-	ctx context.Context, vaultPath string,
-) ([]*domain.Topic, error) {
-	return nil, errors.New("not used by this test")
-}
-
-var _ storage.TopicStorage = &recordingTopicStorage{}
+var _ PageReader = &recordingTopicPageReader{}
 
 // TestTopicStorageFindTopicByNameFallsBackToTheSlug pins the call site, not just
 // the helper: the first lookup carries the slug the board sends and fails, the
@@ -59,8 +47,8 @@ func TestTopicStorageFindTopicByNameFallsBackToTheSlug(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	disk := &recordingTopicStorage{accept: "A Flag Starts the Work It Names"}
-	topicStorage := NewTopicStorage(disk, nil, vaultPath, topicsDir, "private-personal")
+	reader := &recordingTopicPageReader{accept: "A Flag Starts the Work It Names"}
+	topicStorage := NewTopicStorage(reader, nil, vaultPath, topicsDir, "private-personal")
 
 	topic, err := topicStorage.FindTopicByName(
 		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
@@ -72,12 +60,12 @@ func TestTopicStorageFindTopicByNameFallsBackToTheSlug(t *testing.T) {
 		t.Fatal("want the resolved topic")
 	}
 	want := []string{"a-flag-starts-the-work-it-names", "A Flag Starts the Work It Names"}
-	if len(disk.calls) != len(want) {
-		t.Fatalf("calls = %v, want %v", disk.calls, want)
+	if len(reader.calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", reader.calls, want)
 	}
 	for i := range want {
-		if disk.calls[i] != want[i] {
-			t.Fatalf("calls = %v, want %v", disk.calls, want)
+		if reader.calls[i] != want[i] {
+			t.Fatalf("calls = %v, want %v", reader.calls, want)
 		}
 	}
 }
@@ -91,15 +79,15 @@ func TestTopicStorageFindTopicByNameDoesNotFallBackForAnUnknownSlug(t *testing.T
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	disk := &recordingTopicStorage{accept: "unreachable"}
-	topicStorage := NewTopicStorage(disk, nil, vaultPath, topicsDir, "private-personal")
+	reader := &recordingTopicPageReader{accept: "unreachable"}
+	topicStorage := NewTopicStorage(reader, nil, vaultPath, topicsDir, "private-personal")
 
 	if _, err := topicStorage.FindTopicByName(
 		context.Background(), vaultPath, "no-such-topic",
 	); err == nil {
 		t.Fatal("want an error for an unknown slug")
 	}
-	if len(disk.calls) != 1 {
-		t.Fatalf("calls = %v, want a single lookup and no fallback", disk.calls)
+	if len(reader.calls) != 1 {
+		t.Fatalf("calls = %v, want a single lookup and no fallback", reader.calls)
 	}
 }
