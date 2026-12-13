@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T18:48:25Z"
+created: "2026-12-13T22:04:11Z"
 ---
 
 # Wire the production op set to the vault-api read implementation

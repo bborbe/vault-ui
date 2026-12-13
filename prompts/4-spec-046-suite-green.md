@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T18:48:25Z"
+created: "2026-12-13T22:04:11Z"
 ---
 
 # Keep the full suite green
@@ -10,12 +10,11 @@ created: "2026-12-13T18:48:25Z"
 - The full Go suite passes with the new vault-api read doubles.
 - The repo's precommit gate (format, vet, test, frontend checks) passes.
 - The structural gate proves no non-test code constructs a vault-cli show operation.
-- The browser end-to-end gate is named as the operator's host-side pre-merge step, not run in the container.
 - No behaviour regressed on the existing suite.
 </summary>
 
 <objective>
-Confirm the change is green across the container-executable gates: `make test`, `make precommit`, and the AC1 structural grep. This is the final gate before the operator runs the host-side `make e2e` and installed-build exercise (the spec's operator-executable Verification rung).
+Confirm the change is green across the container-executable gates: `make test`, `make precommit`, and the AC1 structural grep. The browser end-to-end gate (`make e2e`) is not run here — it is the spec's operator-executable Verification rung and runs on the host.
 </objective>
 
 <context>
@@ -28,15 +27,15 @@ Read these before running anything.
 </context>
 
 <requirements>
-1. Run `make test`. It must exit 0. This runs the Go suite (including the new `pkg/vaultapiread` doubles and the factory op-set read test) with `-race`.
+1. Run `make test`. It must exit 0. This runs the Go suite (including the new `pkg/vaultapiread` doubles and the factory op-set read test).
 2. Run `make precommit`. It must exit 0. This runs format, vet, the Go suite and the frontend checks. If a single target fails, fix that target and re-run only the failing target; re-run the full `make precommit` only once all individual targets pass.
 3. Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` and confirm it prints 0 lines (AC1).
-4. Do NOT run `make e2e` here: it needs Chromium and a free :9090, and it is the operator's host-side pre-merge gate (`docs/release-process.md`), not a container step. Note in the completion report that the operator must run it and quote its summary line in the PR body.
 </requirements>
 
 <constraints>
 - Do NOT change any code to make a gate pass unless the failure is a real defect in the change; a gate that fails for an unrelated, pre-existing reason must be reported, not masked.
 - A non-zero exit from `make test` or `make precommit` means the prompt failed — report `"status":"failed"` with the real exit code, never self-report success.
+- `make e2e` is out of scope for this prompt: it needs Chromium and a free :9090 and is the repo's host-side pre-merge gate (`docs/release-process.md`), covered by the spec's operator-executable Verification rung. Do not attempt it in the container.
 - Do NOT commit — dark-factory handles git.
 - Do NOT add a `## Unreleased` CHANGELOG entry: this change is already recorded under the released `v0.153.0` section.
 </constraints>
