@@ -95,9 +95,22 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 		}
 	}
 	s.deps.Launch.Begin(vault, taskID, "task")
+	// Start marks the row `running` before the headless turn blocks. The tick
+	// reads this field to reopen a session that died mid-turn, so it must land
+	// before the request can be lost with the turn: writing it afterwards meant a
+	// client whose connection died mid-turn left no `running` behind and the tick
+	// never reopened the row. Every error path below clears it again, so a failed
+	// launch leaves no `running` behind.
+	if err := set.SetField.Execute(
+		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
+	); err != nil {
+		s.deps.Launch.Finish(vault, taskID)
+		return api.SessionResponse{}, newHTTPError(500, err.Error())
+	}
 	if err := set.SetField.Execute(
 		ctx, resolved.Path, taskID, "claude_session_started", sessionStartedMarker(), "", "", "", false,
 	); err != nil {
+		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
 		s.deps.Launch.Finish(vault, taskID)
 		return api.SessionResponse{}, newHTTPError(500, err.Error())
 	}
@@ -107,6 +120,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	)
 	if workErr != nil {
 		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
+		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
 		s.deps.Launch.Finish(vault, taskID)
 		if s.deps.Launch.WasTakenOver(vault, taskID) {
 			return api.SessionResponse{}, newHTTPError(
@@ -121,17 +135,10 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
 	sessionID := result.SessionID
 	if sessionID == "" {
+		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
 		return api.SessionResponse{}, newHTTPError(
 			500, "vault-cli work-on did not start a claude session: no warnings reported",
 		)
-	}
-	// Start sets `running`: the field the tick reads to decide a session should be
-	// alive here, so a crash or a daemon restart reopens this session. The flag is
-	// deliberately untouched.
-	if setErr := set.SetField.Execute(
-		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
-	); setErr != nil {
-		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
 	}
 	return sessionResponse(resolved, script, sessionID, task.Name), nil
 }
