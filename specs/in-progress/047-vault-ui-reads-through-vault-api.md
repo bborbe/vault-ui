@@ -28,7 +28,7 @@ Every vault-page read the board performs — the four families (task, goal, topi
 - Adding any vault-api endpoint; a reader with no endpoint is a stop-and-escalate.
 - Moving shared vault-cli types into a third package (type-only imports stay allowed).
 - Any change to what the board renders or to write semantics.
-- The list reads (`ListTasks`/`ListTopics` and their strict/tolerant variants) — the board already serves lists from vault-api's source cache; this spec covers single-page reads only.
+- The board's *rendering* list path (the `GET /api/v1/{tasks,goals,topics}` endpoints) — it already serves from vault-api's source cache. The storage-wrapper list methods (`ListTasks`/`ListTasksStrict`/`ListTasksTolerant`/`ListTopics`) **are** in scope: vault-cli's `complete-goal` reads them through the wrapper interfaces, so they must read through the page endpoint once the disk store is removed.
 - Re-deriving the daily-note port, the Show/GoalShow/TopicShow move, or the `storage.ErrNotFound` re-home.
 
 ## Assumptions
