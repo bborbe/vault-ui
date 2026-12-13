@@ -98,5 +98,5 @@ fresh; both happen on demand, never on a timer.
   outcomes, the same signal order, the same five-minute window. Only where the
   live ids are read from moved — `ClassifySessionState` takes them as a
   parameter either way, so it is unaffected.
-- The `ps` scan stays only for process termination; it is no longer a liveness
-  source and is not part of this state.
+- No `ps` scan remains: process termination also goes through claude-wrapper's
+  `POST /api/1.0/terminate`, so vault-ui holds no process table of its own.
