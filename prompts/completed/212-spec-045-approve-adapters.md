@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [045-factory-op-layer-through-vault-api]
+summary: Added vault-api-backed approve adapters (NewApproveOperation, NewGoalApproveOperation, NewTopicApproveOperation) with a shared name→id resolver and Ginkgo tests locking approver/owner separation and zero-write refusal.
+execution_id: vault-ui-exec-212-spec-045-approve-adapters
+dark-factory-version: v0.201.3
 created: "2026-12-12T11:45:00Z"
 queued: "2026-12-12T10:53:12Z"
+started: "2026-12-13T15:04:46Z"
+completed: "2026-12-13T15:11:21Z"
 branch: dark-factory/factory-op-layer-through-vault-api
 task: ced153c4-2f95-5874-a2f9-1b1aa9752cfd
 ---
