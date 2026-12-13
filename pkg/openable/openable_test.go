@@ -164,18 +164,47 @@ var _ = Describe("Holds", func() {
 		Expect(atomic.LoadInt32(&changed)).To(Equal(int32(1)))
 	})
 
-	It("fails open: an unreachable wrapper empties the held set without error", func() {
+	It("keeps the last good holds when a refresh fails, and logs the failure", func() {
 		server, _ := serve(todaysPayload, http.StatusOK)
 		client := openable.NewClient(server.URL, nil)
-		holds := openable.NewHolds(openable.HoldsParams{Client: client, Clock: fixedClock()})
+		var logged []string
+		holds := openable.NewHolds(openable.HoldsParams{
+			Client: client,
+			Clock:  fixedClock(),
+			Logf: func(format string, args ...any) {
+				logged = append(logged, format)
+			},
+		})
 		holds.Refresh(context.Background())
 		Expect(holds.Hold("private-personal", "goal", "Some Goal")).NotTo(BeNil())
 
 		server.Close()
 
-		Expect(holds.Refresh(context.Background())).To(BeTrue())
-		Expect(holds.Hold("private-personal", "goal", "Some Goal")).To(BeNil())
+		// A failed read must not empty the board: the verdicts are still the last
+		// ones the wrapper gave, and blanking them hid every badge for a day.
+		Expect(holds.Refresh(context.Background())).To(BeFalse())
+		Expect(holds.Hold("private-personal", "goal", "Some Goal")).NotTo(BeNil(),
+			"a failed refresh must keep the previous hold set")
+		Expect(logged).NotTo(BeEmpty(),
+			"a failed refresh must be logged where the default verbosity shows it")
+		Expect(logged[len(logged)-1]).To(ContainSubstring("openable"))
 	})
+
+	It("keeps the last good holds when the wrapper answers slower than 3 s", func(ctx SpecContext) {
+		// The bound the client used to carry. A slow-but-successful answer must
+		// land, not be discarded: the wrapper is measured at 5.6–14.3 s.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(15 * time.Second)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(todaysPayload))
+		}))
+		defer server.Close()
+
+		rows, err := openable.NewClient(server.URL, nil).Rows(context.Background())
+		Expect(err).NotTo(HaveOccurred(),
+			"a 15 s answer is inside the 20 s bound; the old 3 s bound aborted it")
+		Expect(rows).To(HaveLen(3))
+	}, SpecTimeout(40*time.Second))
 
 	It("holds nothing before the first refresh", func() {
 		holds := openable.NewHolds(openable.HoldsParams{

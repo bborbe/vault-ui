@@ -50,6 +50,11 @@ type HoldsParams struct {
 	Interval time.Duration
 	// Changed, when set, is called after a refresh that changed the held set.
 	Changed func()
+	// Logf reports a failed refresh. It defaults to glog.Warningf so the failure
+	// is visible at the default verbosity — a hold set that silently empties is
+	// indistinguishable from a wrapper that holds nothing, and the board showed
+	// no reason for a day because the only line was V(3).
+	Logf func(format string, args ...any)
 }
 
 // NewHolds returns an empty store; it holds nothing until the first Refresh.
@@ -59,6 +64,9 @@ func NewHolds(params HoldsParams) Holds {
 	}
 	if params.Location == nil {
 		params.Location = time.Local
+	}
+	if params.Logf == nil {
+		params.Logf = glog.Warningf
 	}
 	return &holds{params: params, index: map[string]*api.HoldResponse{}}
 }
@@ -87,18 +95,29 @@ func (h *holds) Generation() uint64 {
 	return h.generation
 }
 
+// size is the number of holds currently served, for the failure log line.
+func (h *holds) size() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.index)
+}
+
 func (h *holds) Refresh(ctx context.Context) bool {
-	next := map[string]*api.HoldResponse{}
 	rows, err := h.params.Client.Rows(ctx)
 	if err != nil {
-		// Fail-open: no wrapper, no reasons.
-		glog.V(3).Infof("[Openable] cannot read claude-wrapper openable rows: %v", err)
-	} else {
-		now := h.params.Clock.Now().Time()
-		for _, row := range rows {
-			if hold := NewHold(row, now, h.params.Location); hold != nil {
-				next[Key(row.Vault, row.Kind, row.Name)] = hold
-			}
+		// Keep the last good set. Replacing the index with an empty one turned a
+		// slow or failed read into "the wrapper holds nothing", so every badge on
+		// the board vanished while the verdicts were still true — measured
+		// 2026-12-13, when a 3 s client timeout met a 5.6–14.3 s endpoint.
+		h.params.Logf("[Openable] cannot read claude-wrapper openable rows, keeping %d holds: %v",
+			h.size(), err)
+		return false
+	}
+	next := map[string]*api.HoldResponse{}
+	now := h.params.Clock.Now().Time()
+	for _, row := range rows {
+		if hold := NewHold(row, now, h.params.Location); hold != nil {
+			next[Key(row.Vault, row.Kind, row.Name)] = hold
 		}
 	}
 
