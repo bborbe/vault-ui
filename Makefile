@@ -76,6 +76,20 @@ precommit: format vet test test-frontend
 run: build
 	VAULT_UI_LISTEN=127.0.0.1:8000 $(HOME)/Documents/workspaces/go/bin/vault-ui
 
+# The release runs on this Mac, not in CI: the Darwin binary is signed with the
+# login-keychain identity before GoReleaser archives it, and this repo is public,
+# so the signing key is never a GitHub secret. `release` attaches the signed
+# assets to the Release the watcher already published and pushes the cask to
+# bborbe/homebrew-tap; `release-check` builds and signs every target without
+# publishing, and refuses before any build when the identity is absent.
+.PHONY: release
+release:
+	./scripts/release.sh
+
+.PHONY: release-check
+release-check:
+	./scripts/release.sh --snapshot
+
 PLAYWRIGHT_GO_MODULE  := github.com/mxschmitt/playwright-go
 PLAYWRIGHT_GO_VERSION := v0.6201.1
 
