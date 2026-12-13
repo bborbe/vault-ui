@@ -17,6 +17,29 @@ make release-check   # goreleaser release --snapshot --clean: builds and signs, 
 
 The cask's postflight still strips `com.apple.quarantine`: the binary is signed but not notarized (no paid Apple Developer Program membership), so a quarantined copy would otherwise be blocked by Gatekeeper. Re-signing the installed Caskroom copy after install remains forbidden — the signature must come from the artifact.
 
+## Verifying a release
+
+`make release` reports success as soon as goreleaser exits, which is not the same as the release being complete. Check three things, in this order:
+
+```bash
+gh release view <tag> -R bborbe/vault-ui --json assets --jq '.assets[].name'
+grep -m1 'version "' /opt/homebrew/Library/Taps/bborbe/homebrew-tap/Casks/vault-ui.rb
+brew update && brew list --cask --versions vault-ui
+```
+
+1. **The assets are attached.** The tag must carry `checksums.txt` and all four archives (`vault-ui_{darwin,linux}_{amd64,arm64}.tar.gz`). A tag with no assets is the normal state between the bot's cut and `make release` — it means the local run has not happened yet, not that it failed.
+2. **The tap cask moved.** `make release` pushes `Casks/vault-ui.rb` to `bborbe/homebrew-tap`; the push prints `remote: Bypassed rule violations … Changes must be made through a pull request.` because the tap's `master` carries a `pull_request` ruleset and the bot bypasses it — that is the established path, not a failure. Confirm the cask's `version` matches the tag.
+3. **`brew update` before `brew upgrade --cask`.** The tap clone `brew` reads is `/opt/homebrew/Library/Taps/bborbe/homebrew-tap`, and it only advances on `brew update`; without it `brew upgrade --cask vault-ui` reports "already up to date" and installs nothing, which reads as a failed release.
+
+Then confirm the installed binary is the signed one:
+
+```bash
+codesign -d -r- "$(brew --prefix)/bin/vault-ui"
+# designated => identifier "de.bborbe.vault-ui" and certificate leaf = H"…"
+```
+
+A `cdhash` there means an unsigned release was installed — check that the tag you released contains the signing change, not just that it is newer.
+
 ## The scenario gate
 
 **Before a PR is merged — not before a release is cut — `make e2e` must be green.**
