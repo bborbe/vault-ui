@@ -1,7 +1,9 @@
 ---
-status: approved
+status: failed
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
+completed: "2026-12-13T15:15:47Z"
+lastFailReason: 'find or create PR: refuse to open pull request: prompt prompts/in-progress/211-wire-and-delete.md has no task: frontmatter — the PR body would carry no Task: line and read unowned; add the owning vault task_identifier to the prompt: prompt has no task identifier'
 ---
 
 # Wire the wrapper and delete the direct reads
