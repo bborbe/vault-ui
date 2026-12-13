@@ -223,6 +223,8 @@ func (e *EventStream) watchReadiness(ctx context.Context) error {
 	defer ticker.Stop()
 	// lastFailure suppresses the repeat: a vault-api outage already logs its
 	// stream reconnects, and the same readiness error every 10 s would bury them.
+	// A repeat logs nothing at all — a V(2) heartbeat is on by default here and
+	// would itself become the 10 s noise this guard exists to prevent.
 	var lastFailure string
 	for {
 		changed, err := e.source.RefreshReadiness(ctx)
@@ -230,8 +232,6 @@ func (e *EventStream) watchReadiness(ctx context.Context) error {
 			if err.Error() != lastFailure {
 				glog.Warningf("vault-api readiness: %v", err)
 				lastFailure = err.Error()
-			} else {
-				glog.V(2).Infof("vault-api readiness: %v", err)
 			}
 		} else {
 			lastFailure = ""
