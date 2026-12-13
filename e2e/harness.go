@@ -325,6 +325,11 @@ func stubHandler() http.Handler {
 	mux.HandleFunc("/api/v1/assignees", func(w http.ResponseWriter, _ *http.Request) {
 		writeStubJSON(w, stubAssignees())
 	})
+	// The readiness read the per-vault banner polls every 10 s. The stub serves
+	// every vault, so the set is empty and the banner stays hidden.
+	mux.HandleFunc("/readiness", func(w http.ResponseWriter, _ *http.Request) {
+		writeStubJSON(w, `{"ready":true}`)
+	})
 	// claude-wrapper's flagged-states endpoint. The status and body are mutable
 	// so a spec can simulate the wrapper being down or a family that has not
 	// ticked. Both are read under the same guard the setters write under.

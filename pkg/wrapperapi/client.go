@@ -86,15 +86,6 @@ type Session struct {
 	AssistantTurns      int    `json:"assistant_turns"`
 }
 
-// Activity is one session's activity answer. TranscriptMtime and LastActivity
-// are nil when the wrapper sends null.
-type Activity struct {
-	SessionID        string  `json:"session_id"`
-	TranscriptMtime  *string `json:"transcript_mtime"`
-	RegistryLocation string  `json:"registry_location"`
-	LastActivity     *string `json:"last_activity"`
-}
-
 // Pane is the pane a session runs in. WindowID is nil when the wrapper sends
 // null.
 type Pane struct {
@@ -152,8 +143,12 @@ type Client interface {
 	Sessions(ctx context.Context) ([]Session, error)
 	// Session reads GET /api/1.0/sessions/{id}.
 	Session(ctx context.Context, sessionID string) (Session, error)
-	// Activity reads GET /api/1.0/sessions/{id}/activity.
-	Activity(ctx context.Context, sessionID string) (Activity, error)
+	// ActivityBatch reads GET /api/1.0/activity for MANY sessions in one
+	// request, replacing the per-session route that cost one round trip each.
+	// The answer is keyed by the requested session id; an id the wrapper
+	// answered with a null last_activity, or did not answer at all, is absent
+	// from the map — an absence is "no activity", never an error.
+	ActivityBatch(ctx context.Context, sessionIDs []string) (map[string]string, error)
 	// Pane reads GET /api/1.0/sessions/{id}/pane. A session with no pane yields
 	// a *NotFoundError whose Code is ReasonNoPane.
 	Pane(ctx context.Context, sessionID string) (Pane, error)
@@ -215,13 +210,47 @@ func (c *httpClient) Session(ctx context.Context, sessionID string) (Session, er
 	return session, nil
 }
 
-// Activity performs one GET of a session's activity.
-func (c *httpClient) Activity(ctx context.Context, sessionID string) (Activity, error) {
-	var activity Activity
-	if err := c.do(ctx, http.MethodGet, sessionPath(sessionID)+"/activity", &activity); err != nil {
-		return Activity{}, err
+// activityBatchPath is the collection activity route. It takes the ids as
+// repeated `session=` parameters rather than a path segment, so one request
+// answers the whole set.
+const activityBatchPath = "/api/1.0/activity"
+
+// activityBatchResponse is the body of GET /api/1.0/activity.
+type activityBatchResponse struct {
+	Activities []struct {
+		SessionID    string  `json:"session_id"`
+		LastActivity *string `json:"last_activity"`
+	} `json:"activities"`
+}
+
+// ActivityBatch performs one GET of many sessions' activity.
+//
+// An empty id list is answered without a request: there is nothing to ask, and
+// the wrapper refuses a request naming no session.
+func (c *httpClient) ActivityBatch(
+	ctx context.Context,
+	sessionIDs []string,
+) (map[string]string, error) {
+	answer := make(map[string]string, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return answer, nil
 	}
-	return activity, nil
+	query := url.Values{}
+	for _, id := range sessionIDs {
+		query.Add("session", id)
+	}
+	var body activityBatchResponse
+	path := activityBatchPath + "?" + query.Encode()
+	if err := c.do(ctx, http.MethodGet, path, &body); err != nil {
+		return nil, err
+	}
+	for _, row := range body.Activities {
+		if row.LastActivity == nil || *row.LastActivity == "" {
+			continue
+		}
+		answer[row.SessionID] = *row.LastActivity
+	}
+	return answer, nil
 }
 
 // Pane performs one GET of a session's pane.

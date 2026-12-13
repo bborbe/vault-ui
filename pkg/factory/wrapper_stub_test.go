@@ -25,8 +25,8 @@ func (stubWrapperClient) Session(context.Context, string) (wrapperapi.Session, e
 	return wrapperapi.Session{}, nil
 }
 
-func (stubWrapperClient) Activity(context.Context, string) (wrapperapi.Activity, error) {
-	return wrapperapi.Activity{}, nil
+func (stubWrapperClient) ActivityBatch(context.Context, []string) (map[string]string, error) {
+	return map[string]string{}, nil
 }
 
 func (stubWrapperClient) Pane(context.Context, string) (wrapperapi.Pane, error) {

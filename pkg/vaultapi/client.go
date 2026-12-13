@@ -139,6 +139,17 @@ type Client interface {
 	Folders(ctx context.Context, vaultName string) (Folders, error)
 }
 
+// ReadinessClient reads vault-api's GET /readiness verdict. It is deliberately
+// separate from Client: the board's list reads need nothing from readiness, and
+// the many list-only fakes in tests should not have to answer it. A Source whose
+// client does not implement it simply has no per-vault readiness signal.
+type ReadinessClient interface {
+	// Readiness reads GET /readiness. A 200 carries the full verdict; a 503
+	// (vault-api not ready) comes back as a StatusError, which the caller treats
+	// as "no fresh verdict" rather than as an empty unavailable set.
+	Readiness(ctx context.Context) (Readiness, error)
+}
+
 // Page is one vault-api page read: its body plus the resolver inputs the
 // renderer needs. Links maps a wikilink target to the target's vault-relative
 // path; Embeds maps an embedded page name to its body.
@@ -177,6 +188,20 @@ type StatusError struct {
 
 // Error implements error.
 func (e StatusError) Error() string { return "status " + strconv.Itoa(e.Code) }
+
+// Readiness is vault-api's GET /readiness verdict. Only the fields the board
+// consumes are declared; the rest of the body is ignored.
+//
+// UnavailableVaults names every attached vault whose index has not built — a
+// denied scan, say. Such a vault serves no rows, and a list query for it answers
+// exactly as an empty vault does, so this is the only signal that tells the two
+// apart. It is empty outside vault-api's multi-vault mode, and it never gates
+// Ready: an attached vault's failure does not make vault-api unready.
+type Readiness struct {
+	Ready             bool     `json:"ready"`
+	Vault             string   `json:"vault"`
+	UnavailableVaults []string `json:"unavailable_vaults"`
+}
 
 // AssigneeList is the GET /api/v1/assignees envelope: the distinct assignee
 // names across the selected vaults plus whether any task is unassigned.
@@ -436,6 +461,17 @@ func (c *client) ListTopics(ctx context.Context) ([]Topic, error) {
 		return nil, err
 	}
 	return body.Items, nil
+}
+
+// Readiness reads GET /readiness: vault-api's readiness verdict, including the
+// attached vaults whose index has not built. The read shares the list client's
+// timeout, so a slow readiness answer is abandoned rather than held.
+func (c *client) Readiness(ctx context.Context) (Readiness, error) {
+	var body Readiness
+	if err := c.get(ctx, "/readiness", &body); err != nil {
+		return Readiness{}, err
+	}
+	return body, nil
 }
 
 // Page reads GET /api/v1/pages/{path}?vault={name}. The path is escaped per

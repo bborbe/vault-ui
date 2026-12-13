@@ -79,33 +79,45 @@ var _ = Describe("Client", func() {
 		Expect(session.AssistantTurns).To(Equal(4))
 	})
 
-	It("decodes activity with timestamps", func() {
-		body := `{"session_id":"s1","transcript_mtime":"2026-12-09T10:00:00Z",` +
-			`"registry_location":"local","last_activity":"2026-12-09T11:00:00Z"}`
+	It("decodes a batched activity answer keyed by session id", func() {
+		body := `{"activities":[{"session_id":"s1","last_activity":"2026-12-09T11:00:00Z"},` +
+			`{"session_id":"s2","last_activity":null}]}`
 		srv := server(http.StatusOK, body, nil)
 		defer srv.Close()
 
-		activity, err := wrapperapi.NewClient(srv.URL, nil).Activity(ctx, sessionID)
+		values, err := wrapperapi.NewClient(srv.URL, nil).ActivityBatch(ctx, []string{"s1", "s2"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(activity.SessionID).To(Equal("s1"))
-		Expect(activity.TranscriptMtime).NotTo(BeNil())
-		Expect(*activity.TranscriptMtime).To(Equal("2026-12-09T10:00:00Z"))
-		Expect(activity.RegistryLocation).To(Equal("local"))
-		Expect(activity.LastActivity).NotTo(BeNil())
-		Expect(*activity.LastActivity).To(Equal("2026-12-09T11:00:00Z"))
+		Expect(values).To(HaveLen(1))
+		Expect(values["s1"]).To(Equal("2026-12-09T11:00:00Z"))
+		Expect(values).NotTo(HaveKey("s2"))
 	})
 
-	It("decodes activity with all three timestamps null to nil pointers", func() {
-		body := `{"session_id":"s1","transcript_mtime":null,` +
-			`"registry_location":"","last_activity":null}`
-		srv := server(http.StatusOK, body, nil)
+	It("sends the ids as repeated session parameters", func() {
+		var got []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.URL.Query()["session"]
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"activities":[]}`))
+		}))
 		defer srv.Close()
 
-		activity, err := wrapperapi.NewClient(srv.URL, nil).Activity(ctx, sessionID)
+		_, err := wrapperapi.NewClient(srv.URL, nil).ActivityBatch(ctx, []string{"a", "b"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(activity.TranscriptMtime).To(BeNil())
-		Expect(activity.LastActivity).To(BeNil())
-		Expect(activity.RegistryLocation).To(BeEmpty())
+		Expect(got).To(Equal([]string{"a", "b"}))
+	})
+
+	It("makes no request for an empty id list", func() {
+		requests := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			_, _ = w.Write([]byte(`{"activities":[]}`))
+		}))
+		defer srv.Close()
+
+		values, err := wrapperapi.NewClient(srv.URL, nil).ActivityBatch(ctx, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(values).To(BeEmpty())
+		Expect(requests).To(Equal(0))
 	})
 
 	It("decodes a pane", func() {

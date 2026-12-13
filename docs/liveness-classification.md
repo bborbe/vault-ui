@@ -65,9 +65,10 @@ fires decides the outcome.
    store has reported not live.
 4. **Transcript recency within the five-minute window → live, for a session the
    store has not reported.** The transcript mtime comes only from claude-wrapper's
-   `GET /api/1.0/sessions/{id}/activity` (`transcript_mtime`); vault-ui holds no
+   `GET /api/1.0/activity` (`last_activity`), one request per refresh for the
+   whole session set; vault-ui holds no
    harness path and runs no local transcript scan, so a session the wrapper cannot
-   resolve has no transcript signal at all. A nil or empty `transcript_mtime` is
+   resolve has no transcript signal at all. A nil or empty `last_activity` is
    "no transcript on this host". Only the recency half of this signal —
    the `live` return for a transcript written within the window — is skipped
    when the store has reported the session (its id is in the store's seen set)
@@ -137,8 +138,9 @@ session snapshot (`pkg/sessionsnapshot`), not from the request path. The live
 session ids — read from the attention store through `pkg/sessionstate`, which
 polls it on the rescan interval — the wrapper's live ids (one
 `GET /api/1.0/liveness` read per refresh), and the transcript mtimes (from
-`GET /api/1.0/sessions/{id}/activity`, probed at most once per session per
-refresh), are cached with a timestamp and refreshed on a fixed interval of at
+`GET /api/1.0/activity`, one batched read per refresh covering the registry,
+live and store-seen ids; a session outside that set falls back to one lazy
+request), are cached with a timestamp and refreshed on a fixed interval of at
 least 60 s (`SessionRefreshInterval`). A cached verdict never outlives its
 refresh window: once a later refresh has been published, the cached value is
 discarded and probed again.

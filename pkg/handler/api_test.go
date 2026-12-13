@@ -61,6 +61,10 @@ type fakeBoard struct {
 	topic     api.TopicDetailResponse
 	err       error
 
+	// unavailableVaults is what the source-status route reports as
+	// unavailable_vaults.
+	unavailableVaults []string
+
 	gotVaults     []string
 	gotTaskQuery  board.TaskQuery
 	gotGoalQuery  board.GoalQuery
@@ -76,6 +80,8 @@ func (f *fakeBoard) ListVaults(_ context.Context) ([]api.VaultResponse, error) {
 func (f *fakeBoard) SourceUnavailable() bool { return false }
 
 func (f *fakeBoard) SourceStarting() bool { return false }
+
+func (f *fakeBoard) SourceUnavailableVaults() []string { return f.unavailableVaults }
 
 func (f *fakeBoard) ListAssignees(_ context.Context, vaults []string) (api.AssigneesResponse, error) {
 	f.gotVaults = vaults
