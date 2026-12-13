@@ -90,8 +90,10 @@ homebrew_casks:
       # `brew style` flags this as Cask/InstallSteps; `brew install` does not,
       # and the tap runs no CI. Revisit if Homebrew drops the legacy block.
       postflight do
-        # The archive holds an unsigned binary; strip the download quarantine so
-        # it runs without a Gatekeeper prompt on first launch.
+        # The binary is signed with the self-signed `bborbe local codesign`
+        # identity but NOT notarized (no paid Apple Developer Program membership),
+        # so a quarantined copy would still be blocked as an unidentified
+        # developer. Strip the download quarantine so it runs on first launch.
         system_command "/usr/bin/xattr",
                        args: ["-dr", "com.apple.quarantine", "#{staged_path}/vault-ui"],
                        must_succeed: false,
