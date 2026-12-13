@@ -39,13 +39,14 @@ import (
 // and the re-bind write joins the API's per-item critical section.
 //
 // cleanupLister is the slice of vault-api the cleanup sweep reads: the three
-// list endpoints. Declaring it here rather than taking the whole client keeps
-// the sweep's dependency legible and lets a test drive the lists without a
-// running service.
+// list endpoints plus one page read. Declaring it here rather than taking the
+// whole client keeps the sweep's dependency legible and lets a test drive the
+// lists and the page without a running service.
 type cleanupLister interface {
 	ListTasks(ctx context.Context, query url.Values) ([]vaultapi.Task, error)
 	ListGoals(ctx context.Context) ([]vaultapi.Goal, error)
 	ListTopics(ctx context.Context) ([]vaultapi.Topic, error)
+	Page(ctx context.Context, vaultName string, pagePath string) (*vaultapi.Page, error)
 }
 
 // client is the vault-api reader the sweep lists tasks, goals and topics
@@ -182,7 +183,9 @@ func cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultO
 	}
 	return newCleanupVaultOps(
 		vaultCLIConfig(vault),
-		vaultOpsFactory(vault),
+		// The sweep has no source cache to read, so the single-task read falls
+		// through to one by-name page request — correct for a background pass.
+		vaultOpsFactory(vault, client, nil),
 		client,
 		apiName,
 	)

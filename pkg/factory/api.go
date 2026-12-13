@@ -235,6 +235,7 @@ func CreateAPIHandler(
 		loader, configPath, launches, locks, client,
 		CreateMutationPublisher(manager, hub), writeQueue,
 		vaultSource, vaultSource,
+		vaultSource,
 	)
 	pages := pageview.NewServiceWithHolds(vaults, vaultSource.Client(), holds)
 	return handler.CreateHTTPRouter(

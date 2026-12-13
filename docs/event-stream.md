@@ -64,6 +64,22 @@ Delivery is in sequence order on one connection.
   `resync` is forwarded as a full reload plus an untyped `board` wake-up, which
   makes the browser re-read the board.
 
+## Per-vault readiness
+
+The stream carries rows; it cannot carry "this vault has no built index". When
+vault-api's index for an attached vault never built — a denied scan, say — a
+list query for that vault answers exactly as an empty vault does, so nothing in
+the row stream distinguishes the two. vault-ui therefore reads `GET /readiness`
+on the same origin every 10 s (`EventStream.watchReadiness`), outside the
+stream's freshness model, and stores `unavailable_vaults` on the source.
+`GET /api/source-status` reports the set and the browser names each vault in its
+own banner. A change in the set publishes a `board` wake-up, so an open board
+shows and clears the banner without waiting for a row event.
+
+A readiness read that fails keeps the previous set: readiness is advisory while
+the lists still load. A `503` (`ready: false`) is the board's own outage banner's
+concern, not this one's, so the source treats it as "no fresh verdict".
+
 ## Failure modes
 
 - **Stream drop.** Keep the cache and reconnect from the last applied sequence

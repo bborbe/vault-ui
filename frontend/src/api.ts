@@ -172,6 +172,10 @@ export interface SourceStatus {
   unavailable: boolean;
   // starting: vault-api answered its boot status — up, still indexing.
   starting?: boolean;
+  // unavailable_vaults: attached vaults vault-api cannot index (a denied scan,
+  // say). A list query for one answers "no rows", so the board names the vault
+  // instead of showing an empty board that reads like a vault with nothing in it.
+  unavailable_vaults?: string[];
 }
 
 export function fetchSourceStatus(signal?: AbortSignal) {

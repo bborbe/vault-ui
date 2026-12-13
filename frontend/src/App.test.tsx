@@ -595,6 +595,71 @@ describe("App", () => {
       expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
     });
   });
+
+  describe("when vault-api cannot read a vault", () => {
+    // FakeEventSource stands in for the stream jsdom lacks, so a spec can emit
+    // the `board` wake-up a changed readiness set produces.
+    class FakeEventSource {
+      static current: FakeEventSource | null = null;
+      private listeners = new Map<string, ((event: MessageEvent) => void)[]>();
+      constructor(public url: string) {
+        FakeEventSource.current = this;
+      }
+      addEventListener(name: string, listener: (event: MessageEvent) => void) {
+        this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+      }
+      close() {}
+      emit(name: string, data = "{}") {
+        act(() => {
+          (this.listeners.get(name) ?? []).forEach((listener) =>
+            listener(new MessageEvent(name, { data })),
+          );
+        });
+      }
+    }
+
+    let sourceStatus: { unavailable: boolean; unavailable_vaults?: string[] };
+
+    beforeEach(() => {
+      FakeEventSource.current = null;
+      vi.stubGlobal("EventSource", FakeEventSource);
+      sourceStatus = { unavailable: false, unavailable_vaults: ["seibert-personal"] };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string) => {
+          const target = String(url);
+          const body = target.startsWith("/api/source-status")
+            ? sourceStatus
+            : target.startsWith("/api/tasks")
+              ? tasks
+              : target.startsWith("/api/vaults")
+                ? [{ name: "private-personal", source: true }]
+                : target.startsWith("/api/assignees")
+                  ? { named: [], has_unassigned: false }
+                  : {};
+          return Promise.resolve({ ok: true, status: 200, json: async () => body });
+        }),
+      );
+    });
+
+    it("names the vault, then clears once it drops out of unavailable_vaults", async () => {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+
+      const banner = screen.getByTestId("vault-api-vault-unavailable");
+      expect(banner).not.toHaveClass("hidden");
+      expect(banner).toHaveTextContent("seibert-personal");
+      // The board itself is up, so the outage banner must stay hidden.
+      expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
+
+      sourceStatus = { unavailable: false, unavailable_vaults: [] };
+      FakeEventSource.current!.emit("board");
+
+      await waitFor(() =>
+        expect(screen.getByTestId("vault-api-vault-unavailable")).toHaveClass("hidden"),
+      );
+    });
+  });
 });
 
 describe("dragging a goal card", () => {
