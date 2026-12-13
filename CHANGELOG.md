@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.155.1
 
 - fix: **a read issued right after a board write no longer reverts the card to its pre-write value, so the board stops flickering a flag for a few seconds.** The pending-write overlay was applied only when a task-list row was built (`vaultapi.TaskListItem`), never when a warm snapshot served held rows, and the body cache was keyed on the snapshot publish signal rather than the overlay — so a read during the rebuild window returned pre-write bytes. The client's 30 s overlay bridged it until the write's `row_changed` echo cleared it, and the write's own wake-up (published only after a synchronous `refreshSource`) then reloaded the stale body: the flag dropped, then reappeared when the rebuild published. `Overlay.PendingValues` is a non-consuming read (unlike `Apply`, whose drop-on-match is the build path's settle step), `Source.OverlayTaskItem` applies it on the read path in `board.ListTasks` before the filters, and `Source.PendingVersion` is folded into `taskSnapshotSignals` so a recorded write drops a held body. Change set: `pkg/vaultapi/{overlay,source,listop}.go`, `pkg/board/tasks.go`, their tests, `docs/{task-list-rebuild-cost,page-index}.md`, `CHANGELOG.md`. Task: 9384e87b-eb8a-4c73-8bbd-8de6d408e4a0
 
