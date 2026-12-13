@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.155.0
 
 - perf: **the board's activity read is one request per refresh instead of one per session.** `pkg/activity.NewWrapperProbe` called `GET /api/1.0/sessions/{id}/activity` once per session; `pkg/sessionsnapshot` reached it lazily from `TranscriptMtime`, so a window in which the board rendered N sessions cost N HTTP requests on the request path. `pkg/wrapperapi` now carries `ActivityBatch` (`GET /api/1.0/activity` with repeated `?session=`) and the per-session `Activity` method is gone — the per-session route has no consumer left. The snapshot prefetches the deduplicated union of its registry, live and store-seen ids once per `RefreshOnce`, outside the lock, filling the window's transcript cache so a lookup is a memory read; an id outside that set still falls back to a single lazy call through the same batched route. An id the batch does not answer is cached as nil for the window — "no activity" is the answer, not a reason to ask again per session — and a failed batch leaves the cache untouched and the lazy path in charge, so a wrapper outage degrades exactly as before. `docs/liveness-classification.md` now names the batched route as the activity source. Task: 5858be70-bf31-4bf0-8c0b-40612a56ebe9
 
