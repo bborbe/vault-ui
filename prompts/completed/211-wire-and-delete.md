@@ -1,7 +1,13 @@
 ---
-status: approved
+status: completed
+summary: Verified the wrapper rewiring and legacy direct-read deletions are already fully in place; all eight requirements satisfied and make precommit plus the structural grep gate pass.
+execution_id: vault-ui-exec-211-wire-and-delete
+dark-factory-version: v0.201.3
 created: "2026-12-10T01:15:00Z"
 queued: "2026-12-10T08:26:59Z"
+started: "2026-12-13T15:11:31Z"
+completed: "2026-12-13T15:15:45Z"
+branch: dark-factory/211-wire-and-delete
 ---
 
 # Wire the wrapper and delete the direct reads

@@ -94,3 +94,59 @@ var _ = Describe("WrapperLiveIDs", func() {
 		Expect(ids).To(BeEmpty())
 	})
 })
+
+var _ = Describe("WrapperLiveNames", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	It("maps a uniquely named live session to its id", func() {
+		body := `[{"session_id":"a","liveness":"live","name":"alpha"},` +
+			`{"session_id":"b","liveness":"live","name":"beta"}]`
+		srv := livenessServer(http.StatusOK, body)
+		defer srv.Close()
+
+		names, known := session.NewWrapperLiveNames(wrapperapi.NewClient(srv.URL, nil))(ctx)
+
+		Expect(known).To(BeTrue())
+		Expect(names).To(Equal(map[string]string{"alpha": "a", "beta": "b"}))
+	})
+
+	It("omits a name carried by more than one live session", func() {
+		body := `[{"session_id":"a","liveness":"live","name":"dup"},` +
+			`{"session_id":"b","liveness":"live","name":"dup"},` +
+			`{"session_id":"c","liveness":"live","name":"unique"}]`
+		srv := livenessServer(http.StatusOK, body)
+		defer srv.Close()
+
+		names, known := session.NewWrapperLiveNames(wrapperapi.NewClient(srv.URL, nil))(ctx)
+
+		Expect(known).To(BeTrue())
+		Expect(names).To(Equal(map[string]string{"unique": "c"}))
+	})
+
+	It("skips not-live entries and entries with no name", func() {
+		body := `[{"session_id":"a","liveness":"not-live","name":"dead"},` +
+			`{"session_id":"b","liveness":"live","name":""}]`
+		srv := livenessServer(http.StatusOK, body)
+		defer srv.Close()
+
+		names, known := session.NewWrapperLiveNames(wrapperapi.NewClient(srv.URL, nil))(ctx)
+
+		Expect(known).To(BeTrue())
+		Expect(names).To(BeEmpty())
+	})
+
+	It("reports unknown on a wrapper error", func() {
+		srv := livenessServer(http.StatusInternalServerError, `{}`)
+		defer srv.Close()
+
+		names, known := session.NewWrapperLiveNames(wrapperapi.NewClient(srv.URL, nil))(ctx)
+
+		Expect(known).To(BeFalse())
+		Expect(names).NotTo(BeNil())
+		Expect(names).To(BeEmpty())
+	})
+})

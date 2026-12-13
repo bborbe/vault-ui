@@ -3,7 +3,9 @@
 // license that can be found in the LICENSE file.
 
 // Package session reproduces the Python vault_ui.activity session-state
-// classification and process-table parsing as a behavior-preserving port.
+// classification as a behavior-preserving port. The live ids and transcript
+// signal it classifies come from claude-wrapper; it reads no process table and
+// no harness path.
 package session
 
 import "time"
