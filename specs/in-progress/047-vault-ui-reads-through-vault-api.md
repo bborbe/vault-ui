@@ -1,8 +1,9 @@
 ---
-status: prompted
+status: verifying
 approved: "2026-12-13T17:58:38Z"
 generating: "2026-12-13T18:23:52Z"
 prompted: "2026-12-13T18:42:53Z"
+verifying: "2026-12-13T21:46:50Z"
 branch: dark-factory/vault-ui-reads-through-vault-api
 ---
 

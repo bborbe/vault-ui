@@ -1,6 +1,7 @@
 ---
 status: draft
 spec: [047-vault-ui-reads-through-vault-api]
+task: 640f0c4c-45bb-4801-8fd0-0f3114a63798
 created: "2026-12-13T18:32:27Z"
 branch: dark-factory/vault-ui-reads-through-vault-api
 ---
