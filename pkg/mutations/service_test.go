@@ -31,6 +31,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 )
 
 const (
@@ -284,29 +285,29 @@ func opsFactory(
 			reader, writer, vault.Path, vault.DailyFolder, vault.VaultName,
 		)
 		clock := libtime.NewCurrentDateTime()
-		topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
-		goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, clock, topicComplete, topicStore)
+		topicComplete := vaultuiops.NewTopicComplete(topicStore, goalStore)
+		goalComplete := vaultuiops.NewGoalComplete(goalStore, taskStore, clock, topicComplete, topicStore)
 		return vaultui.OpSet{
 			TaskStorage:   taskStore,
 			GoalStorage:   goalStore,
 			Show:          vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
-			WorkOn:        ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
+			WorkOn:        vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
 			Approve:       ops.NewTaskApproveOperation(taskStore, clock),
-			Answer:        ops.NewTaskAnswerOperation(taskStore),
-			Defer:         ops.NewDeferOperation(taskStore, dailyStore, clock),
-			Complete:      ops.NewCompleteOperation(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
+			Answer:        vaultuiops.NewTaskAnswer(taskStore),
+			Defer:         vaultuiops.NewTaskDefer(taskStore, dailyStore, clock),
+			Complete:      vaultuiops.NewTaskComplete(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
 			GoalSet:       ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:     ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, nil, nil),
-			GoalDefer:     ops.NewGoalDeferOperation(goalStore, clock),
+			GoalWorkOn:    vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, nil, nil),
+			GoalDefer:     vaultuiops.NewGoalDefer(goalStore, clock),
 			GoalComplete:  goalComplete,
 			TopicSet:      ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:    ops.NewTopicClearOperation(topicStore),
 			TopicShow:     vaultapiread.NewTopicShow(reader, nil, vault.VaultName, vault.TopicsFolder),
-			TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
-			TopicDefer:    ops.NewTopicDeferOperation(topicStore, clock),
+			TopicWorkOn:   vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, nil, nil),
+			TopicDefer:    vaultuiops.NewTopicDefer(topicStore, clock),
 			TopicComplete: topicComplete,
 			GoalShow:      vaultapiread.NewGoalShow(reader, nil, vault.VaultName, vault.GoalsFolder),
 			GoalApprove:   ops.NewGoalApproveOperation(goalStore, clock),
@@ -344,16 +345,16 @@ func opsFactoryWithStarter(
 			Show:         vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:     fieldwrite.NewSet(taskStore, clock),
 			ClearField:   fieldwrite.NewClear(taskStore),
-			WorkOn:       ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
+			WorkOn:       vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
 			Approve:      ops.NewTaskApproveOperation(taskStore, clock),
-			Answer:       ops.NewTaskAnswerOperation(taskStore),
+			Answer:       vaultuiops.NewTaskAnswer(taskStore),
 			GoalSet:      ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:    ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:   ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
+			GoalWorkOn:   vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
 			TopicSet:     ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:   ops.NewTopicClearOperation(topicStore),
 			TopicShow:    vaultapiread.NewTopicShow(reader, nil, vault.VaultName, vault.TopicsFolder),
-			TopicWorkOn:  ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
+			TopicWorkOn:  vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
 			GoalShow:     vaultapiread.NewGoalShow(reader, nil, vault.VaultName, vault.GoalsFolder),
 			GoalApprove:  ops.NewGoalApproveOperation(goalStore, clock),
 			TopicApprove: ops.NewTopicApproveOperation(topicStore, clock),

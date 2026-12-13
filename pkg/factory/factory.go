@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/handler"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
+	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 )
 
 // CreateReadiness returns the service readiness gate, which starts not-ready.
@@ -67,9 +68,9 @@ func CreateOpSet(
 	source *vaultapi.Source,
 ) vaultui.OpSet {
 	// The three page storages are wrapped so a read and a write both go through
-	// vault-api — the single reader and writer for a vault. Every vault-cli
-	// operation below is unchanged: it computes the write, and the storage wrapper
-	// is what reads the previous page and sends the change.
+	// vault-api — the single reader and writer for a vault. Every operation below
+	// is a vault-ui port of vault-cli's op: it computes the write, and the storage
+	// wrapper is what reads the previous page and sends the change.
 	//
 	// vaultAPIName is the vault's identity at vault-api, which resolves a read and
 	// a write inside that ONE vault. It is not vault.Name: that is the config key,
@@ -83,8 +84,8 @@ func CreateOpSet(
 	topicStore := vaultapi.NewTopicStorage(
 		reader, source, writer, vault.Path, vault.GetTopicsDir(), vaultAPIName,
 	)
-	topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
-	goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
+	topicComplete := vaultuiops.NewTopicComplete(topicStore, goalStore)
+	goalComplete := vaultuiops.NewGoalComplete(goalStore, taskStore, currentDateTime, topicComplete, topicStore)
 	// The three daily-note-writing ops are built with a storage whose write goes
 	// through vault-api's daily-note route, so no board path rewrites the page.
 	dailyOps := dailynote.NewOps(dailynote.Deps{
@@ -119,20 +120,20 @@ func CreateOpSet(
 		TopicApprove: &topicApproveAdapter{
 			store: topicStore, writer: writer, vault: vaultAPIName,
 		},
-		Answer:        ops.NewTaskAnswerOperation(taskStore),
+		Answer:        vaultuiops.NewTaskAnswer(taskStore),
 		Defer:         dailyOps.Defer,
 		Complete:      dailyOps.Complete,
 		GoalSet:       entitywrite.NewGoalSet(goalStore, currentDateTime),
 		GoalShow:      vaultapiread.NewGoalShow(reader, source, vaultAPIName, vault.GetGoalsDir()),
 		GoalClear:     entitywrite.NewGoalClear(goalStore),
-		GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, currentDateTime, uuidGenerator, starter, resumer),
-		GoalDefer:     ops.NewGoalDeferOperation(goalStore, currentDateTime),
+		GoalWorkOn:    vaultuiops.NewGoalWorkOn(goalStore, currentDateTime, uuidGenerator, starter, resumer),
+		GoalDefer:     vaultuiops.NewGoalDefer(goalStore, currentDateTime),
 		GoalComplete:  goalComplete,
 		TopicShow:     vaultapiread.NewTopicShow(reader, source, vaultAPIName, vault.GetTopicsDir()),
 		TopicSet:      entitywrite.NewTopicSet(topicStore, currentDateTime),
 		TopicClear:    entitywrite.NewTopicClear(topicStore),
-		TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, currentDateTime, uuidGenerator, starter, resumer),
-		TopicDefer:    ops.NewTopicDeferOperation(topicStore, currentDateTime),
+		TopicWorkOn:   vaultuiops.NewTopicWorkOn(topicStore, currentDateTime, uuidGenerator, starter, resumer),
+		TopicDefer:    vaultuiops.NewTopicDefer(topicStore, currentDateTime),
 		TopicComplete: topicComplete,
 	}
 }
