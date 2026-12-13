@@ -27,8 +27,17 @@ import (
 // comes from CLAUDE_WRAPPER_URL.
 const DefaultBaseURL = "http://localhost:18090"
 
-// DefaultTimeout bounds one openable request. The wrapper is a local endpoint.
-const DefaultTimeout = 3 * time.Second
+// DefaultTimeout bounds one openable request.
+//
+// It is a local endpoint, but not a cheap one: the wrapper rebuilds its whole
+// flagged-row view per request, measured 5.6–14.3 s on 2026-12-13 with one 500
+// after 19 s. The previous 3 s bound aborted every request, so the hold-reason
+// badges vanished from the board with only a V(3) line to say why.
+//
+// 20 s sits above the measured worst case (14.3 s) with room for a busy tick.
+// This is a ceiling for the rare slow answer, not the expected latency: once the
+// wrapper serves its tick's cached result the request returns in milliseconds.
+const DefaultTimeout = 20 * time.Second
 
 // openablePath is the wrapper's openable endpoint.
 const openablePath = "/api/1.0/openable"
