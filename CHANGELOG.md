@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.154.0
 
 - feat: **the board names a vault vault-api cannot index, instead of showing an empty board that reads like an empty vault.** vault-api's `/readiness.unavailable_vaults` names every attached vault whose index has not built — a denied scan, say — while `Ready` stays true and a list query for that vault answers exactly as an empty vault does, so nothing on the board distinguished the two. vault-ui now reads readiness on a 10 s loop (`EventStream.watchReadiness`), stores the set on the source (`Source.RefreshReadiness` / `Source.UnavailableVaults`), reports it as `unavailable_vaults` on `GET /api/source-status`, and renders a banner naming the vault that clears when it drops out of the set. A change in the set publishes the existing `board` wake-up, so an open board shows and clears the banner without waiting for a row event — a denied scan pushes none. The readiness read is its own `vaultapi.ReadinessClient` interface, so the list-only test fakes keep compiling and a Source without it simply carries no per-vault signal. Change set: `pkg/vaultapi/{client,source,eventstream}.go`, `pkg/board/board.go`, `pkg/handler/api_vaults.go`, `frontend/src/{api.ts,App.tsx}`, their tests, `CHANGELOG.md`. Task: 6786e3ad-7d9d-4d68-bc99-70f1bfad21f6
 
