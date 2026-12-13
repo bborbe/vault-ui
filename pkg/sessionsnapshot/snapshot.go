@@ -21,6 +21,7 @@ package sessionsnapshot
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -105,9 +106,14 @@ type Params struct {
 	LiveIDs session.LiveIDs
 	// Probe returns a session transcript's mtime. A nil probe means "no
 	// transcript signal": TranscriptMtime then answers nil, and the classifier
-	// reads the session as indeterminate rather than quiet. Production wires
-	// activity.NewWrapperProbe.
+	// reads the session as indeterminate rather than quiet. It stays the lazy
+	// per-session fallback for an id the batch prefetch did not cover.
 	Probe activity.TranscriptMtimeGetter
+	// Batch answers many sessions' activity in one request, filling the window's
+	// transcript cache on each refresh so a lookup is a cache hit instead of one
+	// HTTP call per session. A nil Batch means "no prefetch": every lookup falls
+	// back to Probe.
+	Batch activity.BatchGetter
 	// Clock is the injected clock; never read the wall clock.
 	Clock libtime.CurrentDateTimeGetter
 	// Waiter is the injected sleeper, so a test drives the interval. There is
@@ -275,15 +281,79 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 	registryListing, liveKnown := s.params.Registry(ctx)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.applyRegistryLocked(registryListing, liveKnown)
 	if liveIDsKnown {
 		s.resumeIDs = append([]string{}, resumeIDs...)
 	}
+	prefetchIDs := s.prefetchIDsLocked()
 	s.refreshedAt = s.params.Clock.Now().Ptr()
 	s.generation++
 	s.readsAtRefresh = s.reads
+	s.mu.Unlock()
+
+	// Outside the lock: the batch is I/O, and the snapshot's own rule is that
+	// the mutex is never held across a probe.
+	s.prefetch(ctx, prefetchIDs)
 	return nil
+}
+
+// prefetchIDsLocked returns the deduplicated union of the ids the snapshot
+// already knows — registry, live and store-seen, sorted. These are the sessions
+// a board row is most likely to ask about, so one batched read covers them
+// instead of one request per session. The caller must hold the mutex.
+func (s *snapshot) prefetchIDsLocked() []string {
+	seen := make(map[string]struct{}, len(s.registryIDs)+len(s.resumeIDs)+len(s.seenSessionIDs))
+	ids := make([]string, 0, len(seen))
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, id := range s.registryIDs {
+		add(id)
+	}
+	for _, id := range s.resumeIDs {
+		add(id)
+	}
+	for _, id := range s.seenSessionIDs {
+		add(id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// prefetch fills the window's transcript cache from one batched read, so the
+// window's lookups are cache hits instead of one HTTP request per session.
+//
+// An id the batch did not answer is cached as nil — "no activity" for this
+// window is the answer, not a reason to ask again per session. A nil Batch or
+// a failed read leaves the cache untouched and the lazy Probe path in charge,
+// so a wrapper outage degrades exactly as it did before.
+func (s *snapshot) prefetch(ctx context.Context, ids []string) {
+	if s.params.Batch == nil || len(ids) == 0 {
+		return
+	}
+	values := s.params.Batch(ctx, ids)
+	if len(values) == 0 && len(ids) > 0 {
+		// The batch answered nothing at all: either the wrapper is down or it
+		// knows none of these sessions. Both are "no activity for this window",
+		// and caching it is what stops N lazy requests following a failure.
+		values = map[string]*libtime.DateTime{}
+	}
+	now := s.params.Clock.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		s.transcripts[transcriptKey{sessionID: id}] = transcriptEntry{
+			probedAt: now,
+			mtime:    values[id],
+		}
+	}
 }
 
 // SyncRegistry copies the current store listing into the snapshot and advances
