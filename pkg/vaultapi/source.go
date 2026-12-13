@@ -737,6 +737,15 @@ func (s *Source) Revision(vaultName string) uint64 {
 	return page + s.pending.Version(vaultName)
 }
 
+// PendingVersion returns the named vault's pending-write overlay version, which
+// advances whenever that vault's overlaid values change — a recorded write, a
+// field vault-api caught up on, or an expiry. The board folds it into its
+// task-list body-cache signal vector, so a recorded write drops a held body
+// before any snapshot rebuild publishes.
+func (s *Source) PendingVersion(vaultName string) uint64 {
+	return s.pending.Version(vaultName)
+}
+
 // SessionRevision returns the named vault's session revision, the counter that
 // advances when only a task's session-derived fields (`updated_at` and
 // `claude_session_id`) changed. The board feeds it into the task-list store's

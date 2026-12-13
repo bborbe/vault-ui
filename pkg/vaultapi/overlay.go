@@ -87,20 +87,22 @@ type pendingEntry struct {
 // the written value; an entry is dropped after its TTL. It is safe for concurrent
 // use.
 //
-// Read-your-writes contract: a pending write is reflected on the refetch that
-// follows the task-list rebuild's publication, not on the refetch its own write
-// triggers. Recording a write bumps this vault's overlay version, which the board
-// folds into its page revision, so the triggering refetch finds the key dirty —
-// and a dirty warm key now serves the rows it already holds and rebuilds behind
-// the reader. Those held rows are pre-write, so the triggering refetch still
-// shows the old value. The rebuild publishes the overlaid value moments later
-// and, because a content-changing publication wakes the clients, the refetch it
-// triggers renders the write. The writer's own tab is also covered by its 30 s
-// optimistic entry, but that is a client-side bridge, not this guarantee: another
-// tab (and a writer whose rebuild outlives 30 s) depends on the publish wake-up.
-// No synchronous path exists because the store cannot tell a pending-write
-// revision from any other, and forcing one synchronously would reintroduce the
-// blocking read this design removes.
+// Read-your-writes contract: a read issued right after a board write reflects
+// it immediately, even before the task-list rebuild publishes. Recording a write
+// bumps this vault's overlay version, which the board folds into its page
+// revision and into its task-list body-cache signal vector. The read path
+// applies PendingValues to the rows a warm snapshot serves — held rows built
+// before the write — so the triggering refetch overlays the written fields
+// instead of showing the pre-write value, and the moved signal drops a held body
+// so the cache re-renders through that read path. The five overlaid fields
+// (flag, assignee, phase, status, claude_session_id) are therefore
+// read-your-writes immediately; row identity and the clock-derived fields the
+// overlay does not carry still settle on the publish wake-up. Apply is NOT used
+// on the read path: its drop-on-match is the build path's settle step against
+// vault-api's truth, and a consuming read there would drop the entry on the
+// first read of a rebuilt row and let the next rebuild republish the pre-write
+// row. The writer's own tab is also covered by its 30 s optimistic entry, but
+// that is a client-side bridge, not this guarantee.
 type Overlay struct {
 	clock libtime.CurrentDateTimeGetter
 	ttl   time.Duration
@@ -178,6 +180,49 @@ func (o *Overlay) Apply(vault, kind, id string, values OverlayValues) OverlayVal
 	}
 	if before != entry.fields {
 		o.bumpLocked(vault)
+	}
+	return values
+}
+
+// PendingValues returns values with the item's still-pending fields laid over
+// them, WITHOUT consuming them. Unlike Apply — whose drop-on-match is the build
+// path's settle step against vault-api's truth — this read never drops a field.
+// The task-list read path applies it to rows the build path has already
+// overlaid, so a consuming read there would drop the entry on the first read of
+// a rebuilt row, and the next rebuild would republish the pre-write row.
+//
+// An expired entry is purged exactly as Version does — deleting it and bumping
+// that vault's version — so a snapshot built while the entry was pending does
+// not keep serving the written value after the entry lapses.
+func (o *Overlay) PendingValues(vault, kind, id string, values OverlayValues) OverlayValues {
+	key := pendingKey{vault: vault, kind: kind, id: id}
+	now := o.clock.Now().Time()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	entry, ok := o.entries[key]
+	if !ok {
+		return values
+	}
+	if now.Sub(entry.writtenAt) >= o.ttl {
+		delete(o.entries, key)
+		o.bumpLocked(vault)
+		return values
+	}
+	f := entry.fields
+	if f.Flag != nil {
+		values.Flag = *f.Flag
+	}
+	if f.Assignee != nil {
+		values.Assignee = *f.Assignee
+	}
+	if f.Phase != nil {
+		values.Phase = *f.Phase
+	}
+	if f.Status != nil {
+		values.Status = *f.Status
+	}
+	if f.ClaudeSessionID != nil {
+		values.ClaudeSessionID = *f.ClaudeSessionID
 	}
 	return values
 }

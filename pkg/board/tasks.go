@@ -28,6 +28,12 @@ import (
 // vault name.
 const flaggedStatesSignalName = "\x00flagged-state"
 
+// pendingSignalName is the prefix of the pseudo-vault name each selected
+// vault's pending-write overlay version travels under in a task body's signal
+// vector, alongside holdsSignalName and flaggedStatesSignalName. The NUL byte
+// keeps it from ever colliding with a configured vault name.
+const pendingSignalName = "\x00pending-write"
+
 // defaultStatuses is the effective status set when no status[] is supplied.
 var defaultStatuses = []string{"todo", "next", "in_progress", "hold", "completed"}
 
@@ -96,21 +102,29 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			rows = append(rows, abortedRows...)
 		}
 		for _, row := range rows {
-			if !hasString(effectiveStatus, row.item.Status) {
+			// A warm snapshot serves rows built before a recorded write, so lay
+			// the pending overlay over the row before filtering and rendering.
+			// Operate on the loop's copy: the store shares `rows` with every
+			// reader, so writing into it would corrupt the published snapshot.
+			item := row.item
+			if b.source != nil {
+				item = vaultapi.OverlayTaskItem(b.source, vault.VaultName, item)
+			}
+			if !hasString(effectiveStatus, item.Status) {
 				continue
 			}
-			if !phaseMatches(row.item.Phase, phaseFilter) {
+			if !phaseMatches(item.Phase, phaseFilter) {
 				continue
 			}
-			if !assigneeMatches(row.item.Assignee, assigneeFilter) {
+			if !assigneeMatches(item.Assignee, assigneeFilter) {
 				continue
 			}
-			if !goalMatches(goalsValue(row.item.Goals), goalFilter) {
+			if !goalMatches(goalsValue(item.Goals), goalFilter) {
 				continue
 			}
-			visibleTask, visible, visibleErr := b.visibleRow(ctx, row.item, now, cutoff)
+			visibleTask, visible, visibleErr := b.visibleRow(ctx, item, now, cutoff)
 			if visibleErr != nil {
-				return nil, errors.Wrapf(ctx, visibleErr, "resolve visibility for %s", row.item.Name)
+				return nil, errors.Wrapf(ctx, visibleErr, "resolve visibility for %s", item.Name)
 			}
 			if !visible {
 				continue
@@ -126,10 +140,10 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.role = row.role
 			visibleTask.openQuestions = row.openQuestions
 			response := b.taskResponse(vault, visibleTask, row.activityDate)
-			response.HoldReason = b.holdFor(vault, holdKindTask, row.item.Name)
+			response.HoldReason = b.holdFor(vault, holdKindTask, item.Name)
 			if response.Flag {
 				response.FlaggedState = b.flaggedStateFor(
-					vault, holdKindTask, row.item.Name, row.item.ClaudeSessionID,
+					vault, holdKindTask, item.Name, item.ClaudeSessionID,
 				)
 			}
 			responses = append(responses, response)
@@ -206,7 +220,7 @@ func (b *board) refreshTaskSnapshots(ctx context.Context, selected []Vault) erro
 // configured vault, so a genuine change in any of them does. It reads the same
 // selection ListTasks makes and performs no vault I/O.
 func (b *board) taskSnapshotSignals(selected []Vault) []VaultSignal {
-	signals := make([]VaultSignal, 0, len(selected)+1)
+	signals := make([]VaultSignal, 0, 2*len(selected)+2)
 	for _, vault := range selected {
 		signals = append(signals, VaultSignal{
 			Name: vault.Name,
@@ -214,6 +228,17 @@ func (b *board) taskSnapshotSignals(selected []Vault) []VaultSignal {
 				vaultapi.NewSnapshotKey(vault.VaultName, vault.Path, vault.TasksFolder),
 			),
 		})
+	}
+	// A recorded board write is not part of the snapshot's published rows until a
+	// rebuild publishes, so each selected vault's pending-write version moves the
+	// vector on its own or a held body would keep serving the pre-write bytes.
+	if b.source != nil {
+		for _, vault := range selected {
+			signals = append(signals, VaultSignal{
+				Name:   pendingSignalName + ":" + vault.Name,
+				Signal: b.source.PendingVersion(vault.VaultName),
+			})
+		}
 	}
 	// The wrapper's held set is not part of any vault's rows, so a change in it
 	// must move the signal vector on its own or a held body would keep serving
