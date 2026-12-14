@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.9
 
 - chore: **releases build in GitHub Actions again and nothing is signed in the repo.** `.github/workflows/release.yml` is restored (fires on `release: published`, sets up Go and Node 22, runs GoReleaser, pushes the cask to `bborbe/homebrew-tap` with `HOMEBREW_TAP_TOKEN`), and `scripts/release.sh`, `scripts/sign-darwin.sh`, the GoReleaser `hooks.post` signing entry and the `make release` / `make release-check` targets are removed. The installed binary is signed post-install by the centralized `de.bborbe.local-autosign`. Change set: `.github/workflows/release.yml`, `.goreleaser.yaml`, `Makefile`, `docs/release-process.md`, `scripts/release.sh`, `scripts/sign-darwin.sh`, `CHANGELOG.md`. Task: 5e9f8211-a3e2-41f6-bd4c-bf8a2383d590
 
