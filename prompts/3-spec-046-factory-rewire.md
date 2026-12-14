@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T11:22:58Z"
+created: "2026-12-14T18:00:00Z"
 ---
 
 # Wire the production op set to the vault-api read implementation
@@ -32,6 +32,8 @@ Read these before making changes.
 - vault-cli (`github.com/bborbe/vault-cli`, pinned in `go.mod`): the constructors to remove are `ops.NewShowOperation` (`pkg/ops/show.go`), `ops.NewGoalShowOperation` and `ops.NewTopicShowOperation` (`pkg/ops/frontmatter_entity.go`). `config.Vault` provides `GetTasksDir()`, `GetGoalsDir()`, `GetTopicsDir()`.
 
 IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If the wiring already matches, verify and do NOT rewrite working code.
+
+The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this container. If a `go` command fails with a VCS-stamping error, prefix it with `GOFLAGS=-buildvcs=false`.
 </context>
 
 <requirements>
@@ -76,6 +78,6 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 
 <verification>
 Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure) (AC1).
-Run `go test ./pkg/factory/... -run 'OpSet|CreateOpSet' -v` — must exit 0 and quote the sentinel names for the task, goal and topic reads (AC6).
-Run `go build -buildvcs=false ./...` — must succeed.
+Run `GOFLAGS=-buildvcs=false go test ./pkg/factory/... -run 'OpSet|CreateOpSet' -v` — must exit 0 and quote the sentinel names for the task, goal and topic reads (AC6).
+Run `GOFLAGS=-buildvcs=false go build ./...` — must succeed.
 </verification>

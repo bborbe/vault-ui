@@ -117,6 +117,9 @@ write fails with `reason: starting-timeout`; a shutdown during the hold reports
 the cancellation instead, never a boot timeout. Every other refusal — a `409
 approval_required`, say — is still never retried and never waits.
 
+The mutation layer preserves the underlying error as the `HTTPError` cause, so
+the queue still classifies the boot answer after the wrap.
+
 The `write_failed` frame is published once, after the last attempt. A write that
 retried and then succeeded publishes nothing: a per-attempt frame would show a
 refusal that the retry contradicted.

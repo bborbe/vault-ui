@@ -6,9 +6,11 @@ package mutations_test
 
 import (
 	"context"
+	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
 
+	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,6 +18,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/mutations/mocks"
+	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
@@ -85,5 +88,30 @@ var _ = Describe("queued write readiness", func() {
 
 		_, write := writeQueue.EnqueueArgsForCall(0)
 		Expect(write.Ready).To(BeNil())
+	})
+
+	It("preserves the boot-gate cause through a converted write closure", func() {
+		cause := errors.Wrap(
+			ctx, vaultapi.StatusError{Code: 503, Starting: true}, "find task",
+		)
+		h.writer.FailWith(cause)
+		writeQueue := &mocks.WriteQueue{}
+		service := newServiceWithQueue(h, writeQueue, nil)
+
+		_, err := service.UpdateTaskStatus(
+			ctx, "personal", taskOneID, api.UpdateStatusRequest{Status: "next"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(writeQueue.EnqueueCallCount()).To(Equal(1))
+
+		_, write := writeQueue.EnqueueArgsForCall(0)
+		applyErr := write.Apply(ctx)
+		Expect(applyErr).To(HaveOccurred())
+		Expect(queue.IsTransient(applyErr)).To(BeTrue())
+
+		var httpErr *mutations.HTTPError
+		Expect(stderrors.As(applyErr, &httpErr)).To(BeTrue())
+		Expect(httpErr.Status).To(Equal(500))
+		Expect(httpErr.Detail).To(ContainSubstring(cause.Error()))
 	})
 })

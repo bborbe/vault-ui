@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T11:22:58Z"
+created: "2026-12-14T18:00:00Z"
 ---
 
 # Keep the full suite green

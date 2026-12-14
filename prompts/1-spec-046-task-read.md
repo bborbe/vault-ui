@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T11:22:58Z"
+created: "2026-12-14T18:00:00Z"
 ---
 
 # Serve the single-task read from vault-api
@@ -33,6 +33,8 @@ Read these before writing anything.
 - vault-cli (`github.com/bborbe/vault-cli`, pinned in `go.mod`): `pkg/ops/show.go` declares `ShowOperation` (`Execute(ctx, vaultPath, vaultName, taskName string) (TaskDetail, error)`) and `TaskDetail` (`Name`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID`, `Content`, `FilePath`, `Vault`, plus other fields). The tree's `pkg/vaultapiread/task.go` and `pkg/factory/factory.go` show the exact fields in use.
 
 IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/read.go` and `pkg/vaultapiread/task.go` already exist and match these requirements, verify each one against the code and do NOT rewrite working code; implement only what is missing or divergent.
+
+The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this container. If a `go` command fails with a VCS-stamping error, prefix it with `GOFLAGS=-buildvcs=false`.
 </context>
 
 <requirements>
@@ -110,6 +112,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 - The implementation lives in `pkg/vaultapiread` and imports neither vault-cli's storage package nor a filesystem package (`os`, `io/fs`). Its DIRECT imports must not include `github.com/bborbe/vault-cli/pkg/storage`, `os`, or `io/fs`.
 - `pageerr.ErrNotFound` stays the only not-found sentinel the route layer classifies.
 - The source cache's polling set and its 8-hour completed lookback are unchanged.
+- The vault-api client escapes page paths per segment and this read adds no new input surface or credential; do not add input parsing beyond the existing by-name lookup.
 - Follow the existing error idiom (`github.com/bborbe/errors`), never `fmt.Errorf`, never a bare `return err`.
 - Every exported identifier needs a GoDoc comment starting with its name.
 - Do NOT commit — dark-factory handles git.
@@ -117,8 +120,8 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 </constraints>
 
 <verification>
-Run `go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
-Run `go test ./pkg/... -run Show -v` — must exit 0 and its output must quote the five task-field assertions (AC2).
-Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
-Run `go build -buildvcs=false ./pkg/vaultapiread/...` — must succeed.
+Run `GOFLAGS=-buildvcs=false go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
+Run `GOFLAGS=-buildvcs=false go test ./pkg/... -run Show -v` — must exit 0 and its output must quote the five task-field assertions (AC2).
+Run `GOFLAGS=-buildvcs=false go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
+Run `GOFLAGS=-buildvcs=false go build ./pkg/vaultapiread/...` — must succeed.
 </verification>

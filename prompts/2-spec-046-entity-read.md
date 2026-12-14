@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T11:22:58Z"
+created: "2026-12-14T18:00:00Z"
 ---
 
 # Serve the single-goal and single-topic reads from vault-api
@@ -33,6 +33,8 @@ Read these before writing anything.
 - vault-cli (`github.com/bborbe/vault-cli`, pinned in `go.mod`): `pkg/ops/frontmatter_entity.go` declares `EntityShowOperation` (`Execute(ctx, vaultPath, vaultName, entityName string) (EntityShowResult, error)`) and `EntityShowResult` (`Name`, `FilePath`, `Vault` string; `Fields map[string]string`; `FieldOrder []string`; `Content string`).
 
 IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/entity.go` and the not-found test already exist and match these requirements, verify each one and do NOT rewrite working code; implement only what is missing or divergent.
+
+The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this container. If a `go` command fails with a VCS-stamping error, prefix it with `GOFLAGS=-buildvcs=false`.
 </context>
 
 <requirements>
@@ -77,7 +79,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
    - `errors.Is(err, pageerr.ErrNotFound)` on the `Execute` error;
    - `clearFailure(err, "Missing")` is an `*HTTPError` with `Status == 404`;
    - `showByName(ctx, show, vaultconfig.Vault{Name: "vault"}, "Missing")` returns `found=false, nil` (and the same for `topicShow`).
-   If a test with this exact coverage already exists, verify it satisfies all three assertions for both goal and topic rather than adding a duplicate.
+   If a test with this exact coverage already exists, verify it satisfies all three assertions for both goal and topic rather than adding a duplicate; extend it if the topic leg is missing.
 
 7. Before finishing, re-run `<verification>` and confirm it passes; walk AC3 and AC5 against the change and name the test that establishes each.
 </requirements>
@@ -86,8 +88,9 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 - The HTTP surface does not change: no route added, removed or re-shaped, and no status code changes.
 - `pkg/mutations` keeps consuming `ops.EntityShowResult`; do not change its call sites in this prompt.
 - The implementation lives in `pkg/vaultapiread` and imports neither vault-cli's storage package nor a filesystem package (`os`, `io/fs`). Its DIRECT imports must not include `github.com/bborbe/vault-cli/pkg/storage`, `os`, or `io/fs`.
-- `showByName`'s contract holds: exact-name match with the existing slug fallback, and `found=false, nil` on a missing row.
+- `showByName`'s contract holds: exact-name match with the existing slug fallback, and `found=false, nil` on a missing row; it continues to reject an empty id and any id containing a path separator.
 - `pageerr.ErrNotFound` stays the only not-found sentinel the route layer classifies.
+- The source cache's polling set and its 8-hour completed lookback are unchanged.
 - Follow the existing error idiom (`github.com/bborbe/errors`), never `fmt.Errorf`, never a bare `return err`.
 - Every exported identifier needs a GoDoc comment starting with its name.
 - Do NOT commit — dark-factory handles git.
@@ -95,7 +98,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 </constraints>
 
 <verification>
-Run `go test ./pkg/vaultapiread/... -run 'ShowEntity|ParseFrontmatter' -v` — must exit 0 and its output must quote the goal and topic field maps including a non-empty `claude_session_started`.
-Run `go test ./pkg/mutations/... -run 'ShowEntityMapsClientNotFound' -v` — must exit 0.
-Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
+Run `GOFLAGS=-buildvcs=false go test ./pkg/vaultapiread/... -run 'ShowEntity|ParseFrontmatter' -v` — must exit 0 and its output must quote the goal and topic field maps including a non-empty `claude_session_started`.
+Run `GOFLAGS=-buildvcs=false go test ./pkg/mutations/... -run 'ShowEntityMapsClientNotFound' -v` — must exit 0.
+Run `GOFLAGS=-buildvcs=false go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
 </verification>
