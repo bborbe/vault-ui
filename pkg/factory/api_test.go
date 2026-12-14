@@ -393,11 +393,13 @@ func (r *lineRecorder) dataAfter(event string) string {
 }
 
 var _ = Describe("vault-cli pin", func() {
-	It("requires v0.211.0 and never replaces it", func() {
+	// The literal tracks the pin: bumping vault-cli is a deliberate act, so this
+	// test is where the bump is acknowledged rather than discovered in production.
+	It("requires v0.216.1 and never replaces it", func() {
 		content, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 		Expect(err).NotTo(HaveOccurred())
 		text := string(content)
-		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.211.0"))
+		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.216.1"))
 		for _, line := range strings.Split(text, "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "replace") {

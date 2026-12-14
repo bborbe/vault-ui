@@ -8,6 +8,7 @@ import {
   columnFor,
   extractJira,
   formatDeferBadge,
+  isInboxPhase,
   itemKey,
   matchesAssignee,
   matchesBoardFilters,
@@ -396,5 +397,29 @@ describe("formatDeferBadge", () => {
     expect(formatDeferBadge("", now)).toBe("");
     expect(formatDeferBadge(null, now)).toBe("");
     expect(formatDeferBadge("not-a-date", now)).toBe("not-a-date");
+  });
+});
+
+describe("isInboxPhase", () => {
+  it("treats a card with no phase as the approval inbox", () => {
+    // The reported bug: such a card renders in Todo, so its drop to Planning must
+    // run the approval instead of a phase write the server refuses.
+    expect(isInboxPhase(undefined, "in_progress")).toBe(true);
+    expect(isInboxPhase(null, "next")).toBe(true);
+    expect(isInboxPhase("", "hold")).toBe(true);
+  });
+
+  it("keeps a literal todo card in the inbox", () => {
+    expect(isInboxPhase("todo", "next")).toBe(true);
+  });
+
+  it("excludes a finished card even with no phase", () => {
+    expect(isInboxPhase(undefined, "completed")).toBe(false);
+    expect(isInboxPhase(undefined, "aborted")).toBe(false);
+  });
+
+  it("excludes a card past the inbox", () => {
+    expect(isInboxPhase("planning", "next")).toBe(false);
+    expect(isInboxPhase("execution", "in_progress")).toBe(false);
   });
 });

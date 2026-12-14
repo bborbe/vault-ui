@@ -89,6 +89,8 @@ github.com/bborbe/vault-cli v0.207.0 h1:e7AhrQ9FOUIIuAhKMXiOVCTHGEyNf1qhN94sCWKa
 github.com/bborbe/vault-cli v0.207.0/go.mod h1:meWAg/EXKWMCmfM3mmc5JYzy7QAAhEThD2rlKY+sQJQ=
 github.com/bborbe/vault-cli v0.211.0 h1:DWiUAXkRIbOUj/jiylzh8CBrARgUqR7Pd3Ty54Pm+V0=
 github.com/bborbe/vault-cli v0.211.0/go.mod h1:ynFlmpSQP04OGBIV2l7lNLacQEMmEWyYREdguZjsjOM=
+github.com/bborbe/vault-cli v0.216.1 h1:vOOEjjBrxGvJDxSsqW+tjDlreCulJAFuV/889BAT0I4=
+github.com/bborbe/vault-cli v0.216.1/go.mod h1:ynFlmpSQP04OGBIV2l7lNLacQEMmEWyYREdguZjsjOM=
 github.com/bborbe/vault-markdown v0.1.2 h1:MVDnEid3EmwBWTMkGkygSp5YqN+kyx4Z8lXSq0O9UGA=
 github.com/bborbe/vault-markdown v0.1.2/go.mod h1:I/GSym4TgXZaLrORAOR4UysPw3bjsAnL7respWN3UEc=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
