@@ -89,7 +89,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	if launcherErr != nil {
 		return api.SessionResponse{}, launcherErr
 	}
-	if task.Phase == "todo" {
+	if isInboxPhase(task.Phase, task.Status) {
 		if approveErr := approveAndQueue(ctx, resolved, set, taskID, cfg.CurrentUser); approveErr != nil {
 			return api.SessionResponse{}, approveErr
 		}
@@ -703,7 +703,7 @@ func (s *service) approveOwnerGuard(
 	if showErr != nil {
 		return nil
 	}
-	if len(answers) > 0 && task.Phase != "todo" {
+	if len(answers) > 0 && !isInboxPhase(task.Phase, task.Status) {
 		return newHTTPError(
 			400,
 			"answers can only be recorded by the todo → planning approval; task "+

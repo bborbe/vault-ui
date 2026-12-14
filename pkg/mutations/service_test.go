@@ -1985,6 +1985,25 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(0))
 	})
 
+	// A card with no phase renders in Todo, so the drag to Planning is the same
+	// approval. Routing it to the plain phase write instead is what produced
+	// `409 invalid_transition "" -> "planning"` on the board.
+	It("approves a task that carries no phase key", func() {
+		h.writeTodoTask("Inbox", "status: next\nassignee: alice")
+
+		result, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Phase).To(Equal("planning"))
+		h.drain()
+
+		content := h.readTask("Inbox")
+		Expect(content).To(ContainSubstring("phase: planning"))
+		Expect(content).To(ContainSubstring("status: next"))
+		Expect(content).To(ContainSubstring("approved_by: operator"))
+	})
+
 	It("promotes a legacy todo row to next on approval", func() {
 		// The promotion spec 035 pins: an approved inbox row must stay in the
 		// manager sweep's ready-to-start bucket.

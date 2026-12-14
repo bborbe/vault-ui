@@ -9,7 +9,7 @@ require (
 	github.com/bborbe/run v1.13.1
 	github.com/bborbe/time v1.27.32
 	github.com/bborbe/validation v1.5.14
-	github.com/bborbe/vault-cli v0.211.0
+	github.com/bborbe/vault-cli v0.216.1
 	github.com/bborbe/vault-markdown v0.1.2
 	github.com/golang/glog v1.2.5
 	github.com/google/uuid v1.6.0

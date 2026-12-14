@@ -29,6 +29,23 @@ func (s *service) phaseApprover(ctx context.Context) string {
 	return cfg.CurrentUser
 }
 
+// isInboxPhase reports whether an item's phase is the approval inbox.
+//
+// An absent phase is the inbox for an open item: the board renders such a card in
+// its Todo column, and it has never been approved, so the drag to Planning must
+// run the approval rather than a plain phase write. A finished row is not the
+// inbox even with no phase, because approving it would pair a terminal status with
+// a planning phase — the pair vault-cli's phase-regression check refuses.
+//
+// A literal "todo" keeps its previous behaviour for every status, so this widens
+// the inbox and never narrows it.
+func isInboxPhase(phase, status string) bool {
+	if phase == "todo" {
+		return true
+	}
+	return phase == "" && status != "completed" && status != "aborted"
+}
+
 // phaseTarget is one kind's phase-writing operations. The per-kind fork lives
 // here and nowhere else — UpdatePhase's write body is shared by all three, the
 // same shape UpdateFlag already uses.
@@ -198,7 +215,7 @@ func (s *service) UpdatePhase(
 	}
 	write := func(ctx context.Context) error {
 		phase, status, readErr := target.read(ctx)
-		if readErr == nil && req.Phase == "planning" && phase == "todo" {
+		if readErr == nil && req.Phase == "planning" && isInboxPhase(phase, status) {
 			if approveErr := target.approve(ctx, req.Answers); approveErr != nil {
 				return approveErr
 			}
