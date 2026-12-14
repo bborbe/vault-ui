@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- docs: **`docs/release-process.md` now says how to tell a finished release from a started one.** `make release` reports success when goreleaser exits, which is not the same thing: the three checks it documents are the tag's asset list, the tap cask's `version`, and the installed binary's designated requirement — plus the two traps the first signed release hit, that the tap clone only advances on `brew update` (without it `brew upgrade --cask` reports "already up to date" and installs nothing) and that the tap push prints `Bypassed rule violations`, which is the established path rather than a failure. Change set: `docs/release-process.md`, `CHANGELOG.md`. Task: e5b3c918-6f27-4a4d-b0c2-3d81f7a94e56
+
 ## v0.156.2
 
 - fix: **the board keeps its hold-reason badges when the wrapper is slow or down.** The openable client aborted after 3 s against an endpoint measured at 5.6–14.3 s, and a failed refresh replaced the hold index with an empty set, so no card showed why it was held (0 of 2,564 tasks carried `hold_reason` on 2026-12-13). The client bound is now 20 s, a failed refresh keeps the last good set, and the failure is logged at default verbosity. Change set: `pkg/openable/openable.go`, `pkg/openable/holds.go`, `pkg/openable/openable_test.go`, `CHANGELOG.md`.
@@ -9,7 +13,6 @@ All notable changes to this project will be documented in this file.
 ## v0.156.1
 
 - fix: **a Start that dies mid-turn no longer leaves the row unmarked, so the tick reopens the session it should.** `RunTask`, `RunGoal` and `RunTopic` wrote `running: true` only after the headless work-on turn returned, on the request context — a client whose connection dropped during the ~6-minute turn cancelled that write, leaving no `running` behind and the row un-runnable. The write now lands immediately after the launch registry records the in-flight launch and before the turn blocks, and every error path that follows (failed launch marker, failed work-on, failed `claude_session_id` write, missing session id) clears it again, so a failed Start leaves no field behind. The duplicate tail write is gone: the field is written once, in one place. Change set: `pkg/mutations/{tasks,goals,topics}.go`, `pkg/mutations/service_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`.
-
 
 ## v0.156.0
 
