@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the refusal e2e spec exercises the refusal path again instead of the boot gate.** Its stub write failure answered `503 {"status":"starting"}`, vault-api's boot answer, which the queue now holds and retries until the write lands, so no refusal was raised. `e2e/harness.go` adds `armStubWriteRefusals(n)`, a separate counter the PATCH stub checks first and answers with a plain `503 {"error":"vault-api unavailable"}` — a refusal, never retried — while `armStubWriteFailures(n)` keeps the boot-gate body for the hold specs; the refusal spec arms the new knob and its comments say the write fails on its first attempt, and a browser-free harness test pins both knobs through the real writer. Change set: `e2e/harness.go`, `e2e/write_path_test.go`, `e2e/harness_test.go`, `CHANGELOG.md`.
+
 ## v0.156.7
 
 - fix: **a queued write that meets vault-api's boot gate on its first read is now held instead of failed end to end.** `HTTPError` carried only `Status` and `Detail`, so every mutation write closure flattened the underlying ops error into `newHTTPError(500, err.Error())` and `queue.isStarting` never saw the `vaultapi.StatusError{Code:503, Starting:true}` (or `WriteError.Starting`) — the hold branch never ran. `HTTPError` now keeps an optional `cause` with `Unwrap`, `newHTTPErrorFrom` preserves it at all 45 error-text call sites with the same 500 status and detail text, and the e2e hold specs pass against the real error chain. Change set: `pkg/mutations/mutations.go`, `pkg/mutations/{tasks,goals,topics,phases,maintenance}.go`, `pkg/mutations/http_error_internal_test.go`, `pkg/mutations/readiness_test.go`, `docs/optimistic-writes.md`, `CHANGELOG.md`.

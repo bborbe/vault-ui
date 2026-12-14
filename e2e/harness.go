@@ -357,12 +357,26 @@ func stubHandler() http.Handler {
 		stubPage(w, r)
 	})
 	// The write endpoint the board's queue calls. It answers 200 so a queued
-	// write can land, and 503 while a spec has armed failures — a 503 is
-	// transient, so the queue retries it, which is what the retry and
-	// write_failed specs need. A 4xx would be definitive and never retried.
+	// write can land. Two 503 knobs sit in front of that: armed refusals answer
+	// a plain 503 ({"error":"vault-api unavailable"}), which the queue treats as
+	// a refusal and never retries; armed boot-gate failures answer vault-api's
+	// boot answer ({"status":"starting"}), which the queue holds and retries
+	// until it lands. A 4xx would be definitive too, but the refusal spec
+	// asserts on the 503 code, so the plain refusal keeps it.
 	mux.HandleFunc("/api/v1/tasks/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPatch {
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		stubWriteRefusalsMu.Lock()
+		refusals := stubWriteRefusals
+		if refusals > 0 {
+			stubWriteRefusals--
+		}
+		stubWriteRefusalsMu.Unlock()
+		if refusals > 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			writeStubJSON(w, `{"error":"vault-api unavailable"}`)
 			return
 		}
 		stubWriteFailsMu.Lock()
@@ -387,13 +401,31 @@ var stubWriteFailsMu sync.Mutex
 
 var stubWriteFails int
 
-// armStubWriteFailures makes the next n write requests answer 503, so a spec can
-// exhaust the queue's retry budget on demand instead of waiting for a loaded
-// machine.
+// armStubWriteFailures makes the next n write requests answer vault-api's boot
+// gate — 503 {"status":"starting"} — so the hold specs can exercise the hold
+// and re-apply path on demand. The queue holds and retries this answer until it
+// lands.
 func armStubWriteFailures(n int) {
 	stubWriteFailsMu.Lock()
 	defer stubWriteFailsMu.Unlock()
 	stubWriteFails = n
+}
+
+// stubWriteRefusalsMu guards stubWriteRefusals, the number of upcoming write
+// requests the stub answers with a plain 503 refusal. A spec arms it before a
+// write and disarms it after.
+var stubWriteRefusalsMu sync.Mutex
+
+var stubWriteRefusals int
+
+// armStubWriteRefusals makes the next n write requests answer a plain 503
+// ({"error":"vault-api unavailable"}) — not vault-api's boot gate — so a spec
+// can exercise the refusal path on demand. A non-starting 503 is a refusal: the
+// queue does not retry it, so the write fails on its first attempt.
+func armStubWriteRefusals(n int) {
+	stubWriteRefusalsMu.Lock()
+	defer stubWriteRefusalsMu.Unlock()
+	stubWriteRefusals = n
 }
 
 // stubPageReadFailsMu guards stubPageReadFails, the number of upcoming page-read

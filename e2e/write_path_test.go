@@ -15,12 +15,12 @@ import (
 // Scenario: a write the board cannot apply is reported once, and the report
 // names the card rather than the item id.
 //
-// The queue retries a transient failure three times, so the stub has to fail
-// all three attempts: a knob that fails once and then succeeds retries into a
-// success and never raises the refusal. `armStubWriteFailures` is stub-side
-// state, not a per-process hook, so this scenario runs against the suite's
-// shared binary — unlike the lapsed-overlay case, which needs
-// `VAULT_UI_WRITE_FAULT_DELAY` and therefore its own process.
+// The stub answers a plain 503 — not vault-api's boot gate, which the queue
+// holds and retries until the write lands. A non-starting 503 is a refusal, so
+// the queue does not retry it and the write fails on its first attempt.
+// `armStubWriteRefusals` is stub-side state, not a per-process hook, so this
+// scenario runs against the suite's shared binary — unlike the lapsed-overlay
+// case, which needs `VAULT_UI_WRITE_FAULT_DELAY` and therefore its own process.
 //
 // The refusal renders in two places: the toast carries `failure.reason` — the
 // vault-api refusal body — and the sync row carries `entry.title` plus the same
@@ -40,12 +40,13 @@ var _ = Describe("Scenario: a write the board cannot apply raises one refusal", 
 		// write composes no status promotion and reaches the queue instead of
 		// being refused synchronously on the request path.
 
-		// Every attempt of the next write answers 503, so the retry budget is
-		// exhausted and the refusal is published once. Disarm afterwards: the
-		// knob is suite-wide state, and a spec that leaves it armed fails every
-		// later spec's writes.
-		armStubWriteFailures(3)
-		DeferCleanup(func() { armStubWriteFailures(0) })
+		// The next write answers a plain 503 (not the boot gate, which is held):
+		// that is a refusal, so the queue does not retry it and the write fails
+		// on its first attempt, publishing the refusal once. The extra armed
+		// refusals are harmless. Disarm afterwards: the knob is suite-wide state,
+		// and a spec that leaves it armed fails every later spec's writes.
+		armStubWriteRefusals(3)
+		DeferCleanup(func() { armStubWriteRefusals(0) })
 
 		page := newPage("/")
 		defer func() { _ = page.Close() }()
