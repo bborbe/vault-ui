@@ -1,16 +1,11 @@
 ---
-status: failed
+status: completed
 spec: [047-vault-ui-reads-through-vault-api]
 created: "2026-12-13T18:32:27Z"
 queued: "2026-12-13T22:17:12Z"
-completed: "2026-12-13T22:17:15Z"
+completed: "2026-12-14T01:30:44Z"
 branch: dark-factory/vault-ui-reads-through-vault-api
 task: 640f0c4c-45bb-4801-8fd0-0f3114a63798
-lastFailReason: |-
-    setup workflow: sync with remote: restore spec bookkeeping after merge: restore stashed bookkeeping: error: Your local changes to the following files would be overwritten by merge:
-    	specs/in-progress/045-factory-op-layer-through-vault-api.md
-    Please commit your changes or stash them before you merge.
-    Aborting (conflict resolution failed: ): stash pop failed with no unmerged paths to resolve
 ---
 
 # Read wrappers onto the vault-api page endpoint
