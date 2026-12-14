@@ -290,7 +290,7 @@ func stubItemFor(dir, name string) stubItem {
 	return stubItem{
 		ID:        title,
 		Title:     title,
-		Path:      filepath.Join(stubRoot, dir, name),
+		Path:      filepath.ToSlash(filepath.Join(dir, name)),
 		Status:    front["status"],
 		Phase:     front["phase"],
 		Assignee:  front["assignee"],

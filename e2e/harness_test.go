@@ -115,6 +115,31 @@ func TestSeedFixtureParsesThroughTheRealLoader(t *testing.T) {
 	}
 }
 
+// TestStubItemPathIsVaultRelative proves the stub's list items carry a
+// vault-relative page path — the only shape vault-api's contract emits and the
+// only one pageURL/escapeSegments can resolve. An absolute path here is
+// re-joined under stubRoot by stubPage and 404s, which surfaces as "page not
+// found" on the write path's find while the board, fed by the stream's relative
+// paths, still renders — so the suite fails on one spec for a reason that looks
+// like a missing page rather than a wrong path.
+func TestStubItemPathIsVaultRelative(t *testing.T) {
+	// A non-empty root is load-bearing: with stubRoot empty, filepath.Join drops
+	// it and the absolute-path bug reads as a relative path, leaving this guard
+	// green on the very defect it exists to catch.
+	prevRoot := stubRoot
+	stubRoot = t.TempDir()
+	t.Cleanup(func() { stubRoot = prevRoot })
+
+	item := stubItemFor("25 Tasks", "Sessionless Fixture Task.md")
+	want := "25 Tasks/Sessionless Fixture Task.md"
+	if item.Path != want {
+		t.Fatalf("stub item path = %q, want %q", item.Path, want)
+	}
+	if strings.HasPrefix(item.Path, "/") {
+		t.Fatalf("stub item path %q is absolute; vault-api's contract is vault-relative", item.Path)
+	}
+}
+
 // TestWriteConfigProducesAConfigTheLoaderAccepts is the only guard on the two
 // hand-written YAML files: `make e2e` cannot run in a container, so a wrong
 // config path or a missing current_user would ship silently.
