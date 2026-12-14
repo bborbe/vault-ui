@@ -31,10 +31,11 @@ import (
 )
 
 // baseFixtureTaskCount is how many task pages seedFixture writes outside the
-// deferred set: the sessionless task, the held task, the aborted task, the
-// card-page task, the link-target task, the two role fixtures the badge and
-// chip specs read, and the six flagged-state fixtures the marker specs read.
-const baseFixtureTaskCount = 13
+// deferred set: the sessionless task, the second hold fixture task, the held
+// task, the aborted task, the card-page task, the link-target task, the two
+// role fixtures the badge and chip specs read, and the six flagged-state
+// fixtures the marker specs read.
+const baseFixtureTaskCount = 14
 
 // TestFreePortReturnsABindablePort proves freePort hands back a port the caller
 // can actually bind — the whole harness depends on it and a stale or reused
@@ -109,6 +110,17 @@ func TestSeedFixtureParsesThroughTheRealLoader(t *testing.T) {
 	for _, task := range tasks {
 		if task.Name == "Sessionless Fixture Task" && task.ClaudeSessionID() != "" {
 			t.Fatalf("the sessionless fixture task must carry no claude_session_id")
+		}
+		if task.Name == "Second Hold Fixture Task" {
+			if task.Status() != "in_progress" {
+				t.Fatalf("second hold fixture task status = %q, want in_progress", task.Status())
+			}
+			if task.Phase() == nil || *task.Phase() != "execution" {
+				t.Fatalf("second hold fixture task phase = %v, want execution", task.Phase())
+			}
+			if task.Flag() {
+				t.Fatalf("second hold fixture task must not be flagged")
+			}
 		}
 	}
 

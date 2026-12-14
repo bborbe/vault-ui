@@ -150,7 +150,10 @@ var _ = Describe("Scenario: a write held at the boot gate still lands", func() {
 	})
 
 	It("holds a write whose PATCH answers the boot answer, then lands it", func() {
-		const title = "Sessionless Fixture Task"
+		// This spec uses its own card because the read-path spec's landed write
+		// leaves Sessionless Fixture Task flagged in the pending overlay for its
+		// TTL, so a second spec on the same card would toggle it off.
+		const title = "Second Hold Fixture Task"
 
 		page := newPage("/")
 		defer func() { _ = page.Close() }()
