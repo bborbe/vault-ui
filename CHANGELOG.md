@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the e2e stub serves list items with a vault-relative page path, so the write path's find reaches vault-api's refusal instead of a local not-found.** `stubItemFor` set `Path` to `filepath.Join(stubRoot, dir, name)` — an absolute path — while vault-api's contract, `pageURL`/`escapeSegments` and every production caller use a vault-relative one; `stubPage` re-joined it under `stubRoot`, doubling the prefix and 404ing. The board still rendered because it is fed by the event stream's relative paths, so only the write-refusal spec failed, and only `make e2e` — which is deliberately outside CI — caught it. A guard test now asserts the item path is vault-relative. Change set: `e2e/harness.go`, `e2e/harness_test.go`, `CHANGELOG.md`. Task: 3da64835-670d-4a4a-b70c-c25edc89ca22
+
 ## v0.156.3
 
 - docs: **`docs/release-process.md` now says how to tell a finished release from a started one.** `make release` reports success when goreleaser exits, which is not the same thing: the three checks it documents are the tag's asset list, the tap cask's `version`, and the installed binary's designated requirement — plus the two traps the first signed release hit, that the tap clone only advances on `brew update` (without it `brew upgrade --cask` reports "already up to date" and installs nothing) and that the tap push prints `Bypassed rule violations`, which is the established path rather than a failure. Change set: `docs/release-process.md`, `CHANGELOG.md`. Task: e5b3c918-6f27-4a4d-b0c2-3d81f7a94e56
