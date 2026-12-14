@@ -6,6 +6,7 @@ package wrapperapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 
@@ -92,10 +93,23 @@ var _ = Describe("Client", func() {
 		Expect(values).NotTo(HaveKey("s2"))
 	})
 
-	It("sends the ids as repeated session parameters", func() {
-		var got []string
+	It("posts the ids as a JSON body to the activity route", func() {
+		var (
+			method      string
+			path        string
+			contentType string
+			sessions    []string
+			decodeErr   error
+		)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			got = r.URL.Query()["session"]
+			method = r.Method
+			path = r.URL.Path
+			contentType = r.Header.Get("Content-Type")
+			var body struct {
+				Sessions []string `json:"sessions"`
+			}
+			decodeErr = json.NewDecoder(r.Body).Decode(&body)
+			sessions = body.Sessions
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"activities":[]}`))
 		}))
@@ -103,7 +117,11 @@ var _ = Describe("Client", func() {
 
 		_, err := wrapperapi.NewClient(srv.URL, nil).ActivityBatch(ctx, []string{"a", "b"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(Equal([]string{"a", "b"}))
+		Expect(method).To(Equal(http.MethodPost))
+		Expect(path).To(Equal("/api/1.0/activity"))
+		Expect(contentType).To(Equal("application/json"))
+		Expect(decodeErr).NotTo(HaveOccurred())
+		Expect(sessions).To(Equal([]string{"a", "b"}))
 	})
 
 	It("makes no request for an empty id list", func() {
