@@ -190,6 +190,12 @@ func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
 			if err := json.Unmarshal(change.Item, &task); err != nil {
 				return errors.Wrapf(ctx, err, "decode task row seq %d", change.Seq)
 			}
+			// The poll projects pollTaskFields, which omits task_type, stage and
+			// cluster; a full event row carries them. Zero them here so the cached
+			// event row equals a projected polled row and taskPageChanged's
+			// reflect.DeepEqual does not report a page change on every session-only
+			// update.
+			task.TaskType, task.Stage, task.Cluster = "", "", nil
 		}
 	case KindGoal:
 		if !change.Deleted {
@@ -287,6 +293,31 @@ func taskPageChanged(a, b Task) bool {
 // polledOpenStatuses are the task statuses the poll fetches unconditionally.
 // The event path's in-set predicate reads the same list, so the two cannot drift.
 var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlog"}
+
+// pollTaskFields is the vault-api `fields=` projection for the poll and
+// on-demand task-list queries. It is the union of every field vault-ui's
+// rendering path reads:
+//
+//   - pkg/vaultapi/listop.go TaskListItem: title, status, assignee, priority,
+//     vault, defer_date, planned_date, due_date, claude_session_id, phase,
+//     updated_at, completed_date, goals, flag, flag_set_by, flag_set_at,
+//     stopped, stop_date, blocked_by.
+//   - pkg/board/tasks.go taskPageFieldsFromSource: title, open_questions, jira,
+//     mode, role.
+//   - pkg/board/tasks.go taskStatuses and pkg/board/topics.go sourceTaskNames:
+//     title, status.
+//   - pkg/vaultapi/source.go TaskVolatile and its pending overlay: title,
+//     updated_at, claude_session_id, flag, assignee, phase, status.
+//   - pkg/vaultapi/storage.go taskStorage: title, id, path.
+//   - pkg/vaultapiread/task.go taskShow: title, status, phase, assignee,
+//     claude_session_id, vault.
+//   - pkg/vaultapi/source.go hashVaults: the whole Task (page hash masks
+//     updated_at and claude_session_id; session hash carries title, updated_at,
+//     claude_session_id).
+//
+// task_type, stage and cluster are excluded because no vault-ui code reads
+// them: pkg/vaultapi/client.go is the only place the names appear.
+const pollTaskFields = "id,title,path,status,phase,assignee,goals,flag,vault,updated_at,blocked_by,claude_session_id,due_date,planned_date,defer_date,completed_date,priority,jira,mode,role,open_questions,stopped,stop_date,flag_set_by,flag_set_at"
 
 func (s *Source) taskInPolledSet(t Task) bool {
 	if slices.Contains(polledOpenStatuses, t.Status) {
@@ -405,7 +436,10 @@ func (s *Source) poll(ctx context.Context) error {
 	// The board shows the open statuses plus recently completed tasks. Two
 	// filtered queries fetch exactly those; the unfiltered corpus is 35 MB and
 	// `aborted` alone is 4.4 MB, so it is fetched on demand instead.
-	reqURL := url.Values{"status": slices.Clone(polledOpenStatuses)}
+	reqURL := url.Values{
+		"status": slices.Clone(polledOpenStatuses),
+		"fields": {pollTaskFields},
+	}
 	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", reqURL.Encode())
 	envelope, err := s.client.ListTaskEnvelope(ctx, reqURL)
 	if err != nil {
@@ -417,6 +451,7 @@ func (s *Source) poll(ctx context.Context) error {
 	completedURL := url.Values{
 		"status":        {"completed"},
 		"updated_since": {s.completedSince(now).UTC().Format(time.RFC3339)},
+		"fields":        {pollTaskFields},
 	}
 	glog.Infof("vault-api poll tasks: GET /api/v1/tasks?%s", completedURL.Encode())
 	completed, err := s.client.ListTaskEnvelope(ctx, completedURL)
@@ -610,6 +645,7 @@ func (s *Source) TasksForStatus(
 	envelope, err := s.client.ListTaskEnvelope(ctx, url.Values{
 		"status": {status},
 		"vault":  {vaultName},
+		"fields": {pollTaskFields},
 	})
 	if err != nil {
 		glog.Warningf("vault-api tasks for status %s: %v", status, err)

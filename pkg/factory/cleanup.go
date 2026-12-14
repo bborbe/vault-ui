@@ -215,8 +215,15 @@ func newCleanupVaultOps(
 	return &cleanupVaultOps{vault: vault, set: set, client: client, apiName: apiName}
 }
 
+// cleanupTaskFields is the vault-api `fields=` projection for the cleanup
+// sweep's task list: exactly the four fields cleanup.Item is built from.
+const cleanupTaskFields = "title,status,assignee,claude_session_id"
+
 func (o *cleanupVaultOps) ListTasks(ctx context.Context) ([]cleanup.Item, error) {
-	tasks, err := o.client.ListTasks(ctx, url.Values{"vault": []string{o.apiName}})
+	tasks, err := o.client.ListTasks(ctx, url.Values{
+		"vault":  []string{o.apiName},
+		"fields": {cleanupTaskFields},
+	})
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list tasks")
 	}

@@ -178,6 +178,7 @@ var _ = Describe("Source filtered poll", func() {
 		_, err := time.Parse(time.RFC3339, client.queries[1].Get("updated_since"))
 		Expect(err).NotTo(HaveOccurred())
 		for _, query := range client.queries {
+			Expect(query.Get("fields")).To(Equal(pollTaskFields))
 			Expect(query).NotTo(BeEmpty(), "no unfiltered task query")
 		}
 	})
@@ -255,6 +256,7 @@ var _ = Describe("Source.TasksForStatus", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			Expect(r.URL.Query()["status"]).To(Equal([]string{"aborted"}))
 			Expect(r.URL.Query().Get("vault")).To(Equal("personal"))
+			Expect(r.URL.Query().Get("fields")).To(Equal(pollTaskFields))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"items":[
 				{"id":"A","title":"A","vault":"Personal","status":"aborted"},
