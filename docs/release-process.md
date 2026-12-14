@@ -1,44 +1,37 @@
 # Release process
 
-vault-ui releases through the maintainer fleet: `.maintainer.yaml` sets `release.autoRelease: true`, so once a PR merges to `master` with a non-empty `## Unreleased` section, the `github-releaser-agent` rewrites the heading, commits `release vX.Y.Z`, tags and pushes. The tag and the Release object are the bot's; attaching the signed assets is one local step (below).
+vault-ui releases through the maintainer fleet: `.maintainer.yaml` sets `release.autoRelease: true`, so once a PR merges to `master` with a non-empty `## Unreleased` section, the `github-releaser-agent` rewrites the heading, commits `release vX.Y.Z`, tags, pushes and publishes the GitHub Release. The tag and the Release object are the bot's; the assets and the cask are built by GitHub Actions.
 
-## Attaching the signed assets — a local step
+## Building the assets — the GitHub Actions workflow
 
-The Darwin binary is signed with the `bborbe local codesign` certificate from this Mac's login keychain, so that a `brew upgrade --cask` installs bytes whose designated requirement is still `identifier "de.bborbe.vault-ui" and certificate leaf = H"…"` — the thing TCC matches — instead of a `cdhash` that changes with every build. This repo is public, so the signing key is never a GitHub secret and there is no CI release job: `.github/workflows/release.yml` is deleted.
+`.github/workflows/release.yml` fires on `release: published` — deliberately not on tag push, so a bare tag never reaches the tap. It sets up Go and Node 22 (the goreleaser `before` hook runs `make types frontend`), runs GoReleaser (`release --clean`), attaches `checksums.txt` and the archives to the already-published Release, and pushes the generated cask to `bborbe/homebrew-tap` using `HOMEBREW_TAP_TOKEN` (a fine-grained PAT scoped to the tap only). Nothing is signed in CI: the archives hold an ad-hoc binary.
 
-After the bot has published the tag and the Release, on the Mac that holds the key and on the tagged commit:
-
-```bash
-make release         # goreleaser release --clean: signs, uploads assets, pushes the cask
-make release-check   # goreleaser release --snapshot --clean: builds and signs, publishes nothing
-```
-
-`scripts/release.sh` refuses before any build starts when the identity is absent from the login keychain or when `HEAD` is not tagged, so a release can never publish unsigned bytes. It takes both `GITHUB_TOKEN` and `HOMEBREW_TAP_TOKEN` from `gh auth token` — no second credential is stored. Signing happens in `scripts/sign-darwin.sh`, wired as a GoReleaser build hook, so the archive, `checksums.txt` and the cask `sha256` all describe the signed bytes.
-
-The cask's postflight still strips `com.apple.quarantine`: the binary is signed but not notarized (no paid Apple Developer Program membership), so a quarantined copy would otherwise be blocked by Gatekeeper. Re-signing the installed Caskroom copy after install remains forbidden — the signature must come from the artifact.
+Signing happens after install. `de.bborbe.local-autosign` on the Mac signs every allowlisted binary under `/opt/homebrew/bin` with the self-signed `bborbe local codesign` certificate, giving `/opt/homebrew/bin/vault-ui` its stable designated requirement `identifier "de.bborbe.vault-ui" and certificate leaf = H"…"` — the thing TCC matches — instead of a `cdhash` that changes with every build. The cask's postflight strips `com.apple.quarantine` because the binary is signed but not notarized (no paid Apple Developer Program membership); re-signing the installed Caskroom copy is still forbidden — the signature comes from `de.bborbe.local-autosign`.
 
 ## Verifying a release
 
-`make release` reports success as soon as goreleaser exits, which is not the same as the release being complete. Check three things, in this order:
+The merge and the bot's tag are not the same as the assets being attached: check the workflow run, then the assets, then the cask, then the installed binary:
 
 ```bash
+gh run list --workflow=release.yml --branch master --limit 1
 gh release view <tag> -R bborbe/vault-ui --json assets --jq '.assets[].name'
 grep -m1 'version "' /opt/homebrew/Library/Taps/bborbe/homebrew-tap/Casks/vault-ui.rb
 brew update && brew list --cask --versions vault-ui
 ```
 
-1. **The assets are attached.** The tag must carry `checksums.txt` and all four archives (`vault-ui_{darwin,linux}_{amd64,arm64}.tar.gz`). A tag with no assets is the normal state between the bot's cut and `make release` — it means the local run has not happened yet, not that it failed.
-2. **The tap cask moved.** `make release` pushes `Casks/vault-ui.rb` to `bborbe/homebrew-tap`; the push prints `remote: Bypassed rule violations … Changes must be made through a pull request.` because the tap's `master` carries a `pull_request` ruleset and the bot bypasses it — that is the established path, not a failure. Confirm the cask's `version` matches the tag.
-3. **`brew update` before `brew upgrade --cask`.** The tap clone `brew` reads is `/opt/homebrew/Library/Taps/bborbe/homebrew-tap`, and it only advances on `brew update`; without it `brew upgrade --cask vault-ui` reports "already up to date" and installs nothing, which reads as a failed release.
+1. **The workflow run is green.** `gh run list --workflow=release.yml --branch master --limit 1` shows success for the post-merge commit. A failed run is visible there before the release looks broken at install time.
+2. **The assets are attached.** The tag must carry `checksums.txt` and all four archives (`vault-ui_{darwin,linux}_{amd64,arm64}.tar.gz`). A tag with no assets means the workflow run has not finished or failed — not that a local step is pending.
+3. **The tap cask moved.** The workflow pushes `Casks/vault-ui.rb` to `bborbe/homebrew-tap`; the push prints `remote: Bypassed rule violations … Changes must be made through a pull request.` because the tap's `master` carries a `pull_request` ruleset and the bot bypasses it — that is the established path, not a failure. Confirm the cask's `version` matches the tag.
+4. **`brew update` before `brew upgrade --cask`.** The tap clone `brew` reads is `/opt/homebrew/Library/Taps/bborbe/homebrew-tap`, and it only advances on `brew update`; without it `brew upgrade --cask vault-ui` reports "already up to date" and installs nothing, which reads as a failed release.
 
-Then confirm the installed binary is the signed one:
+Then confirm the installed binary is the cert-keyed one (after `de.bborbe.local-autosign` has run, at most ~60 s after install):
 
 ```bash
 codesign -d -r- "$(brew --prefix)/bin/vault-ui"
 # designated => identifier "de.bborbe.vault-ui" and certificate leaf = H"…"
 ```
 
-A `cdhash` there means an unsigned release was installed — check that the tag you released contains the signing change, not just that it is newer.
+A `cdhash` there means the binary was not signed post-install — confirm `vault-ui` is in `~/.config/local-autosign/binaries.txt` and that the launchd job `de.bborbe.local-autosign` ran.
 
 ## The scenario gate
 
