@@ -333,14 +333,23 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 		s.resumeIDs = append([]string{}, resumeIDs...)
 	}
 	prefetchIDs := s.prefetchIDsLocked()
-	s.refreshedAt = s.params.Clock.Now().Ptr()
-	s.generation++
-	s.readsAtRefresh = s.reads
+	// The window's start is stamped BEFORE the batch is fetched and published
+	// only AFTER it lands. Publishing refreshedAt first invalidated every cache
+	// entry while the batch was in flight, so each concurrent lookup fell
+	// through to its own single-id request — one per session per refresh.
+	windowStart := s.params.Clock.Now()
 	s.mu.Unlock()
 
 	// Outside the lock: the batch is I/O, and the snapshot's own rule is that
 	// the mutex is never held across a probe.
-	s.prefetch(ctx, prefetchIDs)
+	values := s.prefetchValues(ctx, prefetchIDs)
+
+	s.mu.Lock()
+	s.publishPrefetchLocked(windowStart, prefetchIDs, values)
+	s.refreshedAt = windowStart.Ptr()
+	s.generation++
+	s.readsAtRefresh = s.reads
+	s.mu.Unlock()
 	return nil
 }
 
@@ -380,30 +389,42 @@ func (s *snapshot) prefetchIDsLocked() []string {
 	return ids
 }
 
-// prefetch fills the window's transcript cache from one batched read, so the
-// window's lookups are cache hits instead of one HTTP request per session.
+// prefetchValues performs the one batched activity read for a refresh.
 //
-// An id the batch did not answer is cached as nil — "no activity" for this
-// window is the answer, not a reason to ask again per session. A nil Batch or
-// a failed read leaves the cache untouched and the lazy Probe path in charge,
-// so a wrapper outage degrades exactly as it did before.
-func (s *snapshot) prefetch(ctx context.Context, ids []string) {
+// An empty answer for a non-empty id list is cached as "no activity for this
+// window": either the wrapper is down or it knows none of these sessions, and
+// caching it is what stops N lazy requests following a failure. A nil Batch or
+// an empty id list answers nil, leaving the cache untouched and the lazy Probe
+// path in charge.
+func (s *snapshot) prefetchValues(
+	ctx context.Context,
+	ids []string,
+) map[string]*libtime.DateTime {
 	if s.params.Batch == nil || len(ids) == 0 {
-		return
+		return nil
 	}
 	values := s.params.Batch(ctx, ids)
-	if len(values) == 0 && len(ids) > 0 {
-		// The batch answered nothing at all: either the wrapper is down or it
-		// knows none of these sessions. Both are "no activity for this window",
-		// and caching it is what stops N lazy requests following a failure.
+	if len(values) == 0 {
 		values = map[string]*libtime.DateTime{}
 	}
-	now := s.params.Clock.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return values
+}
+
+// publishPrefetchLocked fills the window's transcript cache from one batched
+// read, stamped with the window's start so every lookup in the window is a
+// cache hit instead of one HTTP request per session. A nil values map (no Batch
+// or no ids) leaves the cache untouched. The caller must hold the mutex.
+func (s *snapshot) publishPrefetchLocked(
+	at libtime.DateTime,
+	ids []string,
+	values map[string]*libtime.DateTime,
+) {
+	if values == nil {
+		return
+	}
 	for _, id := range ids {
 		s.transcripts[transcriptKey{sessionID: id}] = transcriptEntry{
-			probedAt: now,
+			probedAt: at,
 			mtime:    values[id],
 		}
 	}

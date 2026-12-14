@@ -690,6 +690,62 @@ var _ = Describe("SessionSnapshot activity prefetch", func() {
 		Expect(probe.callCount()).To(Equal(probeCalls))
 		Expect(batch.callCount()).To(Equal(1))
 	})
+
+	It("serves lookups from the previous window while a refresh batch is in flight", func() {
+		ctx := context.Background()
+		mtime := libtime.DateTime(baseTime)
+		clock := &mutableClock{now: libtime.DateTime(baseTime).UTC()}
+		live := &countingLiveIDs{ids: []string{liveSessionID}}
+		registry := &countingRegistry{seen: []string{liveSessionID}}
+		probe := &countingProbe{}
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var (
+			mu    sync.Mutex
+			calls int
+		)
+		batch := func(_ context.Context, _ []string) map[string]*libtime.DateTime {
+			mu.Lock()
+			calls++
+			call := calls
+			mu.Unlock()
+			if call > 1 {
+				close(started)
+				<-release
+			}
+			return map[string]*libtime.DateTime{liveSessionID: &mtime}
+		}
+		snapshot := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
+			Registry: registry.Get,
+			LiveIDs:  live,
+			Probe:    probe.Probe,
+			Batch:    batch,
+			Clock:    clock,
+			Waiter:   libtime.NewWaiterDuration(),
+		})
+
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+		Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).NotTo(BeNil())
+
+		// A second window starts while the board reads rows.
+		clock.now = libtime.DateTime(baseTime.Add(time.Minute)).UTC()
+		done := make(chan error, 1)
+		go func() { done <- snapshot.RefreshOnce(ctx) }()
+		<-started
+
+		// While the batch is in flight a lookup must be served from the previous
+		// window's cache, not fall through to the lazy per-session probe.
+		Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).To(Equal(&mtime))
+		Expect(probe.callCount()).To(Equal(0))
+
+		close(release)
+		Expect(<-done).To(Succeed())
+		mu.Lock()
+		Expect(calls).To(Equal(2))
+		mu.Unlock()
+		Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).To(Equal(&mtime))
+		Expect(probe.callCount()).To(Equal(0))
+	})
 })
 
 // rowList is a vault list operation over fixed session ids, one row each, so a
