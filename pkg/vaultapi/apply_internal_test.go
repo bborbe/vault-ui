@@ -70,6 +70,42 @@ var _ = Describe("Source.ApplyRowChange", func() {
 		Expect(source.SessionRevision("Personal")).To(Equal(sessionBefore + 1))
 	})
 
+	It("normalizes an event row to the poll projection so excluded fields do not bump the page revision", func() {
+		session1 := "s1"
+		seed, err := json.Marshal(Task{
+			ID: "T1", Title: "T1", Vault: "personal", Status: "todo",
+			ClaudeSessionID: &session1,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apply(RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: "T1", Item: seed,
+		})).To(Succeed())
+		pageBefore := source.Revision("Personal")
+		sessionBefore := source.SessionRevision("Personal")
+
+		cluster := "c1"
+		session2 := "s2"
+		event, err := json.Marshal(Task{
+			ID: "T1", Title: "T1", Vault: "personal", Status: "todo",
+			ClaudeSessionID: &session2,
+			TaskType:        "task",
+			Stage:           "execute",
+			Cluster:         &cluster,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apply(RowChange{
+			Seq: 2, Vault: "personal", Kind: KindTask, ID: "T1", Item: event,
+		})).To(Succeed())
+
+		Expect(source.Revision("Personal")).To(Equal(pageBefore))
+		Expect(source.SessionRevision("Personal")).To(Equal(sessionBefore + 1))
+		tasks := source.Tasks("Personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].TaskType).To(BeEmpty())
+		Expect(tasks[0].Stage).To(BeEmpty())
+		Expect(tasks[0].Cluster).To(BeNil())
+	})
+
 	It("replaces an existing row instead of duplicating it", func() {
 		Expect(apply(taskChange(1, "todo", "Old"))).To(Succeed())
 		Expect(apply(taskChange(2, "in_progress", "New"))).To(Succeed())

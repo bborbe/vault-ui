@@ -312,6 +312,23 @@ func stubItemFor(dir, name string) stubItem {
 func stubHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
+		// vault-api rejects any `fields` name that is not on its TaskItem, so the
+		// stub validates against the full field list too: a misspelled projection
+		// must fail the suite, not silently pass against the reduced stubItem.
+		if query, ok := r.URL.Query()["fields"]; ok {
+			if len(query) == 0 || query[0] == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				writeStubJSON(w, `{"error":"invalid_filter"}`)
+				return
+			}
+			for _, name := range strings.Split(query[0], ",") {
+				if !stubTaskItemFieldSet[name] {
+					w.WriteHeader(http.StatusBadRequest)
+					writeStubJSON(w, `{"error":"unknown_field"}`)
+					return
+				}
+			}
+		}
 		// Honour the status union the filtered poll sends; an absent `status`
 		// returns the whole list, so waitStub's unfiltered probe still passes.
 		writeStubJSON(w, stubList("25 Tasks", r.URL.Query()["status"]))
@@ -514,6 +531,26 @@ func mustStubJSON(v any) string {
 	}
 	return string(body)
 }
+
+// stubTaskItemFields is vault-api's full TaskItem JSON field list, matching
+// pkg/model.go in vault-api. The stub's reduced stubItem models only 10 fields,
+// so `fields=` validation must use this set to accept the 25-name poll
+// projection and the 4-name cleanup projection and reject a misspelled name.
+var stubTaskItemFields = []string{
+	"id", "title", "path", "status", "phase", "task_type", "stage", "assignee",
+	"goals", "cluster", "flag", "vault", "updated_at", "blocked_by",
+	"claude_session_id", "due_date", "planned_date", "defer_date",
+	"completed_date", "priority", "jira", "mode", "role", "open_questions",
+	"stopped", "stop_date", "flag_set_by", "flag_set_at",
+}
+
+var stubTaskItemFieldSet = func() map[string]bool {
+	set := make(map[string]bool, len(stubTaskItemFields))
+	for _, name := range stubTaskItemFields {
+		set[name] = true
+	}
+	return set
+}()
 
 // stubItem is one fixture page rendered as a vault-api list item. Only the
 // fields the board reads are filled.
