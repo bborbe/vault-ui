@@ -559,13 +559,24 @@ func isStartingBody(resp *http.Response) bool {
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		return false
 	}
-	var body struct {
-		Status string `json:"status"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(&body); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	if err != nil {
 		return false
 	}
-	return body.Status == startingStatus
+	return isStartingBodyBytes(body)
+}
+
+// isStartingBodyBytes reports whether body is vault-api's boot answer,
+// {"status":"starting"}. The status-code gate lives in the callers, so a caller
+// that has already drained the body can share the check without re-reading it.
+func isStartingBodyBytes(body []byte) bool {
+	var parsed struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return false
+	}
+	return parsed.Status == startingStatus
 }
 
 // startingStatus is the status vault-api answers with while it boots.

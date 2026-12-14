@@ -87,6 +87,32 @@ func newTestAPIHandlerWithManager(
 	)
 }
 
+// newTestAPIHandlerWithQueue is newTestAPIHandlerWithManager with an injected
+// write queue, so a spec can capture what a mutating route enqueued without a
+// live consumer applying it.
+func newTestAPIHandlerWithQueue(
+	loader config.Loader,
+	configPath string,
+	manager websocket.ConnectionManager,
+	hub *events.Hub,
+	source *vaultapi.Source,
+	writeQueue queue.Queue,
+) http.Handler {
+	readiness := vaultui.NewReadiness()
+	readiness.SetReady()
+	return factory.CreateAPIHandler(
+		loader, configPath, stubWrapperClient{}, factory.CreatePaneResolver(stubWrapperClient{}),
+		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
+		hub,
+		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
+		writeQueue,
+		source,
+		nil,
+		nil,
+		testDist(),
+	)
+}
+
 // pageOnlyClient serves vault-api Page reads from the fixture vault's files.
 // The op set only calls Page; every other Client method is left to the embedded
 // nil interface, which is never reached.

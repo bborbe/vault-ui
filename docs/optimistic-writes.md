@@ -98,8 +98,21 @@ is picked up by the watcher on its own.
 A **transient** failure is retried: the queue gives one write three attempts with
 a 1 s / 2 s backoff, so a single slow answer from vault-api no longer costs the
 operator the click. What counts as transient is narrow today — a request that
-timed out, or one whose answer never arrived. A **refusal** is never retried:
-vault-api answered, and repeating the request cannot change its decision.
+timed out, one whose answer never arrived, or vault-api's boot gate. A
+**refusal** is never retried: vault-api answered, and repeating the request
+cannot change its decision.
+
+A `503 {"status":"starting"}` is **not** a refusal. It is vault-api's boot gate:
+the process is up and still building its first index, so the answer is "not
+ready yet", not "no". A queued write that meets it is held, polling
+`/readiness` every 2 s until vault-api reports ready, then applied once more.
+The hold is bounded at **15 minutes** — the cold-start duration is unmeasured,
+but vault task `5E7B367C-9BD9-4194-BE04-D34C4ECF4871` asserts roughly 8 minutes
+and pins a 12-minute stub window, and a held write blocks that vault's entire
+FIFO for its duration, so the bound sits above both. If the bound expires the
+write fails with `reason: starting-timeout`; a shutdown during the hold reports
+the cancellation instead, never a boot timeout. Every other refusal — a `409
+approval_required`, say — is still never retried and never waits.
 
 The `write_failed` frame is published once, after the last attempt. A write that
 retried and then succeeded publishes nothing: a per-attempt frame would show a

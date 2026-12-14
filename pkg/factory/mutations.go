@@ -114,6 +114,17 @@ var defaultWriter = sync.OnceValue(func() vaultapi.Writer {
 	return vaultapi.NewWriter(vaultapi.ConfigFromEnv())
 })
 
+// defaultReadiness exposes the same client as defaultWriter when it can also
+// answer /readiness. The static type is vaultapi.Writer, so a checked assertion
+// is required; a writer that does not implement ReadinessClient leaves the
+// write hold unwired rather than failing.
+func defaultReadiness() vaultapi.ReadinessClient {
+	if readiness, ok := defaultWriter().(vaultapi.ReadinessClient); ok {
+		return readiness
+	}
+	return nil
+}
+
 // CreateMutationService builds the mutating board service.
 func CreateMutationService(
 	loader config.Loader,
@@ -142,6 +153,7 @@ func CreateMutationService(
 		Terminator: terminate.NewWrapperTerminator(client),
 		Jump:       pane.NewWrapperJumper(client),
 		LiveNames:  session.NewWrapperLiveNames(client),
+		Readiness:  defaultReadiness(),
 		WatcherNames: func(ctx context.Context) []string {
 			cfg, err := vaultconfig.Load(ctx, loader, configPath)
 			if err != nil {
