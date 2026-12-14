@@ -306,6 +306,7 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 	}
 
 	sig := b.taskRowSignals(ctx, vault)
+	b.registerRowSessionIDs(ctx, "tasks:"+vault.VaultName, openRowSessionIDs(items))
 
 	// One ListPages for the whole vault, attached to the rows so the request
 	// path never reads a page — the same precompute the other fields get.
@@ -321,6 +322,28 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 	}
 	b.attachJumpPanes(ctx, rows)
 	return rows, nil
+}
+
+// openRowSessionIDs returns the deduplicated session ids of the rows that will
+// actually probe a transcript: the same finished-or-unbound selection
+// deriveTaskRow and refreshTaskRows use to pick the probe. Those ids are what
+// the board hands the session snapshot for its next prefetch, so the board asks
+// about the rows it renders rather than only the registry, live and store-seen
+// ids the snapshot already knew.
+func openRowSessionIDs(items []ops.TaskListItem) []string {
+	seen := make(map[string]struct{}, len(items))
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+			continue
+		}
+		if _, ok := seen[item.ClaudeSessionID]; ok {
+			continue
+		}
+		seen[item.ClaudeSessionID] = struct{}{}
+		ids = append(ids, item.ClaudeSessionID)
+	}
+	return ids
 }
 
 // abortedTaskRows fetches the vault's aborted tasks on demand and derives their
@@ -663,6 +686,11 @@ func (b *board) refreshTaskRows(
 			item.ClaudeSessionID,
 		)
 	}
+	refreshedItems := make([]ops.TaskListItem, len(refreshed))
+	for i := range refreshed {
+		refreshedItems[i] = refreshed[i].item
+	}
+	b.registerRowSessionIDs(ctx, "tasks:"+vault.VaultName, openRowSessionIDs(refreshedItems))
 	if b.panes != nil && len(sessionIDs) > 0 {
 		panes := b.panes.ResolveAll(ctx, sessionIDs)
 		for i := range refreshed {

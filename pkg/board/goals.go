@@ -86,6 +86,7 @@ func (b *board) goalsForVault(
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
 	}
+	b.registerRowSessionIDs(ctx, "goals:"+vault.VaultName, openRowSessionIDs(items))
 
 	rows := make([]goalRow, 0, len(items))
 	for _, item := range items {
