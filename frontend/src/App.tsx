@@ -879,7 +879,10 @@ export default function App() {
       // with a planning phase, which the server refuses anyway.
       const cardPhase = (card as { phase?: string }).phase;
       const cardStatus = (card as { status?: string }).status;
-      if (phase === "planning" && isInboxPhase(cardPhase, cardStatus)) {
+      // Tasks only: a goal or topic with no phase is written by the plain phase
+      // path, and its approve endpoint still requires a literal todo.
+      const inInbox = cardPhase === "todo" || (kind === "task" && isInboxPhase(cardPhase, cardStatus));
+      if (phase === "planning" && inInbox) {
         const questions = ((card as { open_questions?: { index: number; text: string }[] }).open_questions ?? []);
         const approval = await ask<ApproveResult | null>({ type: "approve", kind, questions });
         if (approval === null) return;

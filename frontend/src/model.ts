@@ -81,7 +81,7 @@ export function columnFor(kind: CardKind, phase?: string | null): string {
 // with a planning phase.
 export function isInboxPhase(phase?: string | null, status?: string | null): boolean {
   if (phase === "todo") return true;
-  return !phase && status !== "completed" && status !== "aborted";
+  return !phase && !isTerminal(status);
 }
 
 // isTerminal is the one predicate for "this work is finished". A terminal card

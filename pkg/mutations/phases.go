@@ -39,11 +39,22 @@ func (s *service) phaseApprover(ctx context.Context) string {
 //
 // A literal "todo" keeps its previous behaviour for every status, so this widens
 // the inbox and never narrows it.
+//
+// It is consulted for tasks only. A goal or topic with no phase is written by the
+// plain set path — vault-cli's entity setter explicitly exempts a missing phase
+// key — and its approve operation still requires a literal todo, so widening the
+// inbox there would turn a working drag into a refused approval.
 func isInboxPhase(phase, status string) bool {
 	if phase == "todo" {
 		return true
 	}
-	return phase == "" && status != "completed" && status != "aborted"
+	return phase == "" && !isTerminalStatus(status)
+}
+
+// isTerminalStatus reports whether a page status is completed or aborted.
+func isTerminalStatus(status string) bool {
+	return status == string(domain.GoalStatusCompleted) ||
+		status == string(domain.GoalStatusAborted)
 }
 
 // phaseTarget is one kind's phase-writing operations. The per-kind fork lives
@@ -215,7 +226,8 @@ func (s *service) UpdatePhase(
 	}
 	write := func(ctx context.Context) error {
 		phase, status, readErr := target.read(ctx)
-		if readErr == nil && req.Phase == "planning" && isInboxPhase(phase, status) {
+		approves := phase == "todo" || (kind == "task" && isInboxPhase(phase, status))
+		if readErr == nil && req.Phase == "planning" && approves {
 			if approveErr := target.approve(ctx, req.Answers); approveErr != nil {
 				return approveErr
 			}
