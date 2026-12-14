@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **a snapshot refresh no longer invalidates its cache before the batch lands, so the board makes one `[activity] batch` request per refresh instead of one per session.** `RefreshOnce` published `refreshedAt` before `prefetch` ran, so while the batch was in flight every lookup missed the cache and fell through to the `LazyGetter` single-id request — measured on the live board: 898 `served 1 session(s)` lines against 3 refresh lines in a 3-minute window. The window start is now stamped before the batch and published (with the prefetched entries) only after it lands, so lookups during the batch keep hitting the previous window's cache. Change set: `pkg/sessionsnapshot/snapshot.go`, `pkg/sessionsnapshot/snapshot_test.go`, `CHANGELOG.md`. Task: be048a2e-e9b7-46c2-bfe0-f214c03316c7
+
 ## v0.156.7
 
 - fix: **the board's session activity is one batched POST per refresh, not one request per session.** `pkg/wrapperapi.ActivityBatch` now posts `{"sessions":[…]}` to `POST /api/1.0/activity` instead of a GET query string (whose URL exceeded the handler's 500-id ceiling for the board's whole set), and the board hands its deduplicated non-finished row session ids to `sessionsnapshot` via `SetRowSessionIDs` so the next refresh prefetches them in the same single batch as the registry, live and store-seen ids — a lookup for a row id is a cache hit instead of the `LazyGetter` single-id fallback. Change set: `pkg/wrapperapi/client.go`, `pkg/wrapperapi/client_test.go`, `pkg/sessionsnapshot/snapshot.go`, `pkg/sessionsnapshot/mocks/session-snapshot.go`, `pkg/sessionsnapshot/snapshot_test.go`, `pkg/board/board.go`, `pkg/board/tasks.go`, `pkg/board/goals.go`, `pkg/board/topics.go`, `CHANGELOG.md`. Task: be048a2e-e9b7-46c2-bfe0-f214c03316c7
