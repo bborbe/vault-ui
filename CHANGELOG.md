@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.10
 
 - perf: **every vault-api task-list call now requests only the fields its caller reads.** The poll's open-status and completed queries, the on-demand `aborted` query and the cleanup sweep's task list set vault-api's `fields=` projection: the poll and aborted queries request the 25-field `pollTaskFields` set (every field the board renders; `task_type`, `stage` and `cluster` excluded as unread), and cleanup requests only `title,status,assignee,claude_session_id`; `ApplyRowChange` zeroes the three excluded fields so event-cached rows equal projected polled rows and session-only events still bump only the session revision. The open-status load drops from 3,775,028 B to 3,007,195 B. Change set: `pkg/vaultapi/source.go`, `pkg/vaultapi/source_filter_internal_test.go`, `pkg/vaultapi/source_internal_test.go`, `pkg/vaultapi/client_internal_test.go`, `pkg/vaultapi/apply_internal_test.go`, `pkg/vaultapi/task_fields_internal_test.go`, `pkg/factory/cleanup.go`, `pkg/factory/cleanup_internal_test.go`, `e2e/harness.go`, `docs/filtered-task-fetch.md`, `CHANGELOG.md`. Task: 94f87362-1f6b-4868-b164-90a6ec709d23
 
