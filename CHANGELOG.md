@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.4
 
 - fix: **the e2e stub serves list items with a vault-relative page path, so the write path's find reaches vault-api's refusal instead of a local not-found.** `stubItemFor` set `Path` to `filepath.Join(stubRoot, dir, name)` — an absolute path — while vault-api's contract, `pageURL`/`escapeSegments` and every production caller use a vault-relative one; `stubPage` re-joined it under `stubRoot`, doubling the prefix and 404ing. The board still rendered because it is fed by the event stream's relative paths, so only the write-refusal spec failed, and only `make e2e` — which is deliberately outside CI — caught it. A guard test now asserts the item path is vault-relative. Change set: `e2e/harness.go`, `e2e/harness_test.go`, `CHANGELOG.md`. Task: 3da64835-670d-4a4a-b70c-c25edc89ca22
 
