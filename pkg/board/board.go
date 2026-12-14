@@ -101,6 +101,15 @@ type SessionProbe interface {
 	Generation() uint64
 }
 
+// rowSessionIDRegistrar is the optional SessionProbe capability that lets the
+// board hand its deduplicated row session ids to the snapshot, so the next
+// refresh prefetches them in one batch instead of one request per session.
+// pkg/sessionsnapshot.Snapshot satisfies it; a test probe that does not
+// implement it leaves the prefetch set unchanged.
+type rowSessionIDRegistrar interface {
+	SetRowSessionIDs(ctx context.Context, source string, sessionIDs []string)
+}
+
 // PanesResolver resolves live session ids to WezTerm pane ids in one batch.
 // pkg/pane.Resolver satisfies it.
 type PanesResolver interface {
@@ -259,6 +268,19 @@ func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
 		}
 	}
 	return b.sessions.TranscriptMtime
+}
+
+// registerRowSessionIDs hands the deduplicated, non-finished row session ids
+// for source to the session snapshot, so its next refresh prefetches them in
+// one batch instead of one request per session. A nil Sessions dependency or a
+// probe that does not implement rowSessionIDRegistrar (test probes) is left
+// alone.
+func (b *board) registerRowSessionIDs(ctx context.Context, source string, ids []string) {
+	registrar, ok := b.sessions.(rowSessionIDRegistrar)
+	if !ok {
+		return
+	}
+	registrar.SetRowSessionIDs(ctx, source, ids)
 }
 
 // TaskQuery is the parsed query for GET /api/tasks. Raw values keep the

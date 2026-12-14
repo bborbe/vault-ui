@@ -67,6 +67,12 @@ type Snapshot interface {
 	// ResumeSessionIDs returns the live --resume/--session-id ids from the last
 	// successful refresh. Never nil.
 	ResumeSessionIDs(ctx context.Context) []string
+	// SetRowSessionIDs records the deduplicated row session ids the board asks
+	// about for source (the vault name). The next RefreshOnce prefetches them in
+	// the same batch as the registry, live and store-seen ids, so a board row's
+	// lookup is a cache hit instead of one request per session. An empty list
+	// clears the source's set.
+	SetRowSessionIDs(ctx context.Context, source string, sessionIDs []string)
 	// TranscriptMtime returns the cached transcript mtime for the session,
 	// probing at most once per session per refresh window. It returns nil for a
 	// missing or blank session id, for a transcript that cannot be found, and
@@ -131,6 +137,7 @@ func NewSnapshot(params Params) Snapshot {
 		seenLocalIDs:      map[string]struct{}{},
 		liveKnown:         true,
 		resumeIDs:         []string{},
+		rowSessionIDs:     map[string][]string{},
 		transcripts:       map[transcriptKey]transcriptEntry{},
 	}
 }
@@ -161,9 +168,13 @@ type snapshot struct {
 	liveKnown         bool
 	resumeIDs         []string
 	seenLocalIDs      map[string]struct{}
-	refreshedAt       *libtime.DateTime
-	generation        uint64
-	transcripts       map[transcriptKey]transcriptEntry
+	// rowSessionIDs holds the board's deduplicated row session ids per source
+	// (the vault name), so the refresh prefetches what the board asks about
+	// instead of only what the registry, live set and store have seen.
+	rowSessionIDs map[string][]string
+	refreshedAt   *libtime.DateTime
+	generation    uint64
+	transcripts   map[transcriptKey]transcriptEntry
 }
 
 // RegistrySessionIDs returns a copy of the last refresh's live session ids. The
@@ -233,6 +244,42 @@ func (s *snapshot) Generation() uint64 {
 	return s.generation
 }
 
+// SetRowSessionIDs replaces the board's row session ids for source. The ids
+// are deduplicated and sorted here so the prefetch set is stable across calls.
+// An empty list clears the source's set.
+func (s *snapshot) SetRowSessionIDs(
+	_ context.Context,
+	source string,
+	sessionIDs []string,
+) {
+	ids := dedupeSortedIDs(sessionIDs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(ids) == 0 {
+		delete(s.rowSessionIDs, source)
+		return
+	}
+	s.rowSessionIDs[source] = ids
+}
+
+// dedupeSortedIDs drops empty and duplicate ids and returns them sorted.
+func dedupeSortedIDs(ids []string) []string {
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // TranscriptMtime returns the transcript mtime for the session, served from the
 // cache while the cached verdict is still inside the current refresh window.
 //
@@ -298,9 +345,10 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 }
 
 // prefetchIDsLocked returns the deduplicated union of the ids the snapshot
-// already knows — registry, live and store-seen, sorted. These are the sessions
-// a board row is most likely to ask about, so one batched read covers them
-// instead of one request per session. The caller must hold the mutex.
+// already knows — registry, live and store-seen — and the board's own row
+// session ids, sorted. These are the sessions a board row is most likely to ask
+// about, so one batched read covers them instead of one request per session.
+// The caller must hold the mutex.
 func (s *snapshot) prefetchIDsLocked() []string {
 	seen := make(map[string]struct{}, len(s.registryIDs)+len(s.resumeIDs)+len(s.seenSessionIDs))
 	ids := make([]string, 0, len(seen))
@@ -322,6 +370,11 @@ func (s *snapshot) prefetchIDsLocked() []string {
 	}
 	for _, id := range s.seenSessionIDs {
 		add(id)
+	}
+	for _, rowIDs := range s.rowSessionIDs {
+		for _, id := range rowIDs {
+			add(id)
+		}
 	}
 	sort.Strings(ids)
 	return ids
