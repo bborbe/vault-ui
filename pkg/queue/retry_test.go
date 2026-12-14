@@ -162,6 +162,23 @@ var _ = Describe("IsTransient", func() {
 		)).To(BeTrue())
 	})
 
+	It("accepts the boot gate on the read path, wrapped", func() {
+		Expect(queue.IsTransient(
+			vaultapi.StatusError{Code: 503, Starting: true},
+		)).To(BeTrue())
+		Expect(queue.IsTransient(
+			errors.Wrapf(
+				context.Background(),
+				vaultapi.StatusError{Code: 503, Starting: true},
+				"find task",
+			),
+		)).To(BeTrue())
+	})
+
+	It("rejects a read-path 503 that is not the boot gate", func() {
+		Expect(queue.IsTransient(vaultapi.StatusError{Code: 503})).To(BeFalse())
+	})
+
 	It("rejects a 503 that is not the boot gate", func() {
 		Expect(queue.IsTransient(vaultapi.WriteError{Code: 503})).To(BeFalse())
 	})
@@ -214,6 +231,38 @@ var _ = Describe("Starting hold", func() {
 		})).To(Succeed())
 
 		Eventually(applies.count, settle, 50*time.Millisecond).Should(Equal(3))
+		Consistently(failed.Load, 300*time.Millisecond, 50*time.Millisecond).Should(BeZero())
+		Expect(readyCalls.count()).To(BeNumerically(">=", 2))
+	})
+
+	It("holds a wrapped read-path boot answer until Ready reports ready", func() {
+		subject := queue.NewQueue()
+		go func() { _ = subject.Consume(ctx) }()
+
+		applies := &attemptCounter{}
+		readyCalls := &attemptCounter{}
+		var failed atomic.Int32
+		Expect(subject.Enqueue(ctx, queue.Write{
+			Vault:     "alpha",
+			ItemID:    "held-read-path",
+			Retryable: queue.IsTransient,
+			Ready: func(context.Context) (bool, error) {
+				return readyCalls.next() > 1, nil
+			},
+			Apply: func(ctx context.Context) error {
+				if applies.next() == 1 {
+					return errors.Wrapf(
+						ctx,
+						vaultapi.StatusError{Code: 503, Starting: true},
+						"apply task write: find task",
+					)
+				}
+				return nil
+			},
+			Failed: func(context.Context, error) { failed.Add(1) },
+		})).To(Succeed())
+
+		Eventually(applies.count, settle, 50*time.Millisecond).Should(Equal(2))
 		Consistently(failed.Load, 300*time.Millisecond, 50*time.Millisecond).Should(BeZero())
 		Expect(readyCalls.count()).To(BeNumerically(">=", 2))
 	})

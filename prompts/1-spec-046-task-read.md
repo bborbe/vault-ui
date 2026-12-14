@@ -118,6 +118,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 
 <verification>
 Run `go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
+Run `go test ./pkg/... -run Show -v` — must exit 0 and its output must quote the five task-field assertions (AC2).
 Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
 Run `go build -buildvcs=false ./pkg/vaultapiread/...` — must succeed.
 </verification>

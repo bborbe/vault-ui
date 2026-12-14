@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **a queued write whose first read meets vault-api's boot gate is now held instead of failed.** A mutation's first step is a read (`find task`) that answers `StatusError{Code:503, Starting:true}`, while `queue.isStarting` matched only the write path's `WriteError{Starting:true}` — so the write was classified as a refusal and lost. `isStarting` now recognises the boot answer on both error types (wrapping preserved via `errors.As`), and both are held until `/readiness` reports ready then re-applied once; ordinary refusals still never retry. Change set: `pkg/queue/queue.go`, `pkg/queue/retry_test.go`, `e2e/harness.go`, `e2e/write_path_test.go`, `docs/optimistic-writes.md`, `CHANGELOG.md`.
+
 ## v0.156.6
 
 - fix: **a queued frontmatter write issued while vault-api is cold-starting is no longer lost.** vault-api answers `503 {"status":"starting"}` while it builds its first index; `applyOne` classified that as a refusal, retried zero times and published `write_failed` after the route had already answered `202`. `WriteError` now carries `Starting`, set by `writeInto` only for a 503 whose body is the boot answer (a `400` with the same body stays a refusal), and `queue.IsTransient` treats it as transient. A write that meets the gate while a `Ready` hook is wired is held, polling `/readiness` every 2 s until ready and re-applying once; the hold is bounded at 15 minutes (the cold start is unmeasured — ~8 minutes asserted, a 12-minute stub window pinned) because a held write blocks that vault's FIFO, and its expiry publishes `reason: starting-timeout`. An ordinary refusal never waits and is never retried. Change set: `pkg/vaultapi/write.go`, `pkg/vaultapi/client.go`, `pkg/queue/queue.go`, `pkg/mutations/mutations.go`, `pkg/factory/mutations.go`, `docs/optimistic-writes.md`.

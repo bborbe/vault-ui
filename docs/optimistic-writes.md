@@ -104,8 +104,11 @@ cannot change its decision.
 
 A `503 {"status":"starting"}` is **not** a refusal. It is vault-api's boot gate:
 the process is up and still building its first index, so the answer is "not
-ready yet", not "no". A queued write that meets it is held, polling
-`/readiness` every 2 s until vault-api reports ready, then applied once more.
+ready yet", not "no". The gate is recognised on both paths it can arrive by: the
+write path's `WriteError.Starting` and the read path's `StatusError.Starting`
+(the read a mutation performs first — `find task`). A queued write that meets
+it on either path is held, polling `/readiness` every 2 s until vault-api
+reports ready, then applied once more.
 The hold is bounded at **15 minutes** — the cold-start duration is unmeasured,
 but vault task `5E7B367C-9BD9-4194-BE04-D34C4ECF4871` asserts roughly 8 minutes
 and pins a 12-minute stub window, and a held write blocks that vault's entire

@@ -73,11 +73,11 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
    - `Fields["status"]` and `Fields["assignee"]` match the page.
    Log the field map with `t.Logf` so the output quotes it.
 
-6. Add `pkg/mutations/read_not_found_internal_test.go` (internal package `mutations`, `TestShowEntityMapsClientNotFound`) proving AC5 end to end. A `notFoundReader` double returns `vaultapi.NotFoundError` from `Page`. With `show := vaultapiread.NewGoalShow(notFoundReader{}, nil, "vault", "Goals")`, assert:
+6. Add `pkg/mutations/read_not_found_internal_test.go` (internal package `mutations`, `TestShowEntityMapsClientNotFound`) proving AC5 end to end. A `notFoundReader` double returns `vaultapi.NotFoundError` from `Page`. Construct both `show := vaultapiread.NewGoalShow(notFoundReader{}, nil, "vault", "Goals")` and `topicShow := vaultapiread.NewTopicShow(notFoundReader{}, nil, "vault", "Topics")`; for each, assert:
    - `errors.Is(err, pageerr.ErrNotFound)` on the `Execute` error;
    - `clearFailure(err, "Missing")` is an `*HTTPError` with `Status == 404`;
-   - `showByName(ctx, show, vaultconfig.Vault{Name: "vault"}, "Missing")` returns `found=false, nil`.
-   If a test with this exact coverage already exists, verify it satisfies all three assertions rather than adding a duplicate.
+   - `showByName(ctx, show, vaultconfig.Vault{Name: "vault"}, "Missing")` returns `found=false, nil` (and the same for `topicShow`).
+   If a test with this exact coverage already exists, verify it satisfies all three assertions for both goal and topic rather than adding a duplicate.
 
 7. Before finishing, re-run `<verification>` and confirm it passes; walk AC3 and AC5 against the change and name the test that establishes each.
 </requirements>
@@ -91,7 +91,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 - Follow the existing error idiom (`github.com/bborbe/errors`), never `fmt.Errorf`, never a bare `return err`.
 - Every exported identifier needs a GoDoc comment starting with its name.
 - Do NOT commit — dark-factory handles git.
-- Do NOT add a `## Unreleased` CHANGELOG entry: this change is already recorded under the released `v0.153.0` section.
+- Do NOT add a `## Unreleased` CHANGELOG entry for this change: it is already recorded under the released `v0.153.0` section.
 </constraints>
 
 <verification>

@@ -95,3 +95,92 @@ var _ = Describe("Scenario: a write the board cannot apply raises one refusal", 
 			"the row shows the card's name in its title element")
 	})
 })
+
+// Scenario: a queued write that meets vault-api's boot gate is held and still
+// lands, with no failure published.
+//
+// A mutation's first step is a read (`find task`) that answers
+// `StatusError{Code:503, Starting:true}`, while the write's own PATCH answers
+// `WriteError{Starting:true}`; both are the boot gate and both must be held.
+//
+// The harness `/readiness` is hardcoded `{"ready":true}`, so the hold resolves on
+// its first poll — these specs cover read/write-path classification + hold +
+// re-apply, not a duration.
+var _ = Describe("Scenario: a write held at the boot gate still lands", func() {
+	It("holds a write whose first read answers the boot answer, then lands it", func() {
+		const title = "Sessionless Fixture Task"
+
+		page := newPage("/")
+		defer func() { _ = page.Close() }()
+
+		card := page.Locator(".task-card").Filter(
+			playwright.LocatorFilterOptions{HasText: title})
+		Eventually(func() int {
+			count, err := card.Count()
+			if err != nil {
+				return 0
+			}
+			return count
+		}, "15s", "500ms").Should(Equal(1))
+
+		// Armed only once the card has rendered, so the source cache is warm and
+		// the flag route's phase-guard Show read is served from cache rather than
+		// consuming this one failure.
+		armStubPageReadFailures(1)
+		DeferCleanup(func() { armStubPageReadFailures(0) })
+
+		Expect(card.Locator(".flag-btn").First().Click()).To(Succeed())
+
+		Eventually(func() int {
+			count, err := card.Locator(".flag-btn.flagged").Count()
+			if err != nil {
+				return 0
+			}
+			return count
+		}, "20s", "250ms").Should(Equal(1),
+			"the held write re-applies and the card shows the flagged state")
+
+		Expect(stubPageReadFailuresConsumed()).To(Equal(1),
+			"the queued write's first read met the 503 boot answer")
+		Consistently(func() int {
+			return countOf(page, ".toast.error") + countOf(page, ".sync-row-failed")
+		}, "2s", "250ms").Should(Equal(0),
+			"a held write publishes no failure")
+	})
+
+	It("holds a write whose PATCH answers the boot answer, then lands it", func() {
+		const title = "Sessionless Fixture Task"
+
+		page := newPage("/")
+		defer func() { _ = page.Close() }()
+
+		card := page.Locator(".task-card").Filter(
+			playwright.LocatorFilterOptions{HasText: title})
+		Eventually(func() int {
+			count, err := card.Count()
+			if err != nil {
+				return 0
+			}
+			return count
+		}, "15s", "500ms").Should(Equal(1))
+
+		armStubWriteFailures(1)
+		DeferCleanup(func() { armStubWriteFailures(0) })
+
+		Expect(card.Locator(".flag-btn").First().Click()).To(Succeed())
+
+		Eventually(func() int {
+			count, err := card.Locator(".flag-btn.flagged").Count()
+			if err != nil {
+				return 0
+			}
+			return count
+		}, "20s", "250ms").Should(Equal(1),
+			"the held write re-applies and the card shows the flagged state")
+
+		Consistently(func() int {
+			return countOf(page, ".toast.error") + countOf(page, ".sync-row-failed")
+		}, "2s", "250ms").Should(Equal(0),
+			"a held write publishes no failure")
+	})
+})

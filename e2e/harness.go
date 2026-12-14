@@ -396,6 +396,34 @@ func armStubWriteFailures(n int) {
 	stubWriteFails = n
 }
 
+// stubPageReadFailsMu guards stubPageReadFails, the number of upcoming page-read
+// requests the stub answers 503, and stubPageReadFailsConsumed, how many armed
+// failures the stub actually served since the last arm call.
+var stubPageReadFailsMu sync.Mutex
+
+var stubPageReadFails int
+
+var stubPageReadFailsConsumed int
+
+// armStubPageReadFailures makes the next n page-read requests (GET
+// /api/v1/pages/..., not the /backlinks suffix route) answer 503 with vault-api's
+// boot answer, so a spec can exercise the read-path starting classification on
+// demand. It resets the consumed counter.
+func armStubPageReadFailures(n int) {
+	stubPageReadFailsMu.Lock()
+	defer stubPageReadFailsMu.Unlock()
+	stubPageReadFails = n
+	stubPageReadFailsConsumed = 0
+}
+
+// stubPageReadFailuresConsumed reports how many armed page-read failures the stub
+// served since the last armStubPageReadFailures call.
+func stubPageReadFailuresConsumed() int {
+	stubPageReadFailsMu.Lock()
+	defer stubPageReadFailsMu.Unlock()
+	return stubPageReadFailsConsumed
+}
+
 // stubWikilinkPattern matches a [[target]] or [[target|alias]] wikilink.
 var stubWikilinkPattern = regexp.MustCompile(`\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]`)
 
@@ -405,6 +433,18 @@ var stubEmbedPattern = regexp.MustCompile(`(?m)^\s*!\[\[([^\]|#]+)(?:[|#][^\]]*)
 // stubPage answers GET /api/v1/pages/{path} from the fixture vault, computing
 // the link and embed maps the renderer needs.
 func stubPage(w http.ResponseWriter, r *http.Request) {
+	stubPageReadFailsMu.Lock()
+	remaining := stubPageReadFails
+	if remaining > 0 {
+		stubPageReadFails--
+		stubPageReadFailsConsumed++
+	}
+	stubPageReadFailsMu.Unlock()
+	if remaining > 0 {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		writeStubJSON(w, `{"status":"starting"}`)
+		return
+	}
 	rel := strings.TrimPrefix(r.URL.Path, "/api/v1/pages/")
 	raw, err := os.ReadFile(filepath.Join(stubRoot, filepath.FromSlash(rel)))
 	if err != nil {
