@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.7
 
 - fix: **the board's session activity is one batched POST per refresh, not one request per session.** `pkg/wrapperapi.ActivityBatch` now posts `{"sessions":[…]}` to `POST /api/1.0/activity` instead of a GET query string (whose URL exceeded the handler's 500-id ceiling for the board's whole set), and the board hands its deduplicated non-finished row session ids to `sessionsnapshot` via `SetRowSessionIDs` so the next refresh prefetches them in the same single batch as the registry, live and store-seen ids — a lookup for a row id is a cache hit instead of the `LazyGetter` single-id fallback. Change set: `pkg/wrapperapi/client.go`, `pkg/wrapperapi/client_test.go`, `pkg/sessionsnapshot/snapshot.go`, `pkg/sessionsnapshot/mocks/session-snapshot.go`, `pkg/sessionsnapshot/snapshot_test.go`, `pkg/board/board.go`, `pkg/board/tasks.go`, `pkg/board/goals.go`, `pkg/board/topics.go`, `CHANGELOG.md`. Task: be048a2e-e9b7-46c2-bfe0-f214c03316c7
 
