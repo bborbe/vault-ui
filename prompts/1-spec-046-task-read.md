@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T19:55:00Z"
+created: "2026-12-14T11:22:58Z"
 ---
 
 # Serve the single-task read from vault-api
@@ -30,7 +30,7 @@ Read these before writing anything.
 - `pkg/pageerr/pageerr.go` — `pageerr.ErrNotFound`, the only not-found sentinel the route layer classifies. Its `Translate` helper only recognises vault-cli's `storage.ErrNotFound`, so it must NOT be used on a `vaultapi.NotFoundError`.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-error-wrapping-guide.md` — the `bborbe/errors` wrapping idiom and sentinel-classification style.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-testing-guide.md` — external test packages and test-double conventions.
-- vault-cli ops (`github.com/bborbe/vault-cli v0.211.0`): `pkg/ops/show.go` declares `ShowOperation` (`Execute(ctx, vaultPath, vaultName, taskName string) (TaskDetail, error)`) and `TaskDetail` (`Name`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID`, `Content`, `FilePath`, `Vault`, plus other fields).
+- vault-cli (`github.com/bborbe/vault-cli`, pinned in `go.mod`): `pkg/ops/show.go` declares `ShowOperation` (`Execute(ctx, vaultPath, vaultName, taskName string) (TaskDetail, error)`) and `TaskDetail` (`Name`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID`, `Content`, `FilePath`, `Vault`, plus other fields). The tree's `pkg/vaultapiread/task.go` and `pkg/factory/factory.go` show the exact fields in use.
 
 IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/read.go` and `pkg/vaultapiread/task.go` already exist and match these requirements, verify each one against the code and do NOT rewrite working code; implement only what is missing or divergent.
 </context>
@@ -119,5 +119,5 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 <verification>
 Run `go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
 Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
-Run `go build ./pkg/vaultapiread/...` — must succeed.
+Run `go build -buildvcs=false ./pkg/vaultapiread/...` — must succeed.
 </verification>

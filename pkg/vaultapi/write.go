@@ -63,6 +63,11 @@ type Writer interface {
 type WriteError struct {
 	Code int
 	Body string
+	// Starting is set when the answer is vault-api's boot gate: a 503 carrying
+	// {"status":"starting"}. It is a "not ready yet" signal, not a refusal, so a
+	// caller can hold the write until vault-api reports ready instead of
+	// treating it as terminal.
+	Starting bool
 }
 
 // Error implements error.
@@ -227,7 +232,15 @@ func (c *client) writeInto(
 	defer func() { _ = response.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 8*1024))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return WriteError{Code: response.StatusCode, Body: strings.TrimSpace(string(body))}
+		return WriteError{
+			Code: response.StatusCode,
+			Body: strings.TrimSpace(string(body)),
+			// Mirror isStartingBody's own gate: only a 503 whose body is the
+			// boot answer is "starting". A 4xx whose body happens to carry the
+			// same JSON is still a refusal.
+			Starting: response.StatusCode == http.StatusServiceUnavailable &&
+				isStartingBodyBytes(body),
+		}
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {
