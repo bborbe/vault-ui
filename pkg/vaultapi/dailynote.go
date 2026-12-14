@@ -6,6 +6,7 @@ package vaultapi
 
 import (
 	"context"
+	stderrors "errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -60,9 +61,10 @@ func (c *client) WriteDailyNote(
 	return response.Action, nil
 }
 
-// NewDailyNoteStorage returns a storage.DailyNoteStorage whose reads come from
-// disk and whose writes go through vault-api — the same shape as NewTaskStorage,
-// so vault-api stays the single writer for a vault.
+// NewDailyNoteStorage returns a storage.DailyNoteStorage whose reads go through
+// reader and whose writes go through vault-api — the same shape as
+// NewTaskStorage, so vault-api stays the single writer and reader for a vault.
+// dailyDir is the vault's daily-notes directory.
 //
 // The write is derived, not passed through: vault-cli's ops hand this a whole
 // page and the route takes one line, so the adapter diffs the page it just read
@@ -70,30 +72,45 @@ func (c *client) WriteDailyNote(
 // that is not one line is refused rather than approximated — a whole-page
 // overwrite is the exact behaviour this adapter exists to remove.
 func NewDailyNoteStorage(
-	disk storage.DailyNoteStorage,
+	reader PageReader,
 	w Writer,
 	vaultPath string,
+	dailyDir string,
 	vault string,
 ) storage.DailyNoteStorage {
-	return &dailyNoteStorage{disk: disk, writer: w, vaultPath: vaultPath, vault: vault}
+	return &dailyNoteStorage{
+		reader:    reader,
+		writer:    w,
+		vaultPath: vaultPath,
+		dailyDir:  dailyDir,
+		vault:     vault,
+	}
 }
 
 type dailyNoteStorage struct {
-	disk      storage.DailyNoteStorage
+	reader    PageReader
 	writer    Writer
 	vaultPath string
+	dailyDir  string
 	vault     string
 }
 
-// ReadDailyNote reads the page from disk. The read is local because the ops need
-// the file they are about to change, not a cached index row — the same reason
-// NewTaskStorage's reads stay local.
+// ReadDailyNote reads the page from vault-api. A daily note that does not exist
+// yet reads as empty previous content, so the first write of a day still works.
 func (s *dailyNoteStorage) ReadDailyNote(
 	ctx context.Context,
 	vaultPath string,
 	date string,
 ) (string, error) {
-	return s.disk.ReadDailyNote(ctx, vaultPath, date)
+	page, err := s.reader.Page(ctx, s.vault, s.dailyDir+"/"+date+".md")
+	if err != nil {
+		var notFound NotFoundError
+		if stderrors.As(err, &notFound) {
+			return "", nil
+		}
+		return "", errors.Wrap(ctx, err, "read daily note")
+	}
+	return page.Content, nil
 }
 
 // WriteDailyNote sends the one line that changed to vault-api instead of writing
@@ -104,7 +121,7 @@ func (s *dailyNoteStorage) WriteDailyNote(
 	date string,
 	content string,
 ) error {
-	previous, err := s.disk.ReadDailyNote(ctx, vaultPath, date)
+	previous, err := s.ReadDailyNote(ctx, vaultPath, date)
 	if err != nil {
 		return errors.Wrap(ctx, err, "read daily note before write")
 	}

@@ -1,10 +1,12 @@
 ---
-status: approved
+status: failed
 spec: [047-vault-ui-reads-through-vault-api]
 created: "2026-12-13T18:32:27Z"
 queued: "2026-12-14T01:29:41Z"
+completed: "2026-12-14T01:30:46Z"
 branch: dark-factory/vault-ui-reads-through-vault-api
 task: 640f0c4c-45bb-4801-8fd0-0f3114a63798
+lastFailReason: 'setup workflow: sync with remote: git merge origin default branch: merge origin/master: : git merge origin/master failed: exit status 1'
 ---
 
 # Parity: prove the read leg runs through vault-api, lock the probes, record the change

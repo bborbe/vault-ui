@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T22:04:11Z"
+created: "2026-12-13T19:55:00Z"
 ---
 
 # Serve the single-task read from vault-api
@@ -24,13 +24,13 @@ Create the leaf package `pkg/vaultapiread` with the shared vault-api read helper
 <context>
 Read these before writing anything.
 
-- `pkg/vaultapi/client.go` — the `Client` interface, `Page(ctx, vaultName, pagePath string) (*Page, error)`, the `Page` struct (`Vault`, `Path`, `Name`, `Content` string fields), and `NotFoundError` (returned as a value, classifiable with `stderrors.As`).
-- `pkg/vaultapi/source.go` — `Source.Tasks(vaultName string) []Task` and `NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source` (the warm-test seam). The cached `Task` (declared in `pkg/vaultapi/client.go`) carries `Title`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID *string`, `Vault`.
+- `pkg/vaultapi/client.go` — the `Client` interface, `Page(ctx, vaultName, pagePath string) (*Page, error)`, the `Page` struct (`Vault`, `Path`, `Name`, `Content` string fields, plus `Links`/`Embeds`), and `NotFoundError` (`type NotFoundError struct{ Message string }`, returned as a value, classifiable with `stderrors.As`).
+- `pkg/vaultapi/source.go` — `Source.Tasks(vaultName string) []Task` and `NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source` (the warm-test seam). The cached `Task` carries `Title`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID *string`, `Vault`.
 - `pkg/vaultapi/slug.go` — `Slugify(title string) string`.
-- `pkg/pageerr/pageerr.go` — `pageerr.ErrNotFound`, the only not-found sentinel the route layer classifies. Note its `Translate` helper only recognises vault-cli's `storage.ErrNotFound`, so it must NOT be used on a `vaultapi.NotFoundError`.
+- `pkg/pageerr/pageerr.go` — `pageerr.ErrNotFound`, the only not-found sentinel the route layer classifies. Its `Translate` helper only recognises vault-cli's `storage.ErrNotFound`, so it must NOT be used on a `vaultapi.NotFoundError`.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-error-wrapping-guide.md` — the `bborbe/errors` wrapping idiom and sentinel-classification style.
-- `/home/node/.claude/plugins/marketplaces/coding/docs/go-testing-guide.md` — external test packages and counterfeiter/test-double conventions.
-- vault-cli ops (`github.com/bborbe/vault-cli@v0.211.0`): `pkg/ops/show.go` declares `ShowOperation` (`Execute(ctx, vaultPath, vaultName, taskName string) (TaskDetail, error)`) and `TaskDetail` (`Name`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID`, `Content`, `FilePath`, `Vault`, plus other fields).
+- `/home/node/.claude/plugins/marketplaces/coding/docs/go-testing-guide.md` — external test packages and test-double conventions.
+- vault-cli ops (`github.com/bborbe/vault-cli v0.211.0`): `pkg/ops/show.go` declares `ShowOperation` (`Execute(ctx, vaultPath, vaultName, taskName string) (TaskDetail, error)`) and `TaskDetail` (`Name`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID`, `Content`, `FilePath`, `Vault`, plus other fields).
 
 IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/read.go` and `pkg/vaultapiread/task.go` already exist and match these requirements, verify each one against the code and do NOT rewrite working code; implement only what is missing or divergent.
 </context>
@@ -99,7 +99,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
    - AC2 (`TestShowTaskCarriesFiveFields`): a reader returning a page whose content carries `status: in_progress`, `phase: execution`, `assignee: bborbe`, `claude_session_id: 3f2a1c4e-0000-4000-8000-00000000abcd`; assert all five `TaskDetail` fields and `t.Logf` them so the output quotes the assertions.
    - AC4(a) (`TestShowTaskCacheHitMakesNoPageRequest`): a warm `vaultapi.Source` built with `vaultapi.NewSourceFromData` holding the task — the read makes **0** page calls; a read of a row absent from the source makes exactly **1** and returns `pageerr.ErrNotFound`. Log both call counts.
    - AC4(c) (`TestShowTaskReportsNotFoundWithoutDiskFallback`): a row that exists on disk (write a temp vault file) but is absent from the source, with a reader that reports not-found — the read reports `errors.Is(err, pageerr.ErrNotFound)` and makes exactly one page call (no disk fallback).
-   - Optionally add an internal `pkg/vaultapiread/frontmatter_test.go` (`package vaultapiread`) covering `parseFrontmatter`: normal block, an unquoted datetime yielding a non-empty value, no block, and an unterminated block.
+   - Optionally add an internal `pkg/vaultapiread/frontmatter_test.go` (`package vaultapiread`) covering `parseFrontmatter` (`TestParseFrontmatter`): normal block, an unquoted datetime yielding a non-empty value, no block, and an unterminated block.
 
 8. Before finishing, re-run `<verification>` and confirm it passes; walk AC2 and AC4 against the change and name the test that establishes each.
 </requirements>
@@ -108,6 +108,8 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 - The HTTP surface does not change: no route added, removed or re-shaped, and no status code changes.
 - `pkg/mutations` keeps consuming `ops.TaskDetail`; do not change its call sites in this prompt.
 - The implementation lives in `pkg/vaultapiread` and imports neither vault-cli's storage package nor a filesystem package (`os`, `io/fs`). Its DIRECT imports must not include `github.com/bborbe/vault-cli/pkg/storage`, `os`, or `io/fs`.
+- `pageerr.ErrNotFound` stays the only not-found sentinel the route layer classifies.
+- The source cache's polling set and its 8-hour completed lookback are unchanged.
 - Follow the existing error idiom (`github.com/bborbe/errors`), never `fmt.Errorf`, never a bare `return err`.
 - Every exported identifier needs a GoDoc comment starting with its name.
 - Do NOT commit — dark-factory handles git.
@@ -116,6 +118,6 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 
 <verification>
 Run `go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
-Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result).
+Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
 Run `go build ./pkg/vaultapiread/...` — must succeed.
 </verification>

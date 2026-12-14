@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	libtime "github.com/bborbe/time"
@@ -98,6 +99,22 @@ func adapterVault(t *testing.T, files map[string]string) *config.Vault {
 func adapterStorages(vault *config.Vault) (storage.TaskStorage, storage.GoalStorage, storage.TopicStorage) {
 	cfg := storage.NewConfigFromVault(vault)
 	return storage.NewTaskStorage(cfg), storage.NewGoalStorage(cfg), storage.NewTopicStorage(cfg)
+}
+
+// adapterPageReader serves vault-api Page reads from the fixture vault's files,
+// so the storage wrapper's previous-page read keeps its disk behaviour.
+type adapterPageReader struct{ root string }
+
+func (r adapterPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.Page, error) {
+	data, err := os.ReadFile(filepath.Join(r.root, pagePath))
+	if err != nil {
+		return nil, vaultapi.NotFoundError{Message: err.Error()}
+	}
+	return &vaultapi.Page{
+		Path:    pagePath,
+		Name:    strings.TrimSuffix(filepath.Base(pagePath), ".md"),
+		Content: string(data),
+	}, nil
 }
 
 const inboxTask = "---\nstatus: next\nphase: todo\npage_type: task\ntask_identifier: inbox\n---\n# Inbox\n"
@@ -370,33 +387,43 @@ func TestClearDeliversTheKey(t *testing.T) {
 // vault-api storage wrapper, so these helpers hand them a wrapper over the
 // double — that is the seam whose call record a spec asserts on.
 func NewGoalSetForTest(
-	store storage.GoalStorage, w vaultapi.Writer, vault *config.Vault,
+	_ storage.GoalStorage, w vaultapi.Writer, vault *config.Vault,
 ) ops.EntitySetOperation {
 	return entitywrite.NewGoalSet(
-		vaultapi.NewGoalStorage(store, w, vault.Path, vault.GetGoalsDir(), "test"),
+		vaultapi.NewGoalStorage(
+			adapterPageReader{vault.Path}, w, vault.Path, vault.GetGoalsDir(), "test",
+		),
 		libtime.NewCurrentDateTime(),
 	)
 }
 
 func NewTopicSetForTest(
-	store storage.TopicStorage, w vaultapi.Writer, vault *config.Vault,
+	_ storage.TopicStorage, w vaultapi.Writer, vault *config.Vault,
 ) ops.EntitySetOperation {
 	return entitywrite.NewTopicSet(
-		vaultapi.NewTopicStorage(store, w, vault.Path, vault.GetTopicsDir(), "test"),
+		vaultapi.NewTopicStorage(
+			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetTopicsDir(), "test",
+		),
 		libtime.NewCurrentDateTime(),
 	)
 }
 
 func NewGoalClearForTest(
-	store storage.GoalStorage, w vaultapi.Writer, vault *config.Vault,
+	_ storage.GoalStorage, w vaultapi.Writer, vault *config.Vault,
 ) ops.EntityClearOperation {
 	return entitywrite.NewGoalClear(
-		vaultapi.NewGoalStorage(store, w, vault.Path, vault.GetGoalsDir(), "test"),
+		vaultapi.NewGoalStorage(
+			adapterPageReader{vault.Path}, w, vault.Path, vault.GetGoalsDir(), "test",
+		),
 	)
 }
 
 func NewTopicClearForTest(
-	store storage.TopicStorage, w vaultapi.Writer, vault *config.Vault,
+	_ storage.TopicStorage, w vaultapi.Writer, vault *config.Vault,
 ) ops.EntityClearOperation {
-	return entitywrite.NewTopicClear(vaultapi.NewTopicStorage(store, w, vault.Path, vault.GetTopicsDir(), "test"))
+	return entitywrite.NewTopicClear(
+		vaultapi.NewTopicStorage(
+			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetTopicsDir(), "test",
+		),
+	)
 }

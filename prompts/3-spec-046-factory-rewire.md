@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T22:04:11Z"
+created: "2026-12-13T19:55:00Z"
 ---
 
 # Wire the production op set to the vault-api read implementation
@@ -24,12 +24,12 @@ Read these before making changes.
 
 - `pkg/factory/factory.go` — `CreateOpSet(vault *config.Vault, vaultAPIName string, currentDateTime libtime.CurrentDateTime, publisher ops.EscalationPublisher, starter ops.ClaudeSessionStarter, resumer ops.ClaudeResumer, interactionCounter ops.InteractionCounter, uuidGenerator func() string, launcherFactory ops.LauncherFactory, writer vaultapi.Writer, reader vaultapiread.PageReader, source *vaultapi.Source) vaultui.OpSet`. In the target state its final two parameters are `reader vaultapiread.PageReader, source *vaultapi.Source`, and the three read fields are `vaultapiread.NewTaskShow` / `NewGoalShow` / `NewTopicShow`. If the tree still builds them with `ops.NewShowOperation` / `ops.NewGoalShowOperation` / `ops.NewTopicShowOperation`, replace those.
 - `pkg/factory/mutations.go` — `mutationOpsFactory(vault vaultconfig.Vault, source *vaultapi.Source)` calls `vaultOpsFactory(vault, source.Client(), source)`; `vaultOpsFactory(vault vaultconfig.Vault, reader vaultapiread.PageReader, source *vaultapi.Source)` forwards `reader` and `source` to `CreateOpSet`.
-- `pkg/factory/cleanup.go` — `cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister)` calls `vaultOpsFactory(vault, client, nil)`. The `cleanupLister` interface declares `Page(ctx, vaultName, pagePath string) (*vaultapi.Page, error)`, so it satisfies `vaultapiread.PageReader`; the sweep has no source cache, so `source` is nil and the task read falls through to one page request.
+- `pkg/factory/cleanup.go` — `cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps` calls `vaultOpsFactory(vault, client, nil)`. The `cleanupLister` interface declares `Page(ctx, vaultName, pagePath string) (*vaultapi.Page, error)`, so it satisfies `vaultapiread.PageReader`; the sweep has no source cache, so `source` is nil and the task read falls through to one page request.
 - `main.go` — builds `client := vaultapi.New(vaultapi.ConfigFromEnv())` and `vaultSource := vaultapi.NewSource(client, libtime.NewCurrentDateTime())`; `vaultSource` flows to the mutation service via `CreateMutationService`, whose factory reads `source.Client()` as the page reader. `main.go` does not call `CreateOpSet` directly.
-- `pkg/factory/ops_test.go` — `createOpSet(vaultDir string)` builds the op set with `diskPageReader{vaultDir}` and a nil source; the launcher-factory `It(...)` case (~line 485) calls `factory.CreateOpSet` directly and must pass the same.
+- `pkg/factory/ops_test.go` — `createOpSet(vaultDir string)` builds the op set with `diskPageReader{vaultDir}` and a nil source; the launcher-factory `It(...)` case calls `factory.CreateOpSet` directly and must pass the same.
 - `pkg/factory/opset_reads_test.go` — `TestOpSetReadsUseClient` builds the op set with a `sentinelReader` and a decoy task on disk, asserting each of the three reads returns the sentinel's name.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-factory-pattern.md` — the zero-logic `Create*` factory composition-root convention this rewiring follows.
-- vault-cli (`github.com/bborbe/vault-cli@v0.211.0`): the constructors to remove are `ops.NewShowOperation` (`pkg/ops/show.go`), `ops.NewGoalShowOperation` and `ops.NewTopicShowOperation` (`pkg/ops/frontmatter_entity.go`). `config.Vault` provides `GetTasksDir()`, `GetGoalsDir()`, `GetTopicsDir()`.
+- vault-cli (`github.com/bborbe/vault-cli v0.211.0`): the constructors to remove are `ops.NewShowOperation` (`pkg/ops/show.go`), `ops.NewGoalShowOperation` and `ops.NewTopicShowOperation` (`pkg/ops/frontmatter_entity.go`). `config.Vault` provides `GetTasksDir()`, `GetGoalsDir()`, `GetTopicsDir()`.
 
 IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If the wiring already matches, verify and do NOT rewrite working code.
 </context>
@@ -75,7 +75,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 </constraints>
 
 <verification>
-Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` — must print 0 lines (a no-match grep exits 1; that is the expected result) (AC1).
+Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure) (AC1).
 Run `go test ./pkg/factory/... -run 'OpSet|CreateOpSet' -v` — must exit 0 and quote the sentinel names for the task, goal and topic reads (AC6).
 Run `go build ./...` — must succeed.
 </verification>

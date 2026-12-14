@@ -6,38 +6,32 @@ package vaultapi
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
 )
 
-// recordingGoalStorage answers only for the name it is told to accept and
+// recordingGoalPageReader answers only for the name it is told to accept and
 // records every lookup it receives. A double that succeeds for any input would
 // let the slug fallback pass without ever being exercised.
-type recordingGoalStorage struct {
+type recordingGoalPageReader struct {
 	accept string
 	calls  []string
 }
 
-func (r *recordingGoalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
-	return errors.New("not used by this test")
-}
-
-func (r *recordingGoalStorage) FindGoalByName(
-	ctx context.Context, vaultPath string, name string,
-) (*domain.Goal, error) {
+func (r *recordingGoalPageReader) Page(
+	_ context.Context, _ string, pagePath string,
+) (*Page, error) {
+	name := strings.TrimSuffix(filepath.Base(pagePath), ".md")
 	r.calls = append(r.calls, name)
 	if name != r.accept {
-		return nil, errors.New("goal not found: " + name)
+		return nil, NotFoundError{Message: "goal not found: " + name}
 	}
-	return domain.NewGoal(map[string]any{"page_type": "goal"}, domain.FileMetadata{}, ""), nil
+	return &Page{Name: name, Path: pagePath, Content: "---\npage_type: goal\n---\n"}, nil
 }
 
-var _ storage.GoalStorage = &recordingGoalStorage{}
+var _ PageReader = &recordingGoalPageReader{}
 
 // TestGoalStorageFindGoalByNameFallsBackToTheSlug pins the call site, not just
 // the helper: the first lookup carries the slug the board sends and fails, the
@@ -53,8 +47,8 @@ func TestGoalStorageFindGoalByNameFallsBackToTheSlug(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	disk := &recordingGoalStorage{accept: "A Flag Starts the Work It Names"}
-	goalStorage := NewGoalStorage(disk, nil, vaultPath, goalsDir, "private-personal")
+	reader := &recordingGoalPageReader{accept: "A Flag Starts the Work It Names"}
+	goalStorage := NewGoalStorage(reader, nil, vaultPath, goalsDir, "private-personal")
 
 	goal, err := goalStorage.FindGoalByName(
 		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
@@ -66,12 +60,12 @@ func TestGoalStorageFindGoalByNameFallsBackToTheSlug(t *testing.T) {
 		t.Fatal("want the resolved goal")
 	}
 	want := []string{"a-flag-starts-the-work-it-names", "A Flag Starts the Work It Names"}
-	if len(disk.calls) != len(want) {
-		t.Fatalf("calls = %v, want %v", disk.calls, want)
+	if len(reader.calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", reader.calls, want)
 	}
 	for i := range want {
-		if disk.calls[i] != want[i] {
-			t.Fatalf("calls = %v, want %v", disk.calls, want)
+		if reader.calls[i] != want[i] {
+			t.Fatalf("calls = %v, want %v", reader.calls, want)
 		}
 	}
 }
@@ -85,15 +79,15 @@ func TestGoalStorageFindGoalByNameDoesNotFallBackForAnUnknownSlug(t *testing.T) 
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	disk := &recordingGoalStorage{accept: "unreachable"}
-	goalStorage := NewGoalStorage(disk, nil, vaultPath, goalsDir, "private-personal")
+	reader := &recordingGoalPageReader{accept: "unreachable"}
+	goalStorage := NewGoalStorage(reader, nil, vaultPath, goalsDir, "private-personal")
 
 	if _, err := goalStorage.FindGoalByName(
 		context.Background(), vaultPath, "no-such-goal",
 	); err == nil {
 		t.Fatal("want an error for an unknown slug")
 	}
-	if len(disk.calls) != 1 {
-		t.Fatalf("calls = %v, want a single lookup and no fallback", disk.calls)
+	if len(reader.calls) != 1 {
+		t.Fatalf("calls = %v, want a single lookup and no fallback", reader.calls)
 	}
 }

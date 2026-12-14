@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing/fstest"
 
+	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/mocks"
 	"github.com/bborbe/vault-cli/pkg/config"
 	. "github.com/onsi/ginkgo/v2"
@@ -84,6 +85,22 @@ func newTestAPIHandlerWithManager(
 		nil,
 		testDist(),
 	)
+}
+
+// pageOnlyClient serves vault-api Page reads from the fixture vault's files.
+// The op set only calls Page; every other Client method is left to the embedded
+// nil interface, which is never reached.
+type pageOnlyClient struct {
+	vaultapi.Client
+	reader diskPageReader
+}
+
+func (c pageOnlyClient) BaseURL() string { return "" }
+
+func (c pageOnlyClient) Page(
+	ctx context.Context, vault, pagePath string,
+) (*vaultapi.Page, error) {
+	return c.reader.Page(ctx, vault, pagePath)
 }
 
 // testDist is a minimal frontend tree. The served bytes are not what these
@@ -264,7 +281,10 @@ var _ = Describe("API factory", func() {
 			)
 			server := httptest.NewServer(newTestAPIHandlerWithManager(
 				loader, configPath, manager, hub,
-				vaultapi.NewSourceFromData(nil, nil, nil, nil),
+				vaultapi.NewSource(
+					pageOnlyClient{reader: diskPageReader{vaultDir}},
+					libtime.NewCurrentDateTime(),
+				),
 			))
 			defer server.Close()
 

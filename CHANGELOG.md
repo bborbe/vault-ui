@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.2
 
 - fix: **the board keeps its hold-reason badges when the wrapper is slow or down.** The openable client aborted after 3 s against an endpoint measured at 5.6–14.3 s, and a failed refresh replaced the hold index with an empty set, so no card showed why it was held (0 of 2,564 tasks carried `hold_reason` on 2026-12-13). The client bound is now 20 s, a failed refresh keeps the last good set, and the failure is logged at default verbosity. Change set: `pkg/openable/openable.go`, `pkg/openable/holds.go`, `pkg/openable/openable_test.go`, `CHANGELOG.md`.
 
