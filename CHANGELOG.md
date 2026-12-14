@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.7
 
 - fix: **a queued write that meets vault-api's boot gate on its first read is now held instead of failed end to end.** `HTTPError` carried only `Status` and `Detail`, so every mutation write closure flattened the underlying ops error into `newHTTPError(500, err.Error())` and `queue.isStarting` never saw the `vaultapi.StatusError{Code:503, Starting:true}` (or `WriteError.Starting`) — the hold branch never ran. `HTTPError` now keeps an optional `cause` with `Unwrap`, `newHTTPErrorFrom` preserves it at all 45 error-text call sites with the same 500 status and detail text, and the e2e hold specs pass against the real error chain. Change set: `pkg/mutations/mutations.go`, `pkg/mutations/{tasks,goals,topics,phases,maintenance}.go`, `pkg/mutations/http_error_internal_test.go`, `pkg/mutations/readiness_test.go`, `docs/optimistic-writes.md`, `CHANGELOG.md`.
 - fix: **a queued write whose first read meets vault-api's boot gate is now held instead of failed.** A mutation's first step is a read (`find task`) that answers `StatusError{Code:503, Starting:true}`, while `queue.isStarting` matched only the write path's `WriteError{Starting:true}` — so the write was classified as a refusal and lost. `isStarting` now recognises the boot answer on both error types (wrapping preserved via `errors.As`), and both are held until `/readiness` reports ready then re-applied once; ordinary refusals still never retry. Change set: `pkg/queue/queue.go`, `pkg/queue/retry_test.go`, `e2e/harness.go`, `e2e/write_path_test.go`, `docs/optimistic-writes.md`, `CHANGELOG.md`.
