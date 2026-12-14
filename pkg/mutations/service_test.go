@@ -16,7 +16,6 @@ import (
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -32,6 +31,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 )
 
 const (
@@ -160,6 +160,7 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 		TasksFolder:       "24 Tasks",
 		GoalsFolder:       "23 Goals",
 		TopicsFolder:      "23 Topics",
+		DailyFolder:       "",
 		ClaudeScript:      "claude",
 		VaultCLIPath:      "/fixture/bin/vault-cli",
 		SessionProjectDir: "",
@@ -225,6 +226,7 @@ func (p configProvider) Load(context.Context) (*vaultconfig.Config, error) {
 type diskPageReader struct{ root string }
 
 func (r diskPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.Page, error) {
+	resolved := pagePath
 	path := filepath.Join(r.root, pagePath)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -243,6 +245,11 @@ func (r diskPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.P
 			if vaultapi.Slugify(name) == slug {
 				path = filepath.Join(dir, entry.Name())
 				data, err = os.ReadFile(path)
+				if err == nil {
+					// Report the page the read resolved, as vault-api does: its Name
+					// and Path are the real page, not the slug the caller sent.
+					resolved = filepath.Join(filepath.Dir(pagePath), entry.Name())
+				}
 				break
 			}
 		}
@@ -251,8 +258,8 @@ func (r diskPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.P
 		}
 	}
 	return &vaultapi.Page{
-		Path:    pagePath,
-		Name:    strings.TrimSuffix(filepath.Base(pagePath), ".md"),
+		Path:    resolved,
+		Name:    strings.TrimSuffix(filepath.Base(resolved), ".md"),
 		Content: string(data),
 	}, nil
 }
@@ -264,47 +271,43 @@ func opsFactory(
 	vault vaultconfig.Vault, writer vaultapi.Writer,
 ) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
-		storageConfig := &storage.Config{
-			TasksDir:  vault.TasksFolder,
-			GoalsDir:  vault.GoalsFolder,
-			TopicsDir: vault.TopicsFolder,
-		}
-		taskStore := vaultapi.NewTaskStorage(
-			storage.NewTaskStorage(storageConfig), writer, vault.Path, vault.VaultName,
-		)
 		reader := diskPageReader{root: vault.Path}
+		taskStore := vaultapi.NewTaskStorage(
+			reader, nil, writer, vault.Path, vault.TasksFolder, vault.VaultName,
+		)
 		goalStore := vaultapi.NewGoalStorage(
-			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder, vault.VaultName,
+			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
-			storage.NewTopicStorage(storageConfig), writer, vault.Path, vault.TopicsFolder,
-			vault.VaultName,
+			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
 		)
-		dailyStore := storage.NewDailyNoteStorage(storageConfig)
+		dailyStore := vaultapi.NewDailyNoteStorage(
+			reader, writer, vault.Path, vault.DailyFolder, vault.VaultName,
+		)
 		clock := libtime.NewCurrentDateTime()
-		topicComplete := ops.NewTopicCompleteOperation(topicStore, goalStore)
-		goalComplete := ops.NewGoalCompleteOperation(goalStore, taskStore, clock, topicComplete, topicStore)
+		topicComplete := vaultuiops.NewTopicComplete(topicStore, goalStore)
+		goalComplete := vaultuiops.NewGoalComplete(goalStore, taskStore, clock, topicComplete, topicStore)
 		return vaultui.OpSet{
 			TaskStorage:   taskStore,
 			GoalStorage:   goalStore,
 			Show:          vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
-			WorkOn:        ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
+			WorkOn:        vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
 			Approve:       ops.NewTaskApproveOperation(taskStore, clock),
-			Answer:        ops.NewTaskAnswerOperation(taskStore),
-			Defer:         ops.NewDeferOperation(taskStore, dailyStore, clock),
-			Complete:      ops.NewCompleteOperation(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
+			Answer:        vaultuiops.NewTaskAnswer(taskStore),
+			Defer:         vaultuiops.NewTaskDefer(taskStore, dailyStore, clock),
+			Complete:      vaultuiops.NewTaskComplete(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
 			GoalSet:       ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:     ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:    ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, nil, nil),
-			GoalDefer:     ops.NewGoalDeferOperation(goalStore, clock),
+			GoalWorkOn:    vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, nil, nil),
+			GoalDefer:     vaultuiops.NewGoalDefer(goalStore, clock),
 			GoalComplete:  goalComplete,
 			TopicSet:      ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:    ops.NewTopicClearOperation(topicStore),
 			TopicShow:     vaultapiread.NewTopicShow(reader, nil, vault.VaultName, vault.TopicsFolder),
-			TopicWorkOn:   ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, nil, nil),
-			TopicDefer:    ops.NewTopicDeferOperation(topicStore, clock),
+			TopicWorkOn:   vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, nil, nil),
+			TopicDefer:    vaultuiops.NewTopicDefer(topicStore, clock),
 			TopicComplete: topicComplete,
 			GoalShow:      vaultapiread.NewGoalShow(reader, nil, vault.VaultName, vault.GoalsFolder),
 			GoalApprove:   ops.NewGoalApproveOperation(goalStore, clock),
@@ -322,23 +325,19 @@ func opsFactoryWithStarter(
 	writer vaultapi.Writer,
 ) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
-		storageConfig := &storage.Config{
-			TasksDir:  vault.TasksFolder,
-			GoalsDir:  vault.GoalsFolder,
-			TopicsDir: vault.TopicsFolder,
-		}
-		taskStore := vaultapi.NewTaskStorage(
-			storage.NewTaskStorage(storageConfig), writer, vault.Path, vault.VaultName,
-		)
 		reader := diskPageReader{root: vault.Path}
+		taskStore := vaultapi.NewTaskStorage(
+			reader, nil, writer, vault.Path, vault.TasksFolder, vault.VaultName,
+		)
 		goalStore := vaultapi.NewGoalStorage(
-			storage.NewGoalStorage(storageConfig), writer, vault.Path, vault.GoalsFolder, vault.VaultName,
+			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
-			storage.NewTopicStorage(storageConfig), writer, vault.Path, vault.TopicsFolder,
-			vault.VaultName,
+			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
 		)
-		dailyStore := storage.NewDailyNoteStorage(storageConfig)
+		dailyStore := vaultapi.NewDailyNoteStorage(
+			reader, writer, vault.Path, vault.DailyFolder, vault.VaultName,
+		)
 		clock := libtime.NewCurrentDateTime()
 		return vaultui.OpSet{
 			TaskStorage:  taskStore,
@@ -346,16 +345,16 @@ func opsFactoryWithStarter(
 			Show:         vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:     fieldwrite.NewSet(taskStore, clock),
 			ClearField:   fieldwrite.NewClear(taskStore),
-			WorkOn:       ops.NewWorkOnOperation(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
+			WorkOn:       vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
 			Approve:      ops.NewTaskApproveOperation(taskStore, clock),
-			Answer:       ops.NewTaskAnswerOperation(taskStore),
+			Answer:       vaultuiops.NewTaskAnswer(taskStore),
 			GoalSet:      ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:    ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:   ops.NewGoalWorkOnOperation(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
+			GoalWorkOn:   vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
 			TopicSet:     ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:   ops.NewTopicClearOperation(topicStore),
 			TopicShow:    vaultapiread.NewTopicShow(reader, nil, vault.VaultName, vault.TopicsFolder),
-			TopicWorkOn:  ops.NewTopicWorkOnOperation(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
+			TopicWorkOn:  vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
 			GoalShow:     vaultapiread.NewGoalShow(reader, nil, vault.VaultName, vault.GoalsFolder),
 			GoalApprove:  ops.NewGoalApproveOperation(goalStore, clock),
 			TopicApprove: ops.NewTopicApproveOperation(topicStore, clock),

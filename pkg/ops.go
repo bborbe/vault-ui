@@ -11,8 +11,9 @@ import (
 	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 )
 
-// OpSet is the full set of vault-cli operations the backend needs, wired once
-// from a single vault.
+// OpSet is the full set of operations the backend needs, wired once from a
+// single vault. The operation interfaces are vault-cli's types; the ten
+// work/defer/complete/answer operations are implemented by pkg/vaultuiops.
 //
 // TaskStorage and GoalStorage are the same stores the operations are built
 // from, exposed so a route can load a *domain.Task and resolve its launcher.

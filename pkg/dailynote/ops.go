@@ -5,8 +5,8 @@
 // Package dailynote builds the three operations that write a daily note —
 // WorkOn, Defer and Complete — against vault-api's daily-note route.
 //
-// The operations are vault-cli's and are unchanged: they compute the page they
-// want, and the storage they are handed turns that page into the single
+// The operations are vault-ui's ports of vault-cli's ops: they compute the page
+// they want, and the storage they are handed turns that page into the single
 // {section, entry, remove} write the route takes. Keeping the construction here
 // rather than in the factory is what makes the daily note's write path one
 // unit — the storage and the three ops that use it.
@@ -18,6 +18,7 @@ import (
 	"github.com/bborbe/vault-cli/pkg/storage"
 
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 )
 
 // Deps is everything the three operations need. It mirrors the factory's own
@@ -26,7 +27,8 @@ import (
 type Deps struct {
 	TaskStorage        storage.TaskStorage
 	GoalStorage        storage.GoalStorage
-	StorageConfig      *storage.Config
+	Reader             vaultapi.PageReader
+	DailyDir           string
 	CurrentDateTime    libtime.CurrentDateTime
 	UUIDGenerator      func() string
 	Starter            ops.ClaudeSessionStarter
@@ -47,21 +49,19 @@ type Ops struct {
 	Complete ops.CompleteOperation
 }
 
-// NewOps builds the three operations against a daily-note storage whose writes
-// go through vault-api. Reads still come from disk: the ops need the page they
-// are about to change.
+// NewOps builds the three operations against a daily-note storage whose reads
+// and writes both go through vault-api.
 func NewOps(deps Deps) Ops {
 	store := vaultapi.NewDailyNoteStorage(
-		storage.NewDailyNoteStorage(deps.StorageConfig),
-		deps.Writer, deps.VaultPath, deps.VaultName,
+		deps.Reader, deps.Writer, deps.VaultPath, deps.DailyDir, deps.VaultName,
 	)
 	return Ops{
-		WorkOn: ops.NewWorkOnOperation(
+		WorkOn: vaultuiops.NewTaskWorkOn(
 			deps.TaskStorage, store, deps.GoalStorage, deps.CurrentDateTime,
 			deps.UUIDGenerator, deps.Starter, deps.Resumer, deps.LauncherFactory, nil,
 		),
-		Defer: ops.NewDeferOperation(deps.TaskStorage, store, deps.CurrentDateTime),
-		Complete: ops.NewCompleteOperation(
+		Defer: vaultuiops.NewTaskDefer(deps.TaskStorage, store, deps.CurrentDateTime),
+		Complete: vaultuiops.NewTaskComplete(
 			deps.TaskStorage, store, deps.CurrentDateTime,
 			deps.InteractionCounter, deps.GoalComplete,
 		),
