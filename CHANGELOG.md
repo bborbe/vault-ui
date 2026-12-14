@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.8
 
 - fix: **a snapshot refresh no longer invalidates its cache before the batch lands, so the board makes one `[activity] batch` request per refresh instead of one per session.** `RefreshOnce` published `refreshedAt` before `prefetch` ran, so while the batch was in flight every lookup missed the cache and fell through to the `LazyGetter` single-id request — measured on the live board: 898 `served 1 session(s)` lines against 3 refresh lines in a 3-minute window. The window start is now stamped before the batch and published (with the prefetched entries) only after it lands, so lookups during the batch keep hitting the previous window's cache. Change set: `pkg/sessionsnapshot/snapshot.go`, `pkg/sessionsnapshot/snapshot_test.go`, `CHANGELOG.md`. Task: be048a2e-e9b7-46c2-bfe0-f214c03316c7
 
