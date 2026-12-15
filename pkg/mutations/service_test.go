@@ -276,7 +276,7 @@ func opsFactory(
 			reader, nil, writer, vault.Path, vault.TasksFolder, vault.VaultName,
 		)
 		goalStore := vaultapi.NewGoalStorage(
-			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
+			reader, nil, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
 			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
@@ -330,7 +330,7 @@ func opsFactoryWithStarter(
 			reader, nil, writer, vault.Path, vault.TasksFolder, vault.VaultName,
 		)
 		goalStore := vaultapi.NewGoalStorage(
-			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
+			reader, nil, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
 			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,

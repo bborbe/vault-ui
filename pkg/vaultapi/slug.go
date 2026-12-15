@@ -5,8 +5,6 @@
 package vaultapi
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -31,22 +29,14 @@ func Slugify(title string) string {
 	return strings.TrimSuffix(builder.String(), "-")
 }
 
-// ResolveSluggedFilename finds the page name whose slug matches id. The board
-// addresses a goal by its slug while the file is named by its title, and
-// vault-cli resolves by filename, so a slug lookup misses. Returns false when no
-// page in the directory slugs to id, or when the directory cannot be read.
-func ResolveSluggedFilename(vaultPath, dir, id string) (string, bool) {
-	entries, err := os.ReadDir(filepath.Join(vaultPath, dir))
-	if err != nil {
-		return "", false
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		name := strings.TrimSuffix(entry.Name(), ".md")
-		if Slugify(name) == id {
-			return name, true
+// ResolveSluggedFilename finds the page title whose slug matches id. The board
+// addresses a goal or topic by its slug while the page is named by its title,
+// and vault-cli resolves by filename, so a slug lookup misses. It returns the
+// first title in titles whose slug equals id, and false when none does.
+func ResolveSluggedFilename(titles []string, id string) (string, bool) {
+	for _, title := range titles {
+		if Slugify(title) == id {
+			return title, true
 		}
 	}
 	return "", false

@@ -6,7 +6,6 @@ package vaultapi
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,16 +38,17 @@ var _ PageReader = &recordingTopicPageReader{}
 func TestTopicStorageFindTopicByNameFallsBackToTheSlug(t *testing.T) {
 	vaultPath := t.TempDir()
 	topicsDir := "23 Topics"
-	if err := os.MkdirAll(filepath.Join(vaultPath, topicsDir), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	page := filepath.Join(vaultPath, topicsDir, "A Flag Starts the Work It Names.md")
-	if err := os.WriteFile(page, []byte("---\npage_type: topic\n---\n"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	source := NewSourceFromData(
+		nil,
+		nil,
+		[]Topic{{Title: "A Flag Starts the Work It Names", Vault: "private-personal"}},
+		nil,
+	)
 
 	reader := &recordingTopicPageReader{accept: "A Flag Starts the Work It Names"}
-	topicStorage := NewTopicStorage(reader, nil, nil, vaultPath, topicsDir, "private-personal")
+	topicStorage := NewTopicStorage(
+		reader, source, nil, vaultPath, topicsDir, "private-personal",
+	)
 
 	topic, err := topicStorage.FindTopicByName(
 		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
@@ -75,17 +75,44 @@ func TestTopicStorageFindTopicByNameFallsBackToTheSlug(t *testing.T) {
 func TestTopicStorageFindTopicByNameDoesNotFallBackForAnUnknownSlug(t *testing.T) {
 	vaultPath := t.TempDir()
 	topicsDir := "23 Topics"
-	if err := os.MkdirAll(filepath.Join(vaultPath, topicsDir), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
+	source := NewSourceFromData(
+		nil,
+		nil,
+		[]Topic{{Title: "A Flag Starts the Work It Names", Vault: "private-personal"}},
+		nil,
+	)
 
 	reader := &recordingTopicPageReader{accept: "unreachable"}
-	topicStorage := NewTopicStorage(reader, nil, nil, vaultPath, topicsDir, "private-personal")
+	topicStorage := NewTopicStorage(
+		reader, source, nil, vaultPath, topicsDir, "private-personal",
+	)
 
 	if _, err := topicStorage.FindTopicByName(
 		context.Background(), vaultPath, "no-such-topic",
 	); err == nil {
 		t.Fatal("want an error for an unknown slug")
+	}
+	if len(reader.calls) != 1 {
+		t.Fatalf("calls = %v, want a single lookup and no fallback", reader.calls)
+	}
+}
+
+// TestTopicStorageFindTopicByNameNilSourceKeepsTheLookupError pins the
+// nil-source branch: the direct lookup miss is returned and no second page
+// request is made.
+func TestTopicStorageFindTopicByNameNilSourceKeepsTheLookupError(t *testing.T) {
+	vaultPath := t.TempDir()
+	topicsDir := "23 Topics"
+
+	reader := &recordingTopicPageReader{accept: "unreachable"}
+	topicStorage := NewTopicStorage(
+		reader, nil, nil, vaultPath, topicsDir, "private-personal",
+	)
+
+	if _, err := topicStorage.FindTopicByName(
+		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
+	); err == nil {
+		t.Fatal("want the original lookup error with no source")
 	}
 	if len(reader.calls) != 1 {
 		t.Fatalf("calls = %v, want a single lookup and no fallback", reader.calls)
