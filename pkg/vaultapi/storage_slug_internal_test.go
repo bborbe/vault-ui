@@ -6,7 +6,6 @@ package vaultapi
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,16 +38,17 @@ var _ PageReader = &recordingGoalPageReader{}
 func TestGoalStorageFindGoalByNameFallsBackToTheSlug(t *testing.T) {
 	vaultPath := t.TempDir()
 	goalsDir := "24 Goals"
-	if err := os.MkdirAll(filepath.Join(vaultPath, goalsDir), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	page := filepath.Join(vaultPath, goalsDir, "A Flag Starts the Work It Names.md")
-	if err := os.WriteFile(page, []byte("---\npage_type: goal\n---\n"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	source := NewSourceFromData(
+		nil,
+		[]Goal{{Title: "A Flag Starts the Work It Names", Vault: "private-personal"}},
+		nil,
+		nil,
+	)
 
 	reader := &recordingGoalPageReader{accept: "A Flag Starts the Work It Names"}
-	goalStorage := NewGoalStorage(reader, nil, vaultPath, goalsDir, "private-personal")
+	goalStorage := NewGoalStorage(
+		reader, source, nil, vaultPath, goalsDir, "private-personal",
+	)
 
 	goal, err := goalStorage.FindGoalByName(
 		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
@@ -75,17 +75,43 @@ func TestGoalStorageFindGoalByNameFallsBackToTheSlug(t *testing.T) {
 func TestGoalStorageFindGoalByNameDoesNotFallBackForAnUnknownSlug(t *testing.T) {
 	vaultPath := t.TempDir()
 	goalsDir := "24 Goals"
-	if err := os.MkdirAll(filepath.Join(vaultPath, goalsDir), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
+	source := NewSourceFromData(
+		nil,
+		[]Goal{{Title: "A Flag Starts the Work It Names", Vault: "private-personal"}},
+		nil,
+		nil,
+	)
 
 	reader := &recordingGoalPageReader{accept: "unreachable"}
-	goalStorage := NewGoalStorage(reader, nil, vaultPath, goalsDir, "private-personal")
+	goalStorage := NewGoalStorage(
+		reader, source, nil, vaultPath, goalsDir, "private-personal",
+	)
 
 	if _, err := goalStorage.FindGoalByName(
 		context.Background(), vaultPath, "no-such-goal",
 	); err == nil {
 		t.Fatal("want an error for an unknown slug")
+	}
+	if len(reader.calls) != 1 {
+		t.Fatalf("calls = %v, want a single lookup and no fallback", reader.calls)
+	}
+}
+
+// TestGoalStorageFindGoalByNameNilSourceKeepsTheLookupError pins the nil-source
+// branch: the direct lookup miss is returned and no second page request is made.
+func TestGoalStorageFindGoalByNameNilSourceKeepsTheLookupError(t *testing.T) {
+	vaultPath := t.TempDir()
+	goalsDir := "24 Goals"
+
+	reader := &recordingGoalPageReader{accept: "unreachable"}
+	goalStorage := NewGoalStorage(
+		reader, nil, nil, vaultPath, goalsDir, "private-personal",
+	)
+
+	if _, err := goalStorage.FindGoalByName(
+		context.Background(), vaultPath, "a-flag-starts-the-work-it-names",
+	); err == nil {
+		t.Fatal("want the original lookup error with no source")
 	}
 	if len(reader.calls) != 1 {
 		t.Fatalf("calls = %v, want a single lookup and no fallback", reader.calls)

@@ -79,7 +79,7 @@ func CreateOpSet(
 		reader, source, writer, vault.Path, vault.GetTasksDir(), vaultAPIName,
 	)
 	goalStore := vaultapi.NewGoalStorage(
-		reader, writer, vault.Path, vault.GetGoalsDir(), vaultAPIName,
+		reader, source, writer, vault.Path, vault.GetGoalsDir(), vaultAPIName,
 	)
 	topicStore := vaultapi.NewTopicStorage(
 		reader, source, writer, vault.Path, vault.GetTopicsDir(), vaultAPIName,

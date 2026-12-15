@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **goal and topic slug lookups resolve against vault-api's goal/topic lists instead of listing the vault directory.** `vaultapi.ResolveSluggedFilename` now takes a supplied slice of page titles rather than a vault path and directory, dropping the `os.ReadDir` call; `goalStorage` gains a `*Source` (mirroring `NewTopicStorage`) and both `FindGoalByName` and `FindTopicByName` read the cached `Source.Goals`/`Source.Topics` rows to resolve a slug, so the board's server-side storage wrapper makes no vault filesystem read. Change set: `pkg/vaultapi/slug.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapi/slug_internal_test.go`, `pkg/vaultapi/storage_slug_internal_test.go`, `pkg/vaultapi/storage_topic_slug_internal_test.go`, `pkg/factory/factory.go`, `pkg/factory/adapter_internal_test.go`, `pkg/mutations/service_test.go`, `CHANGELOG.md`.
+
 ## v0.156.11
 
 - fix: **the two boot-gate hold e2e specs use separate fixture tasks, so the suite passes in any spec order.** Both specs clicked the flag button on `Sessionless Fixture Task`, and the read-path spec's landed write left that card flagged in the board's pending overlay for its TTL — the PATCH-path spec then started flagged and its click toggled the flag off. `seedFixture` now seeds `Second Hold Fixture Task` as a second unflagged execution-phase task and the PATCH-path spec drives it. Change set: `e2e/harness.go`, `e2e/write_path_test.go`, `e2e/harness_test.go`, `CHANGELOG.md`.
