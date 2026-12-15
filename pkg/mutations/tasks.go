@@ -23,6 +23,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // clearFailure maps a clear error to the response the caller sees: 404 only when
@@ -127,6 +128,12 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 				409,
 				"Launch ended by take-over from the wall — "+
 					"resume the session from the take-over modal",
+			)
+		}
+		if errors.Is(workErr, wrapperapi.ErrSessionLive) {
+			return api.SessionResponse{}, newHTTPError(
+				409,
+				"Claude session is still running — resume from the session modal",
 			)
 		}
 		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
@@ -447,6 +454,12 @@ func (s *service) ExecuteTaskCommand(
 		cliVault(resolved),
 	)
 	if workErr != nil {
+		if errors.Is(workErr, wrapperapi.ErrSessionLive) {
+			return api.SessionResponse{}, newHTTPError(
+				409,
+				"Claude session is still running — resume from the session modal",
+			)
+		}
 		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
 	}
 	if result.SessionID == "" {

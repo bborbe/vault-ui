@@ -22,19 +22,16 @@ import (
 
 // NewTaskWorkOn creates a new work-on operation.
 //
-// starter/resumer are the vault-default pair (the vault's configured
-// claude_script). launcherFactory builds the equivalent pair for a task that
-// resolves to a different launcher; it is only consulted when the resolved
-// launcher differs from the vault default.
+// sessionAdapter starts, resumes and messages sessions through claude-wrapper.
+// A nil adapter behaves as the unavailable starter: a fresh row is a soft
+// warning and a resume row is a hard error.
 func NewTaskWorkOn(
 	taskStorage storage.TaskStorage,
 	dailyNoteStorage storage.DailyNoteStorage,
 	goalStorage storage.GoalStorage,
 	currentDateTime libtime.CurrentDateTime,
 	uuidGenerator func() string,
-	starter ops.ClaudeSessionStarter,
-	resumer ops.ClaudeResumer,
-	launcherFactory ops.LauncherFactory,
+	sessionAdapter SessionAdapter,
 	answerReader attention.StoredAnswerReader,
 ) ops.WorkOnOperation {
 	return &workOnOperation{
@@ -43,9 +40,7 @@ func NewTaskWorkOn(
 		goalStorage:      goalStorage,
 		currentDateTime:  currentDateTime,
 		uuidGenerator:    uuidGenerator,
-		starter:          starter,
-		resumer:          resumer,
-		launcherFactory:  launcherFactory,
+		sessionAdapter:   sessionAdapter,
 		answerReader:     answerReader,
 	}
 }
@@ -56,9 +51,7 @@ type workOnOperation struct {
 	goalStorage      storage.GoalStorage
 	currentDateTime  libtime.CurrentDateTime
 	uuidGenerator    func() string
-	starter          ops.ClaudeSessionStarter
-	resumer          ops.ClaudeResumer
-	launcherFactory  ops.LauncherFactory
+	sessionAdapter   SessionAdapter
 	answerReader     attention.StoredAnswerReader
 }
 
@@ -92,9 +85,7 @@ func (w *workOnOperation) Execute(
 		)
 	}
 
-	starter, resumer, launcherWarnings, err := w.resolveSessionTargets(
-		ctx, vaultPath, vault, task, isInteractive,
-	)
+	launcher, launcherWarnings, err := w.resolveSessionTargets(ctx, vaultPath, vault, task)
 	if err != nil {
 		return ops.MutationResult{Success: false, Error: err.Error()}, err
 	}
@@ -129,7 +120,7 @@ func (w *workOnOperation) Execute(
 	}
 
 	sessionID, sessionErr := w.handleClaudeSession(
-		ctx, task, vaultPath, sessionDir, vault, isInteractive, starter,
+		ctx, task, vaultPath, sessionDir, vault, launcher, isInteractive,
 	)
 	if sessionErr != nil {
 		if errors.Is(sessionErr, ops.ErrStarterUnavailable) {
@@ -140,8 +131,11 @@ func (w *workOnOperation) Execute(
 		}
 	}
 
-	if isInteractive && resumer != nil && sessionID != "" {
-		return w.resumeInteractive(ctx, vault, task, vaultName, sessionDir, sessionID, warnings, resumer)
+	if isInteractive && w.sessionAdapter != nil && sessionID != "" {
+		return w.resumeInteractive(
+			ctx, vault, task, vaultName, vaultPath, sessionDir, sessionID, warnings, launcher,
+			task.ClaudeSessionID() != "",
+		)
 	}
 
 	if !isInteractive {
@@ -227,51 +221,46 @@ func answeredPastBound(answeredAt *libtime.DateTime, now libtime.DateTime) bool 
 	return now.Sub(*answeredAt).Duration() > attention.DeliveryBound
 }
 
-// resolveSessionTargets resolves the task's launcher and returns the
-// starter/resumer pair to use, plus any non-fatal resolution warnings.
+// resolveSessionTargets resolves the task's launcher plus any non-fatal
+// resolution warnings.
 //
 // It runs before any write: a goal conflict or a rejected value must leave the
-// task file and the daily note untouched. An explicitly chosen launcher that
-// cannot be found is likewise a hard error raised here, never a silent fall back
-// to the vault default.
+// task file and the daily note untouched.
 func (w *workOnOperation) resolveSessionTargets(
 	ctx context.Context,
 	vaultPath string,
 	vault *config.Vault,
 	task *domain.Task,
-	isInteractive bool,
-) (ops.ClaudeSessionStarter, ops.ClaudeResumer, []string, error) {
+) (string, []string, error) {
 	vaultScript := vault.GetClaudeScript()
-	resolvedLauncher, warnings, err := ops.ResolveTaskLauncher(
-		ctx, w.goalStorage, vaultPath, vaultScript, task,
-	)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	starter, resumer, err := w.sessionPair(ctx, resolvedLauncher, vaultScript, task, isInteractive)
-	if err != nil {
-		return nil, nil, warnings, err
-	}
-	return starter, resumer, warnings, nil
+	return ops.ResolveTaskLauncher(ctx, w.goalStorage, vaultPath, vaultScript, task)
 }
 
-// resumeInteractive runs the interactive turn-2 resume and returns its result.
+// resumeInteractive runs the interactive turn-2 continuation and returns its
+// result.
 //
 // Turn 1 ran headless with --non-interactive. Since v0.109.0 that turn
 // auto-chains plan-task -> execute-task under a NO-ASK contract, so it can end
 // anywhere from phase: planning (a gate needed an answer it could not ask for) to
-// phase: execution. Turn 2 is interactive, so re-invoke the same command WITHOUT
-// the flag: it resumes the chain from whatever phase turn 1 left on disk and can
-// ask the questions turn 1 had to skip.
+// phase: execution. Turn 2 re-invokes the same command WITHOUT the flag: it
+// resumes the chain from whatever phase turn 1 left on disk and can ask the
+// questions turn 1 had to skip.
+//
+// A row that already carried a recorded session id is resumed through the
+// wrapper before the continuation is sent. A fresh interactive start already
+// spawned its child through StartSession; the wrapper refuses a resume of a live
+// child with HTTP 409, so the continuation is sent with no second spawn.
 func (w *workOnOperation) resumeInteractive(
 	ctx context.Context,
 	vault *config.Vault,
 	task *domain.Task,
 	vaultName string,
+	vaultPath string,
 	sessionDir string,
 	sessionID string,
 	warnings []string,
-	resumer ops.ClaudeResumer,
+	launcher string,
+	hadSession bool,
 ) (ops.MutationResult, error) {
 	continuation := fmt.Sprintf(`%s "%s"`, vault.GetWorkOnCommand(), task.FilePath)
 
@@ -294,13 +283,32 @@ func (w *workOnOperation) resumeInteractive(
 		}
 	}
 
-	return ops.MutationResult{
+	result := ops.MutationResult{
 		Success:   true,
 		Name:      task.Name,
 		Vault:     vaultName,
 		Warnings:  warnings,
 		SessionID: sessionID,
-	}, resumer.ResumeSession(ctx, sessionID, sessionDir, continuation)
+	}
+	if hadSession {
+		if err := w.sessionAdapter.ResumeSession(
+			ctx, sessionID, sessionDir, task.Name, sessionRoleAgent, launcher,
+		); err != nil {
+			return result, errors.Wrap(ctx, err, "resume interactive session")
+		}
+	}
+	if err := w.sessionAdapter.SendMessage(ctx, sessionID, continuation); err != nil {
+		return result, errors.Wrap(ctx, err, "send interactive continuation")
+	}
+	if hadSession {
+		startedAt := libtime.DateOrDateTime(w.currentDateTime.Now().Time())
+		if _, err := persistSessionAndMetrics(
+			ctx, vaultPath, task.Name, sessionID, startedAt, w.taskStorage,
+		); err != nil {
+			return result, errors.Wrap(ctx, err, "persist interactive session metrics")
+		}
+	}
+	return result, nil
 }
 
 // storedAnswerBlock formats a stored answer for the resumed session's first turn:
@@ -329,40 +337,6 @@ func successResult(
 		Warnings:  warnings,
 		SessionID: sessionID,
 	}
-}
-
-// sessionPair returns the starter/resumer pair to use for the resolved launcher.
-// The vault-default pair is used unchanged when the resolved launcher is the
-// vault's own claude_script. For an explicitly chosen launcher the pair is built
-// through the factory, and a missing member is a hard error naming the launcher —
-// an operator who named a launcher must not silently get the vault default.
-//
-// A nil starter is only fatal on the fresh-start path (the cached-session path
-// spawns nothing); a nil resumer is only fatal when the session will be resumed
-// interactively. Both checks run before any write, so a rejected launcher leaves
-// the task file and the daily note untouched.
-func (w *workOnOperation) sessionPair(
-	ctx context.Context,
-	resolvedLauncher string,
-	vaultScript string,
-	task *domain.Task,
-	isInteractive bool,
-) (ops.ClaudeSessionStarter, ops.ClaudeResumer, error) {
-	if resolvedLauncher == vaultScript {
-		return w.starter, w.resumer, nil
-	}
-	var starter ops.ClaudeSessionStarter
-	var resumer ops.ClaudeResumer
-	if w.launcherFactory != nil {
-		starter, resumer = w.launcherFactory(resolvedLauncher)
-	}
-	if task.ClaudeSessionID() == "" && starter == nil {
-		return nil, nil, errors.Errorf(ctx, "launcher %q not found", resolvedLauncher)
-	}
-	if isInteractive && resumer == nil {
-		return nil, nil, errors.Errorf(ctx, "launcher %q not found", resolvedLauncher)
-	}
-	return starter, resumer, nil
 }
 
 // appendSessionWarning records a non-fatal session-start warning (claude binary
@@ -468,12 +442,11 @@ func applyAssigneeMatrix(task *domain.Task, assignee string) string {
 }
 
 // persistSessionAndMetrics re-reads the task from disk and writes back the session id
-// and one metrics_sessions entry in a single write. The re-read is load-bearing on
-// every branch because the task file is a shared, concurrently-written vault file (the
-// headless turn mutates it too): writing the stale in-memory copy would revert those
-// changes. Used pre-spawn on the fresh-start path (the session id is new and must be
-// on disk before the child exists) and on the cached-session path (the id already
-// exists and is preserved).
+// and one metrics_sessions entry in a single write. The re-read is load-bearing
+// because the task file is a shared, concurrently-written vault file: writing the
+// stale in-memory copy would revert concurrent changes. Used on the fresh-start path
+// (the wrapper-minted id is persisted before the opening turn is sent) and after a
+// successful resume (the existing id is preserved and a metrics entry appended).
 //
 // On failure it returns an empty id, never the one it was handed. The id is the Vault
 // UI's signal that Resume will work; reporting an id whose write did not land would
@@ -503,92 +476,97 @@ func persistSessionAndMetrics(
 	return sessionID, nil
 }
 
-// clearSessionAndMetrics re-reads the task after a spawn failure and clears only the
-// claude_session_id and the metrics_sessions entry for this run, preserving any
-// frontmatter the child wrote before failing. The re-read is load-bearing: clearing
-// from the stale in-memory copy would revert the child's writes.
-func (w *workOnOperation) clearSessionAndMetrics(
-	ctx context.Context,
-	vaultPath string,
-	taskName string,
-	sessionID string,
-) error {
-	refreshed, err := w.taskStorage.FindTaskByName(ctx, vaultPath, taskName)
-	if err != nil {
-		return errors.Wrap(ctx, err, "re-read task after spawn failure")
-	}
-	refreshed.ClearClaudeSessionID()
-	var kept []domain.MetricsSession
-	for _, m := range refreshed.MetricsSessions() {
-		if m.SessionID != sessionID {
-			kept = append(kept, m)
-		}
-	}
-	refreshed.Set("metrics_sessions", kept)
-	if err := w.taskStorage.WriteTask(ctx, refreshed); err != nil {
-		return errors.Wrap(ctx, err, "clear session id after spawn failure")
-	}
-	return nil
-}
-
-// handleClaudeSession starts or returns an existing Claude session for the task.
-// On the fresh-start path the session id and its metrics entry are persisted BEFORE
-// the child is spawned, so the child's own session-connect reads the field already set
-// and keeps the fresh session; a spawn failure triggers a re-read-based compensating
-// clear that removes the id and this run's metrics entry, preserving the invariant that
-// an id on disk means a resumable session. The cached-session path is unchanged: the
-// existing id is re-read and re-persisted with a metrics entry.
+// handleClaudeSession starts or resumes the Claude session for the task.
+//
+// Fresh start: the wrapper spawns the child and returns its minted id; the id and
+// metrics entry are persisted BEFORE the opening turn is sent, so the child's own
+// session-connect reads claude_session_id already set. A failed spawn persists
+// nothing. A failure after the spawn (persistence or SendMessage) keeps the id and
+// metrics entry: the wrapper returns 201 as soon as the child starts, so clearing
+// the id would orphan that child and let the next Start spawn a second session.
+//
+// Resume: the row already carries the recorded id; the wrapper resumes it and the
+// opening turn is sent to it. A failed resume or message keeps the recorded id and
+// metrics entry; a successful resume appends a metrics entry.
 func (w *workOnOperation) handleClaudeSession(
 	ctx context.Context,
 	task *domain.Task,
 	vaultPath string,
 	sessionDir string,
 	vault *config.Vault,
+	launcher string,
 	isInteractive bool,
-	starter ops.ClaudeSessionStarter,
 ) (string, error) {
 	if existing := task.ClaudeSessionID(); existing != "" {
-		startedAt := libtime.DateOrDateTime(w.currentDateTime.Now().Time())
-		sessionID, err := persistSessionAndMetrics(ctx, vaultPath, task.Name, existing, startedAt, w.taskStorage)
-		return sessionID, err
+		if isInteractive {
+			// The interactive branch resumes and sends the continuation itself.
+			return existing, nil
+		}
+		return w.resumeExistingSession(ctx, task, vaultPath, sessionDir, vault, launcher, existing)
 	}
-	if starter == nil {
+	if w.sessionAdapter == nil {
 		return "", ops.ErrStarterUnavailable
 	}
 	// The bootstrap always runs headless `claude --print`, which cannot answer
 	// AskUserQuestion; --non-interactive tells the work-on command to take safe
 	// defaults instead of prompting (prevents the 5m headless hang).
 	prompt := fmt.Sprintf(`%s "%s" --non-interactive`, vault.GetWorkOnCommand(), task.FilePath)
-	sessionID := w.uuidGenerator()
 	slog.Info("starting claude session", "task", task.Name)
-	// Persist id + metrics BEFORE the child exists, on both branches, so the child's own
-	// /vault-cli:work-on-task session-connect reads claude_session_id already set and its
-	// "already connected, do NOT overwrite" step fires instead of the transcript mtime
-	// scan. persistSessionAndMetrics re-reads before writing, so this never reverts
-	// concurrent edits to the same vault file.
-	startedAt := libtime.DateOrDateTime(w.currentDateTime.Now().Time())
-	if _, err := persistSessionAndMetrics(ctx, vaultPath, task.Name, sessionID, startedAt, w.taskStorage); err != nil {
-		return "", errors.Wrap(ctx, err, "persist claude session before spawn")
-	}
-	if err := starter.StartSession(ctx, sessionID, prompt, sessionDir, task.Name, isInteractive); err != nil {
-		if errors.Is(err, ops.ErrSessionStillRunning) {
-			// The parent stopped waiting (caller context cancelled, e.g. a browser
-			// disconnect on vault-ui Start, or the turn bound expired) but the detached
-			// child is alive and owns this id. Keep the id and its metrics entry:
-			// clearing them makes the row look unowned and the flagged-tick opens a
-			// second session on it.
-			slog.Info("claude session still running; keeping session id", "task", task.Name, "session", sessionID)
-			return "", errors.Wrap(ctx, err, "start claude session")
-		}
-		// Compensating clear: a failed turn must not leave a resumable-looking id on
-		// disk. Re-read and clear only the id and this run's metrics entry, preserving
-		// any frontmatter the child wrote before failing.
-		if clearErr := w.clearSessionAndMetrics(ctx, vaultPath, task.Name, sessionID); clearErr != nil {
-			slog.Warn("workon warning", "warning", fmt.Sprintf("failed to clear claude session id after spawn failure: %v", clearErr))
-		}
+	sessionID, err := w.sessionAdapter.StartSession(
+		ctx, sessionDir, task.Name, sessionRoleAgent, launcher,
+	)
+	if err != nil {
+		// A failed spawn persisted nothing, so there is nothing to undo.
 		return "", errors.Wrap(ctx, err, "start claude session")
 	}
+	// Persist the wrapper-minted id + metrics BEFORE sending the opening turn, so the
+	// child's own /vault-cli:work-on-task session-connect reads claude_session_id
+	// already set and its "already connected, do NOT overwrite" step fires instead of
+	// the transcript mtime scan. persistSessionAndMetrics re-reads before writing, so
+	// this never reverts concurrent edits to the same vault file.
+	startedAt := libtime.DateOrDateTime(w.currentDateTime.Now().Time())
+	if _, err := persistSessionAndMetrics(
+		ctx, vaultPath, task.Name, sessionID, startedAt, w.taskStorage,
+	); err != nil {
+		return sessionID, errors.Wrap(ctx, err, "persist claude session after spawn")
+	}
+	if err := w.sessionAdapter.SendMessage(ctx, sessionID, prompt); err != nil {
+		// Keep the persisted id and metrics entry: the wrapper spawned the child.
+		return sessionID, errors.Wrap(ctx, err, "send work-on prompt")
+	}
 	return sessionID, nil
+}
+
+// resumeExistingSession resumes a recorded session and sends the opening turn.
+func (w *workOnOperation) resumeExistingSession(
+	ctx context.Context,
+	task *domain.Task,
+	vaultPath string,
+	sessionDir string,
+	vault *config.Vault,
+	launcher string,
+	existing string,
+) (string, error) {
+	if w.sessionAdapter == nil {
+		return "", errors.Errorf(ctx, "session adapter unavailable: cannot resume session %s", existing)
+	}
+	prompt := fmt.Sprintf(`%s "%s" --non-interactive`, vault.GetWorkOnCommand(), task.FilePath)
+	slog.Info("resuming claude session", "task", task.Name, "session", existing)
+	if err := w.sessionAdapter.ResumeSession(
+		ctx, existing, sessionDir, task.Name, sessionRoleAgent, launcher,
+	); err != nil {
+		return existing, errors.Wrap(ctx, err, "resume claude session")
+	}
+	if err := w.sessionAdapter.SendMessage(ctx, existing, prompt); err != nil {
+		return existing, errors.Wrap(ctx, err, "send work-on prompt")
+	}
+	startedAt := libtime.DateOrDateTime(w.currentDateTime.Now().Time())
+	if _, err := persistSessionAndMetrics(
+		ctx, vaultPath, task.Name, existing, startedAt, w.taskStorage,
+	); err != nil {
+		return existing, errors.Wrap(ctx, err, "persist claude session metrics")
+	}
+	return existing, nil
 }
 
 // updateDailyNote updates the daily note to mark the task as in-progress.

@@ -7,9 +7,12 @@ package mutations
 import (
 	"context"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // topicNotFound is the 404 text for a missing topic on the session routes,
@@ -68,15 +71,15 @@ func (s *service) RunTopic(ctx context.Context, vault, topicID string) (api.Sess
 					"resume the session from the take-over modal",
 			)
 		}
+		if errors.Is(workErr, wrapperapi.ErrSessionLive) {
+			return api.SessionResponse{}, newHTTPError(
+				409,
+				"Claude session is still running — resume from the session modal",
+			)
+		}
 		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
 	}
 	s.deps.Launch.Finish(vault, topicID)
-	if setErr := set.TopicSet.Execute(
-		ctx, resolved.Path, topicID, "claude_session_id", result.SessionID, "", "", "",
-	); setErr != nil {
-		_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "running")
-		return api.SessionResponse{}, newHTTPErrorFrom(setErr)
-	}
 	_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "claude_session_started")
 	if result.SessionID == "" {
 		_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "running")

@@ -46,3 +46,13 @@ func (stubWrapperClient) Terminate(
 ) (wrapperapi.Terminate, error) {
 	return wrapperapi.Terminate{}, nil
 }
+
+func (stubWrapperClient) StartSession(
+	context.Context, wrapperapi.StartSessionRequest,
+) (wrapperapi.Session, error) {
+	return wrapperapi.Session{}, nil
+}
+
+func (stubWrapperClient) SendMessage(context.Context, string, string) error {
+	return nil
+}

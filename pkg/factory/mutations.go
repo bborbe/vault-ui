@@ -23,6 +23,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
@@ -56,10 +57,12 @@ func vaultCLIConfig(vault vaultconfig.Vault) *config.Vault {
 }
 
 // mutationOpsFactory builds a vault-cli op set for one resolved vault, wiring
-// the session starter and resumer from the vault's claude script. The three
-// single-row reads go through the source's own vault-api client.
-func mutationOpsFactory(vault vaultconfig.Vault, source *vaultapi.Source) vaultui.OpSet {
-	return vaultOpsFactory(vault, source.Client(), source)
+// the session adapter to the claude-wrapper client. The three single-row reads
+// go through the source's own vault-api client.
+func mutationOpsFactory(
+	vault vaultconfig.Vault, source *vaultapi.Source, client wrapperapi.Client,
+) vaultui.OpSet {
+	return vaultOpsFactory(vault, source.Client(), source, client)
 }
 
 // apiVaultName is the vault's identity at vault-api, which a write names so the
@@ -79,28 +82,18 @@ func vaultOpsFactory(
 	vault vaultconfig.Vault,
 	reader vaultapiread.PageReader,
 	source *vaultapi.Source,
+	client wrapperapi.Client,
 ) vaultui.OpSet {
 	cliVault := vaultCLIConfig(vault)
-	locker := ops.NewSessionLocker()
-	starter := ops.NewClaudeSessionStarter(vault.ClaudeScript, locker)
-	resumer := ops.NewClaudeResumer(vault.ClaudeScript, locker)
-	// The launcher factory builds the starter/resumer pair for a task that
-	// resolved to a different launcher than the vault's claude_script. It shares
-	// the default pair's locker so both paths serialize on the same session
-	// files.
-	launcherFactory := func(script string) (ops.ClaudeSessionStarter, ops.ClaudeResumer) {
-		return ops.NewClaudeSessionStarter(script, locker), ops.NewClaudeResumer(script, locker)
-	}
+	adapter := vaultuiops.NewWrapperSessionAdapter(client, apiVaultName(vault))
 	return CreateOpSet(
 		cliVault,
 		apiVaultName(vault),
 		libtime.NewCurrentDateTime(),
 		ops.NewEscalationPublisher("", "", nil),
-		starter,
-		resumer,
+		adapter,
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
-		launcherFactory,
 		defaultWriter(),
 		reader,
 		source,
@@ -141,7 +134,7 @@ func CreateMutationService(
 	return mutations.New(mutations.Deps{
 		Config: &mutationConfigProvider{loader: loader, configPath: configPath},
 		Ops: func(vault vaultconfig.Vault) vaultui.OpSet {
-			return mutationOpsFactory(vault, source)
+			return mutationOpsFactory(vault, source, client)
 		},
 		Launch:     launches,
 		Locks:      locks,
