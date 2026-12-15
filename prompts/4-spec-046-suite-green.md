@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T11:22:58Z"
+created: "2026-12-14T20:50:00Z"
 ---
 
 # Keep the full suite green
@@ -31,7 +31,7 @@ Read these before running anything.
 <requirements>
 1. Run `GOFLAGS=-buildvcs=false make test`. It must exit 0. This runs the Go suite (including the new `pkg/vaultapiread` doubles and the factory op-set read test) with `-race`.
 2. Run `GOFLAGS=-buildvcs=false make precommit`. It must exit 0. This runs format, vet, the Go suite and the frontend checks. If a single target fails, fix that target and re-run only the failing target; re-run the full `make precommit` only once all individual targets pass.
-3. Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` and confirm it prints 0 lines (AC1).
+3. Run `test -z "$(grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go')"` and confirm it exits 0 with no output (AC1).
 4. Do NOT run `make e2e` here: it needs Chromium and a free port, and it is the operator's host-side pre-merge gate (`docs/release-process.md`), not a container step. Note in the completion report that the operator must run it and quote its summary line in the PR body.
 </requirements>
 
@@ -45,7 +45,7 @@ Read these before running anything.
 <verification>
 Run `GOFLAGS=-buildvcs=false make test` — must exit 0.
 Run `GOFLAGS=-buildvcs=false make precommit` — must exit 0.
-Run `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'` — must print 0 lines.
+Run `test -z "$(grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go')"` — must exit 0 with no output.
 </verification>
 
 <!--

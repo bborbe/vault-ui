@@ -237,7 +237,7 @@ func (s *service) UpdatePhase(
 			return nil
 		}
 		if setErr := target.setPhase(ctx, req.Phase); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		newStatus := ""
 		if req.Phase == "done" {
@@ -253,7 +253,7 @@ func (s *service) UpdatePhase(
 		}
 		if newStatus != "" {
 			if setErr := target.setStatus(ctx, newStatus); setErr != nil {
-				return newHTTPError(500, setErr.Error())
+				return newHTTPErrorFrom(setErr)
 			}
 		}
 		pending := vaultapi.PendingFields{Phase: strPtr(req.Phase)}

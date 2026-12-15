@@ -29,7 +29,7 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 	}
 	goal, found, err := s.findGoal(ctx, resolved, goalID)
 	if err != nil {
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	if !found {
 		return api.SessionResponse{}, newHTTPError(404, goalNotFound(goalID))
@@ -43,14 +43,14 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 		ctx, resolved.Path, goalID, "running", "true", "", "", "",
 	); err != nil {
 		s.deps.Launch.Finish(vault, goalID)
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	if err := set.GoalSet.Execute(
 		ctx, resolved.Path, goalID, "claude_session_started", sessionStartedMarker(), "", "", "",
 	); err != nil {
 		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
 		s.deps.Launch.Finish(vault, goalID)
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	result, workErr := set.GoalWorkOn.Execute(
 		ctx, resolved.Path, goalID, "", resolved.Name, false, resolved.SessionProjectDir,
@@ -67,14 +67,14 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 					"resume the session from the take-over modal",
 			)
 		}
-		return api.SessionResponse{}, newHTTPError(500, workErr.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
 	}
 	s.deps.Launch.Finish(vault, goalID)
 	if setErr := set.GoalSet.Execute(
 		ctx, resolved.Path, goalID, "claude_session_id", result.SessionID, "", "", "",
 	); setErr != nil {
 		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
-		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(setErr)
 	}
 	_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "claude_session_started")
 	if result.SessionID == "" {
@@ -101,7 +101,7 @@ func (s *service) JumpGoal(ctx context.Context, vault, goalID string, sameOrigin
 	}
 	goal, found, err := s.findGoal(ctx, resolved, goalID)
 	if err != nil {
-		return newHTTPError(500, err.Error())
+		return newHTTPErrorFrom(err)
 	}
 	if !found {
 		return newHTTPError(404, goalNotFound(goalID))
@@ -126,7 +126,7 @@ func (s *service) TakeOverGoal(
 	}
 	goal, found, err := s.findGoal(ctx, resolved, goalID)
 	if err != nil {
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	if !found {
 		return api.SessionResponse{}, newHTTPError(404, goalNotFound(goalID))
@@ -196,7 +196,7 @@ func (s *service) UpdateGoalStatus(
 		if setErr := s.opsForVault(resolved).GoalSet.Execute(
 			ctx, resolved.Path, goalID, "status", req.Status, reason, gate, "",
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		s.recordPending(resolved, vaultapi.KindGoal, goalID, vaultapi.PendingFields{
 			Status: strPtr(req.Status),
@@ -246,7 +246,7 @@ func (s *service) ExecuteGoalCommand(
 		)
 	}
 	if runErr != nil {
-		return api.GoalCommandResponse{}, newHTTPError(500, runErr.Error())
+		return api.GoalCommandResponse{}, newHTTPErrorFrom(runErr)
 	}
 	// Mark before publishing so a client reacting to the frame never re-fetches
 	// stale data; the deferred mark still covers error returns after a partial
@@ -287,7 +287,7 @@ func (s *service) AssignGoalToMe(
 		if setErr := s.opsForVault(resolved).GoalSet.Execute(
 			ctx, resolved.Path, goalID, "assignee", assignee, "", "", "",
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		s.recordPending(resolved, vaultapi.KindGoal, goalID, vaultapi.PendingFields{
 			Assignee: strPtr(assignee),
@@ -325,7 +325,7 @@ func (s *service) ClearGoalSession(
 		if clearErr := set.GoalClear.Execute(
 			ctx, resolved.Path, goalID, "claude_session_id",
 		); clearErr != nil {
-			return newHTTPError(500, clearErr.Error())
+			return newHTTPErrorFrom(clearErr)
 		}
 		// Best-effort: the id clear already succeeded, so a failure here
 		// self-heals on the next cleanup pass rather than failing the reset.

@@ -124,8 +124,13 @@ var ErrClosed = stderrors.New("write queue closed")
 var ErrStartingTimeout = stderrors.New("vault-api did not become ready")
 
 // isStarting reports whether err is vault-api's boot gate rather than a
-// refusal, so a write can be held instead of failed.
+// refusal, so a write can be held instead of failed. The gate can arrive on
+// either path: the write's own answer carries WriteError.Starting, while the
+// read a mutation performs first (find task) carries StatusError.Starting.
 func isStarting(err error) bool {
+	if vaultapi.IsStarting(err) {
+		return true
+	}
 	var writeErr vaultapi.WriteError
 	return stderrors.As(err, &writeErr) && writeErr.Starting
 }

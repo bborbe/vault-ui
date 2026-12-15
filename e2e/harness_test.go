@@ -12,8 +12,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,15 +25,17 @@ import (
 
 	"github.com/bborbe/vault-cli/pkg/storage"
 	"github.com/bborbe/vault-ui/pkg/factory"
+	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
 
 // baseFixtureTaskCount is how many task pages seedFixture writes outside the
-// deferred set: the sessionless task, the held task, the aborted task, the
-// card-page task, the link-target task, the two role fixtures the badge and
-// chip specs read, and the six flagged-state fixtures the marker specs read.
-const baseFixtureTaskCount = 13
+// deferred set: the sessionless task, the second hold fixture task, the held
+// task, the aborted task, the card-page task, the link-target task, the two
+// role fixtures the badge and chip specs read, and the six flagged-state
+// fixtures the marker specs read.
+const baseFixtureTaskCount = 14
 
 // TestFreePortReturnsABindablePort proves freePort hands back a port the caller
 // can actually bind — the whole harness depends on it and a stale or reused
@@ -106,6 +110,17 @@ func TestSeedFixtureParsesThroughTheRealLoader(t *testing.T) {
 	for _, task := range tasks {
 		if task.Name == "Sessionless Fixture Task" && task.ClaudeSessionID() != "" {
 			t.Fatalf("the sessionless fixture task must carry no claude_session_id")
+		}
+		if task.Name == "Second Hold Fixture Task" {
+			if task.Status() != "in_progress" {
+				t.Fatalf("second hold fixture task status = %q, want in_progress", task.Status())
+			}
+			if task.Phase() == nil || *task.Phase() != "execution" {
+				t.Fatalf("second hold fixture task phase = %v, want execution", task.Phase())
+			}
+			if task.Flag() {
+				t.Fatalf("second hold fixture task must not be flagged")
+			}
 		}
 	}
 
@@ -356,6 +371,65 @@ func TestStubWatcherOutlivesCallerContext(t *testing.T) {
 	if change.Deleted {
 		t.Fatalf("expected Deleted false for a new file")
 	}
+}
+
+// TestStubWriteFailureKnobs pins the two PATCH-failure knobs apart: a plain
+// 503 is a refusal (not transient, never retried), while vault-api's boot
+// answer 503 {"status":"starting"} is the boot gate (Starting, transient) the
+// hold specs rely on. Runs without a browser, through the real writer.
+func TestStubWriteFailureKnobs(t *testing.T) {
+	server := httptest.NewServer(stubHandler())
+	defer server.Close()
+	writer := vaultapi.NewWriter(vaultapi.Config{BaseURL: server.URL})
+	t.Cleanup(func() {
+		armStubWriteRefusals(0)
+		armStubWriteFailures(0)
+	})
+
+	t.Run("plain 503 is a refusal", func(t *testing.T) {
+		t.Cleanup(func() {
+			armStubWriteRefusals(0)
+			armStubWriteFailures(0)
+		})
+		armStubWriteRefusals(1)
+		err := writer.PatchTask(
+			context.Background(), "fixture", "Task", map[string]any{"flag": true},
+		)
+		var writeErr vaultapi.WriteError
+		if !errors.As(err, &writeErr) {
+			t.Fatalf("expected WriteError, got %v", err)
+		}
+		if writeErr.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected Code 503, got %d", writeErr.Code)
+		}
+		if writeErr.Starting {
+			t.Fatalf("plain 503 must not be classified as starting")
+		}
+		if queue.IsTransient(err) {
+			t.Fatalf("plain 503 must not be transient")
+		}
+	})
+
+	t.Run("boot answer is starting", func(t *testing.T) {
+		t.Cleanup(func() {
+			armStubWriteRefusals(0)
+			armStubWriteFailures(0)
+		})
+		armStubWriteFailures(1)
+		err := writer.PatchTask(
+			context.Background(), "fixture", "Task", map[string]any{"flag": true},
+		)
+		var writeErr vaultapi.WriteError
+		if !errors.As(err, &writeErr) {
+			t.Fatalf("expected WriteError, got %v", err)
+		}
+		if writeErr.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected Code 503, got %d", writeErr.Code)
+		}
+		if !writeErr.Starting {
+			t.Fatalf("boot answer must be classified as starting")
+		}
+	})
 }
 
 // TestDeferredFixturesAreRemovable proves the seeded deferred pages can be

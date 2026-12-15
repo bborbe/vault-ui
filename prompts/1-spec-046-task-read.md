@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T11:22:58Z"
+created: "2026-12-14T20:50:00Z"
 ---
 
 # Serve the single-task read from vault-api
@@ -32,7 +32,9 @@ Read these before writing anything.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-testing-guide.md` — external test packages and test-double conventions.
 - vault-cli (`github.com/bborbe/vault-cli`, pinned in `go.mod`): `pkg/ops/show.go` declares `ShowOperation` (`Execute(ctx, vaultPath, vaultName, taskName string) (TaskDetail, error)`) and `TaskDetail` (`Name`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID`, `Content`, `FilePath`, `Vault`, plus other fields). The tree's `pkg/vaultapiread/task.go` and `pkg/factory/factory.go` show the exact fields in use.
 
-IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/read.go` and `pkg/vaultapiread/task.go` already exist and match these requirements, verify each one against the code and do NOT rewrite working code; implement only what is missing or divergent.
+The branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/read.go` and `pkg/vaultapiread/task.go` already exist and match these requirements, verify each one against the code and do NOT rewrite working code; implement only what is missing or divergent.
+
+The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this container. If a `go` command fails with a VCS-stamping error, prefix it with `GOFLAGS=-buildvcs=false`.
 </context>
 
 <requirements>
@@ -67,7 +69,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
        return fmt.Sprintf("%v", value)
    }
    ```
-   The `%v` path is load-bearing: an unquoted YAML datetime (e.g. `claude_session_started: 2026-12-12T12:00:00Z`) parses to `time.Time`, and `%v` yields the string the callers expect.
+   The `%v` path is load-bearing: an unquoted YAML datetime (e.g. `claude_session_started: 2026-12-12T12:00:00Z`) parses to `time.Time`, and `%v` yields a non-empty string for the callers. A field absent from the frontmatter reads as the empty string — the callers only read fields that are present, and an absent field is not an error.
 
 3. In the same file implement `deref(value *string) string` returning the pointed-to value or `""` for nil.
 
@@ -92,6 +94,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
    - Page fallback: exactly one `s.reader.Page(ctx, s.vaultName, s.tasksFolder+"/"+taskName+".md")`. On error return `ops.TaskDetail{}, mapReadError(ctx, err)` (this covers the vault-api-unreachable and 429 failure modes: the wrapped error propagates and the route answers 500).
    - On success parse `parseFrontmatter(page.Content)` and return
      `ops.TaskDetail{Name: page.Name, Status: normalizeStatus(fields["status"]), Phase: fields["phase"], Assignee: fields["assignee"], ClaudeSessionID: fields["claude_session_id"], Vault: page.Vault, Content: page.Content, FilePath: page.Path}`.
+   - A page whose frontmatter omits one of these fields returns the empty string for that field with no error.
 
 6. Implement `normalizeStatus(status string) string` mapping the legacy `"todo"` to `"next"` and returning every other value unchanged. This is load-bearing: the approval promotion only advances a row whose read reports `next` or `backlog`, so returning the raw `todo` would silently stop an approved inbox row from leaving the todo bucket.
 
@@ -99,7 +102,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
    - AC2 (`TestShowTaskCarriesFiveFields`): a reader returning a page whose content carries `status: in_progress`, `phase: execution`, `assignee: bborbe`, `claude_session_id: 3f2a1c4e-0000-4000-8000-00000000abcd`; assert all five `TaskDetail` fields and `t.Logf` them so the output quotes the assertions.
    - AC4(a) (`TestShowTaskCacheHitMakesNoPageRequest`): a warm `vaultapi.Source` built with `vaultapi.NewSourceFromData` holding the task — the read makes **0** page calls; a read of a row absent from the source makes exactly **1** and returns `pageerr.ErrNotFound`. Log both call counts.
    - AC4(c) (`TestShowTaskReportsNotFoundWithoutDiskFallback`): a row that exists on disk (write a temp vault file) but is absent from the source, with a reader that reports not-found — the read reports `errors.Is(err, pageerr.ErrNotFound)` and makes exactly one page call (no disk fallback).
-   - Optionally add an internal `pkg/vaultapiread/frontmatter_test.go` (`package vaultapiread`) covering `parseFrontmatter` (`TestParseFrontmatter`): normal block, an unquoted datetime yielding a non-empty value, no block, and an unterminated block.
+   - Add an internal `pkg/vaultapiread/frontmatter_test.go` (`package vaultapiread`) covering `parseFrontmatter` (`TestParseFrontmatter`): normal block, an unquoted datetime yielding a non-empty value, no block, and an unterminated block.
 
 8. Before finishing, re-run `<verification>` and confirm it passes; walk AC2 and AC4 against the change and name the test that establishes each.
 </requirements>
@@ -110,6 +113,7 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 - The implementation lives in `pkg/vaultapiread` and imports neither vault-cli's storage package nor a filesystem package (`os`, `io/fs`). Its DIRECT imports must not include `github.com/bborbe/vault-cli/pkg/storage`, `os`, or `io/fs`.
 - `pageerr.ErrNotFound` stays the only not-found sentinel the route layer classifies.
 - The source cache's polling set and its 8-hour completed lookback are unchanged.
+- The vault-api client escapes page paths per segment and this read adds no new input surface or credential; do not add input parsing beyond the existing by-name lookup.
 - Follow the existing error idiom (`github.com/bborbe/errors`), never `fmt.Errorf`, never a bare `return err`.
 - Every exported identifier needs a GoDoc comment starting with its name.
 - Do NOT commit — dark-factory handles git.
@@ -117,7 +121,8 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 </constraints>
 
 <verification>
-Run `go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
-Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
-Run `go build -buildvcs=false ./pkg/vaultapiread/...` — must succeed.
+Run `GOFLAGS=-buildvcs=false go test ./pkg/vaultapiread/... -run 'ShowTask|ParseFrontmatter' -v` — must exit 0 and its output must quote the five task-field assertions and both page-call counts.
+Run `GOFLAGS=-buildvcs=false go test ./pkg/... -run Show -v` — must exit 0 and its output must quote the five task-field assertions (AC2).
+Run `imports=$(GOFLAGS=-buildvcs=false go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread) && test -z "$(printf '%s\n' "$imports" | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$')"` — must exit 0 with no output (AC4b; the direct-import list must not contain vault-cli storage, `os` or `io/fs`).
+Run `GOFLAGS=-buildvcs=false go build ./pkg/vaultapiread/...` — must succeed.
 </verification>
