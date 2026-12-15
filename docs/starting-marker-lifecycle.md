@@ -4,13 +4,14 @@
 
 `claude_session_started` is an ISO-8601 launch instant stored in a task's or
 goal's frontmatter (e.g. `2026-09-03T09:30:00+00:00`). Its meaning is "a launch
-turn is in flight". Every non-empty value is truthy, so legacy `true` markers
-(written before 2026-08-29) still render "Starting…" on the board; the cleanup
-sweep treats an unparseable marker as expired, because it cannot belong to a
-turn started after this release.
+is in flight": the board has asked claude-wrapper to spawn or resume the
+session and the spawn request has not returned yet. Every non-empty value is
+truthy, so legacy `true` markers (written before 2026-08-29) still render
+"Starting…" on the board; the cleanup sweep treats an unparseable marker as
+expired, because it cannot belong to a launch started after this release.
 
 The board uses it to decide whether a card shows "Starting…": a set marker
-means the launch turn has not returned, so the card is not resumable.
+means the launch request has not returned, so the card is not resumable.
 
 ## Concurrent writers
 
@@ -31,54 +32,46 @@ writers that matter here:
 
 ## Set and clear paths
 
-- **run_task** — sets the marker before launching the headless turn, clears it
-  on return (success or failure alike).
-- **run_goal** — sets the marker before minting the goal turn, clears it on
-  return.
+- **run_task** — sets the marker before spawning the session through
+  claude-wrapper, clears it on return (success or failure alike). The run route
+  no longer blocks through the headless turn: it returns after the wrapper
+  accepts the spawn (HTTP 201) and the opening turn message (HTTP 202).
+- **run_goal** — sets the marker before spawning the goal session through
+  claude-wrapper, clears it on return.
 - **session reset** — `DELETE /api/tasks/{id}/session` and
   `DELETE /api/goals/{id}/session` clear the marker in lockstep with
   `claude_session_id`.
 - **take-over of a Starting card** — `POST /api/tasks/{id}/take-over` and
-  `POST /api/goals/{id}/take-over` end the in-flight launch turn (a targeted
+  `POST /api/goals/{id}/take-over` end the in-flight launch (a targeted
   termination through claude-wrapper's `POST /api/1.0/terminate`, which resolves
   the card's session id from the harness registry and falls back to the one
   session registered under the card's title) and then clear the marker
   themselves. The board runs no `ps` scan and signals no pid of its own: the
   wrapper owns the registry read and the pid-identity check, and answers
   `terminated`, `already-gone` or a `refused:` token. The launch endpoint's own
-  clear runs when its subprocess returns, but that is not
-  enough for a take-over: the launch may be hung (vault-cli blocks until the turn
-  finishes, capped by its 30m `sessionTurnTimeout`), or the marker may be a
-  post-restart orphan whose `run_task` coroutine no longer exists. Clearing here
-  is what returns the card to `▶ Resume` immediately instead of leaving it inert
-  until the TTL sweep. The registry record is marked FINISHED first, so a marker
-  a later obsidian-git merge restores is suppressed by the list endpoints and
-  re-cleared by the next sweep — the same convergence a self-returning launch
-  gets. When the launch pinned a uuid the frontmatter had not caught up with,
-  take-over writes that uuid into `claude_session_id`, so the card and the
+  clear runs when its request returns, but that is not enough for a take-over:
+  the launch may be in flight against an unresponsive wrapper, or the marker may
+  be a post-restart orphan whose `run_task` coroutine no longer exists. Clearing
+  here is what returns the card to `▶ Resume` immediately instead of leaving it
+  inert until the TTL sweep. The registry record is marked FINISHED first, so a
+  marker a later obsidian-git merge restores is suppressed by the list endpoints
+  and re-cleared by the next sweep — the same convergence a self-returning
+  launch gets. When the launch pinned a uuid the frontmatter had not caught up
+  with, take-over writes that uuid into `claude_session_id`, so the card and the
   session the operator resumes agree.
 
-  **That write must be the last one to the file.** The take-over SIGTERMs the
-  launch, and `vault-cli work-on` answers a failed turn with a compensating
-  clear — it re-reads the task and deletes `claude_session_id` plus that run's
-  metrics entry ("a failed turn must not leave a resumable-looking id on disk",
-  `pkg/ops/workon.go` → `clearSessionAndMetrics`). Two writers with opposite
-  intents, and the launcher's can land after ours. When it does, the card falls
-  back to `▶ Start` and the id survives only in the modal the operator just
-  closed — observed live 2026-09-11 12:30:46, where the take-over returned 200
-  with `terminated=True` yet the file kept no id and its uncommitted diff was
-  exactly `metrics_sessions: []`.
-
-  `_bind_session_id` therefore runs **unconditionally** — the launcher clears the
-  field whether or not the frontmatter already carried the id, so "the ids
-  match" is no reason to skip (a take-over whose ids matched returned in 0.099 s
-  having written nothing, and the field was gone a second later) — and it
-  watches the field for `_BIND_POLLS * _BIND_POLL_SECONDS` (~3 s), re-writing it
-  whenever it goes missing. The window is the point: the clear lands ~1 s after
-  the SIGTERM (measured live 2026-09-11 12:54 — intact at t+0.5 s, gone at
-  t+1.0 s, and it stays gone), so a bind verified sooner reads the field as
-  intact and returns before the clobber. Exhaustion logs a WARNING rather than
-  failing the take-over (the resume command is already with the operator).
+  **That write must survive a concurrent launch's own writes.** The take-over
+  SIGTERMs the session while the launch request may still be writing the row's
+  frontmatter (`running`, the marker, or the session id). `_bind_session_id`
+  therefore runs **unconditionally** and watches the field for
+  `_BIND_POLLS * _BIND_POLL_SECONDS` (~3 s), re-writing the id whenever it goes
+  missing, so a concurrent write cannot leave the card on `▶ Start` with the id
+  only in the modal the operator just closed. Exhaustion logs a WARNING rather
+  than failing the take-over (the resume command is already with the operator).
+  The board's own work-on no longer runs the old vault-cli compensating clear: a
+  spawn goes through claude-wrapper (which returns 201 as soon as the child
+  starts), and a failure after the spawn keeps the persisted id and metrics
+  entry rather than clearing them.
 - **cleanup sweep** — the 5-minute cleanup pass clears orphaned markers two
   ways: TTL-based clearing for markers with no registry record (the
   post-restart orphan case), and registry-based re-clearing for markers the
@@ -141,13 +134,13 @@ in local `ps`.
 
 The `LaunchRegistry` is process-local and never persisted. The server is
 authoritative for "in flight": `run_task`/`run_goal` record `begin()` before
-writing the durable marker and `finish()` when the turn returns (success or
-failure alike).
+writing the durable marker and `finish()` when the spawn request returns
+(success or failure alike).
 
 - A FINISHED record suppresses the field in the API (list endpoints) and drives
   the sweep to re-clear the file.
-- An IN_FLIGHT record means the server knows the turn is still running — the
-  sweep never clears that marker, regardless of age.
+- An IN_FLIGHT record means the server knows the spawn request is still in
+  flight — the sweep never clears that marker, regardless of age.
 - The frontmatter marker remains the cross-restart durability fallback: the
   registry dies with the process, so after a restart the marker (and the TTL
   sweep) is all that is left.

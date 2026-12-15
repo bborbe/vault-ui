@@ -51,8 +51,43 @@ const ReasonNoPane = "no-pane"
 // resource, as reported by IsNotFound.
 const ReasonNotFound = "not_found"
 
-// SessionsPath is the wrapper's session list endpoint.
+// sessionsPath is the wrapper's session collection endpoint (list and spawn).
 const sessionsPath = "/api/1.0/sessions"
+
+// ErrSessionLive marks a 409 from a session spawn: the wrapper refused to
+// spawn because the session's child is still running (or is already being
+// resumed). Callers classify it with errors.Is.
+var ErrSessionLive = stderrors.New("session still running")
+
+// SessionLiveError is the spawn-conflict error: it matches ErrSessionLive via
+// errors.Is and preserves the wrapper's own message for the operator.
+type SessionLiveError struct {
+	Message string
+}
+
+// Error implements error, preferring the wrapper's message.
+func (e *SessionLiveError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return ErrSessionLive.Error()
+}
+
+// Is reports whether target is ErrSessionLive.
+func (e *SessionLiveError) Is(target error) bool { return target == ErrSessionLive }
+
+// StartSessionRequest is the subset of the wrapper's SpawnOptions the board
+// sends. The wrapper mints the session id for a fresh spawn and the optional
+// fields are omitted when empty.
+type StartSessionRequest struct {
+	Cwd      string `json:"cwd"`
+	Mode     string `json:"mode,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Vault    string `json:"vault,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Resume   string `json:"resume,omitempty"`
+	Launcher string `json:"launcher,omitempty"`
+}
 
 // terminatePath is the wrapper's targeted session termination endpoint.
 const terminatePath = "/api/1.0/terminate"
@@ -162,6 +197,15 @@ type Client interface {
 	// recorded a session id yet; the wrapper resolves the id first and uses the
 	// name only when the id is not registered.
 	Terminate(ctx context.Context, sessionID, name string) (Terminate, error)
+	// StartSession posts POST /api/1.0/sessions to spawn a fresh session (or
+	// resume one when req.Resume is set). The wrapper mints the session id for a
+	// fresh spawn and returns as soon as the child is spawned. A 409 is a
+	// *SessionLiveError matching ErrSessionLive.
+	StartSession(ctx context.Context, req StartSessionRequest) (Session, error)
+	// SendMessage posts POST /api/1.0/sessions/{id}/message, writing one turn to
+	// the child's stdin and returning without waiting for it. A 409 here means
+	// the session is running a sequence and does not match ErrSessionLive.
+	SendMessage(ctx context.Context, sessionID, text string) error
 	// Liveness reads GET /api/1.0/liveness.
 	Liveness(ctx context.Context) ([]Liveness, error)
 }
@@ -302,10 +346,41 @@ func (c *httpClient) Terminate(
 	return terminated, nil
 }
 
+// StartSession performs one POST of a session spawn (or resume).
+func (c *httpClient) StartSession(
+	ctx context.Context, req StartSessionRequest,
+) (Session, error) {
+	var session Session
+	if err := c.postConflict(ctx, sessionsPath, req, &session, ErrSessionLive); err != nil {
+		return Session{}, err
+	}
+	return session, nil
+}
+
+// sendMessageRequest is the body of POST /api/1.0/sessions/{id}/message.
+type sendMessageRequest struct {
+	Text string `json:"text"`
+}
+
+// SendMessage performs one POST writing a turn to the session's stdin.
+func (c *httpClient) SendMessage(ctx context.Context, sessionID, text string) error {
+	var answer map[string]string
+	return c.post(ctx, sessionPath(sessionID)+"/message", sendMessageRequest{Text: text}, &answer)
+}
+
 // post performs one POST with payload as the JSON body and decodes the reply
 // into out. The wrapper's fleet routes refuse a non-JSON content type, so the
 // header is set here rather than left to a caller to remember.
 func (c *httpClient) post(ctx context.Context, path string, payload any, out any) error {
+	return c.postConflict(ctx, path, payload, out, nil)
+}
+
+// postConflict is post with an optional sentinel a 409 maps onto. Only the
+// spawn route maps 409 to ErrSessionLive; /message answers 409 for a different
+// condition ("session is running a sequence").
+func (c *httpClient) postConflict(
+	ctx context.Context, path string, payload any, out any, conflictErr error,
+) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "marshal %s body", path)
@@ -316,7 +391,7 @@ func (c *httpClient) post(ctx context.Context, path string, payload any, out any
 		return errors.Wrapf(ctx, err, "build request %s", path)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	return c.decode(ctx, path, request, out)
+	return c.decode(ctx, path, request, out, conflictErr)
 }
 
 // sessionPath builds a session endpoint path with the id escaped as one
@@ -341,16 +416,19 @@ func (c *httpClient) do(ctx context.Context, method, path string, out any) error
 	if err != nil {
 		return errors.Wrapf(ctx, err, "build request %s", path)
 	}
-	return c.decode(ctx, path, request, out)
+	return c.decode(ctx, path, request, out, nil)
 }
 
 // decode sends a prepared request and decodes its JSON reply into out, mapping
-// a 404 onto a *NotFoundError and any other non-2xx onto a plain error.
+// a 404 onto a *NotFoundError and any other non-2xx onto a plain error. When
+// conflictErr is non-nil a 409 maps onto a *SessionLiveError carrying the
+// wrapper's message.
 func (c *httpClient) decode(
 	ctx context.Context,
 	path string,
 	request *http.Request,
 	out any,
+	conflictErr error,
 ) error {
 	response, err := c.client.Do(request)
 	if err != nil {
@@ -364,6 +442,9 @@ func (c *httpClient) decode(
 	if response.StatusCode == http.StatusNotFound {
 		return notFoundFromBody(body)
 	}
+	if response.StatusCode == http.StatusConflict && conflictErr != nil {
+		return &SessionLiveError{Message: conflictMessage(body, conflictErr)}
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return statusError(ctx, path, response.StatusCode, body)
 	}
@@ -371,6 +452,16 @@ func (c *httpClient) decode(
 		return errors.Wrapf(ctx, err, "parse %s response", path)
 	}
 	return nil
+}
+
+// conflictMessage returns the wrapper's error message when the body carries
+// one, else the sentinel's own text.
+func conflictMessage(body []byte, conflictErr error) string {
+	var payload errorEnvelope
+	if err := json.Unmarshal(body, &payload); err == nil && payload.Error.Message != "" {
+		return payload.Error.Message
+	}
+	return conflictErr.Error()
 }
 
 // notFoundFromBody classifies a 404 by the wrapper's message prefix. The

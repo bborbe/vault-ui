@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T20:50:00Z"
+created: "2026-12-15T20:00:00Z"
 ---
 
 # Serve the single-goal and single-topic reads from vault-api
@@ -79,7 +79,7 @@ The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this
    - `errors.Is(err, pageerr.ErrNotFound)` on the `Execute` error;
    - `clearFailure(err, "Missing")` is an `*HTTPError` with `Status == 404`;
    - `showByName(ctx, show, vaultconfig.Vault{Name: "vault"}, "Missing")` returns `found=false, nil` (and the same for `topicShow`).
-   If the test file already exists (it currently covers the goal leg only), verify the goal leg and add the missing topic leg rather than duplicating.
+   The test file currently covers the goal leg only; verify the goal leg and add the missing topic leg rather than duplicating.
 
 7. Before finishing, re-run `<verification>` and confirm it passes; walk AC3 and AC5 against the change and name the test that establishes each.
 </requirements>

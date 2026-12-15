@@ -8,8 +8,11 @@ import (
 	"context"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // goalNotFound is the Python 404 text for a missing goal on the run route.
@@ -67,15 +70,15 @@ func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.Sessio
 					"resume the session from the take-over modal",
 			)
 		}
+		if errors.Is(workErr, wrapperapi.ErrSessionLive) {
+			return api.SessionResponse{}, newHTTPError(
+				409,
+				"Claude session is still running — resume from the session modal",
+			)
+		}
 		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
 	}
 	s.deps.Launch.Finish(vault, goalID)
-	if setErr := set.GoalSet.Execute(
-		ctx, resolved.Path, goalID, "claude_session_id", result.SessionID, "", "", "",
-	); setErr != nil {
-		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
-		return api.SessionResponse{}, newHTTPErrorFrom(setErr)
-	}
 	_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "claude_session_started")
 	if result.SessionID == "" {
 		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")

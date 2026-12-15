@@ -309,7 +309,7 @@ vault-ui looks for config in this order:
 - `vault_path` - Absolute path to the Obsidian vault
 - `vault_name` - Vault name for `obsidian://` URLs
 - `tasks_folder` - Folder containing task files (e.g., `"24 Tasks"`)
-- `claude_script` - Script to run Claude sessions (default: `claude`)
+- `claude_script` - Script to run Claude sessions (default: `claude`); a script whose basename does not start with `cc-` runs the bare `claude` binary through claude-wrapper
 - `vault_cli_path` - Path to vault-cli binary (default: `vault-cli`)
 
 **The `vaults:` block is optional.** An absent or empty block serves every

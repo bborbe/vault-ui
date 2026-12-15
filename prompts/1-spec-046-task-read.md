@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-14T20:50:00Z"
+created: "2026-12-15T20:00:00Z"
 ---
 
 # Serve the single-task read from vault-api
@@ -24,8 +24,8 @@ Create the leaf package `pkg/vaultapiread` with the shared vault-api read helper
 <context>
 Read these before writing anything.
 
-- `pkg/vaultapi/client.go` — the `Client` interface, `Page(ctx, vaultName, pagePath string) (*Page, error)`, the `Page` struct (`Vault`, `Path`, `Name`, `Content` string fields, plus `Links`/`Embeds`), and `NotFoundError` (`type NotFoundError struct{ Message string }`, returned as a value, classifiable with `stderrors.As`).
-- `pkg/vaultapi/source.go` — `Source.Tasks(vaultName string) []Task` and `NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source` (the warm-test seam). The cached `Task` carries `Title`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID *string`, `Vault`.
+- `pkg/vaultapi/client.go` — the `Client` interface (`Page(ctx context.Context, vaultName string, pagePath string) (*Page, error)`), the `Page` struct (`Vault`, `Path`, `Name`, `Content` string fields, plus `Links`/`Embeds`), the cached `Task` struct (`Title`, `Status`, `Phase`, `Assignee`, `ClaudeSessionID *string`, `Vault`), and `NotFoundError` (`type NotFoundError struct{ Message string }`, returned as a value, classifiable with `stderrors.As`).
+- `pkg/vaultapi/source.go` — `Source.Tasks(vaultName string) []Task` and `NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source` (the warm-test seam).
 - `pkg/vaultapi/slug.go` — `Slugify(title string) string`.
 - `pkg/pageerr/pageerr.go` — `pageerr.ErrNotFound`, the only not-found sentinel the route layer classifies. Its `Translate` helper only recognises vault-cli's `storage.ErrNotFound`, so it must NOT be used on a `vaultapi.NotFoundError`.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-error-wrapping-guide.md` — the `bborbe/errors` wrapping idiom and sentinel-classification style.
