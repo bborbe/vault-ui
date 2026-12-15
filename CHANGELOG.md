@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.156.11
 
 - fix: **the two boot-gate hold e2e specs use separate fixture tasks, so the suite passes in any spec order.** Both specs clicked the flag button on `Sessionless Fixture Task`, and the read-path spec's landed write left that card flagged in the board's pending overlay for its TTL — the PATCH-path spec then started flagged and its click toggled the flag off. `seedFixture` now seeds `Second Hold Fixture Task` as a second unflagged execution-phase task and the PATCH-path spec drives it. Change set: `e2e/harness.go`, `e2e/write_path_test.go`, `e2e/harness_test.go`, `CHANGELOG.md`.
 - fix: **the refusal e2e spec exercises the refusal path again instead of the boot gate.** Its stub write failure answered `503 {"status":"starting"}`, vault-api's boot answer, which the queue now holds and retries until the write lands, so no refusal was raised. `e2e/harness.go` adds `armStubWriteRefusals(n)`, a separate counter the PATCH stub checks first and answers with a plain `503 {"error":"vault-api unavailable"}` — a refusal, never retried — while `armStubWriteFailures(n)` keeps the boot-gate body for the hold specs; the refusal spec arms the new knob and its comments say the write fails on its first attempt, and a browser-free harness test pins both knobs through the real writer. Change set: `e2e/harness.go`, `e2e/write_path_test.go`, `e2e/harness_test.go`, `CHANGELOG.md`.
