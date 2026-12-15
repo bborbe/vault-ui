@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.157.0
 
 - fix: **goal and topic slug lookups resolve against vault-api's goal/topic lists instead of listing the vault directory.** `vaultapi.ResolveSluggedFilename` now takes a supplied slice of page titles rather than a vault path and directory, dropping the `os.ReadDir` call; `goalStorage` gains a `*Source` (mirroring `NewTopicStorage`) and both `FindGoalByName` and `FindTopicByName` read the cached `Source.Goals`/`Source.Topics` rows to resolve a slug, so the board's server-side storage wrapper makes no vault filesystem read. Change set: `pkg/vaultapi/slug.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapi/slug_internal_test.go`, `pkg/vaultapi/storage_slug_internal_test.go`, `pkg/vaultapi/storage_topic_slug_internal_test.go`, `pkg/factory/factory.go`, `pkg/factory/adapter_internal_test.go`, `pkg/mutations/service_test.go`, `CHANGELOG.md`.
 
