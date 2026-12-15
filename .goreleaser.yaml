@@ -25,12 +25,6 @@ builds:
     ldflags:
       - -s -w
       - -X main.version={{ .Tag }}
-    # Sign the Darwin binary after its last modification and BEFORE the archive is
-    # built, so the tar.gz, checksums.txt and the cask sha256 all describe the
-    # signed bytes. The Linux targets exit 0 inside the script.
-    hooks:
-      post:
-        - cmd: 'sh scripts/sign-darwin.sh "{{ .Target }}" "{{ .Path }}" de.bborbe.vault-ui'
 
 archives:
   - id: vault-ui
@@ -90,10 +84,11 @@ homebrew_casks:
       # `brew style` flags this as Cask/InstallSteps; `brew install` does not,
       # and the tap runs no CI. Revisit if Homebrew drops the legacy block.
       postflight do
-        # The binary is signed with the self-signed `bborbe local codesign`
-        # identity but NOT notarized (no paid Apple Developer Program membership),
-        # so a quarantined copy would still be blocked as an unidentified
-        # developer. Strip the download quarantine so it runs on first launch.
+        # The binary is signed post-install by `de.bborbe.local-autosign` (the
+        # centralized local signer), not in CI, and is not notarized (no paid
+        # Apple Developer Program membership), so a quarantined copy would still
+        # be blocked as an unidentified developer. Strip the download quarantine
+        # so it runs on first launch.
         system_command "/usr/bin/xattr",
                        args: ["-dr", "com.apple.quarantine", "#{staged_path}/vault-ui"],
                        must_succeed: false,

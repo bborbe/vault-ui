@@ -29,6 +29,34 @@ func (s *service) phaseApprover(ctx context.Context) string {
 	return cfg.CurrentUser
 }
 
+// isInboxPhase reports whether an item's phase is the approval inbox.
+//
+// An absent phase is the inbox for an open item: the board renders such a card in
+// its Todo column, and it has never been approved, so the drag to Planning must
+// run the approval rather than a plain phase write. A finished row is not the
+// inbox even with no phase, because approving it would pair a terminal status with
+// a planning phase — the pair vault-cli's phase-regression check refuses.
+//
+// A literal "todo" keeps its previous behaviour for every status, so this widens
+// the inbox and never narrows it.
+//
+// It is consulted for tasks only. A goal or topic with no phase is written by the
+// plain set path — vault-cli's entity setter explicitly exempts a missing phase
+// key — and its approve operation still requires a literal todo, so widening the
+// inbox there would turn a working drag into a refused approval.
+func isInboxPhase(phase, status string) bool {
+	if phase == "todo" {
+		return true
+	}
+	return phase == "" && !isTerminalStatus(status)
+}
+
+// isTerminalStatus reports whether a page status is completed or aborted.
+func isTerminalStatus(status string) bool {
+	return status == string(domain.GoalStatusCompleted) ||
+		status == string(domain.GoalStatusAborted)
+}
+
 // phaseTarget is one kind's phase-writing operations. The per-kind fork lives
 // here and nowhere else — UpdatePhase's write body is shared by all three, the
 // same shape UpdateFlag already uses.
@@ -198,7 +226,8 @@ func (s *service) UpdatePhase(
 	}
 	write := func(ctx context.Context) error {
 		phase, status, readErr := target.read(ctx)
-		if readErr == nil && req.Phase == "planning" && phase == "todo" {
+		approves := phase == "todo" || (kind == "task" && isInboxPhase(phase, status))
+		if readErr == nil && req.Phase == "planning" && approves {
 			if approveErr := target.approve(ctx, req.Answers); approveErr != nil {
 				return approveErr
 			}
@@ -208,7 +237,7 @@ func (s *service) UpdatePhase(
 			return nil
 		}
 		if setErr := target.setPhase(ctx, req.Phase); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		newStatus := ""
 		if req.Phase == "done" {
@@ -224,7 +253,7 @@ func (s *service) UpdatePhase(
 		}
 		if newStatus != "" {
 			if setErr := target.setStatus(ctx, newStatus); setErr != nil {
-				return newHTTPError(500, setErr.Error())
+				return newHTTPErrorFrom(setErr)
 			}
 		}
 		pending := vaultapi.PendingFields{Phase: strPtr(req.Phase)}

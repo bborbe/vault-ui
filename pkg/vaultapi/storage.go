@@ -189,13 +189,15 @@ func (s *taskStorage) listTasks(
 }
 
 // NewGoalStorage returns a storage.GoalStorage whose reads go through reader and
-// whose writes go through w. goalsDir is the vault's goals directory, used to
-// resolve a slug to the page name when the caller addressed the goal by slug.
+// whose writes go through w. source supplies the goal titles a slug lookup
+// resolves against; goalsDir is the vault's goals directory, used to address the
+// page once a title is known.
 func NewGoalStorage(
-	reader PageReader, w Writer, vaultPath, goalsDir, vault string,
+	reader PageReader, source *Source, w Writer, vaultPath, goalsDir, vault string,
 ) storage.GoalStorage {
 	return &goalStorage{
 		reader:    reader,
+		source:    source,
 		writer:    w,
 		vaultPath: vaultPath,
 		goalsDir:  goalsDir,
@@ -205,6 +207,7 @@ func NewGoalStorage(
 
 type goalStorage struct {
 	reader    PageReader
+	source    *Source
 	writer    Writer
 	vaultPath string
 	goalsDir  string
@@ -247,11 +250,18 @@ func (s *goalStorage) FindGoalByName(
 	if err == nil {
 		return goalFromPage(ctx, s.vaultPath, page)
 	}
-	if resolved, ok := ResolveSluggedFilename(s.vaultPath, s.goalsDir, name); ok {
-		if bySlug, slugErr := s.reader.Page(
-			ctx, s.vault, s.goalsDir+"/"+resolved+".md",
-		); slugErr == nil {
-			return goalFromPage(ctx, s.vaultPath, bySlug)
+	if s.source != nil {
+		rows := s.source.Goals(s.vault)
+		titles := make([]string, 0, len(rows))
+		for _, row := range rows {
+			titles = append(titles, row.Title)
+		}
+		if resolved, ok := ResolveSluggedFilename(titles, name); ok {
+			if bySlug, slugErr := s.reader.Page(
+				ctx, s.vault, s.goalsDir+"/"+resolved+".md",
+			); slugErr == nil {
+				return goalFromPage(ctx, s.vaultPath, bySlug)
+			}
 		}
 	}
 	return nil, findError(ctx, err, name)
@@ -314,11 +324,18 @@ func (s *topicStorage) FindTopicByName(
 	if err == nil {
 		return topicFromPage(ctx, s.vaultPath, page)
 	}
-	if resolved, ok := ResolveSluggedFilename(s.vaultPath, s.topicsDir, name); ok {
-		if bySlug, slugErr := s.reader.Page(
-			ctx, s.vault, s.topicsDir+"/"+resolved+".md",
-		); slugErr == nil {
-			return topicFromPage(ctx, s.vaultPath, bySlug)
+	if s.source != nil {
+		rows := s.source.Topics(s.vault)
+		titles := make([]string, 0, len(rows))
+		for _, row := range rows {
+			titles = append(titles, row.Title)
+		}
+		if resolved, ok := ResolveSluggedFilename(titles, name); ok {
+			if bySlug, slugErr := s.reader.Page(
+				ctx, s.vault, s.topicsDir+"/"+resolved+".md",
+			); slugErr == nil {
+				return topicFromPage(ctx, s.vaultPath, bySlug)
+			}
 		}
 	}
 	return nil, findError(ctx, err, name)

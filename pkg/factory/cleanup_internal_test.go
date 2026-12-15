@@ -51,6 +51,8 @@ var _ = Describe("cleanup ops through vault-api", func() {
 		_, err := ops.ListTasks(context.Background())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(client.taskQry[0].Get("vault")).To(Equal("api-name"))
+		Expect(client.taskQry[0].Get("fields")).To(Equal(cleanupTaskFields))
+		Expect(client.taskQry[0].Get("fields")).To(Equal("title,status,assignee,claude_session_id"))
 	})
 
 	It("matches a row's vault case-insensitively, like the board filter", func() {

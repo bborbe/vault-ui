@@ -21,7 +21,7 @@ import Toolbar from "./components/Toolbar";
 import { addWaiting, fail, LINGER_MS, prune, settle, type SyncEntry } from "./syncLog";
 import { caughtUp, expirePending } from "./pendingWrites";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
+import { cardKey, cardTitle, isInboxPhase, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -874,7 +874,15 @@ export default function App() {
         return;
       }
       let answers: ApproveResult["answers"] = [];
-      if (phase === "planning" && (card as { phase?: string }).phase === "todo") {
+      // A card with no phase renders in Todo, so the drop is the same approval.
+      // A finished card is excluded: approving it would pair a terminal status
+      // with a planning phase, which the server refuses anyway.
+      const cardPhase = (card as { phase?: string }).phase;
+      const cardStatus = (card as { status?: string }).status;
+      // Tasks only: a goal or topic with no phase is written by the plain phase
+      // path, and its approve endpoint still requires a literal todo.
+      const inInbox = cardPhase === "todo" || (kind === "task" && isInboxPhase(cardPhase, cardStatus));
+      if (phase === "planning" && inInbox) {
         const questions = ((card as { open_questions?: { index: number; text: string }[] }).open_questions ?? []);
         const approval = await ask<ApproveResult | null>({ type: "approve", kind, questions });
         if (approval === null) return;

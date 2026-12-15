@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-13T19:55:00Z"
+created: "2026-12-14T20:50:00Z"
 ---
 
 # Serve the single-goal and single-topic reads from vault-api
@@ -30,9 +30,11 @@ Read these before writing anything.
 - `pkg/mutations/tasks.go` — `clearFailure(err error, taskID string) error` maps `pageerr.ErrNotFound` to HTTP 404 (`newHTTPError(404, ...)`) and every other error to 500.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-error-wrapping-guide.md` — the `bborbe/errors` wrapping idiom and sentinel-classification style.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-testing-guide.md` — external test packages and internal-package tests for unexported helpers.
-- vault-cli ops (`github.com/bborbe/vault-cli v0.211.0`): `pkg/ops/frontmatter_entity.go` declares `EntityShowOperation` (`Execute(ctx, vaultPath, vaultName, entityName string) (EntityShowResult, error)`) and `EntityShowResult` (`Name`, `FilePath`, `Vault` string; `Fields map[string]string`; `FieldOrder []string`; `Content string`).
+- vault-cli (`github.com/bborbe/vault-cli`, pinned in `go.mod`): `pkg/ops/frontmatter_entity.go` declares `EntityShowOperation` (`Execute(ctx, vaultPath, vaultName, entityName string) (EntityShowResult, error)`) and `EntityShowResult` (`Name`, `FilePath`, `Vault` string; `Fields map[string]string`; `FieldOrder []string`; `Content string`).
 
-IMPORTANT: the branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/entity.go` and the not-found test already exist and match these requirements, verify each one and do NOT rewrite working code; implement only what is missing or divergent.
+The branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If `pkg/vaultapiread/entity.go` and the not-found test already exist and match these requirements, verify each one and do NOT rewrite working code; implement only what is missing or divergent.
+
+The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this container. If a `go` command fails with a VCS-stamping error, prefix it with `GOFLAGS=-buildvcs=false`.
 </context>
 
 <requirements>
@@ -69,15 +71,15 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 
 5. Add `pkg/vaultapiread/entity_test.go` (external package `vaultapiread_test`) reusing the `fakeReader` double from the task-read test. Drive both `NewGoalShow` and `NewTopicShow` against a page whose content carries `claude_session_id: 3f2a1c4e-0000-4000-8000-00000000abcd` and `claude_session_started: 2026-12-12T12:00:00Z`, plus `status`, `phase`, `assignee`. Assert (AC3, `TestShowEntityCarriesFrontmatterFields`):
    - `Name` and `Vault` match the page;
-   - `Fields["claude_session_id"]` and `Fields["claude_session_started"]` are non-empty and correct (`claude_session_started` MUST be parsed out of the content — an adapter that hardcodes it empty fails);
+   - `Fields["claude_session_id"]` and `Fields["claude_session_started"]` are non-empty and correct (`claude_session_started` MUST be parsed out of the content — an adapter that hardcodes it empty fails; note the unquoted YAML datetime is rendered through `%v`, so assert non-empty and that it carries `2026-12-12` rather than a brittle exact layout);
    - `Fields["status"]` and `Fields["assignee"]` match the page.
    Log the field map with `t.Logf` so the output quotes it.
 
-6. Add `pkg/mutations/read_not_found_internal_test.go` (internal package `mutations`, `TestShowEntityMapsClientNotFound`) proving AC5 end to end. A `notFoundReader` double returns `vaultapi.NotFoundError` from `Page`. With `show := vaultapiread.NewGoalShow(notFoundReader{}, nil, "vault", "Goals")`, assert:
+6. Extend `pkg/mutations/read_not_found_internal_test.go` (internal package `mutations`, `TestShowEntityMapsClientNotFound`) to prove AC5 for BOTH goal and topic. A `notFoundReader` double returns `vaultapi.NotFoundError` from `Page`. Construct both `show := vaultapiread.NewGoalShow(notFoundReader{}, nil, "vault", "Goals")` and `topicShow := vaultapiread.NewTopicShow(notFoundReader{}, nil, "vault", "Topics")`; for each, assert:
    - `errors.Is(err, pageerr.ErrNotFound)` on the `Execute` error;
    - `clearFailure(err, "Missing")` is an `*HTTPError` with `Status == 404`;
-   - `showByName(ctx, show, vaultconfig.Vault{Name: "vault"}, "Missing")` returns `found=false, nil`.
-   If a test with this exact coverage already exists, verify it satisfies all three assertions rather than adding a duplicate.
+   - `showByName(ctx, show, vaultconfig.Vault{Name: "vault"}, "Missing")` returns `found=false, nil` (and the same for `topicShow`).
+   If the test file already exists (it currently covers the goal leg only), verify the goal leg and add the missing topic leg rather than duplicating.
 
 7. Before finishing, re-run `<verification>` and confirm it passes; walk AC3 and AC5 against the change and name the test that establishes each.
 </requirements>
@@ -86,16 +88,18 @@ IMPORTANT: the branch may already carry this change — it is recorded in `CHANG
 - The HTTP surface does not change: no route added, removed or re-shaped, and no status code changes.
 - `pkg/mutations` keeps consuming `ops.EntityShowResult`; do not change its call sites in this prompt.
 - The implementation lives in `pkg/vaultapiread` and imports neither vault-cli's storage package nor a filesystem package (`os`, `io/fs`). Its DIRECT imports must not include `github.com/bborbe/vault-cli/pkg/storage`, `os`, or `io/fs`.
-- `showByName`'s contract holds: exact-name match with the existing slug fallback, and `found=false, nil` on a missing row.
+- `showByName`'s contract holds: exact-name match with the existing slug fallback, and `found=false, nil` on a missing row; it continues to reject an empty id and any id containing a path separator.
 - `pageerr.ErrNotFound` stays the only not-found sentinel the route layer classifies.
+- Page paths sent to vault-api are escaped per segment by the existing client, so a crafted name cannot address a different page.
+- The source cache's polling set and its 8-hour completed lookback are unchanged.
 - Follow the existing error idiom (`github.com/bborbe/errors`), never `fmt.Errorf`, never a bare `return err`.
 - Every exported identifier needs a GoDoc comment starting with its name.
 - Do NOT commit — dark-factory handles git.
-- Do NOT add a `## Unreleased` CHANGELOG entry: this change is already recorded under the released `v0.153.0` section.
+- Do NOT add a `## Unreleased` CHANGELOG entry for this change: it is already recorded under the released `v0.153.0` section.
 </constraints>
 
 <verification>
-Run `go test ./pkg/vaultapiread/... -run 'ShowEntity|ParseFrontmatter' -v` — must exit 0 and its output must quote the goal and topic field maps including a non-empty `claude_session_started`.
-Run `go test ./pkg/mutations/... -run 'ShowEntityMapsClientNotFound' -v` — must exit 0.
-Run `go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$'` — must print 0 lines (a no-match grep exits 1; that is the expected result, not a failure).
+Run `GOFLAGS=-buildvcs=false go test ./pkg/vaultapiread/... -run 'ShowEntity|ParseFrontmatter' -v` — must exit 0 and its output must quote the goal and topic field maps including a non-empty `claude_session_started`.
+Run `GOFLAGS=-buildvcs=false go test ./pkg/mutations/... -run 'ShowEntityMapsClientNotFound' -v` — must exit 0.
+Run `imports=$(GOFLAGS=-buildvcs=false go list -f '{{range .Imports}}{{.}}{{"\n"}}{{end}}' ./pkg/vaultapiread) && test -z "$(printf '%s\n' "$imports" | grep -E 'github.com/bborbe/vault-cli/pkg/storage|^os$|^io/fs$')"` — must exit 0 with no output.
 </verification>

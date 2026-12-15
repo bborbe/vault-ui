@@ -30,7 +30,7 @@ func (s *service) RunTopic(ctx context.Context, vault, topicID string) (api.Sess
 	}
 	topic, found, err := s.findTopic(ctx, resolved, topicID)
 	if err != nil {
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	if !found {
 		return api.SessionResponse{}, newHTTPError(404, topicNotFound(topicID))
@@ -44,14 +44,14 @@ func (s *service) RunTopic(ctx context.Context, vault, topicID string) (api.Sess
 		ctx, resolved.Path, topicID, "running", "true", "", "", "",
 	); err != nil {
 		s.deps.Launch.Finish(vault, topicID)
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	if err := set.TopicSet.Execute(
 		ctx, resolved.Path, topicID, "claude_session_started", sessionStartedMarker(), "", "", "",
 	); err != nil {
 		_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "running")
 		s.deps.Launch.Finish(vault, topicID)
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	result, workErr := set.TopicWorkOn.Execute(
 		ctx, resolved.Path, topicID, "", resolved.Name, false, resolved.SessionProjectDir,
@@ -68,14 +68,14 @@ func (s *service) RunTopic(ctx context.Context, vault, topicID string) (api.Sess
 					"resume the session from the take-over modal",
 			)
 		}
-		return api.SessionResponse{}, newHTTPError(500, workErr.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
 	}
 	s.deps.Launch.Finish(vault, topicID)
 	if setErr := set.TopicSet.Execute(
 		ctx, resolved.Path, topicID, "claude_session_id", result.SessionID, "", "", "",
 	); setErr != nil {
 		_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "running")
-		return api.SessionResponse{}, newHTTPError(500, setErr.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(setErr)
 	}
 	_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "claude_session_started")
 	if result.SessionID == "" {
@@ -102,7 +102,7 @@ func (s *service) JumpTopic(ctx context.Context, vault, topicID string, sameOrig
 	}
 	topic, found, err := s.findTopic(ctx, resolved, topicID)
 	if err != nil {
-		return newHTTPError(500, err.Error())
+		return newHTTPErrorFrom(err)
 	}
 	if !found {
 		return newHTTPError(404, topicNotFound(topicID))
@@ -127,7 +127,7 @@ func (s *service) TakeOverTopic(
 	}
 	topic, found, err := s.findTopic(ctx, resolved, topicID)
 	if err != nil {
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	if !found {
 		return api.SessionResponse{}, newHTTPError(404, topicNotFound(topicID))
@@ -219,7 +219,7 @@ func (s *service) UpdateTopicStatus(
 		if setErr := s.opsForVault(resolved).TopicSet.Execute(
 			ctx, resolved.Path, topicID, "status", req.Status, reason, gate, "",
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
 			Status: strPtr(req.Status),
@@ -264,7 +264,7 @@ func (s *service) ExecuteTopicCommand(
 		_, runErr = set.TopicComplete.Execute(ctx, resolved.Path, topicID, resolved.Name)
 	}
 	if runErr != nil {
-		return api.TopicCommandResponse{}, newHTTPError(500, runErr.Error())
+		return api.TopicCommandResponse{}, newHTTPErrorFrom(runErr)
 	}
 	s.deps.Publisher.PublishTopicUpdated(ctx, vault, topicID)
 	return api.TopicCommandResponse{Status: "success", TopicID: topicID, Command: req.Command}, nil
@@ -303,7 +303,7 @@ func (s *service) AssignTopicToMe(
 		if setErr := s.opsForVault(resolved).TopicSet.Execute(
 			ctx, resolved.Path, topicID, "assignee", assignee, "", "", "",
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
 			Assignee: strPtr(assignee),
@@ -342,7 +342,7 @@ func (s *service) ClearTopicSession(
 		if clearErr := set.TopicClear.Execute(
 			ctx, resolved.Path, topicID, "claude_session_id",
 		); clearErr != nil {
-			return newHTTPError(500, clearErr.Error())
+			return newHTTPErrorFrom(clearErr)
 		}
 		// Best-effort, as for goals: a stale marker self-heals on the next pass.
 		_ = set.TopicClear.Execute(ctx, resolved.Path, topicID, "claude_session_started")

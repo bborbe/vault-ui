@@ -87,6 +87,32 @@ func newTestAPIHandlerWithManager(
 	)
 }
 
+// newTestAPIHandlerWithQueue is newTestAPIHandlerWithManager with an injected
+// write queue, so a spec can capture what a mutating route enqueued without a
+// live consumer applying it.
+func newTestAPIHandlerWithQueue(
+	loader config.Loader,
+	configPath string,
+	manager websocket.ConnectionManager,
+	hub *events.Hub,
+	source *vaultapi.Source,
+	writeQueue queue.Queue,
+) http.Handler {
+	readiness := vaultui.NewReadiness()
+	readiness.SetReady()
+	return factory.CreateAPIHandler(
+		loader, configPath, stubWrapperClient{}, factory.CreatePaneResolver(stubWrapperClient{}),
+		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
+		hub,
+		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
+		writeQueue,
+		source,
+		nil,
+		nil,
+		testDist(),
+	)
+}
+
 // pageOnlyClient serves vault-api Page reads from the fixture vault's files.
 // The op set only calls Page; every other Client method is left to the embedded
 // nil interface, which is never reached.
@@ -393,11 +419,13 @@ func (r *lineRecorder) dataAfter(event string) string {
 }
 
 var _ = Describe("vault-cli pin", func() {
-	It("requires v0.211.0 and never replaces it", func() {
+	// The literal tracks the pin: bumping vault-cli is a deliberate act, so this
+	// test is where the bump is acknowledged rather than discovered in production.
+	It("requires v0.216.1 and never replaces it", func() {
 		content, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 		Expect(err).NotTo(HaveOccurred())
 		text := string(content)
-		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.211.0"))
+		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.216.1"))
 		for _, line := range strings.Split(text, "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "replace") {

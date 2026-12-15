@@ -276,7 +276,7 @@ func opsFactory(
 			reader, nil, writer, vault.Path, vault.TasksFolder, vault.VaultName,
 		)
 		goalStore := vaultapi.NewGoalStorage(
-			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
+			reader, nil, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
 			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
@@ -330,7 +330,7 @@ func opsFactoryWithStarter(
 			reader, nil, writer, vault.Path, vault.TasksFolder, vault.VaultName,
 		)
 		goalStore := vaultapi.NewGoalStorage(
-			reader, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
+			reader, nil, writer, vault.Path, vault.GoalsFolder, vault.VaultName,
 		)
 		topicStore := vaultapi.NewTopicStorage(
 			reader, nil, writer, vault.Path, vault.TopicsFolder, vault.VaultName,
@@ -1985,6 +1985,39 @@ var _ = Describe("UpdateTaskPhase todo-to-planning", func() {
 		Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(0))
 	})
 
+	// A card with no phase renders in Todo, so the drag to Planning is the same
+	// approval. Routing it to the plain phase write instead is what produced
+	// `409 invalid_transition "" -> "planning"` on the board.
+	It("approves a task that carries no phase key", func() {
+		h.writeTodoTask("Inbox", "status: next\nassignee: alice")
+
+		result, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Phase).To(Equal("planning"))
+		h.drain()
+
+		content := h.readTask("Inbox")
+		Expect(content).To(ContainSubstring("phase: planning"))
+		Expect(content).To(ContainSubstring("status: next"))
+		Expect(content).To(ContainSubstring("approved_by: operator"))
+	})
+
+	// The other half of the widened inbox: a finished card is never approved.
+	It("does not approve a finished task that carries no phase key", func() {
+		h.writeTodoTask("Inbox", "status: completed\nassignee: alice")
+
+		_, err := h.service.UpdatePhase(
+			ctx, "task", "personal", "Inbox", api.UpdatePhaseRequest{Phase: "planning"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		h.drain()
+
+		content := h.readTask("Inbox")
+		Expect(content).NotTo(ContainSubstring("approved_by"))
+	})
+
 	It("promotes a legacy todo row to next on approval", func() {
 		// The promotion spec 035 pins: an approved inbox row must stay in the
 		// manager sweep's ready-to-start bucket.
@@ -2558,6 +2591,26 @@ var _ = Describe("UpdatePhase for goals and topics", func() {
 		content := h.readGoal(goalOneID)
 		Expect(content).To(ContainSubstring("phase: execution"))
 		Expect(content).To(ContainSubstring("status: hold"))
+	})
+
+	// The widened inbox is task-only. A goal with no phase is written by the plain
+	// set path — vault-cli's entity setter exempts a missing phase key — and its
+	// approve operation still requires a literal todo, so routing it to approve
+	// would turn a working drag into a refused approval.
+	It("writes a phase-less goal's phase instead of approving it", func() {
+		writeFile(filepath.Join(h.dir, "23 Goals", goalOneID+".md"),
+			"---\nstatus: next\n---\n\n# Goal One\n")
+
+		result, err := h.service.UpdatePhase(
+			ctx, "goal", "personal", goalOneID, api.UpdatePhaseRequest{Phase: "planning"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Phase).To(Equal("planning"))
+		h.drain()
+
+		content := h.readGoal(goalOneID)
+		Expect(content).To(ContainSubstring("phase: planning"))
+		Expect(content).NotTo(ContainSubstring("approved_by"))
 	})
 
 	It("approves a todo goal instead of writing the phase by hand", func() {

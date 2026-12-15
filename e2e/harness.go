@@ -290,7 +290,7 @@ func stubItemFor(dir, name string) stubItem {
 	return stubItem{
 		ID:        title,
 		Title:     title,
-		Path:      filepath.Join(stubRoot, dir, name),
+		Path:      filepath.ToSlash(filepath.Join(dir, name)),
 		Status:    front["status"],
 		Phase:     front["phase"],
 		Assignee:  front["assignee"],
@@ -312,6 +312,23 @@ func stubItemFor(dir, name string) stubItem {
 func stubHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
+		// vault-api rejects any `fields` name that is not on its TaskItem, so the
+		// stub validates against the full field list too: a misspelled projection
+		// must fail the suite, not silently pass against the reduced stubItem.
+		if query, ok := r.URL.Query()["fields"]; ok {
+			if len(query) == 0 || query[0] == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				writeStubJSON(w, `{"error":"invalid_filter"}`)
+				return
+			}
+			for _, name := range strings.Split(query[0], ",") {
+				if !stubTaskItemFieldSet[name] {
+					w.WriteHeader(http.StatusBadRequest)
+					writeStubJSON(w, `{"error":"unknown_field"}`)
+					return
+				}
+			}
+		}
 		// Honour the status union the filtered poll sends; an absent `status`
 		// returns the whole list, so waitStub's unfiltered probe still passes.
 		writeStubJSON(w, stubList("25 Tasks", r.URL.Query()["status"]))
@@ -357,12 +374,26 @@ func stubHandler() http.Handler {
 		stubPage(w, r)
 	})
 	// The write endpoint the board's queue calls. It answers 200 so a queued
-	// write can land, and 503 while a spec has armed failures — a 503 is
-	// transient, so the queue retries it, which is what the retry and
-	// write_failed specs need. A 4xx would be definitive and never retried.
+	// write can land. Two 503 knobs sit in front of that: armed refusals answer
+	// a plain 503 ({"error":"vault-api unavailable"}), which the queue treats as
+	// a refusal and never retries; armed boot-gate failures answer vault-api's
+	// boot answer ({"status":"starting"}), which the queue holds and retries
+	// until it lands. A 4xx would be definitive too, but the refusal spec
+	// asserts on the 503 code, so the plain refusal keeps it.
 	mux.HandleFunc("/api/v1/tasks/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPatch {
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		stubWriteRefusalsMu.Lock()
+		refusals := stubWriteRefusals
+		if refusals > 0 {
+			stubWriteRefusals--
+		}
+		stubWriteRefusalsMu.Unlock()
+		if refusals > 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			writeStubJSON(w, `{"error":"vault-api unavailable"}`)
 			return
 		}
 		stubWriteFailsMu.Lock()
@@ -387,13 +418,59 @@ var stubWriteFailsMu sync.Mutex
 
 var stubWriteFails int
 
-// armStubWriteFailures makes the next n write requests answer 503, so a spec can
-// exhaust the queue's retry budget on demand instead of waiting for a loaded
-// machine.
+// armStubWriteFailures makes the next n write requests answer vault-api's boot
+// gate — 503 {"status":"starting"} — so the hold specs can exercise the hold
+// and re-apply path on demand. The queue holds and retries this answer until it
+// lands.
 func armStubWriteFailures(n int) {
 	stubWriteFailsMu.Lock()
 	defer stubWriteFailsMu.Unlock()
 	stubWriteFails = n
+}
+
+// stubWriteRefusalsMu guards stubWriteRefusals, the number of upcoming write
+// requests the stub answers with a plain 503 refusal. A spec arms it before a
+// write and disarms it after.
+var stubWriteRefusalsMu sync.Mutex
+
+var stubWriteRefusals int
+
+// armStubWriteRefusals makes the next n write requests answer a plain 503
+// ({"error":"vault-api unavailable"}) — not vault-api's boot gate — so a spec
+// can exercise the refusal path on demand. A non-starting 503 is a refusal: the
+// queue does not retry it, so the write fails on its first attempt.
+func armStubWriteRefusals(n int) {
+	stubWriteRefusalsMu.Lock()
+	defer stubWriteRefusalsMu.Unlock()
+	stubWriteRefusals = n
+}
+
+// stubPageReadFailsMu guards stubPageReadFails, the number of upcoming page-read
+// requests the stub answers 503, and stubPageReadFailsConsumed, how many armed
+// failures the stub actually served since the last arm call.
+var stubPageReadFailsMu sync.Mutex
+
+var stubPageReadFails int
+
+var stubPageReadFailsConsumed int
+
+// armStubPageReadFailures makes the next n page-read requests (GET
+// /api/v1/pages/..., not the /backlinks suffix route) answer 503 with vault-api's
+// boot answer, so a spec can exercise the read-path starting classification on
+// demand. It resets the consumed counter.
+func armStubPageReadFailures(n int) {
+	stubPageReadFailsMu.Lock()
+	defer stubPageReadFailsMu.Unlock()
+	stubPageReadFails = n
+	stubPageReadFailsConsumed = 0
+}
+
+// stubPageReadFailuresConsumed reports how many armed page-read failures the stub
+// served since the last armStubPageReadFailures call.
+func stubPageReadFailuresConsumed() int {
+	stubPageReadFailsMu.Lock()
+	defer stubPageReadFailsMu.Unlock()
+	return stubPageReadFailsConsumed
 }
 
 // stubWikilinkPattern matches a [[target]] or [[target|alias]] wikilink.
@@ -405,6 +482,18 @@ var stubEmbedPattern = regexp.MustCompile(`(?m)^\s*!\[\[([^\]|#]+)(?:[|#][^\]]*)
 // stubPage answers GET /api/v1/pages/{path} from the fixture vault, computing
 // the link and embed maps the renderer needs.
 func stubPage(w http.ResponseWriter, r *http.Request) {
+	stubPageReadFailsMu.Lock()
+	remaining := stubPageReadFails
+	if remaining > 0 {
+		stubPageReadFails--
+		stubPageReadFailsConsumed++
+	}
+	stubPageReadFailsMu.Unlock()
+	if remaining > 0 {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		writeStubJSON(w, `{"status":"starting"}`)
+		return
+	}
 	rel := strings.TrimPrefix(r.URL.Path, "/api/v1/pages/")
 	raw, err := os.ReadFile(filepath.Join(stubRoot, filepath.FromSlash(rel)))
 	if err != nil {
@@ -514,6 +603,26 @@ func mustStubJSON(v any) string {
 	}
 	return string(body)
 }
+
+// stubTaskItemFields is vault-api's full TaskItem JSON field list, matching
+// pkg/model.go in vault-api. The stub's reduced stubItem models only 10 fields,
+// so `fields=` validation must use this set to accept the 25-name poll
+// projection and the 4-name cleanup projection and reject a misspelled name.
+var stubTaskItemFields = []string{
+	"id", "title", "path", "status", "phase", "task_type", "stage", "assignee",
+	"goals", "cluster", "flag", "vault", "updated_at", "blocked_by",
+	"claude_session_id", "due_date", "planned_date", "defer_date",
+	"completed_date", "priority", "jira", "mode", "role", "open_questions",
+	"stopped", "stop_date", "flag_set_by", "flag_set_at",
+}
+
+var stubTaskItemFieldSet = func() map[string]bool {
+	set := make(map[string]bool, len(stubTaskItemFields))
+	for _, name := range stubTaskItemFields {
+		set[name] = true
+	}
+	return set
+}()
 
 // stubItem is one fixture page rendered as a vault-api list item. Only the
 // fields the board reads are filled.
@@ -811,6 +920,7 @@ func seedFixture(ctx context.Context, root string) error {
 	}
 	files := map[string]string{
 		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"): taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Second Hold Fixture Task.md"): taskBody("Second Hold Fixture Task", "in_progress", "execution", ""),
 		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):  roleTaskBody("Human Role Fixture Task", "human"),
 		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):  roleTaskBody("Agent Role Fixture Task", "agent"),
 		filepath.Join("25 Tasks", "Held Fixture Task.md"):        taskBody("Held Fixture Task", "hold", "todo", ""),

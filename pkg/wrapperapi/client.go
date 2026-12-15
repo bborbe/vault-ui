@@ -143,11 +143,13 @@ type Client interface {
 	Sessions(ctx context.Context) ([]Session, error)
 	// Session reads GET /api/1.0/sessions/{id}.
 	Session(ctx context.Context, sessionID string) (Session, error)
-	// ActivityBatch reads GET /api/1.0/activity for MANY sessions in one
+	// ActivityBatch posts POST /api/1.0/activity for MANY sessions in one
 	// request, replacing the per-session route that cost one round trip each.
-	// The answer is keyed by the requested session id; an id the wrapper
-	// answered with a null last_activity, or did not answer at all, is absent
-	// from the map — an absence is "no activity", never an error.
+	// The ids travel in the JSON body, so a board's whole session set fits in
+	// one request where the GET form's URL would exceed the handler's 500-id
+	// ceiling. The answer is keyed by the requested session id; an id the
+	// wrapper answered with a null last_activity, or did not answer at all, is
+	// absent from the map — an absence is "no activity", never an error.
 	ActivityBatch(ctx context.Context, sessionIDs []string) (map[string]string, error)
 	// Pane reads GET /api/1.0/sessions/{id}/pane. A session with no pane yields
 	// a *NotFoundError whose Code is ReasonNoPane.
@@ -210,12 +212,17 @@ func (c *httpClient) Session(ctx context.Context, sessionID string) (Session, er
 	return session, nil
 }
 
-// activityBatchPath is the collection activity route. It takes the ids as
-// repeated `session=` parameters rather than a path segment, so one request
-// answers the whole set.
+// activityBatchPath is the collection activity route. The ids travel in the
+// JSON body of a POST, so one request answers a board's whole session set; the
+// GET form's ids ride in the URL and the handler caps it at 500.
 const activityBatchPath = "/api/1.0/activity"
 
-// activityBatchResponse is the body of GET /api/1.0/activity.
+// activityBatchRequest is the body of POST /api/1.0/activity.
+type activityBatchRequest struct {
+	Sessions []string `json:"sessions"`
+}
+
+// activityBatchResponse is the body of POST /api/1.0/activity.
 type activityBatchResponse struct {
 	Activities []struct {
 		SessionID    string  `json:"session_id"`
@@ -223,7 +230,7 @@ type activityBatchResponse struct {
 	} `json:"activities"`
 }
 
-// ActivityBatch performs one GET of many sessions' activity.
+// ActivityBatch performs one POST of many sessions' activity.
 //
 // An empty id list is answered without a request: there is nothing to ask, and
 // the wrapper refuses a request naming no session.
@@ -235,13 +242,10 @@ func (c *httpClient) ActivityBatch(
 	if len(sessionIDs) == 0 {
 		return answer, nil
 	}
-	query := url.Values{}
-	for _, id := range sessionIDs {
-		query.Add("session", id)
-	}
 	var body activityBatchResponse
-	path := activityBatchPath + "?" + query.Encode()
-	if err := c.do(ctx, http.MethodGet, path, &body); err != nil {
+	if err := c.post(
+		ctx, activityBatchPath, activityBatchRequest{Sessions: sessionIDs}, &body,
+	); err != nil {
 		return nil, err
 	}
 	for _, row := range body.Activities {

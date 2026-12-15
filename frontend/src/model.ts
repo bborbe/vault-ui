@@ -73,6 +73,17 @@ export function columnFor(kind: CardKind, phase?: string | null): string {
   return fallback;
 }
 
+// isInboxPhase is the one predicate for "this card's drop to Planning is an
+// approval". A card with no phase renders in Todo and has never been approved, so
+// its drop must run the approval too — the plain phase write is refused by the
+// server with `409 invalid_transition "" -> "planning"`. A finished card is not in
+// the inbox even with no phase, because approving it would pair a terminal status
+// with a planning phase.
+export function isInboxPhase(phase?: string | null, status?: string | null): boolean {
+  if (phase === "todo") return true;
+  return !phase && !isTerminal(status);
+}
+
 // isTerminal is the one predicate for "this work is finished". A terminal card
 // offers no session control at all.
 export function isTerminal(status?: string | null): boolean {

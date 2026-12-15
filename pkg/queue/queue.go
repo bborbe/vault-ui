@@ -33,6 +33,8 @@ import (
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
 	"github.com/golang/glog"
+
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // Write is one queued vault write.
@@ -50,6 +52,12 @@ type Write struct {
 	// predicate means never retry, which is the safe default for a caller that
 	// has not thought about idempotence.
 	Retryable func(error) bool
+	// Ready reports whether vault-api is ready to apply the write. When an
+	// Apply fails with vault-api's boot gate, the queue polls Ready until it
+	// reports true (bounded by writeHoldMax), then re-applies once. A nil value
+	// disables the hold, which is the safe default for a caller that has not
+	// wired one.
+	Ready func(ctx context.Context) (bool, error)
 	// Failed runs once, after the last attempt has failed. It is where the
 	// caller reports the refusal: a write that is retried must not announce a
 	// failure for an attempt a retry superseded, so the per-attempt path stays
@@ -63,18 +71,33 @@ const (
 	// attempt included.
 	writeAttempts = 3
 	// writeBackoffBase is multiplied by the attempt number, so the waits are
-	// 1 s and 2 s — long enough for a momentarily slow vault-api to recover,
-	// short enough that a write still lands inside SC3's 30 s window.
+	// 1 s and 2 s — long enough for a momentarily slow vault-api to recover.
+	// A held boot answer waits under writeHoldMax instead and does not spend
+	// these attempts.
 	writeBackoffBase = time.Second
+	// writeHoldInterval is how often a held write polls vault-api's readiness.
+	writeHoldInterval = 2 * time.Second
+	// writeHoldMax bounds how long one write is held waiting for vault-api's
+	// cold start to finish. The duration is unmeasured — vault task
+	// 5E7B367C-9BD9-4194-BE04-D34C4ECF4871 asserts ~8 minutes with no logged
+	// start→ready read and pins a 12-minute stub window for its verification —
+	// so the bound sits above both deliberately. A held write blocks that
+	// vault's entire FIFO for its duration, so a shorter bound would fail the
+	// very boot it exists to survive.
+	writeHoldMax = 15 * time.Minute
 )
 
 // IsTransient reports whether a failed apply is worth another attempt: the
-// vault was not reached, or its answer never arrived. A refusal is not
-// transient — vault-api answered, and repeating the same request cannot change
-// its decision — so an HTTP refusal is never retried.
+// vault was not reached, its answer never arrived, or it answered with its boot
+// gate (a 503 {"status":"starting"}) that a later attempt can pass. A refusal
+// is not transient — vault-api answered, and repeating the same request cannot
+// change its decision — so an HTTP refusal is never retried.
 func IsTransient(err error) bool {
 	if err == nil {
 		return false
+	}
+	if isStarting(err) {
+		return true
 	}
 	if stderrors.Is(err, context.DeadlineExceeded) {
 		return true
@@ -94,6 +117,23 @@ func IsTransient(err error) bool {
 
 // ErrClosed is returned (wrapped) by Enqueue once Consume has returned.
 var ErrClosed = stderrors.New("write queue closed")
+
+// ErrStartingTimeout is returned (wrapped) by a held write when vault-api did
+// not report ready before writeHoldMax elapsed. It is distinct from a context
+// cancellation: a shutdown must never be reported as a boot timeout.
+var ErrStartingTimeout = stderrors.New("vault-api did not become ready")
+
+// isStarting reports whether err is vault-api's boot gate rather than a
+// refusal, so a write can be held instead of failed. The gate can arrive on
+// either path: the write's own answer carries WriteError.Starting, while the
+// read a mutation performs first (find task) carries StatusError.Starting.
+func isStarting(err error) bool {
+	if vaultapi.IsStarting(err) {
+		return true
+	}
+	var writeErr vaultapi.WriteError
+	return stderrors.As(err, &writeErr) && writeErr.Starting
+}
 
 //counterfeiter:generate -o ./mocks/queue-queue.go --fake-name Queue . Queue
 
@@ -276,6 +316,9 @@ func (q *queue) drain(ctx context.Context, vault string) {
 // because the alternative — the behaviour this replaced — was to drop the
 // operator's write after a single 5 s overshoot while the request had already
 // been answered 202. A refusal is never retried: the answer would be identical.
+// The one failure that is neither is vault-api's boot gate: a write that meets
+// it waits for vault-api to report ready (bounded by writeHoldMax) instead of
+// spending its attempts on a service that cannot answer yet.
 func (q *queue) applyOne(ctx context.Context, vault string, write Write) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -283,6 +326,17 @@ func (q *queue) applyOne(ctx context.Context, vault string, write Write) {
 		}
 	}()
 	err := write.Apply(ctx)
+	if err != nil && isStarting(err) && write.Ready != nil {
+		glog.V(2).Infof(
+			"write queue vault=%s item=%s waiting for vault-api to become ready",
+			vault, write.ItemID,
+		)
+		if holdErr := holdUntilReady(ctx, write.Ready, writeHoldMax); holdErr != nil {
+			err = holdErr
+		} else {
+			err = write.Apply(ctx)
+		}
+	}
 	for attempt := 1; shouldRetry(write, err, attempt) && ctx.Err() == nil; attempt++ {
 		glog.Warningf(
 			"write queue vault=%s item=%s retrying (attempt %d of %d): %v",
@@ -307,6 +361,44 @@ func shouldRetry(write Write, err error, attempt int) bool {
 		return false
 	}
 	return write.Retryable(err)
+}
+
+// holdUntilReady polls ready until it reports true, returning nil, or until
+// max elapses, returning a wrapped ErrStartingTimeout. Each poll sleep is
+// clamped to the time left, so a short bound expires promptly instead of
+// overshooting by a whole interval. A non-nil error from ready means "not ready
+// yet" — vault-api's readiness read may itself fail while it boots — so it is
+// ignored and polling continues until the bound; this helper never fails fast
+// on a poll error. A cancelled ctx returns the wrapped ctx.Err(), never
+// ErrStartingTimeout, so a shutdown is not reported as a boot timeout.
+func holdUntilReady(
+	ctx context.Context,
+	ready func(context.Context) (bool, error),
+	max time.Duration,
+) error {
+	deadline := time.Now().Add(max)
+	for {
+		select {
+		case <-ctx.Done():
+			return errors.Wrap(ctx, ctx.Err(), "hold write until vault-api ready")
+		default:
+		}
+		ok, err := ready(ctx)
+		if err == nil && ok {
+			return nil
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return errors.Wrap(ctx, ErrStartingTimeout, "hold write until vault-api ready")
+		}
+		wait := writeHoldInterval
+		if wait > remaining {
+			wait = remaining
+		}
+		if !sleepCtx(ctx, wait) {
+			return errors.Wrap(ctx, ctx.Err(), "hold write until vault-api ready")
+		}
+	}
 }
 
 // sleepCtx waits d and reports false when ctx was cancelled first.

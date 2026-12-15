@@ -79,6 +79,7 @@ var _ = Describe("Source filtered poll request set", func() {
 		_, err := time.Parse(time.RFC3339, client.queries[1].Get("updated_since"))
 		Expect(err).NotTo(HaveOccurred())
 		for _, query := range client.queries {
+			Expect(query.Get("fields")).To(Equal(pollTaskFields))
 			Expect(query).NotTo(BeEmpty(), "no unfiltered task query")
 		}
 	})

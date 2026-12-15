@@ -18,7 +18,7 @@ import (
 func (s *service) ReloadConfig(ctx context.Context) (api.ConfigReloadResponse, error) {
 	cfg, err := s.deps.Config.Load(ctx)
 	if err != nil {
-		return api.ConfigReloadResponse{}, newHTTPError(500, err.Error())
+		return api.ConfigReloadResponse{}, newHTTPErrorFrom(err)
 	}
 	vaults := make([]string, 0, len(cfg.Vaults))
 	for _, vault := range cfg.Vaults {

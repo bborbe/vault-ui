@@ -43,6 +43,24 @@ var _ = Describe("Client task list reads", func() {
 		Expect(parsed).To(Equal(time.Date(2026, time.December, 2, 4, 0, 0, 0, time.UTC)))
 	})
 
+	It("forwards a fields query parameter verbatim to the server", func() {
+		var got url.Values
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.URL.Query()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}))
+		defer server.Close()
+
+		const fields = "title,status,assignee,claude_session_id"
+		_, err := New(Config{BaseURL: server.URL}).ListTaskEnvelope(
+			context.Background(),
+			url.Values{"fields": {fields}},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Get("fields")).To(Equal(fields))
+	})
+
 	It("refuses a redirect to a different host", func() {
 		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"items":[]}`))

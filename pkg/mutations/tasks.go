@@ -33,7 +33,7 @@ func clearFailure(err error, taskID string) error {
 	if errors.Is(err, pageerr.ErrNotFound) {
 		return newHTTPError(404, taskNotFound(taskID))
 	}
-	return newHTTPError(500, err.Error())
+	return newHTTPErrorFrom(err)
 }
 
 // taskNotFound is the Python FileNotFoundError text for a missing task.
@@ -89,7 +89,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 	if launcherErr != nil {
 		return api.SessionResponse{}, launcherErr
 	}
-	if task.Phase == "todo" {
+	if isInboxPhase(task.Phase, task.Status) {
 		if approveErr := approveAndQueue(ctx, resolved, set, taskID, cfg.CurrentUser); approveErr != nil {
 			return api.SessionResponse{}, approveErr
 		}
@@ -105,14 +105,14 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
 	); err != nil {
 		s.deps.Launch.Finish(vault, taskID)
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	if err := set.SetField.Execute(
 		ctx, resolved.Path, taskID, "claude_session_started", sessionStartedMarker(), "", "", "", false,
 	); err != nil {
 		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
 		s.deps.Launch.Finish(vault, taskID)
-		return api.SessionResponse{}, newHTTPError(500, err.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(err)
 	}
 	result, workErr := set.WorkOn.Execute(
 		ctx, resolved.Path, taskID, "", resolved.Name, false, resolved.SessionProjectDir,
@@ -129,7 +129,7 @@ func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.Sessio
 					"resume the session from the take-over modal",
 			)
 		}
-		return api.SessionResponse{}, newHTTPError(500, workErr.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
 	}
 	s.deps.Launch.Finish(vault, taskID)
 	_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
@@ -447,7 +447,7 @@ func (s *service) ExecuteTaskCommand(
 		cliVault(resolved),
 	)
 	if workErr != nil {
-		return api.SessionResponse{}, newHTTPError(500, workErr.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
 	}
 	if result.SessionID == "" {
 		return api.SessionResponse{}, newHTTPError(
@@ -495,7 +495,7 @@ func (s *service) taskFastPath(
 		)
 	}
 	if runErr != nil {
-		return api.SessionResponse{}, newHTTPError(500, runErr.Error())
+		return api.SessionResponse{}, newHTTPErrorFrom(runErr)
 	}
 	// Mark before publishing so a client reacting to the frame never re-fetches
 	// stale data; the deferred mark still covers error returns after a partial
@@ -560,7 +560,7 @@ func (s *service) AssignTaskToMe(
 		if setErr := s.opsForVault(resolved).SetField.Execute(
 			ctx, resolved.Path, taskID, "assignee", assignee, "", "", "", false,
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
 			Assignee: strPtr(assignee),
@@ -610,13 +610,13 @@ func approveAndQueue(
 	if _, approveErr := set.Approve.Execute(
 		ctx, resolved.Path, taskID, resolved.Name, "operator", "", currentUser,
 	); approveErr != nil {
-		return newHTTPError(500, approveErr.Error())
+		return newHTTPErrorFrom(approveErr)
 	}
 	if status == "next" || status == "backlog" {
 		if setErr := set.SetField.Execute(
 			ctx, resolved.Path, taskID, "status", "next", "", "", "", false,
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 	}
 	return nil
@@ -647,13 +647,13 @@ func (s *service) approveTask(
 ) error {
 	cfg, err := s.deps.Config.Load(ctx)
 	if err != nil {
-		return newHTTPError(500, err.Error())
+		return newHTTPErrorFrom(err)
 	}
 	if len(answers) > 0 {
 		if _, answerErr := set.Answer.Execute(
 			ctx, resolved.Path, taskID, resolved.Name, answers,
 		); answerErr != nil {
-			return newHTTPError(500, answerErr.Error())
+			return newHTTPErrorFrom(answerErr)
 		}
 	}
 	if approveErr := approveAndQueue(ctx, resolved, set, taskID, cfg.CurrentUser); approveErr != nil {
@@ -703,7 +703,7 @@ func (s *service) approveOwnerGuard(
 	if showErr != nil {
 		return nil
 	}
-	if len(answers) > 0 && task.Phase != "todo" {
+	if len(answers) > 0 && !isInboxPhase(task.Phase, task.Status) {
 		return newHTTPError(
 			400,
 			"answers can only be recorded by the todo → planning approval; task "+
@@ -773,7 +773,7 @@ func (s *service) UpdateFlag(
 			if setErr := target.ops.SetField.Execute(
 				ctx, resolved.Path, itemID, "flag", "true", "", "",
 			); setErr != nil {
-				return newHTTPError(500, setErr.Error())
+				return newHTTPErrorFrom(setErr)
 			}
 			s.recordPending(resolved, kind, itemID, vaultapi.PendingFields{Flag: boolPtr(true)})
 			return nil
@@ -781,7 +781,7 @@ func (s *service) UpdateFlag(
 		if clearErr := target.ops.ClearField.Execute(
 			ctx, resolved.Path, itemID, "flag",
 		); clearErr != nil {
-			return newHTTPError(500, clearErr.Error())
+			return newHTTPErrorFrom(clearErr)
 		}
 		s.recordPending(resolved, kind, itemID, vaultapi.PendingFields{Flag: boolPtr(false)})
 		return nil
@@ -821,7 +821,7 @@ func (s *service) UpdateTaskStatus(
 		if setErr := s.opsForVault(resolved).SetField.Execute(
 			ctx, resolved.Path, taskID, "status", req.Status, reason, gate, "", false,
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
 			Status: strPtr(req.Status),
@@ -919,7 +919,7 @@ func (s *service) SetTaskSession(
 		ctx, resolved.Path, resolved.Name, taskID,
 	)
 	if showErr != nil {
-		return api.SessionSetResponse{}, newHTTPError(500, showErr.Error())
+		return api.SessionSetResponse{}, newHTTPErrorFrom(showErr)
 	}
 	if conflict := sessionConflict(taskID, task.ClaudeSessionID, storedValue); conflict != nil {
 		return api.SessionSetResponse{}, conflict
@@ -927,13 +927,13 @@ func (s *service) SetTaskSession(
 	write := func(ctx context.Context) error {
 		release, lockErr := s.deps.Locks.Lock(ctx, resolved.Name, taskID)
 		if lockErr != nil {
-			return newHTTPError(500, lockErr.Error())
+			return newHTTPErrorFrom(lockErr)
 		}
 		defer release()
 		set := s.opsForVault(resolved)
 		current, readErr := set.Show.Execute(ctx, resolved.Path, resolved.Name, taskID)
 		if readErr != nil {
-			return newHTTPError(500, readErr.Error())
+			return newHTTPErrorFrom(readErr)
 		}
 		if conflict := sessionConflict(taskID, current.ClaudeSessionID, storedValue); conflict != nil {
 			return conflict
@@ -941,7 +941,7 @@ func (s *service) SetTaskSession(
 		if setErr := set.SetField.Execute(
 			ctx, resolved.Path, taskID, "claude_session_id", storedValue, "", "", "", false,
 		); setErr != nil {
-			return newHTTPError(500, setErr.Error())
+			return newHTTPErrorFrom(setErr)
 		}
 		s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
 			ClaudeSessionID: strPtr(storedValue),

@@ -47,13 +47,27 @@ import (
 type HTTPError struct {
 	Status int
 	Detail string
+	cause  error
 }
 
 func (e *HTTPError) Error() string { return e.Detail }
 
+// Unwrap exposes the underlying cause so errors.As can still find it after the
+// error is flattened into an HTTP response.
+func (e *HTTPError) Unwrap() error { return e.cause }
+
 // newHTTPError builds an HTTPError.
 func newHTTPError(status int, detail string) *HTTPError {
 	return &HTTPError{Status: status, Detail: detail}
+}
+
+// newHTTPErrorFrom builds a 500 HTTPError that keeps err reachable as its
+// cause.
+func newHTTPErrorFrom(err error) *HTTPError {
+	if err == nil {
+		return nil
+	}
+	return &HTTPError{Status: 500, Detail: err.Error(), cause: err}
 }
 
 // EventPublisher announces a board mutation so the WebSocket layer can push a
@@ -129,6 +143,10 @@ type Deps struct {
 	// name through it; a name no live session carries, or an unanswered read, is
 	// stored verbatim. A nil value disables the lookup.
 	LiveNames func(ctx context.Context) (map[string]string, bool)
+	// Readiness reports whether vault-api is ready. When set, a queued write
+	// that meets vault-api's boot gate is held until it reports ready instead of
+	// failing. A nil value leaves the hold disabled.
+	Readiness vaultapi.ReadinessClient
 }
 
 // Service is the mutating board service.
@@ -195,7 +213,9 @@ func New(deps Deps) Service {
 // panicking) write publishes a write_failed frame and runs none of onSuccess.
 //
 // A write that fails after a partial file change is picked up by the file
-// watcher, which refreshes the page index on its own; the queue never retries.
+// watcher, which refreshes the page index on its own. The queue retries a
+// transient failure, holds the boot answer until vault-api reports ready, and
+// never retries a refusal.
 func (s *service) enqueueWrite(
 	ctx context.Context,
 	vault vaultconfig.Vault,
@@ -203,10 +223,25 @@ func (s *service) enqueueWrite(
 	write run.Func,
 	onSuccess func(ctx context.Context),
 ) error {
+	var ready func(context.Context) (bool, error)
+	if s.deps.Readiness != nil {
+		readiness := s.deps.Readiness
+		ready = func(ctx context.Context) (bool, error) {
+			r, err := readiness.Readiness(ctx)
+			if err != nil {
+				if vaultapi.IsStarting(err) {
+					return false, nil // booting is "not yet", not a failure
+				}
+				return false, err
+			}
+			return r.Ready, nil
+		}
+	}
 	if err := s.deps.Queue.Enqueue(ctx, queue.Write{
 		Vault:     vault.Name,
 		ItemID:    itemID,
 		Retryable: queue.IsTransient,
+		Ready:     ready,
 		Apply: func(ctx context.Context) error {
 			if err := run.CatchPanic(write)(ctx); err != nil {
 				return errors.Wrapf(
@@ -231,6 +266,9 @@ func (s *service) enqueueWrite(
 // HTTPError's Detail (the text today's synchronous route would have answered),
 // otherwise the error text.
 func failureReason(err error) string {
+	if errors.Is(err, queue.ErrStartingTimeout) {
+		return "starting-timeout"
+	}
 	var httpErr *HTTPError
 	if errors.As(err, &httpErr) {
 		return httpErr.Detail
@@ -477,7 +515,7 @@ func (s *service) requireGoal(
 ) *HTTPError {
 	_, found, err := s.findGoal(ctx, vault, goalID)
 	if err != nil {
-		return newHTTPError(500, err.Error())
+		return newHTTPErrorFrom(err)
 	}
 	if !found {
 		return newHTTPError(404, goalNotFound(goalID))
@@ -491,7 +529,7 @@ func (s *service) requireTopic(
 ) *HTTPError {
 	_, found, err := s.findTopic(ctx, vault, topicID)
 	if err != nil {
-		return newHTTPError(500, err.Error())
+		return newHTTPErrorFrom(err)
 	}
 	if !found {
 		return newHTTPError(404, topicNotFound(topicID))

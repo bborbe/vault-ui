@@ -67,6 +67,12 @@ type Snapshot interface {
 	// ResumeSessionIDs returns the live --resume/--session-id ids from the last
 	// successful refresh. Never nil.
 	ResumeSessionIDs(ctx context.Context) []string
+	// SetRowSessionIDs records the deduplicated row session ids the board asks
+	// about for source (the vault name). The next RefreshOnce prefetches them in
+	// the same batch as the registry, live and store-seen ids, so a board row's
+	// lookup is a cache hit instead of one request per session. An empty list
+	// clears the source's set.
+	SetRowSessionIDs(ctx context.Context, source string, sessionIDs []string)
 	// TranscriptMtime returns the cached transcript mtime for the session,
 	// probing at most once per session per refresh window. It returns nil for a
 	// missing or blank session id, for a transcript that cannot be found, and
@@ -131,6 +137,7 @@ func NewSnapshot(params Params) Snapshot {
 		seenLocalIDs:      map[string]struct{}{},
 		liveKnown:         true,
 		resumeIDs:         []string{},
+		rowSessionIDs:     map[string][]string{},
 		transcripts:       map[transcriptKey]transcriptEntry{},
 	}
 }
@@ -161,9 +168,13 @@ type snapshot struct {
 	liveKnown         bool
 	resumeIDs         []string
 	seenLocalIDs      map[string]struct{}
-	refreshedAt       *libtime.DateTime
-	generation        uint64
-	transcripts       map[transcriptKey]transcriptEntry
+	// rowSessionIDs holds the board's deduplicated row session ids per source
+	// (the vault name), so the refresh prefetches what the board asks about
+	// instead of only what the registry, live set and store have seen.
+	rowSessionIDs map[string][]string
+	refreshedAt   *libtime.DateTime
+	generation    uint64
+	transcripts   map[transcriptKey]transcriptEntry
 }
 
 // RegistrySessionIDs returns a copy of the last refresh's live session ids. The
@@ -233,6 +244,42 @@ func (s *snapshot) Generation() uint64 {
 	return s.generation
 }
 
+// SetRowSessionIDs replaces the board's row session ids for source. The ids
+// are deduplicated and sorted here so the prefetch set is stable across calls.
+// An empty list clears the source's set.
+func (s *snapshot) SetRowSessionIDs(
+	_ context.Context,
+	source string,
+	sessionIDs []string,
+) {
+	ids := dedupeSortedIDs(sessionIDs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(ids) == 0 {
+		delete(s.rowSessionIDs, source)
+		return
+	}
+	s.rowSessionIDs[source] = ids
+}
+
+// dedupeSortedIDs drops empty and duplicate ids and returns them sorted.
+func dedupeSortedIDs(ids []string) []string {
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // TranscriptMtime returns the transcript mtime for the session, served from the
 // cache while the cached verdict is still inside the current refresh window.
 //
@@ -286,21 +333,31 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 		s.resumeIDs = append([]string{}, resumeIDs...)
 	}
 	prefetchIDs := s.prefetchIDsLocked()
-	s.refreshedAt = s.params.Clock.Now().Ptr()
-	s.generation++
-	s.readsAtRefresh = s.reads
+	// The window's start is stamped BEFORE the batch is fetched and published
+	// only AFTER it lands. Publishing refreshedAt first invalidated every cache
+	// entry while the batch was in flight, so each concurrent lookup fell
+	// through to its own single-id request — one per session per refresh.
+	windowStart := s.params.Clock.Now()
 	s.mu.Unlock()
 
 	// Outside the lock: the batch is I/O, and the snapshot's own rule is that
 	// the mutex is never held across a probe.
-	s.prefetch(ctx, prefetchIDs)
+	values := s.prefetchValues(ctx, prefetchIDs)
+
+	s.mu.Lock()
+	s.publishPrefetchLocked(windowStart, prefetchIDs, values)
+	s.refreshedAt = windowStart.Ptr()
+	s.generation++
+	s.readsAtRefresh = s.reads
+	s.mu.Unlock()
 	return nil
 }
 
 // prefetchIDsLocked returns the deduplicated union of the ids the snapshot
-// already knows — registry, live and store-seen, sorted. These are the sessions
-// a board row is most likely to ask about, so one batched read covers them
-// instead of one request per session. The caller must hold the mutex.
+// already knows — registry, live and store-seen — and the board's own row
+// session ids, sorted. These are the sessions a board row is most likely to ask
+// about, so one batched read covers them instead of one request per session.
+// The caller must hold the mutex.
 func (s *snapshot) prefetchIDsLocked() []string {
 	seen := make(map[string]struct{}, len(s.registryIDs)+len(s.resumeIDs)+len(s.seenSessionIDs))
 	ids := make([]string, 0, len(seen))
@@ -323,34 +380,51 @@ func (s *snapshot) prefetchIDsLocked() []string {
 	for _, id := range s.seenSessionIDs {
 		add(id)
 	}
+	for _, rowIDs := range s.rowSessionIDs {
+		for _, id := range rowIDs {
+			add(id)
+		}
+	}
 	sort.Strings(ids)
 	return ids
 }
 
-// prefetch fills the window's transcript cache from one batched read, so the
-// window's lookups are cache hits instead of one HTTP request per session.
+// prefetchValues performs the one batched activity read for a refresh.
 //
-// An id the batch did not answer is cached as nil — "no activity" for this
-// window is the answer, not a reason to ask again per session. A nil Batch or
-// a failed read leaves the cache untouched and the lazy Probe path in charge,
-// so a wrapper outage degrades exactly as it did before.
-func (s *snapshot) prefetch(ctx context.Context, ids []string) {
+// An empty answer for a non-empty id list is cached as "no activity for this
+// window": either the wrapper is down or it knows none of these sessions, and
+// caching it is what stops N lazy requests following a failure. A nil Batch or
+// an empty id list answers nil, leaving the cache untouched and the lazy Probe
+// path in charge.
+func (s *snapshot) prefetchValues(
+	ctx context.Context,
+	ids []string,
+) map[string]*libtime.DateTime {
 	if s.params.Batch == nil || len(ids) == 0 {
-		return
+		return nil
 	}
 	values := s.params.Batch(ctx, ids)
-	if len(values) == 0 && len(ids) > 0 {
-		// The batch answered nothing at all: either the wrapper is down or it
-		// knows none of these sessions. Both are "no activity for this window",
-		// and caching it is what stops N lazy requests following a failure.
+	if len(values) == 0 {
 		values = map[string]*libtime.DateTime{}
 	}
-	now := s.params.Clock.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return values
+}
+
+// publishPrefetchLocked fills the window's transcript cache from one batched
+// read, stamped with the window's start so every lookup in the window is a
+// cache hit instead of one HTTP request per session. A nil values map (no Batch
+// or no ids) leaves the cache untouched. The caller must hold the mutex.
+func (s *snapshot) publishPrefetchLocked(
+	at libtime.DateTime,
+	ids []string,
+	values map[string]*libtime.DateTime,
+) {
+	if values == nil {
+		return
+	}
 	for _, id := range ids {
 		s.transcripts[transcriptKey{sessionID: id}] = transcriptEntry{
-			probedAt: now,
+			probedAt: at,
 			mtime:    values[id],
 		}
 	}

@@ -187,6 +187,39 @@ func TestNoGatewaySecretHeaderWhenUnset(t *testing.T) {
 	}
 }
 
+func TestWriteIntoMarksTheBootGate(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		starting bool
+	}{
+		{"503 starting is booting", http.StatusServiceUnavailable, `{"status":"starting"}`, true},
+		{"400 with the starting body is a refusal", http.StatusBadRequest, `{"status":"starting"}`, false},
+		{"503 with another body is an outage", http.StatusServiceUnavailable, `{"ready":false}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			err := NewWriter(Config{BaseURL: server.URL}).PatchTask(
+				context.Background(), "", "Alpha", map[string]any{"flag": true},
+			)
+			writeErr, ok := err.(WriteError)
+			if !ok {
+				t.Fatalf("want WriteError, got %T %v", err, err)
+			}
+			if writeErr.Starting != tc.starting {
+				t.Fatalf("want Starting=%t, got %t", tc.starting, writeErr.Starting)
+			}
+		})
+	}
+}
+
 func TestWriterReportsRefusal(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)

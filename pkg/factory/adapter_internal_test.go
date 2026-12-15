@@ -391,7 +391,7 @@ func NewGoalSetForTest(
 ) ops.EntitySetOperation {
 	return entitywrite.NewGoalSet(
 		vaultapi.NewGoalStorage(
-			adapterPageReader{vault.Path}, w, vault.Path, vault.GetGoalsDir(), "test",
+			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetGoalsDir(), "test",
 		),
 		libtime.NewCurrentDateTime(),
 	)
@@ -413,7 +413,7 @@ func NewGoalClearForTest(
 ) ops.EntityClearOperation {
 	return entitywrite.NewGoalClear(
 		vaultapi.NewGoalStorage(
-			adapterPageReader{vault.Path}, w, vault.Path, vault.GetGoalsDir(), "test",
+			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetGoalsDir(), "test",
 		),
 	)
 }

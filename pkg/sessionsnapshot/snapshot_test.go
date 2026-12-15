@@ -637,4 +637,143 @@ var _ = Describe("SessionSnapshot activity prefetch", func() {
 		Expect(probe.callCount()).To(Equal(0), "a prefetched id must not fall through to the lazy probe")
 		Expect(batch.callCount()).To(Equal(1))
 	})
+
+	It("prefetches the board's deduplicated row session ids on the next refresh", func() {
+		ctx := context.Background()
+		const (
+			rowID  = "44444444-4444-4444-4444-444444444444"
+			rowID2 = "55555555-5555-5555-5555-555555555555"
+		)
+		mtime := libtime.DateTime(baseTime)
+		live := &countingLiveIDs{ids: []string{liveSessionID}}
+		registry := &countingRegistry{sessions: []heartbeat.Session{{ID: otherID}}}
+		probe := &countingProbe{}
+		batch := &countingBatch{
+			value: map[string]*libtime.DateTime{rowID: &mtime, rowID2: &mtime},
+		}
+		snapshot := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
+			Registry: registry.Get,
+			LiveIDs:  live,
+			Probe:    probe.Probe,
+			Batch:    batch.Batch,
+			Clock:    fixedClock(),
+			Waiter:   libtime.NewWaiterDuration(),
+		})
+		service := board.New(board.Deps{
+			Vaults: staticVaults{},
+			// The row set names rowID twice: the snapshot must receive it once.
+			Ops:      rowOps{ids: []string{rowID, rowID2, rowID}},
+			Launch:   launchregistry.NewRegistry(),
+			Clock:    fixedClock(),
+			Signals:  snapshot,
+			Sessions: snapshot,
+			Index:    staticIndex{},
+		})
+
+		// One board read builds the rows and hands the snapshot the board's own
+		// deduplicated row session ids — ids the registry, live and store-seen
+		// sets do not contain.
+		_, err := service.ListTasks(ctx, board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+
+		// The next refresh prefetches the board's row ids in the same single
+		// request as the registry and live ids.
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+		Expect(batch.callCount()).To(Equal(1))
+		Expect(batch.ids[0]).To(ConsistOf(liveSessionID, otherID, rowID, rowID2))
+		Expect(batch.ids[0]).To(HaveLen(4))
+
+		// A lookup for a row id is served from the cache, with no second request
+		// and no fall-through to the lazy probe.
+		probeCalls := probe.callCount()
+		Expect(snapshot.TranscriptMtime(ctx, rowID)).To(Equal(&mtime))
+		Expect(probe.callCount()).To(Equal(probeCalls))
+		Expect(batch.callCount()).To(Equal(1))
+	})
+
+	It("serves lookups from the previous window while a refresh batch is in flight", func() {
+		ctx := context.Background()
+		mtime := libtime.DateTime(baseTime)
+		clock := &mutableClock{now: libtime.DateTime(baseTime).UTC()}
+		live := &countingLiveIDs{ids: []string{liveSessionID}}
+		registry := &countingRegistry{seen: []string{liveSessionID}}
+		probe := &countingProbe{}
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var (
+			mu    sync.Mutex
+			calls int
+		)
+		batch := func(_ context.Context, _ []string) map[string]*libtime.DateTime {
+			mu.Lock()
+			calls++
+			call := calls
+			mu.Unlock()
+			if call > 1 {
+				close(started)
+				<-release
+			}
+			return map[string]*libtime.DateTime{liveSessionID: &mtime}
+		}
+		snapshot := sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
+			Registry: registry.Get,
+			LiveIDs:  live,
+			Probe:    probe.Probe,
+			Batch:    batch,
+			Clock:    clock,
+			Waiter:   libtime.NewWaiterDuration(),
+		})
+
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+		Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).NotTo(BeNil())
+
+		// A second window starts while the board reads rows.
+		clock.now = libtime.DateTime(baseTime.Add(time.Minute)).UTC()
+		done := make(chan error, 1)
+		go func() { done <- snapshot.RefreshOnce(ctx) }()
+		<-started
+
+		// While the batch is in flight a lookup must be served from the previous
+		// window's cache, not fall through to the lazy per-session probe.
+		Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).To(Equal(&mtime))
+		Expect(probe.callCount()).To(Equal(0))
+
+		close(release)
+		Expect(<-done).To(Succeed())
+		mu.Lock()
+		Expect(calls).To(Equal(2))
+		mu.Unlock()
+		Expect(snapshot.TranscriptMtime(ctx, liveSessionID)).To(Equal(&mtime))
+		Expect(probe.callCount()).To(Equal(0))
+	})
 })
+
+// rowList is a vault list operation over fixed session ids, one row each, so a
+// spec can hand the board a row session set the registry and live sets do not
+// contain.
+type rowList struct{ ids []string }
+
+func (l rowList) Execute(
+	_ context.Context,
+	_, _, _ string,
+	_ []string,
+	_ bool,
+	_, _ string,
+) ([]ops.TaskListItem, error) {
+	items := make([]ops.TaskListItem, 0, len(l.ids))
+	for _, id := range l.ids {
+		items = append(items, ops.TaskListItem{
+			Name:            "Row " + id,
+			Status:          "todo",
+			ClaudeSessionID: id,
+		})
+	}
+	return items, nil
+}
+
+// rowOps is an OpsProvider whose list returns rowList.
+type rowOps struct{ ids []string }
+
+func (o rowOps) List(_ board.Vault) ops.ListOperation { return rowList{ids: o.ids} }
+
+func (o rowOps) TopicShow(_ board.Vault) ops.EntityShowOperation { return nil }
