@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.159.0
 
 - feat: **the launchd agent runs a signed copy at a fixed path when a signing identity exists, so a Full Disk Access grant can survive `brew upgrade`.** macOS keys the grant on the resolved executable path, and `bin/vault-ui` resolves into the versioned Caskroom. The cask-written plist now starts through a small script: with a `bborbe local codesign` identity in the login keychain it copies the binary to `bin/vault-ui.signed`, signs it and runs it; without one it runs `bin/vault-ui` as before and creates no copy. Uninstall removes the copy. Change set: `.goreleaser.yaml`, `docs/release-process.md`, `CHANGELOG.md`.
 
