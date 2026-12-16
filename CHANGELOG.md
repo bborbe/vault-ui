@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.158.2
 
 - test: **the e2e suite drives a goal and a topic flag/unflag in a non-primary vault through the real vault-api.** The stub-backed board has no goal/topic write route, so the 2026-12-16 `501 vault_write_unsupported` shipped green; `e2e/real_vaultapi.go` adds a launcher that builds a pinned vault-api release tag (`VAULT_API_VERSION`, default `v0.81.1`; never the installed cask), seeds a primary `fixture` vault and an attached `second` vault with same-id goal and topic pages, and starts a second board pointed at it, and `e2e/nonprimary_write_test.go` flags and unflags both through the board UI with `?vault=second`, asserting the 202 board answer, the write in the second vault's file, the byte-identical same-id primary page and no refusal toast. Red against `VAULT_API_VERSION=v0.81.0`, green against `v0.81.1`. Change set: `e2e/real_vaultapi.go`, `e2e/real_vaultapi_test.go`, `e2e/nonprimary_write_test.go`, `CHANGELOG.md`. Task: 7b377792-a962-4e07-9194-82f09ef0dec5
 - test: **the refusal e2e spec uses its own fixture task, so the suite is order-independent.** The read-path hold spec flags `Sessionless Fixture Task` and leaves it flagged in the pending overlay for its TTL; when it ran before the refusal spec, that spec's click toggled the card off and sent a clear write — a no-op against the unflagged file, so the stub's armed refusal never fired and the toast timed out. `seedFixture` now seeds `Refusal Fixture Task` and the refusal spec drives it. Change set: `e2e/harness.go`, `e2e/harness_test.go`, `e2e/write_path_test.go`, `CHANGELOG.md`. Task: 7b377792-a962-4e07-9194-82f09ef0dec5
