@@ -90,13 +90,27 @@ export function isTerminal(status?: string | null): boolean {
   return status === "completed" || status === "aborted";
 }
 
-// priorityValue normalises the polymorphic priority field. The API emits it as
-// a number, a numeric string or a label; the board sorts on a number.
-export function priorityValue(priority: unknown): number {
-  if (typeof priority === "number") return priority;
+// hasPriority reports whether a priority value is set. Zero is vault-api's
+// absent sentinel — a row_changed event carries the raw Go int, which is 0 for
+// a page with no priority — so 0 and "0" mean no priority and render no chip.
+export function hasPriority(priority: unknown): boolean {
+  if (priority === null || priority === undefined || priority === "") return false;
+  if (typeof priority === "number") return priority !== 0;
   if (typeof priority === "string") {
     const parsed = Number.parseInt(priority, 10);
-    if (!Number.isNaN(parsed)) return parsed;
+    if (!Number.isNaN(parsed)) return parsed !== 0;
+  }
+  return true;
+}
+
+// priorityValue normalises the polymorphic priority field. The API emits it as
+// a number, a numeric string or a label; the board sorts on a number. Zero is
+// absent, so an unprioritised row sorts after every set priority.
+export function priorityValue(priority: unknown): number {
+  if (typeof priority === "number") return priority === 0 ? 999 : priority;
+  if (typeof priority === "string") {
+    const parsed = Number.parseInt(priority, 10);
+    if (!Number.isNaN(parsed)) return parsed === 0 ? 999 : parsed;
     switch (priority.toLowerCase()) {
       case "high":
       case "highest":

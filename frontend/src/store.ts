@@ -2,7 +2,7 @@
 // one list of rows keyed by (kind, lower-cased vault, id); a `row_changed`
 // event replaces, removes or inserts exactly one row and leaves every other
 // row's object identity untouched, so React re-renders only the changed card.
-import type { Card, CardKind, View } from "./model";
+import { hasPriority, type Card, type CardKind, type View } from "./model";
 
 // RowChange is the `row_changed` payload: vault-api's envelope forwarded
 // verbatim by the server. `item` is the raw REST item, not a board response, so
@@ -52,11 +52,18 @@ const ITEM_KEYS = [
   "open_questions",
 ] as const;
 
-// pickItem copies only the frontmatter keys the row shape owns.
+// pickItem copies only the frontmatter keys the row shape owns. A row_changed
+// event forwards vault-api's raw REST item, whose priority is a Go int that
+// serialises 0 for a page with no priority; the list endpoints normalise that
+// to null, so the store does too and the card neither renders P0 nor sorts it
+// first.
 export function pickItem(item: Record<string, unknown>): Record<string, unknown> {
   const picked: Record<string, unknown> = {};
   for (const key of ITEM_KEYS) {
     if (Object.prototype.hasOwnProperty.call(item, key)) picked[key] = item[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(picked, "priority") && !hasPriority(picked.priority)) {
+    picked.priority = null;
   }
   return picked;
 }

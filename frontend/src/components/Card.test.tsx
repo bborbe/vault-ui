@@ -120,3 +120,26 @@ describe("Card flagged-state marker", () => {
     }
   });
 });
+
+describe("Card priority chip", () => {
+  it("renders no chip when priority is zero for task, goal and topic cards", () => {
+    for (const kind of ["task", "goal", "topic"] as const) {
+      const { container } = render(
+        <Card
+          kind={kind}
+          card={makeCard({ priority: 0 })}
+          actions={actions}
+          now={new Date()}
+          starting={new Set()}
+          activeAssignees={[]}
+        />,
+      );
+      expect(container.querySelector(".priority-chip")).toBeNull();
+    }
+  });
+
+  it("renders the chip when priority is set", () => {
+    const { container } = renderCard(makeCard({ priority: 2 }));
+    expect(container.querySelector(".priority-chip")?.textContent).toBe("P2");
+  });
+});

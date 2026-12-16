@@ -7,6 +7,7 @@ import {
   CARD_CONFIG,
   formatActivityAge,
   formatDeferBadge,
+  hasPriority,
   isTerminal,
   jiraBadge,
   modeLabel,
@@ -259,7 +260,7 @@ export default function Card({
               {roleLabel(role)}
             </span>
           )}
-          {priority !== null && priority !== undefined && priority !== "" && (
+          {hasPriority(priority) && (
             <span className="priority-chip" title={`Priority ${String(priority)}`}>
               P{String(priority)}
             </span>
