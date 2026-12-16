@@ -84,11 +84,10 @@ homebrew_casks:
       # `brew style` flags this as Cask/InstallSteps; `brew install` does not,
       # and the tap runs no CI. Revisit if Homebrew drops the legacy block.
       postflight do
-        # The binary is signed post-install by `de.bborbe.local-autosign` (the
-        # centralized local signer), not in CI, and is not notarized (no paid
-        # Apple Developer Program membership), so a quarantined copy would still
-        # be blocked as an unidentified developer. Strip the download quarantine
-        # so it runs on first launch.
+        # The released binary is ad-hoc signed and not notarized (no paid Apple
+        # Developer Program membership), so a quarantined copy would be blocked
+        # as an unidentified developer. Strip the download quarantine so it
+        # runs on first launch.
         system_command "/usr/bin/xattr",
                        args: ["-dr", "com.apple.quarantine", "#{staged_path}/vault-ui"],
                        must_succeed: false,
@@ -126,6 +125,15 @@ homebrew_casks:
         # The agent is KeepAlive, so ProgramArguments must name the STABLE
         # Homebrew shim — a version-pinned Caskroom/vault-ui/<version>/vault-ui
         # path breaks the board on the first `brew upgrade`.
+        #
+        # macOS keys a Full Disk Access grant on the RESOLVED executable path
+        # plus its signature. bin/vault-ui is a symlink into the versioned
+        # Caskroom, so a grant on it is lost on every upgrade. When the login
+        # keychain holds a code-signing identity named "bborbe local codesign",
+        # the agent therefore copies the binary to bin/vault-ui.signed (a real
+        # file at a fixed path), signs it and runs that. Without the identity
+        # it runs bin/vault-ui and creates no copy. A failed signing keeps the
+        # previous signed copy and says so in the log.
         plist_path = File.expand_path("~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist")
         FileUtils.mkdir_p(File.dirname(plist_path))
         File.write(plist_path, <<~PLIST)
@@ -137,7 +145,29 @@ homebrew_casks:
             <string>com.github.bborbe.vault-ui</string>
             <key>ProgramArguments</key>
             <array>
-              <string>#{HOMEBREW_PREFIX}/bin/vault-ui</string>
+              <string>/bin/sh</string>
+              <string>-c</string>
+              <string>
+                bin="#{HOMEBREW_PREFIX}/bin/vault-ui"
+                signed="$bin.signed"
+                tmp="$signed.tmp"
+                id=$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | /usr/bin/grep -F '"bborbe local codesign"' | /usr/bin/head -n 1 | /usr/bin/awk '{print $2}')
+                if [ -n "$id" ]; then
+                  /bin/rm -f "$tmp"
+                  if /bin/cp "$bin" "$tmp"; then
+                    if /usr/bin/codesign --force --sign "$id" --identifier de.bborbe.vault-ui "$tmp"; then
+                      /bin/mv -f "$tmp" "$signed"
+                    else
+                      echo "vault-ui launch: signing failed, keeping the previous signed copy" >&amp;2
+                    fi
+                  fi
+                  /bin/rm -f "$tmp"
+                  if [ -x "$signed" ]; then
+                    exec "$signed"
+                  fi
+                fi
+                exec "$bin"
+              </string>
             </array>
             <key>RunAtLoad</key>
             <true/>
@@ -183,6 +213,9 @@ homebrew_casks:
                        args: ["bootout", "gui/#{Process.uid}", "com.github.bborbe.vault-ui"],
                        must_succeed: false,
                        print_stdout: true
+        # Created by the agent at launch, so Homebrew does not track it. On an
+        # upgrade the agent recreates it from the new version.
+        FileUtils.rm_f("#{HOMEBREW_PREFIX}/bin/vault-ui.signed")
       end
 
       caveats do
@@ -203,6 +236,16 @@ homebrew_casks:
           install context), start it with:
             launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist
             # or, when already loaded: launchctl kickstart -k gui/$(id -u)/com.github.bborbe.vault-ui
+
+          Vaults under ~/Documents need a macOS permission the agent cannot
+          always ask for. If the log shows "operation not permitted", add the
+          binary in System Settings > Privacy & Security > Full Disk Access:
+            #{HOMEBREW_PREFIX}/bin/vault-ui
+          macOS ties that grant to the version, so it is lost on upgrade. To
+          keep it, create a self-signed code-signing certificate named
+          "bborbe local codesign" in the login keychain and restart the agent;
+          it then runs a signed copy at a fixed path - grant that one instead:
+            #{HOMEBREW_PREFIX}/bin/vault-ui.signed
 
           Update: brew upgrade --cask vault-ui
         EOS

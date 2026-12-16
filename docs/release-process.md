@@ -6,7 +6,9 @@ vault-ui releases through the maintainer fleet: `.maintainer.yaml` sets `release
 
 `.github/workflows/release.yml` fires on `release: published` — deliberately not on tag push, so a bare tag never reaches the tap. It sets up Go and Node 22 (the goreleaser `before` hook runs `make types frontend`), runs GoReleaser (`release --clean`), attaches `checksums.txt` and the archives to the already-published Release, and pushes the generated cask to `bborbe/homebrew-tap` using `HOMEBREW_TAP_TOKEN` (a fine-grained PAT scoped to the tap only). Nothing is signed in CI: the archives hold an ad-hoc binary.
 
-Signing happens after install. `de.bborbe.local-autosign` on the Mac signs every allowlisted binary under `/opt/homebrew/bin` with the self-signed `bborbe local codesign` certificate, giving `/opt/homebrew/bin/vault-ui` its stable designated requirement `identifier "de.bborbe.vault-ui" and certificate leaf = H"…"` — the thing TCC matches — instead of a `cdhash` that changes with every build. The cask's postflight strips `com.apple.quarantine` because the binary is signed but not notarized (no paid Apple Developer Program membership); re-signing the installed Caskroom copy is still forbidden — the signature comes from `de.bborbe.local-autosign`.
+Signing happens at launch. The launchd agent's start script looks for a code-signing identity named `bborbe local codesign` in the login keychain. When it exists, the script copies `bin/vault-ui` to `bin/vault-ui.signed`, signs the copy as `de.bborbe.vault-ui` and runs it. When it does not, the script runs `bin/vault-ui` and creates no copy.
+
+The copy exists because macOS keys a Full Disk Access grant on the resolved executable path plus the signature. `bin/vault-ui` is a symlink into the versioned Caskroom, so its grant is lost on every upgrade even when the signature is stable; `bin/vault-ui.signed` is a real file at a fixed path. A failed signing keeps the previous signed copy — the old version, with its grant — and logs `vault-ui launch: signing failed`. The cask's postflight strips `com.apple.quarantine` because the released binary is not notarized.
 
 ## Verifying a release
 
@@ -24,14 +26,16 @@ brew update && brew list --cask --versions vault-ui
 3. **The tap cask moved.** The workflow pushes `Casks/vault-ui.rb` to `bborbe/homebrew-tap`; the push prints `remote: Bypassed rule violations … Changes must be made through a pull request.` because the tap's `master` carries a `pull_request` ruleset and the bot bypasses it — that is the established path, not a failure. Confirm the cask's `version` matches the tag.
 4. **`brew update` before `brew upgrade --cask`.** The tap clone `brew` reads is `/opt/homebrew/Library/Taps/bborbe/homebrew-tap`, and it only advances on `brew update`; without it `brew upgrade --cask vault-ui` reports "already up to date" and installs nothing, which reads as a failed release.
 
-Then confirm the installed binary is the cert-keyed one (after `de.bborbe.local-autosign` has run, at most ~60 s after install):
+Then, on a Mac with the signing identity, confirm the agent runs the signed copy of the new version:
 
 ```bash
-codesign -d -r- "$(brew --prefix)/bin/vault-ui"
+codesign -d -r- "$(brew --prefix)/bin/vault-ui.signed"
 # designated => identifier "de.bborbe.vault-ui" and certificate leaf = H"…"
+"$(brew --prefix)/bin/vault-ui.signed" --version
+grep 'vault-ui launch' ~/Library/Logs/vault-ui.log
 ```
 
-A `cdhash` there means the binary was not signed post-install — confirm `vault-ui` is in `~/.config/local-autosign/binaries.txt` and that the launchd job `de.bborbe.local-autosign` ran.
+A missing file means the identity was not found (`security find-identity -v -p codesigning`); an old version means the last signing failed.
 
 ## The scenario gate
 
