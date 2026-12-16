@@ -921,6 +921,7 @@ func seedFixture(ctx context.Context, root string) error {
 	files := map[string]string{
 		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"): taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
 		filepath.Join("25 Tasks", "Second Hold Fixture Task.md"): taskBody("Second Hold Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Refusal Fixture Task.md"):     taskBody("Refusal Fixture Task", "in_progress", "execution", ""),
 		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):  roleTaskBody("Human Role Fixture Task", "human"),
 		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):  roleTaskBody("Agent Role Fixture Task", "agent"),
 		filepath.Join("25 Tasks", "Held Fixture Task.md"):        taskBody("Held Fixture Task", "hold", "todo", ""),
