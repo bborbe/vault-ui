@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **the launchd agent runs a signed copy at a fixed path when a signing identity exists, so a Full Disk Access grant can survive `brew upgrade`.** macOS keys the grant on the resolved executable path, and `bin/vault-ui` resolves into the versioned Caskroom. The cask-written plist now starts through a small script: with a `bborbe local codesign` identity in the login keychain it copies the binary to `bin/vault-ui.signed`, signs it and runs it; without one it runs `bin/vault-ui` as before and creates no copy. Uninstall removes the copy. Change set: `.goreleaser.yaml`, `docs/release-process.md`, `CHANGELOG.md`.
+
 ## v0.158.2
 
 - test: **the e2e suite drives a goal and a topic flag/unflag in a non-primary vault through the real vault-api.** The stub-backed board has no goal/topic write route, so the 2026-12-16 `501 vault_write_unsupported` shipped green; `e2e/real_vaultapi.go` adds a launcher that builds a pinned vault-api release tag (`VAULT_API_VERSION`, default `v0.81.1`; never the installed cask), seeds a primary `fixture` vault and an attached `second` vault with same-id goal and topic pages, and starts a second board pointed at it, and `e2e/nonprimary_write_test.go` flags and unflags both through the board UI with `?vault=second`, asserting the 202 board answer, the write in the second vault's file, the byte-identical same-id primary page and no refusal toast. Red against `VAULT_API_VERSION=v0.81.0`, green against `v0.81.1`. Change set: `e2e/real_vaultapi.go`, `e2e/real_vaultapi_test.go`, `e2e/nonprimary_write_test.go`, `CHANGELOG.md`. Task: 7b377792-a962-4e07-9194-82f09ef0dec5
