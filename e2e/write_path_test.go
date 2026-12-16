@@ -35,7 +35,11 @@ import (
 // operator once, in the right places, carrying the server's reason.
 var _ = Describe("Scenario: a write the board cannot apply raises one refusal", func() {
 	It("names the card in the sync row and the server's reason in the toast", func() {
-		const title = "Sessionless Fixture Task"
+		// Its own card: the read-path hold spec flags Sessionless Fixture Task and
+		// leaves it flagged in the pending overlay for its TTL, so a refusal spec
+		// on the same card would click it off and send a clear write — which is a
+		// no-op against the unflagged file and never reaches the stub's refusal.
+		const title = "Refusal Fixture Task"
 		// The seeded row is `status: in_progress` / `phase: execution`, so a flag
 		// write composes no status promotion and reaches the queue instead of
 		// being refused synchronously on the request path.
