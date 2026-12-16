@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.158.0
 
 - feat: **the board starts and resumes Claude sessions through the claude-wrapper daemon instead of spawning vault-cli's starter/resumer.** `wrapperapi.Client` gains `StartSession` (`POST /api/1.0/sessions`, 409 mapped to `ErrSessionLive`) and `SendMessage` (`POST /api/1.0/sessions/{id}/message`); `vaultuiops.SessionAdapter` (with `NewWrapperSessionAdapter`) resolves the launcher (bare names via `exec.LookPath`, `~` expanded) and sends it only when its basename starts with `cc-` — a non-`cc-*` launcher value now runs bare `claude`, a deliberate non-goal. `NewTaskWorkOn`/`NewGoalWorkOn`/`NewTopicWorkOn`, `dailynote.Deps`, `CreateOpSet` and the factory wiring take the single adapter; the run routes persist the wrapper-minted session id before messaging, keep it on post-spawn failure, return after the wrapper accepts the spawn and opening message, and map `ErrSessionLive` to HTTP 409. Change set: `pkg/wrapperapi/client.go`, `pkg/wrapperapi/session_test.go`, `pkg/vaultuiops/session_adapter.go`, `pkg/vaultuiops/session_adapter_test.go`, `pkg/vaultuiops/mocks/session_adapter.go`, `pkg/vaultuiops/workon.go`, `pkg/vaultuiops/goal_workon.go`, `pkg/vaultuiops/topic_workon.go`, `pkg/dailynote/ops.go`, `pkg/factory/factory.go`, `pkg/factory/mutations.go`, `pkg/factory/cleanup.go`, `pkg/mutations/tasks.go`, `pkg/mutations/goals.go`, `pkg/mutations/topics.go`, `pkg/factory/{wrapper_stub_test.go,ops_test.go,opset_reads_test.go,cleanup_internal_test.go}`, `pkg/mutations/{service_test.go,wrapper_run_test.go}`, `docs/starting-marker-lifecycle.md`, `docs/optimistic-writes.md`, `README.md`, `CHANGELOG.md`.
 
