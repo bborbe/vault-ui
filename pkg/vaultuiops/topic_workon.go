@@ -23,15 +23,13 @@ func NewTopicWorkOn(
 	topicStorage storage.TopicStorage,
 	currentDateTime libtime.CurrentDateTime,
 	uuidGenerator func() string,
-	starter ops.ClaudeSessionStarter,
-	resumer ops.ClaudeResumer,
+	sessionAdapter SessionAdapter,
 ) ops.TopicWorkOnOperation {
 	return &topicWorkOnOperation{
 		topicStorage:    topicStorage,
 		currentDateTime: currentDateTime,
 		uuidGenerator:   uuidGenerator,
-		starter:         starter,
-		resumer:         resumer,
+		sessionAdapter:  sessionAdapter,
 	}
 }
 
@@ -39,8 +37,7 @@ type topicWorkOnOperation struct {
 	topicStorage    storage.TopicStorage
 	currentDateTime libtime.CurrentDateTime
 	uuidGenerator   func() string
-	starter         ops.ClaudeSessionStarter
-	resumer         ops.ClaudeResumer
+	sessionAdapter  SessionAdapter
 }
 
 // Execute marks a topic as in_progress, assigns it, and starts or resumes a Claude session.
@@ -100,6 +97,7 @@ func (o *topicWorkOnOperation) Execute(
 		}, errors.Wrap(ctx, err, "write topic")
 	}
 
+	hadSession := topic.GetField("claude_session_id") != ""
 	sessionID, sessionErr := o.handleClaudeSession(ctx, topic, vaultPath, sessionDir, vault, isInteractive)
 	if sessionErr != nil {
 		if errors.Is(sessionErr, ops.ErrStarterUnavailable) {
@@ -117,17 +115,10 @@ func (o *topicWorkOnOperation) Execute(
 		}
 	}
 
-	if isInteractive && o.resumer != nil && sessionID != "" {
-		return ops.MutationResult{
-			Success:   true,
-			Name:      topic.Name,
-			Vault:     vaultName,
-			Warnings:  warnings,
-			SessionID: sessionID,
-			// Topic work-on carries the same resumed-turn defect as goal work-on, but
-			// fixing it is a separate spec (029 § Constraints). Passing "" keeps argv
-			// byte-identical to today's `claude --resume <id>`.
-		}, o.resumer.ResumeSession(ctx, sessionID, sessionDir, "")
+	if isInteractive && o.sessionAdapter != nil && sessionID != "" {
+		return o.resumeInteractive(
+			ctx, vault, topic, vaultName, vaultPath, sessionDir, sessionID, warnings, hadSession,
+		)
 	}
 
 	return ops.MutationResult{
@@ -137,6 +128,51 @@ func (o *topicWorkOnOperation) Execute(
 		Warnings:  warnings,
 		SessionID: sessionID,
 	}, nil
+}
+
+// resumeInteractive sends the topic's interactive continuation through the wrapper.
+// A row that already carried a recorded session id is resumed first; a fresh
+// interactive start already spawned its child, so only the continuation is sent
+// (the wrapper refuses a resume of a live child).
+func (o *topicWorkOnOperation) resumeInteractive(
+	ctx context.Context,
+	vault *config.Vault,
+	topic *domain.Topic,
+	vaultName string,
+	vaultPath string,
+	sessionDir string,
+	sessionID string,
+	warnings []string,
+	hadSession bool,
+) (ops.MutationResult, error) {
+	launcher := vault.GetClaudeScript()
+	result := ops.MutationResult{
+		Success:   true,
+		Name:      topic.Name,
+		Vault:     vaultName,
+		Warnings:  warnings,
+		SessionID: sessionID,
+	}
+	if hadSession {
+		if err := o.sessionAdapter.ResumeSession(
+			ctx, sessionID, sessionDir, topic.Name, sessionRoleManager, launcher,
+		); err != nil {
+			return result, errors.Wrap(ctx, err, "resume interactive topic session")
+		}
+	}
+	continuation := fmt.Sprintf(`%s "%s"`, vault.GetWorkOnGoalCommand(), topic.FilePath)
+	if err := o.sessionAdapter.SendMessage(ctx, sessionID, continuation); err != nil {
+		return result, errors.Wrap(ctx, err, "send interactive topic continuation")
+	}
+	if hadSession {
+		startedAt := libtime.DateOrDateTime(o.currentDateTime.Now().Time())
+		if _, err := persistTopicSessionID(
+			ctx, vaultPath, topic.Name, sessionID, startedAt, o.topicStorage,
+		); err != nil {
+			return result, errors.Wrap(ctx, err, "persist topic session metrics")
+		}
+	}
+	return result, nil
 }
 
 // applyTopicAssigneeMatrix updates the topic's assignee per the blank/equal/different
@@ -170,17 +206,17 @@ func applyTopicAssigneeMatrix(
 
 // persistTopicSessionID re-reads the topic from disk and writes back the session id
 // according to the ownership rule: it stamps claude_session_id only when the field is
-// still empty. The re-read is load-bearing on every branch: the headless turn mutates
-// the same file and always finishes before this runs, so writing the stale in-memory
-// copy would revert the session's own frontmatter changes.
+// still empty. The re-read is load-bearing because the topic file is a shared,
+// concurrently-written vault file: writing the stale in-memory copy would revert
+// concurrent changes. On the fresh-start path it runs before the opening turn is
+// sent; on a resume it runs after the resume succeeds.
 //
-// The turn can last up to the turn timeout, so another session may claim the page in
-// that window. When the re-read finds a different non-empty owner, that claimant keeps
-// the stamp and the binding session is recorded in metrics_sessions at the turn start
-// captured before StartSession, in the same single write. When the field already holds
-// the binding id (the child's own mid-turn session-connect) nothing is appended. The
-// append rule deliberately differs from the task path: an uncontended topic bind adds no
-// metrics_sessions entry.
+// Another session may claim the page in that window. When the re-read finds a
+// different non-empty owner, that claimant keeps the stamp and the binding session is
+// recorded in metrics_sessions at the start captured before the spawn, in the same
+// single write. When the field already holds the binding id nothing is appended. The
+// append rule deliberately differs from the task path: an uncontended topic bind adds
+// no metrics_sessions entry.
 //
 // On failure it returns an empty id, never the one it was handed. The id is the Vault
 // UI's signal that Resume will work; reporting an id whose write did not land would
@@ -218,12 +254,15 @@ func persistTopicSessionID(
 	return sessionID, nil
 }
 
-// handleClaudeSession starts or returns an existing Claude session for the topic.
-// On both branches the session id is persisted only AFTER the headless turn has
-// finished cleanly, so an id on disk means the session is resumable rather than merely
-// that one was started. Nothing is written on any failure path, so there is no
-// compensating clear: frontmatter the child wrote before failing stays untouched, and
-// the Vault UI correctly keeps offering Start.
+// handleClaudeSession starts or resumes the Claude session for the topic.
+//
+// Fresh start: the wrapper spawns the child and returns its minted id; the id is
+// persisted through persistTopicSessionID BEFORE the opening turn is sent. A failed
+// spawn persists nothing; a failure after the spawn keeps the id.
+//
+// Resume: the recorded id is resumed and the opening turn sent; a failed resume or
+// message keeps the recorded id, and a successful resume re-applies the ownership
+// rule (stamp only when empty, append metrics only on a contested page).
 func (o *topicWorkOnOperation) handleClaudeSession(
 	ctx context.Context,
 	topic *domain.Topic,
@@ -232,12 +271,7 @@ func (o *topicWorkOnOperation) handleClaudeSession(
 	vault *config.Vault,
 	isInteractive bool,
 ) (string, error) {
-	if existing := topic.GetField("claude_session_id"); existing != "" {
-		return existing, nil
-	}
-	if o.starter == nil {
-		return "", ops.ErrStarterUnavailable
-	}
+	launcher := vault.GetClaudeScript()
 	// The bootstrap always runs headless `claude --print`, which cannot answer
 	// AskUserQuestion; --non-interactive tells the work-on command to take safe
 	// defaults instead of prompting (prevents the 5m headless hang).
@@ -245,27 +279,50 @@ func (o *topicWorkOnOperation) handleClaudeSession(
 	// There is no topic-specific slash command: the spec's Non-goals keep the topic
 	// slash-command ladder out of scope, so the goal work-on command is reused.
 	prompt := fmt.Sprintf(`%s "%s" --non-interactive`, vault.GetWorkOnGoalCommand(), topic.FilePath)
-	sessionID := o.uuidGenerator()
-	startedAt := libtime.DateOrDateTime(o.currentDateTime.Now().Time())
-	slog.Info("starting claude session", "topic", topic.Name)
-	if isInteractive {
-		// TTY branch, unchanged: block through the headless turn, then re-read and
-		// persist so frontmatter the session itself wrote survives.
-		if err := o.starter.StartSession(ctx, sessionID, prompt, sessionDir, topic.Name, isInteractive); err != nil {
-			return "", errors.Wrap(ctx, err, "start claude session")
+	if existing := topic.GetField("claude_session_id"); existing != "" {
+		if isInteractive {
+			return existing, nil
 		}
-		sessionID, err := persistTopicSessionID(ctx, vaultPath, topic.Name, sessionID, startedAt, o.topicStorage)
+		if o.sessionAdapter == nil {
+			return "", errors.Errorf(
+				ctx, "session adapter unavailable: cannot resume session %s", existing,
+			)
+		}
+		slog.Info("resuming claude session", "topic", topic.Name, "session", existing)
+		if err := o.sessionAdapter.ResumeSession(
+			ctx, existing, sessionDir, topic.Name, sessionRoleManager, launcher,
+		); err != nil {
+			return existing, errors.Wrap(ctx, err, "resume claude session")
+		}
+		if err := o.sessionAdapter.SendMessage(ctx, existing, prompt); err != nil {
+			return existing, errors.Wrap(ctx, err, "send work-on prompt")
+		}
+		startedAt := libtime.DateOrDateTime(o.currentDateTime.Now().Time())
+		sessionID, err := persistTopicSessionID(
+			ctx, vaultPath, topic.Name, existing, startedAt, o.topicStorage,
+		)
 		return sessionID, err
 	}
-	// Non-interactive branch: persist the id only AFTER the turn has finished. An id on
-	// disk is what makes the Vault UI offer Resume, and a resume against a still-running
-	// turn hits a transcript another process is mid-write on. On any failure nothing is
-	// persisted, so the button correctly stays on Start.
-	if err := o.starter.StartSession(ctx, sessionID, prompt, sessionDir, topic.Name, isInteractive); err != nil {
-		// No compensating clear needed: nothing was written for this id, so there is
-		// nothing to undo. Frontmatter the child wrote before failing stays untouched.
+	if o.sessionAdapter == nil {
+		return "", ops.ErrStarterUnavailable
+	}
+	slog.Info("starting claude session", "topic", topic.Name)
+	sessionID, err := o.sessionAdapter.StartSession(
+		ctx, sessionDir, topic.Name, sessionRoleManager, launcher,
+	)
+	if err != nil {
+		// A failed spawn persisted nothing, so there is nothing to undo.
 		return "", errors.Wrap(ctx, err, "start claude session")
 	}
-	sessionID, err := persistTopicSessionID(ctx, vaultPath, topic.Name, sessionID, startedAt, o.topicStorage)
-	return sessionID, err
+	startedAt := libtime.DateOrDateTime(o.currentDateTime.Now().Time())
+	if _, err := persistTopicSessionID(
+		ctx, vaultPath, topic.Name, sessionID, startedAt, o.topicStorage,
+	); err != nil {
+		return sessionID, errors.Wrap(ctx, err, "persist topic session after spawn")
+	}
+	if err := o.sessionAdapter.SendMessage(ctx, sessionID, prompt); err != nil {
+		// Keep the persisted id: the wrapper spawned the child.
+		return sessionID, errors.Wrap(ctx, err, "send work-on prompt")
+	}
+	return sessionID, nil
 }

@@ -24,6 +24,7 @@ import (
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	vaultuiopsmocks "github.com/bborbe/vault-ui/pkg/vaultuiops/mocks"
 )
 
 const (
@@ -97,10 +98,10 @@ func snapshotVault(dir string) map[string]string {
 func createOpSet(vaultDir string) vaultui.OpSet {
 	vault := mustVault(vaultDir)
 
-	starter := &mocks.ClaudeSessionStarter{}
-	starter.StartSessionReturns(nil)
-	resumer := &mocks.ClaudeResumer{}
-	resumer.ResumeSessionReturns(nil)
+	adapter := &vaultuiopsmocks.SessionAdapter{}
+	adapter.StartSessionReturns(uuid.NewString(), nil)
+	adapter.ResumeSessionReturns(nil)
+	adapter.SendMessageReturns(nil)
 	counter := &mocks.InteractionCounter{}
 	counter.CountReturns(0)
 	publisher := ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory())
@@ -109,13 +110,9 @@ func createOpSet(vaultDir string) vaultui.OpSet {
 		"private-personal",
 		libtime.NewCurrentDateTime(),
 		publisher,
-		starter,
-		resumer,
+		adapter,
 		counter,
 		uuid.NewString,
-		func(string) (ops.ClaudeSessionStarter, ops.ClaudeResumer) {
-			return starter, resumer
-		},
 		newDiskWriter(vault),
 		diskPageReader{vaultDir},
 		nil,
@@ -468,33 +465,26 @@ var _ = Describe("CreateOpSet", func() {
 				NotTo(BeEmpty())
 		})
 
-		It("builds the work-on starter through the launcher factory for a resolved launcher", func() {
+		It("threads the resolved launcher to the session adapter", func() {
 			vaultDir := tempVault()
 			writeFile(vaultDir, "Tasks/Launcher Task.md",
 				"---\nstatus: in_progress\npage_type: task\nlauncher: cc-private-claude\n---\n"+
 					"# Launcher Task\n\nA task.\n")
 
 			vault := mustVault(vaultDir)
-			starter := &mocks.ClaudeSessionStarter{}
-			starter.StartSessionReturns(nil)
-			resumer := &mocks.ClaudeResumer{}
-			resumer.ResumeSessionReturns(nil)
+			adapter := &vaultuiopsmocks.SessionAdapter{}
+			adapter.StartSessionReturns(uuid.NewString(), nil)
+			adapter.SendMessageReturns(nil)
 			counter := &mocks.InteractionCounter{}
 			counter.CountReturns(0)
-			gotScript := ""
 			set := factory.CreateOpSet(
 				vault,
 				"private-personal",
 				libtime.NewCurrentDateTime(),
 				ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
-				starter,
-				resumer,
+				adapter,
 				counter,
 				uuid.NewString,
-				func(script string) (ops.ClaudeSessionStarter, ops.ClaudeResumer) {
-					gotScript = script
-					return starter, resumer
-				},
 				newDiskWriter(vault),
 				diskPageReader{vaultDir},
 				nil,
@@ -506,7 +496,10 @@ var _ = Describe("CreateOpSet", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Success).To(BeTrue())
-			Expect(gotScript).To(Equal("cc-private-claude"))
+			Expect(adapter.StartSessionCallCount()).To(Equal(1))
+			_, _, _, role, launcher := adapter.StartSessionArgsForCall(0)
+			Expect(role).To(Equal("agent"))
+			Expect(launcher).To(Equal("cc-private-claude"))
 		})
 
 		It("defer sets the task defer_date", func() {

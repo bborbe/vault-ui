@@ -31,9 +31,7 @@ type Deps struct {
 	DailyDir           string
 	CurrentDateTime    libtime.CurrentDateTime
 	UUIDGenerator      func() string
-	Starter            ops.ClaudeSessionStarter
-	Resumer            ops.ClaudeResumer
-	LauncherFactory    ops.LauncherFactory
+	SessionAdapter     vaultuiops.SessionAdapter
 	InteractionCounter ops.InteractionCounter
 	GoalComplete       ops.GoalCompleteOperation
 	Writer             vaultapi.Writer
@@ -58,7 +56,7 @@ func NewOps(deps Deps) Ops {
 	return Ops{
 		WorkOn: vaultuiops.NewTaskWorkOn(
 			deps.TaskStorage, store, deps.GoalStorage, deps.CurrentDateTime,
-			deps.UUIDGenerator, deps.Starter, deps.Resumer, deps.LauncherFactory, nil,
+			deps.UUIDGenerator, deps.SessionAdapter, nil,
 		),
 		Defer: vaultuiops.NewTaskDefer(deps.TaskStorage, store, deps.CurrentDateTime),
 		Complete: vaultuiops.NewTaskComplete(

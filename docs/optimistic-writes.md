@@ -20,8 +20,9 @@ before, carrying the requested value. The board renders that value at once; the
 vault file is rewritten just behind by the vault's queue consumer. The six
 process-spawning routes — task and goal `run`, `take-over` and
 `execute-command` — plus `POST /api/tasks/{id}/jump`,
-`POST /api/config/reload` and `POST /api/cache/reload` stay synchronous and
-unchanged.
+`POST /api/config/reload` and `POST /api/cache/reload` stay synchronous. The
+`run` routes no longer block through the headless turn: they return once
+claude-wrapper accepts the spawn and the opening turn message.
 
 ## Queue and ordering
 

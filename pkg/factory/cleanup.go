@@ -80,7 +80,8 @@ func CreateCleanupSweep(
 func cleanupPassConfig(
 	cfg *vaultconfig.Config,
 	client cleanupLister,
-	opsFor func(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps,
+	wrapper wrapperapi.Client,
+	opsFor func(vault vaultconfig.Vault, client cleanupLister, wrapper wrapperapi.Client) cleanup.VaultOps,
 ) cleanup.PassConfig {
 	byName := make(map[string]vaultconfig.Vault, len(cfg.Vaults))
 	vaults := make([]cleanup.Vault, 0, len(cfg.Vaults))
@@ -97,7 +98,7 @@ func cleanupPassConfig(
 	return cleanup.PassConfig{
 		Vaults: vaults,
 		OpsFor: func(vault cleanup.Vault) cleanup.VaultOps {
-			return opsFor(byName[vault.Name], client)
+			return opsFor(byName[vault.Name], client, wrapper)
 		},
 	}
 }
@@ -116,13 +117,13 @@ func createCleanupSweepParams(
 	homeDir string,
 	client cleanupLister,
 	wrapper wrapperapi.Client,
-	opsFor func(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps,
+	opsFor func(vault vaultconfig.Vault, client cleanupLister, wrapper wrapperapi.Client) cleanup.VaultOps,
 ) (cleanup.SweepParams, error) {
 	cfg, err := vaultconfig.Load(ctx, loader, configPath)
 	if err != nil {
 		return cleanup.SweepParams{}, errors.Wrap(ctx, err, "load vault config for cleanup sweep")
 	}
-	seed := cleanupPassConfig(cfg, client, opsFor)
+	seed := cleanupPassConfig(cfg, client, wrapper, opsFor)
 
 	return cleanup.SweepParams{
 		Vaults: seed.Vaults,
@@ -132,7 +133,7 @@ func createCleanupSweepParams(
 			if err != nil {
 				return cleanup.PassConfig{}, err
 			}
-			return cleanupPassConfig(cfg, client, opsFor), nil
+			return cleanupPassConfig(cfg, client, wrapper, opsFor), nil
 		},
 		HomeDir:        homeDir,
 		CurrentUser:    cfg.CurrentUser,
@@ -172,7 +173,9 @@ func createCleanupSweepParams(
 // The three list reads go through vault-api; every other operation keeps its own
 // storage, because the sweep's writes and its per-item reads are vault-cli's
 // (they take the vault path and name and are outside this task's scope).
-func cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps {
+func cleanupOpsFor(
+	vault vaultconfig.Vault, client cleanupLister, wrapper wrapperapi.Client,
+) cleanup.VaultOps {
 	// vault-api addresses a vault by its registered vault-cli name (VaultName),
 	// not by the config key the sweep keys its vault set on. The two differ
 	// whenever a vault is registered under a name other than its config entry,
@@ -185,7 +188,7 @@ func cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultO
 		vaultCLIConfig(vault),
 		// The sweep has no source cache to read, so the single-task read falls
 		// through to one by-name page request — correct for a background pass.
-		vaultOpsFactory(vault, client, nil),
+		vaultOpsFactory(vault, client, nil, wrapper),
 		client,
 		apiName,
 	)

@@ -13,13 +13,13 @@ import (
 	"testing"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/mocks"
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/google/uuid"
 
 	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	vaultuiopsmocks "github.com/bborbe/vault-ui/pkg/vaultuiops/mocks"
 )
 
 // sentinelReader answers every page read with a name the disk does not carry, so
@@ -66,13 +66,9 @@ func TestOpSetReadsUseClient(t *testing.T) {
 		"private-personal",
 		libtime.NewCurrentDateTime(),
 		ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
-		&mocks.ClaudeSessionStarter{},
-		&mocks.ClaudeResumer{},
+		&vaultuiopsmocks.SessionAdapter{},
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
-		func(string) (ops.ClaudeSessionStarter, ops.ClaudeResumer) {
-			return &mocks.ClaudeSessionStarter{}, &mocks.ClaudeResumer{}
-		},
 		newDiskWriter(vault),
 		&sentinelReader{},
 		nil,
