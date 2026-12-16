@@ -105,6 +105,22 @@ describe("applyRowChange", () => {
     expect(next[1]).toBe(rowB);
   });
 
+  it("normalises the raw event's zero priority to null for tasks, goals and topics", () => {
+    for (const kind of ["task", "goal", "topic"] as const) {
+      const next = applyRowChange(
+        [rowA],
+        change({ kind, item: { priority: 0, updated_at: "2026-12-03T12:00:00Z" } }),
+      );
+      const updated = next[0] as unknown as Record<string, unknown>;
+      expect(updated.priority).toBeNull();
+    }
+  });
+
+  it("keeps a set priority from the raw event", () => {
+    const next = applyRowChange([rowA], change({ item: { priority: 2 } }));
+    expect((next[0] as unknown as Record<string, unknown>).priority).toBe(2);
+  });
+
   it("moves a row completed from the board into Done", () => {
     const next = applyRowChange(
       [rowA],

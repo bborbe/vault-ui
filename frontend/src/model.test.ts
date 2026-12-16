@@ -8,6 +8,7 @@ import {
   columnFor,
   extractJira,
   formatDeferBadge,
+  hasPriority,
   isInboxPhase,
   itemKey,
   matchesAssignee,
@@ -50,6 +51,23 @@ describe("priorityValue", () => {
     expect(priorityValue("high")).toBe(1);
     expect(priorityValue(undefined)).toBe(999);
   });
+
+  it("treats zero as absent so an unprioritised row sorts last", () => {
+    expect(priorityValue(0)).toBe(999);
+    expect(priorityValue("0")).toBe(999);
+  });
+});
+
+describe("hasPriority", () => {
+  it("is false for the absent sentinel and true for a set priority", () => {
+    expect(hasPriority(0)).toBe(false);
+    expect(hasPriority("0")).toBe(false);
+    expect(hasPriority(null)).toBe(false);
+    expect(hasPriority(undefined)).toBe(false);
+    expect(hasPriority("")).toBe(false);
+    expect(hasPriority(1)).toBe(true);
+    expect(hasPriority("2")).toBe(true);
+  });
 });
 
 describe("sortCards", () => {
@@ -68,6 +86,15 @@ describe("sortCards", () => {
       { id: "b", flag: false, priority: 1 },
     ] as unknown as Card[];
     expect(sortCards(cards, "priority", "task").map((c) => c.id)).toEqual(["b", "a"]);
+  });
+
+  it("sorts a zero priority after every set priority", () => {
+    const cards = [
+      { id: "unset", flag: false, priority: 0 },
+      { id: "p2", flag: false, priority: 2 },
+    ] as unknown as Card[];
+    expect(sortCards(cards, "priority", "goal").map((c) => c.id)).toEqual(["p2", "unset"]);
+    expect(sortCards(cards, "default", "goal").map((c) => c.id)).toEqual(["p2", "unset"]);
   });
 
   it("does not mutate the input slice", () => {
