@@ -47,6 +47,7 @@ var _ = Describe("cleanup ops through vault-api", func() {
 		ops := cleanupOpsFor(
 			vaultconfig.Vault{Name: "config-key", VaultName: "api-name", Path: GinkgoT().TempDir()},
 			client,
+			nil,
 		)
 		_, err := ops.ListTasks(context.Background())
 		Expect(err).NotTo(HaveOccurred())
@@ -63,6 +64,7 @@ var _ = Describe("cleanup ops through vault-api", func() {
 		ops := cleanupOpsFor(
 			vaultconfig.Vault{Name: "k", VaultName: "private-personal", Path: GinkgoT().TempDir()},
 			client,
+			nil,
 		)
 		goals, err := ops.ListGoals(context.Background())
 		Expect(err).NotTo(HaveOccurred())
@@ -91,6 +93,7 @@ var _ = Describe("cleanup ops through vault-api", func() {
 		ops := cleanupOpsFor(
 			vaultconfig.Vault{Name: "test-key", VaultName: "test", Path: GinkgoT().TempDir()},
 			client,
+			nil,
 		)
 
 		tasks, err := ops.ListTasks(context.Background())

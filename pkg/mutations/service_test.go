@@ -32,6 +32,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/vaultuiops"
+	vaultuiopsmocks "github.com/bborbe/vault-ui/pkg/vaultuiops/mocks"
 )
 
 const (
@@ -293,20 +294,20 @@ func opsFactory(
 			Show:          vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
-			WorkOn:        vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil, nil, nil),
+			WorkOn:        vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, nil, nil),
 			Approve:       ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:        vaultuiops.NewTaskAnswer(taskStore),
 			Defer:         vaultuiops.NewTaskDefer(taskStore, dailyStore, clock),
 			Complete:      vaultuiops.NewTaskComplete(taskStore, dailyStore, clock, ops.NewInteractionCounter("", ""), goalComplete),
 			GoalSet:       ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:     ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:    vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, nil, nil),
+			GoalWorkOn:    vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, nil),
 			GoalDefer:     vaultuiops.NewGoalDefer(goalStore, clock),
 			GoalComplete:  goalComplete,
 			TopicSet:      ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:    ops.NewTopicClearOperation(topicStore),
 			TopicShow:     vaultapiread.NewTopicShow(reader, nil, vault.VaultName, vault.TopicsFolder),
-			TopicWorkOn:   vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, nil, nil),
+			TopicWorkOn:   vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, nil),
 			TopicDefer:    vaultuiops.NewTopicDefer(topicStore, clock),
 			TopicComplete: topicComplete,
 			GoalShow:      vaultapiread.NewGoalShow(reader, nil, vault.VaultName, vault.GoalsFolder),
@@ -316,12 +317,11 @@ func opsFactory(
 	}
 }
 
-// opsFactoryWithStarter builds a real op set whose work-on uses the given
-// (faked) session starter and resumer.
-func opsFactoryWithStarter(
+// opsFactoryWithSessionAdapter builds a real op set whose work-on uses the
+// given (faked) session adapter.
+func opsFactoryWithSessionAdapter(
 	vault vaultconfig.Vault,
-	starter *vcmocks.ClaudeSessionStarter,
-	resumer *vcmocks.ClaudeResumer,
+	adapter vaultuiops.SessionAdapter,
 	writer vaultapi.Writer,
 ) mutations.OpsFactory {
 	return func(vaultconfig.Vault) vaultui.OpSet {
@@ -345,16 +345,16 @@ func opsFactoryWithStarter(
 			Show:         vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:     fieldwrite.NewSet(taskStore, clock),
 			ClearField:   fieldwrite.NewClear(taskStore),
-			WorkOn:       vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, starter, resumer, nil, nil),
+			WorkOn:       vaultuiops.NewTaskWorkOn(taskStore, dailyStore, goalStore, clock, func() string { return uuidTwo }, adapter, nil),
 			Approve:      ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:       vaultuiops.NewTaskAnswer(taskStore),
 			GoalSet:      ops.NewGoalSetOperation(goalStore, clock),
 			GoalClear:    ops.NewGoalClearOperation(goalStore),
-			GoalWorkOn:   vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, starter, resumer),
+			GoalWorkOn:   vaultuiops.NewGoalWorkOn(goalStore, clock, func() string { return uuidTwo }, adapter),
 			TopicSet:     ops.NewTopicSetOperation(topicStore, clock),
 			TopicClear:   ops.NewTopicClearOperation(topicStore),
 			TopicShow:    vaultapiread.NewTopicShow(reader, nil, vault.VaultName, vault.TopicsFolder),
-			TopicWorkOn:  vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, starter, resumer),
+			TopicWorkOn:  vaultuiops.NewTopicWorkOn(topicStore, clock, func() string { return uuidTwo }, adapter),
 			GoalShow:     vaultapiread.NewGoalShow(reader, nil, vault.VaultName, vault.GoalsFolder),
 			GoalApprove:  ops.NewGoalApproveOperation(goalStore, clock),
 			TopicApprove: ops.NewTopicApproveOperation(topicStore, clock),
@@ -362,25 +362,25 @@ func opsFactoryWithStarter(
 	}
 }
 
-// newStarterHarness builds the standard harness with a faked session starter
-// and resumer wired into the op set, so RunTask and RunGoal reach a real write
-// instead of failing on the unavailable starter.
-func newStarterHarness() (*harness, *vcmocks.ClaudeSessionStarter) {
-	starter := &vcmocks.ClaudeSessionStarter{}
-	return newStarterHarnessWith(starter, &vcmocks.ClaudeResumer{}), starter
+// newStarterHarness builds the standard harness with a faked session adapter
+// wired into the op set, so RunTask and RunGoal reach a real write instead of
+// failing on the unavailable starter. The adapter mints uuidTwo.
+func newStarterHarness() (*harness, *vaultuiopsmocks.SessionAdapter) {
+	adapter := &vaultuiopsmocks.SessionAdapter{}
+	adapter.StartSessionReturns(uuidTwo, nil)
+	adapter.ResumeSessionReturns(nil)
+	adapter.SendMessageReturns(nil)
+	return newStarterHarnessWith(adapter), adapter
 }
 
 // newStarterHarnessWith builds the standard harness with the given (faked)
-// session starter and resumer wired into the op set.
-func newStarterHarnessWith(
-	starter *vcmocks.ClaudeSessionStarter,
-	resumer *vcmocks.ClaudeResumer,
-) *harness {
+// session adapter wired into the op set.
+func newStarterHarnessWith(adapter *vaultuiopsmocks.SessionAdapter) *harness {
 	h := newHarnessWith(nil)
 	vault := h.config.Vaults[0]
 	h.service = mutations.New(mutations.Deps{
 		Config:     configProvider{cfg: h.cfgPtr},
-		Ops:        opsFactoryWithStarter(vault, starter, resumer, h.writer),
+		Ops:        opsFactoryWithSessionAdapter(vault, adapter, h.writer),
 		Launch:     h.launch,
 		Locks:      sessionlock.NewRegistry(),
 		Publisher:  h.publisher,
@@ -1214,16 +1214,17 @@ var _ = Describe("Mutation service edge branches", func() {
 		})
 
 		It("approves a todo task before failing on the unavailable starter", func() {
-			// An explicit missing launcher makes WorkOn fail in sessionPair before
-			// its own status write, so the approval's phase move is on disk and the
-			// row's status is unchanged when RunTask returns.
+			// A launcher value of valid shape now resolves without a launcher
+			// factory; WorkOn proceeds to its status write and only then fails on
+			// the unavailable session adapter (nil in the plain harness), so the
+			// approval and the in_progress status are on disk when RunTask returns.
 			writeFile(filepath.Join(h.dir, "24 Tasks", taskOneID+".md"),
 				"---\nstatus: next\nphase: todo\nlauncher: missing-launcher\n---\n\n# Task One\n")
 			_, err := h.service.RunTask(ctx, "personal", taskOneID)
 			Expect(httpStatus(err)).To(Equal(500))
 			content := h.readTask(taskOneID)
 			Expect(content).To(ContainSubstring("phase: planning"))
-			Expect(content).To(ContainSubstring("status: next"))
+			Expect(content).To(ContainSubstring("status: in_progress"))
 			Expect(content).To(ContainSubstring("approved_by: operator"))
 			Expect(content).To(ContainSubstring("approved_at:"))
 		})
@@ -1476,7 +1477,7 @@ var _ = Describe("Mutation service remaining branches", func() {
 var _ = Describe("Mutation service session start (counterfeiter fakes)", func() {
 	var h *harness
 	var ctx context.Context
-	var starter *vcmocks.ClaudeSessionStarter
+	var starter *vaultuiopsmocks.SessionAdapter
 
 	BeforeEach(func() {
 		ctx = context.Background()
@@ -1735,9 +1736,9 @@ var _ = Describe("Mutation service page-index invalidation", func() {
 	})
 
 	It("marks when a write fails after writing (RunTask with an erroring starter)", func() {
-		starter := &vcmocks.ClaudeSessionStarter{}
-		starter.StartSessionReturns(errors.New("starter boom"))
-		sh := newStarterHarnessWith(starter, &vcmocks.ClaudeResumer{})
+		adapter := &vaultuiopsmocks.SessionAdapter{}
+		adapter.StartSessionReturns("", errors.New("starter boom"))
+		sh := newStarterHarnessWith(adapter)
 		_, err := sh.service.RunTask(ctx, "personal", taskOneID)
 		Expect(httpStatus(err)).To(Equal(500))
 	})
@@ -2471,10 +2472,9 @@ var _ = Describe("Mutation service launcher resolution", func() {
 	})
 
 	It("threads the resolved launcher through RunTask", func() {
-		// The plain harness's work-on has no launcher factory; a task that
-		// already carries a session needs neither a starter nor an interactive
-		// resumer, so RunTask reaches sessionResponse with the resolved script.
-		h = newHarness()
+		// A task that already carries a session resumes through the adapter; the
+		// resolved launcher reaches the response's resume command.
+		h, _ = newStarterHarness()
 		h.writeLauncherTask("LaunchRun", "launcher: cc-private-claude")
 
 		result, err := h.service.RunTask(ctx, "personal", "LaunchRun")
