@@ -198,10 +198,29 @@ homebrew_casks:
                        args: ["bootout", "gui/#{Process.uid}", "com.github.bborbe.vault-ui"],
                        must_succeed: false,
                        print_stdout: true
-        system_command "launchctl",
-                       args: ["bootstrap", "gui/#{Process.uid}", plist_path],
-                       must_succeed: false,
-                       print_stdout: true
+        # bootout returns before launchd drops the job. A bootstrap in that
+        # window fails and the kickstart below then restarts the OLD in-memory
+        # definition (observed 2026-12-16: the plist on disk was new while
+        # launchd kept running /opt/homebrew/bin/vault-ui). Wait for the job
+        # to disappear, then retry bootstrap until it is loaded.
+        20.times do
+          probe = system_command("launchctl",
+                                 args: ["print", "gui/#{Process.uid}/com.github.bborbe.vault-ui"],
+                                 must_succeed: false,
+                                 print_stdout: false,
+                                 print_stderr: false)
+          break unless probe.success?
+          sleep 0.25
+        end
+        bootstrapped = false
+        10.times do
+          bootstrapped = system_command("launchctl",
+                                        args: ["bootstrap", "gui/#{Process.uid}", plist_path],
+                                        must_succeed: false,
+                                        print_stdout: true).success?
+          break if bootstrapped
+          sleep 0.5
+        end
         system_command "launchctl",
                        args: ["kickstart", "-k", "gui/#{Process.uid}/com.github.bborbe.vault-ui"],
                        must_succeed: false,

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the cask postflight waits for the old launchd job to be unloaded and retries `bootstrap`, so an upgrade loads the new plist instead of restarting the old in-memory job.** `bootout` returns before launchd drops the job; `bootstrap` in that window failed silently and `kickstart -k` restarted the old definition — observed on the 0.158.2 to 0.159.0 upgrade, where the new plist was on disk while launchd still ran `/opt/homebrew/bin/vault-ui` and no signed copy was created. Change set: `.goreleaser.yaml`, `CHANGELOG.md`.
+
 ## v0.159.0
 
 - feat: **the launchd agent runs a signed copy at a fixed path when a signing identity exists, so a Full Disk Access grant can survive `brew upgrade`.** macOS keys the grant on the resolved executable path, and `bin/vault-ui` resolves into the versioned Caskroom. The cask-written plist now starts through a small script: with a `bborbe local codesign` identity in the login keychain it copies the binary to `bin/vault-ui.signed`, signs it and runs it; without one it runs `bin/vault-ui` as before and creates no copy. Uninstall removes the copy. Change set: `.goreleaser.yaml`, `docs/release-process.md`, `CHANGELOG.md`.
