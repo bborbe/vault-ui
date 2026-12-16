@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.158.1
 
 - fix: **a page with no priority no longer renders as `P0` after a `row_changed` event.** vault-api's raw row item serialises its Go `int` priority as `0` when absent; `pickItem` now maps that sentinel to `null` for tasks, goals and topics, `hasPriority` gates the chip, and `priorityValue` treats `0` as absent so an unprioritised row sorts after every set priority. Change set: `frontend/src/store.ts`, `frontend/src/model.ts`, `frontend/src/components/Card.tsx`, `frontend/src/store.test.ts`, `frontend/src/model.test.ts`, `frontend/src/components/Card.test.tsx`, `CHANGELOG.md`. Task: 511c83f9-b9fb-4f3c-ad54-4697ebdce705
 
