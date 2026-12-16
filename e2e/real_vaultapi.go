@@ -87,6 +87,11 @@ func installVaultAPI(ctx context.Context, version, binDir string) (string, error
 func seedRealAPIFixture(ctx context.Context, primaryPath, secondPath string) error {
 	for _, root := range []string{primaryPath, secondPath} {
 		for _, dir := range []string{"25 Tasks", "24 Goals", "23 Topics"} {
+			select {
+			case <-ctx.Done():
+				return errors.Wrap(ctx, ctx.Err(), "seed real-api fixture")
+			default:
+			}
 			if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
 				return errors.Wrapf(ctx, err, "create %s/%s", root, dir)
 			}
@@ -100,6 +105,11 @@ func seedRealAPIFixture(ctx context.Context, primaryPath, secondPath string) err
 		filepath.Join(secondPath, "23 Topics", "Shared Topic.md"):  realAPIPage("topic", "Shared Topic", realAPITopicID, "second copy"),
 	}
 	for path, body := range files {
+		select {
+		case <-ctx.Done():
+			return errors.Wrap(ctx, ctx.Err(), "seed real-api fixture")
+		default:
+		}
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			return errors.Wrapf(ctx, err, "write %s", path)
 		}
