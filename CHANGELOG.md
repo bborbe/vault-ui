@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- fix: **the cask postflight waits for the old launchd job to be unloaded and retries `bootstrap`, so an upgrade loads the new plist instead of restarting the old in-memory job.** `bootout` returns before launchd drops the job; `bootstrap` in that window failed silently and `kickstart -k` restarted the old definition — observed on the 0.158.2 to 0.159.0 upgrade, where the new plist was on disk while launchd still ran `/opt/homebrew/bin/vault-ui` and no signed copy was created. Change set: `.goreleaser.yaml`, `CHANGELOG.md`.
+- fix: **the cask postflight waits for the old launchd job to be unloaded and retries `bootstrap`, so an upgrade loads the new plist instead of restarting the old in-memory job.** `bootout` returns before launchd drops the job; `bootstrap` in that window failed silently and `kickstart -k` restarted the old definition — observed on the 0.158.2 to 0.159.0 upgrade, where the new plist was on disk while launchd still ran `/opt/homebrew/bin/vault-ui` and no signed copy was created. `kickstart` now runs only after `bootstrap` succeeded; a failed reload prints the manual `bootout`/`bootstrap` commands instead of restarting the stale job. Change set: `.goreleaser.yaml`, `CHANGELOG.md`.
 
 ## v0.159.0
 
