@@ -944,7 +944,7 @@ export default function App() {
       onStop: (viewKind, card) => stop(viewKind, card),
       onForceStop: (viewKind, card) => forceStop(viewKind, card),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
+    [assign, filterByAssignee, forceStop, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
   );
 
   const noSource =
