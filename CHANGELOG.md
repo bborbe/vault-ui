@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.160.1
 
 - fix: **the vault-ui cask no longer uses Homebrew's deprecated `postflight` / `uninstall_postflight` hooks, so `brew upgrade` stops printing deprecation warnings, while its launchd bootstrap keeps working.** The post-install work (quarantine strip, config generation, plist write, `launchctl` bootout/bootstrap/kickstart) now lives in a `generated_script` run by the `installer script` artifact, which Homebrew executes in-process and unsandboxed — unlike `postflight_steps`, which runs in the seatbelt sandbox where `launchctl bootstrap` fails with exit 5. The script runs before the `binary` artifact links the shim, so it creates `/opt/homebrew/bin/vault-ui` itself, and `launchctl bootout` now uses the service-target form `gui/<uid>/<label>` (the domain-plus-label form fails `Input/output error` and leaves the job loaded). `uninstall launchctl:` plus `uninstall_postflight_steps` replace `uninstall_postflight`. Change set: `.goreleaser.yaml`, `CHANGELOG.md`. Task: fe02229d-d25a-4265-96cd-d75c46e7c384
 
