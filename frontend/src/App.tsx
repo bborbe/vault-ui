@@ -641,6 +641,24 @@ export default function App() {
     [addToast, optimistic],
   );
 
+  // forceStop is the operator's second press on Force Close: it asks the wrapper
+  // to kill the card's session with no guards. A closed answer drops the live
+  // state at once and re-reads the board; a refusal is left to the StopControl.
+  const forceStop = useCallback(
+    async (viewKind: CardKind, card: CardModel): Promise<api.StopResponse> => {
+      const id = (card as { id: string }).id;
+      if (id.startsWith("-")) throw new Error("Invalid id");
+      const result = await api.forceStopSession(routeFor(viewKind), id, vaultOf(card));
+      if (result.result === "closed" || result.result === "stopped") {
+        optimistic(viewKind, card, { session_state: null });
+        addToast("Session force-closed");
+        void loadRef.current();
+      }
+      return result;
+    },
+    [addToast, optimistic],
+  );
+
   const toggleFlag = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const current = Boolean((card as { flag?: boolean }).flag);
@@ -924,8 +942,9 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onTakeOver: (viewKind, card) => void takeOver(viewKind, card),
       onStop: (viewKind, card) => stop(viewKind, card),
+      onForceStop: (viewKind, card) => forceStop(viewKind, card),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
+    [assign, filterByAssignee, forceStop, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
   );
 
   const noSource =

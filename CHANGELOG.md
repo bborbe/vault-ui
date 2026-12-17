@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **the card Stop button is a two-step control — Stop, then Force Close on the same card.** First press runs the guarded stop as before; while the close is in flight (`⏹ closing…`) and after a refusal (`⏹ not closed: …`), the button is Force Close, and a second press calls the new `POST /api/{tasks,goals,topics}/{id}/force-stop` route, which posts the wrapper's stop with `force: true` and kills the session without waiting for it to be idle (headless and interactive alike). `pkg/stop.Client` gains `StopForce`; `frontend/src/components/StopControl.tsx` gains the closing/forcing phases, a Force Close button, and labels for the force-path refusals. Change set: `pkg/stop/stop.go`, `pkg/stop/stop_test.go`, `pkg/handler/api_stop.go`, `pkg/handler/api_stop_test.go`, `pkg/handler/router.go`, `frontend/src/api.ts`, `frontend/src/App.tsx`, `frontend/src/components/Card.tsx`, `frontend/src/components/StopControl.tsx`, `frontend/src/components/StopControl.test.tsx`, `frontend/src/components/Card.test.tsx`, `frontend/src/components/Board.test.tsx`, `frontend/src/styles.css`, `CHANGELOG.md`. Task: 2405a703-03f1-4af4-aa13-bca0b2b40c2e
+
 ## v0.159.1
 
 - fix: **the cask postflight waits for the old launchd job to be unloaded and retries `bootstrap`, so an upgrade loads the new plist instead of restarting the old in-memory job.** `bootout` returns before launchd drops the job; `bootstrap` in that window failed silently and `kickstart -k` restarted the old definition — observed on the 0.158.2 to 0.159.0 upgrade, where the new plist was on disk while launchd still ran `/opt/homebrew/bin/vault-ui` and no signed copy was created. `kickstart` now runs only after `bootstrap` succeeded; a failed reload prints the manual `bootout`/`bootstrap` commands instead of restarting the stale job. Change set: `.goreleaser.yaml`, `CHANGELOG.md`.

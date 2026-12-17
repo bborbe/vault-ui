@@ -31,6 +31,7 @@ export interface CardActions {
   onBlocker: (kind: CardKind, name: string) => void;
   onTakeOver: (kind: CardKind, card: CardModel) => void;
   onStop: (kind: CardKind, card: CardModel) => Promise<StopResponse>;
+  onForceStop: (kind: CardKind, card: CardModel) => Promise<StopResponse>;
 }
 
 // Card renders one board card. The class names are the e2e suite's contract —
@@ -373,6 +374,7 @@ function SessionControl({
           stopped={(card as { stopped?: boolean }).stopped === true}
           flagged={flag}
           onStop={() => actions.onStop(kind, card)}
+          onForceStop={() => actions.onForceStop(kind, card)}
         />
       </>
     );
