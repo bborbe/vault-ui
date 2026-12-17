@@ -105,6 +105,12 @@ func CreateHTTPRouter(
 		Handler(NewStopHandler(stopper, "goal", "goal_id"))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/stop").
 		Handler(NewStopHandler(stopper, "topic", "topic_id"))
+	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/force-stop").
+		Handler(NewForceStopHandler(stopper, "task", "task_id"))
+	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/force-stop").
+		Handler(NewForceStopHandler(stopper, "goal", "goal_id"))
+	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/force-stop").
+		Handler(NewForceStopHandler(stopper, "topic", "topic_id"))
 	router.Methods(http.MethodPost).Path("/api/config/reload").Handler(NewConfigReloadHandler(m))
 
 	router.Methods(http.MethodGet).Path("/api/events").

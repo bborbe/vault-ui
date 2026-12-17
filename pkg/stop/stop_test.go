@@ -41,6 +41,24 @@ var _ = Describe("Client", func() {
 		Expect(result.Steps[0].OK).To(BeTrue())
 	})
 
+	It("sets force on the body for a force stop", func() {
+		var got map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			Expect(r.URL.Path).To(Equal("/api/1.0/stop"))
+			body, _ := io.ReadAll(r.Body)
+			Expect(json.Unmarshal(body, &got)).To(Succeed())
+			_, _ = w.Write([]byte(`{"result":"closed","detail":"killed"}`))
+		}))
+		defer server.Close()
+
+		result, err := stop.NewClient(server.URL, nil).StopForce(context.Background(), "v", "task", "T")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal(map[string]any{
+			"vault": "v", "kind": "task", "name": "T", "force": true,
+		}))
+		Expect(result.Result).To(Equal(stop.ResultClosed))
+	})
+
 	It("passes a refusal through as a normal answer", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"result":"refused:dirty-worktree","detail":"worktree dirty"}`))

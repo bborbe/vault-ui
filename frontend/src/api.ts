@@ -263,6 +263,12 @@ export function stopSession(kind: "tasks" | "goals" | "topics", id: string, vaul
   return sendJSON<StopResponse>("POST", sessionURL(kind, id, "stop", vault));
 }
 
+// forceStopSession is the operator's second press on Force Close: the wrapper's
+// stop with force=true, which closes the session with no guards.
+export function forceStopSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
+  return sendJSON<StopResponse>("POST", sessionURL(kind, id, "force-stop", vault));
+}
+
 export function clearSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<unknown>("DELETE", sessionURL(kind, id, "session", vault));
 }

@@ -65,6 +65,7 @@ type request struct {
 	Vault string `json:"vault"`
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
+	Force bool   `json:"force,omitempty"`
 }
 
 // UnavailableError reports a wrapper that could not be reached or answered
@@ -82,6 +83,9 @@ func (e *UnavailableError) Unwrap() error { return e.Cause }
 // Client stops one session through the wrapper.
 type Client interface {
 	Stop(ctx context.Context, vault, kind, name string) (*Response, error)
+	// StopForce is the operator's second press on Force Close: the same stop with
+	// the wrapper's close unguarded (no busy/gate/worker/worktree refusal).
+	StopForce(ctx context.Context, vault, kind, name string) (*Response, error)
 }
 
 // NewClient creates a Client for baseURL. A blank baseURL falls back to
@@ -104,7 +108,19 @@ type httpClient struct {
 // Stop performs one POST of the stop endpoint. Any failure to reach the wrapper
 // or to read a 200 stop response is an *UnavailableError.
 func (c *httpClient) Stop(ctx context.Context, vault, kind, name string) (*Response, error) {
-	payload, err := json.Marshal(request{Vault: vault, Kind: kind, Name: name})
+	return c.post(ctx, request{Vault: vault, Kind: kind, Name: name})
+}
+
+// StopForce is Stop with force set, which makes the wrapper close the session
+// with no guards. Any failure to reach the wrapper or to read a 200 stop
+// response is an *UnavailableError.
+func (c *httpClient) StopForce(ctx context.Context, vault, kind, name string) (*Response, error) {
+	return c.post(ctx, request{Vault: vault, Kind: kind, Name: name, Force: true})
+}
+
+// post performs one POST of the stop endpoint with the given request body.
+func (c *httpClient) post(ctx context.Context, stopRequest request) (*Response, error) {
+	payload, err := json.Marshal(stopRequest)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "marshal stop request")
 	}

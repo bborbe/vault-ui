@@ -2094,7 +2094,8 @@ a.obsidian-handoff:hover {
    through claude-wrapper. A refused stop leaves the amber refusal chip and a
    Close button that asks again. */
 .stop-btn,
-.stop-close-btn {
+.stop-close-btn,
+.stop-force-btn {
     display: inline-flex;
     align-items: center;
     font-size: 0.75rem;
@@ -2110,13 +2111,39 @@ a.obsidian-handoff:hover {
 }
 
 .stop-btn:hover:not(:disabled),
-.stop-close-btn:hover {
+.stop-close-btn:hover,
+.stop-force-btn:hover:not(:disabled) {
     background: #b91c1c;        /* red-700 */
 }
 
-.stop-btn:disabled {
+.stop-btn:disabled,
+.stop-force-btn:disabled {
     opacity: 0.6;
     cursor: default;
+}
+
+/* Force Close is the second, decisive press: solid red so it reads differently
+   from the outlined first press. */
+.stop-force-btn {
+    background: #b91c1c;        /* red-700 */
+    color: #fff;
+}
+
+.stop-force-btn:hover:not(:disabled) {
+    background: #991b1b;        /* red-800 */
+}
+
+.stop-closing {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    color: #d1d5db;             /* gray-300 */
+    background: #374151;        /* gray-700 */
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
 }
 
 .stop-refused {
