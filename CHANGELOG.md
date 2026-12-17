@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.160.2
 
 - fix: **the vault-ui cask stages into `Caskroom/vault-ui/<version>` again instead of `Caskroom/vault-ui/unknown`.** GoReleaser emits `custom_block` before the `version` stanza, so evaluating `staged_path` at cask load (the `generated_script` artifact and the `installer script` args did) memoized `unknown`, and Homebrew staged the whole cask there (`brew info` reported the versioned path as missing). The post-install script is now written by a `preflight_steps` `write_file` step — which resolves its path at install time — and derives its own directory from `__dir__`; no stanza in the block touches `staged_path` at load. Change set: `.goreleaser.yaml`, `CHANGELOG.md`. Task: fe02229d-d25a-4265-96cd-d75c46e7c384
 
