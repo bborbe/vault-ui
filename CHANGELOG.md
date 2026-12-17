@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the vault-ui cask stages into `Caskroom/vault-ui/<version>` again instead of `Caskroom/vault-ui/unknown`.** GoReleaser emits `custom_block` before the `version` stanza, so evaluating `staged_path` at cask load (the `generated_script` artifact and the `installer script` args did) memoized `unknown`, and Homebrew staged the whole cask there (`brew info` reported the versioned path as missing). The post-install script is now written by a `preflight_steps` `write_file` step — which resolves its path at install time — and derives its own directory from `__dir__`; no stanza in the block touches `staged_path` at load. Change set: `.goreleaser.yaml`, `CHANGELOG.md`. Task: fe02229d-d25a-4265-96cd-d75c46e7c384
+
 ## v0.160.1
 
 - fix: **the vault-ui cask no longer uses Homebrew's deprecated `postflight` / `uninstall_postflight` hooks, so `brew upgrade` stops printing deprecation warnings, while its launchd bootstrap keeps working.** The post-install work (quarantine strip, config generation, plist write, `launchctl` bootout/bootstrap/kickstart) now lives in a `generated_script` run by the `installer script` artifact, which Homebrew executes in-process and unsandboxed — unlike `postflight_steps`, which runs in the seatbelt sandbox where `launchctl bootstrap` fails with exit 5. The script runs before the `binary` artifact links the shim, so it creates `/opt/homebrew/bin/vault-ui` itself, and `launchctl bootout` now uses the service-target form `gui/<uid>/<label>` (the domain-plus-label form fails `Input/output error` and leaves the job loaded). `uninstall launchctl:` plus `uninstall_postflight_steps` replace `uninstall_postflight`. Change set: `.goreleaser.yaml`, `CHANGELOG.md`. Task: fe02229d-d25a-4265-96cd-d75c46e7c384
