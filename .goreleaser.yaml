@@ -62,38 +62,50 @@ homebrew_casks:
       name: goreleaser-bot
       email: goreleaser@benjamin-borbe.de
 
-    # The cask does more than drop a binary: it generates the config, writes and
-    # bootstraps the launchd agent, and keeps the board on 127.0.0.1:8000.
+    # The cask does more than drop a binary: it strips the download quarantine,
+    # generates the config, writes and bootstraps the launchd agent, and keeps
+    # the board on 127.0.0.1:8000.
     #
-    # This is a legacy `postflight` block rather than GoReleaser's
-    # `hooks.post.install_steps` on purpose. Re-measured 2026-12-06 on Homebrew
-    # 7.0.19-65-gba41f89: `postflight_steps` run inside Homebrew's seatbelt
-    # sandbox, whose profile denies `mach-lookup` outside a short allowlist, so
-    # `launchctl bootstrap` fails with `Bootstrap failed: 5: Input/output error`
-    # (exit 5) while the identical call unsandboxed returns 0. `install_steps`
-    # therefore cannot bring the agent up, and the board would stay down until
-    # the next login.
+    # `postflight_steps` cannot do this: those steps run inside Homebrew's
+    # seatbelt sandbox, whose profile carries `(deny mach-lookup)` with an
+    # allowlist that excludes launchd, so `launchctl bootstrap` fails
+    # `Bootstrap failed: 5: Input/output error` (exit 5; re-measured 2026-12-17
+    # on Homebrew 7.0.21-166-g45fabad against an unsandboxed exit 0). The cask
+    # therefore generates a post-install script and runs it through the
+    # `installer script` artifact, which Homebrew runs in-process, unsandboxed —
+    # the same execution context as the legacy `postflight` block it replaces,
+    # without the deprecated-stanza warning. The installer artifact runs before
+    # the `binary` artifact links /opt/homebrew/bin/vault-ui, so the script
+    # creates that symlink itself before bootstrapping the agent.
     custom_block: |
-      # NOTE: this is a legacy `postflight` on purpose, not an oversight.
-      # Homebrew's `postflight_steps` DSL is the modern form, but those steps run
-      # inside Homebrew's seatbelt sandbox, whose profile carries
-      # `(deny mach-lookup)` with an allowlist that excludes launchd. Re-measured
-      # 2026-12-06 on Homebrew 7.0.19-65-gba41f89: `launchctl bootstrap` there
-      # fails `Bootstrap failed: 5: Input/output error` (exit 5), while the
-      # identical call unsandboxed returns 0. The agent would never start.
-      # `brew style` flags this as Cask/InstallSteps; `brew install` does not,
-      # and the tap runs no CI. Revisit if Homebrew drops the legacy block.
-      postflight do
+      # NOTE: no `postflight`/`uninstall_postflight` block here on purpose.
+      # Those stanzas are deprecated, and their replacement `postflight_steps`
+      # runs inside Homebrew's seatbelt sandbox, whose profile carries
+      # `(deny mach-lookup)` with an allowlist that excludes launchd:
+      # `launchctl bootstrap` there fails `Bootstrap failed: 5: Input/output
+      # error` (exit 5; re-measured 2026-12-17 on Homebrew 7.0.21-166-g45fabad,
+      # unsandboxed exit 0). Instead the post-install work is a generated Ruby
+      # script run by the `installer script` artifact, which Homebrew executes
+      # in-process, unsandboxed. It runs before the `binary` artifact creates
+      # /opt/homebrew/bin/vault-ui, so the script links the binary itself.
+      generated_script "postinstall.rb", content: <<~'RUBY'
+        #!/usr/bin/ruby
+        # Post-install for the vault-ui Homebrew cask. Runs from Homebrew's
+        # `installer script` artifact, in-process and unsandboxed, because
+        # `postflight_steps` is sandboxed and cannot talk to launchd.
+        require "fileutils"
+        require "json"
+
+        staged = ARGV[0] or abort "vault-ui postinstall: missing staged path"
+        prefix = ARGV[1] or abort "vault-ui postinstall: missing Homebrew prefix"
+        home = Dir.home
+        label = "com.github.bborbe.vault-ui"
+
         # The released binary is ad-hoc signed and not notarized (no paid Apple
         # Developer Program membership), so a quarantined copy would be blocked
         # as an unidentified developer. Strip the download quarantine so it
         # runs on first launch.
-        system_command "/usr/bin/xattr",
-                       args: ["-dr", "com.apple.quarantine", "#{staged_path}/vault-ui"],
-                       must_succeed: false,
-                       print_stdout: true
-
-        home = Dir.home
+        system("/usr/bin/xattr", "-dr", "com.apple.quarantine", File.join(staged, "vault-ui"))
 
         # vault-ui refuses to start without a config (load_config hard-requires
         # it), and the vault list it serves comes from the `vaults:` section of
@@ -134,7 +146,7 @@ homebrew_casks:
         # file at a fixed path), signs it and runs that. Without the identity
         # it runs bin/vault-ui and creates no copy. A failed signing keeps the
         # previous signed copy and says so in the log.
-        plist_path = File.expand_path("~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist")
+        plist_path = File.join(home, "Library", "LaunchAgents", "#{label}.plist")
         FileUtils.mkdir_p(File.dirname(plist_path))
         File.write(plist_path, <<~PLIST)
           <?xml version="1.0" encoding="UTF-8"?>
@@ -142,13 +154,13 @@ homebrew_casks:
           <plist version="1.0">
           <dict>
             <key>Label</key>
-            <string>com.github.bborbe.vault-ui</string>
+            <string>#{label}</string>
             <key>ProgramArguments</key>
             <array>
               <string>/bin/sh</string>
               <string>-c</string>
               <string>
-                bin="#{HOMEBREW_PREFIX}/bin/vault-ui"
+                bin="#{prefix}/bin/vault-ui"
                 signed="$bin.signed"
                 tmp="$signed.tmp"
                 id=$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | /usr/bin/grep -F '"bborbe local codesign"' | /usr/bin/head -n 1 | /usr/bin/awk '{print $2}')
@@ -182,7 +194,7 @@ homebrew_casks:
               <key>HOME</key>
               <string>#{home}</string>
               <key>PATH</key>
-              <string>#{HOMEBREW_PREFIX}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+              <string>#{prefix}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
               <key>VAULT_UI_LISTEN</key>
               <string>127.0.0.1:8000</string>
             </dict>
@@ -190,14 +202,20 @@ homebrew_casks:
           </plist>
         PLIST
 
+        # This script runs before the `binary` artifact links the stable shim,
+        # so create the symlink now: the launchd agent execs it immediately.
+        bin = File.join(prefix, "bin", "vault-ui")
+        FileUtils.mkdir_p(File.dirname(bin))
+        FileUtils.ln_sf(File.join(staged, "vault-ui"), bin)
+
         # Register and start the agent, best-effort: launchd domain management
-        # (bootstrap/bootout) is unavailable from some contexts (SSH, sandboxed
-        # install), so a failure here must not fail the cask install. kickstart
-        # covers both cases — a fresh job and an already-loaded one (upgrade).
-        system_command "launchctl",
-                       args: ["bootout", "gui/#{Process.uid}", "com.github.bborbe.vault-ui"],
-                       must_succeed: false,
-                       print_stdout: true
+        # (bootstrap/bootout) is unavailable from some contexts (SSH), so a
+        # failure here must not fail the cask install. kickstart covers both
+        # cases — a fresh job and an already-loaded one (upgrade). The
+        # service-target form `gui/<uid>/<label>` is the one launchctl parses:
+        # `bootout gui/<uid> <label>` fails `Input/output error` (exit 5) and
+        # leaves the job loaded (measured 2026-12-17, Darwin 25.6).
+        system("/bin/launchctl", "bootout", "gui/#{Process.uid}/#{label}", err: File::NULL)
         # bootout returns before launchd drops the job. A bootstrap in that
         # window fails and the kickstart below then restarts the OLD in-memory
         # definition (observed 2026-12-16: the plist on disk was new while
@@ -205,12 +223,8 @@ homebrew_casks:
         # to disappear, then retry bootstrap until it is loaded.
         gone = false
         20.times do
-          probe = system_command("launchctl",
-                                 args: ["print", "gui/#{Process.uid}/com.github.bborbe.vault-ui"],
-                                 must_succeed: false,
-                                 print_stdout: false,
-                                 print_stderr: false)
-          unless probe.success?
+          probe = system("/bin/launchctl", "print", "gui/#{Process.uid}/#{label}", out: File::NULL, err: File::NULL)
+          unless probe
             gone = true
             break
           end
@@ -219,10 +233,7 @@ homebrew_casks:
         bootstrapped = false
         if gone
           10.times do
-            bootstrapped = system_command("launchctl",
-                                          args: ["bootstrap", "gui/#{Process.uid}", plist_path],
-                                          must_succeed: false,
-                                          print_stdout: true).success?
+            bootstrapped = system("/bin/launchctl", "bootstrap", "gui/#{Process.uid}", plist_path)
             break if bootstrapped
             sleep 0.5
           end
@@ -230,23 +241,19 @@ homebrew_casks:
         # Never kickstart an unloaded or stale job: kickstart on the old
         # in-memory definition is the very failure this wait exists to stop.
         if bootstrapped
-          system_command "launchctl",
-                         args: ["kickstart", "-k", "gui/#{Process.uid}/com.github.bborbe.vault-ui"],
-                         must_succeed: false,
-                         print_stdout: true
+          system("/bin/launchctl", "kickstart", "-k", "gui/#{Process.uid}/#{label}")
         else
-          puts "vault-ui: could not reload the launchd agent (job still loaded: #{!gone}, bootstrap ok: #{bootstrapped}); reload it by hand: launchctl bootout gui/$(id -u) com.github.bborbe.vault-ui && launchctl bootstrap gui/$(id -u) #{plist_path}"
+          puts "vault-ui: could not reload the launchd agent (job still loaded: #{!gone}, bootstrap ok: #{bootstrapped}); reload it by hand: launchctl bootout gui/$(id -u)/#{label} && launchctl bootstrap gui/$(id -u) #{plist_path}"
         end
-      end
+      RUBY
 
-      uninstall_postflight do
-        system_command "launchctl",
-                       args: ["bootout", "gui/#{Process.uid}", "com.github.bborbe.vault-ui"],
-                       must_succeed: false,
-                       print_stdout: true
+      installer script: { executable: "postinstall.rb", args: [staged_path.to_s, HOMEBREW_PREFIX.to_s], must_succeed: false }
+
+      uninstall launchctl: "com.github.bborbe.vault-ui"
+      uninstall_postflight_steps do
         # Created by the agent at launch, so Homebrew does not track it. On an
         # upgrade the agent recreates it from the new version.
-        FileUtils.rm_f("#{HOMEBREW_PREFIX}/bin/vault-ui.signed")
+        remove "#{HOMEBREW_PREFIX}/bin/vault-ui.signed"
       end
 
       caveats do
