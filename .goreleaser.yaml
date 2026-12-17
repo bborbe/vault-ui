@@ -71,12 +71,20 @@ homebrew_casks:
     # allowlist that excludes launchd, so `launchctl bootstrap` fails
     # `Bootstrap failed: 5: Input/output error` (exit 5; re-measured 2026-12-17
     # on Homebrew 7.0.21-166-g45fabad against an unsandboxed exit 0). The cask
-    # therefore generates a post-install script and runs it through the
+    # therefore writes a post-install script into the staged directory with a
+    # sandboxed `preflight_steps` `write_file` step and runs it through the
     # `installer script` artifact, which Homebrew runs in-process, unsandboxed —
     # the same execution context as the legacy `postflight` block it replaces,
     # without the deprecated-stanza warning. The installer artifact runs before
     # the `binary` artifact links /opt/homebrew/bin/vault-ui, so the script
     # creates that symlink itself before bootstrapping the agent.
+    #
+    # No stanza in this custom_block may evaluate `staged_path` at load time
+    # (neither an argument nor `generated_script`): GoReleaser emits the block
+    # before the `version` stanza, so `staged_path` would memoize
+    # `Caskroom/vault-ui/unknown` for the whole install (shipped once in
+    # v0.160.1). `write_file` resolves its path from the `{{staged_path}}`
+    # token at install time instead, and the script reads its own directory.
     custom_block: |
       # NOTE: no `postflight`/`uninstall_postflight` block here on purpose.
       # Those stanzas are deprecated, and their replacement `postflight_steps`
@@ -84,11 +92,19 @@ homebrew_casks:
       # `(deny mach-lookup)` with an allowlist that excludes launchd:
       # `launchctl bootstrap` there fails `Bootstrap failed: 5: Input/output
       # error` (exit 5; re-measured 2026-12-17 on Homebrew 7.0.21-166-g45fabad,
-      # unsandboxed exit 0). Instead the post-install work is a generated Ruby
-      # script run by the `installer script` artifact, which Homebrew executes
-      # in-process, unsandboxed. It runs before the `binary` artifact creates
-      # /opt/homebrew/bin/vault-ui, so the script links the binary itself.
-      generated_script "postinstall.rb", content: <<~'RUBY'
+      # unsandboxed exit 0). Instead the post-install work is a Ruby script
+      # written into the staged directory by `preflight_steps` `write_file`
+      # (sandboxed, file-only) and run by the `installer script` artifact,
+      # which Homebrew executes in-process, unsandboxed. It runs before the
+      # `binary` artifact creates /opt/homebrew/bin/vault-ui, so the script
+      # links the binary itself.
+      #
+      # Do not evaluate `staged_path` here: this block is emitted before the
+      # `version` stanza, so a load-time call memoizes `Caskroom/vault-ui/unknown`
+      # (v0.160.1 shipped that bug). `write_file` resolves the path at install
+      # time, and the script derives its directory from `__dir__`.
+      preflight_steps do
+        write_file "postinstall.rb", <<~'RUBY'
         #!/usr/bin/ruby
         # Post-install for the vault-ui Homebrew cask. Runs from Homebrew's
         # `installer script` artifact, in-process and unsandboxed, because
@@ -96,8 +112,8 @@ homebrew_casks:
         require "fileutils"
         require "json"
 
-        staged = ARGV[0] or abort "vault-ui postinstall: missing staged path"
-        prefix = ARGV[1] or abort "vault-ui postinstall: missing Homebrew prefix"
+        staged = File.expand_path(__dir__)
+        prefix = ARGV[0] or abort "vault-ui postinstall: missing Homebrew prefix"
         home = Dir.home
         label = "com.github.bborbe.vault-ui"
 
@@ -246,8 +262,9 @@ homebrew_casks:
           puts "vault-ui: could not reload the launchd agent (job still loaded: #{!gone}, bootstrap ok: #{bootstrapped}); reload it by hand: launchctl bootout gui/$(id -u)/#{label} && launchctl bootstrap gui/$(id -u) #{plist_path}"
         end
       RUBY
+      end
 
-      installer script: { executable: "postinstall.rb", args: [staged_path.to_s, HOMEBREW_PREFIX.to_s], must_succeed: false }
+      installer script: { executable: "postinstall.rb", args: [HOMEBREW_PREFIX.to_s], must_succeed: false }
 
       uninstall launchctl: "com.github.bborbe.vault-ui"
       uninstall_postflight_steps do
