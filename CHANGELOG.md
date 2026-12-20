@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.160.4
 
 - fix: **the board never offers an enabled Resume on a store-seen `pod` or absent-location session, and a card whose session state is missing or unrecognised fails closed.** `pkg/session/classify.go` refuses `quiet` for a store-seen row the store reports not live when its location is not `local`, whatever the transcript says — previously a `pod` row carrying any transcript mtime fell through to `quiet`; `frontend/src/components/Card.tsx` `SessionControl` enables Resume only on an explicit `quiet` state. Change set: `pkg/session/classify.go`, `pkg/session/classify_test.go`, `pkg/board/board_test.go`, `pkg/factory/sessionstate_test.go`, `frontend/src/components/Card.tsx`, `frontend/src/components/Card.test.tsx`, `docs/liveness-classification.md`, `CHANGELOG.md`. Task: bfc0b232-3569-441a-ad77-69d267e81c40
 
