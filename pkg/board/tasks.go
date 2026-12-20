@@ -53,6 +53,7 @@ type taskRow struct {
 	blocked           bool
 	started           *string
 	sessionState      *string
+	sessionReason     *string
 	location          *string
 	jumpPane          *string
 	jira              *string
@@ -133,6 +134,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.blocked = row.blocked
 			visibleTask.started = row.started
 			visibleTask.sessionState = row.sessionState
+			visibleTask.sessionReason = row.sessionReason
 			visibleTask.location = row.location
 			visibleTask.jumpPane = row.jumpPane
 			visibleTask.jira = row.jira
@@ -377,11 +379,12 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 // the session id sets and the transcript probe are the same for every row of a
 // vault, so reading them inside the loop would repeat the work for no reason.
 type taskRowSignals struct {
-	registryIDs  []string
-	seenIDs      []string
-	seenLocalIDs map[string]struct{}
-	resumeIDs    []string
-	liveUnknown  bool
+	registryIDs   []string
+	seenIDs       []string
+	seenLocalIDs  map[string]struct{}
+	seenLocations map[string]string
+	resumeIDs     []string
+	liveUnknown   bool
 	// transcripts answers this build's transcript probes, at most one call per
 	// distinct session id. One row asks the same question twice — the session
 	// badge and the activity date — and many rows can bind to one session, so a
@@ -393,14 +396,16 @@ type taskRowSignals struct {
 // taskRowSignals reads the vault's session precompute.
 func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 	return taskRowSignals{
-		registryIDs:  b.signals.RegistrySessionIDs(ctx),
-		seenIDs:      b.signals.SeenSessionIDs(ctx),
-		seenLocalIDs: b.signals.SeenLocalSessionIDs(ctx),
-		resumeIDs:    b.signals.ResumeSessionIDs(ctx),
-		liveUnknown:  !b.signals.LiveIDsKnown(),
+		registryIDs:   b.signals.RegistrySessionIDs(ctx),
+		seenIDs:       b.signals.SeenSessionIDs(ctx),
+		seenLocalIDs:  b.signals.SeenLocalSessionIDs(ctx),
+		seenLocations: b.signals.SeenLocations(ctx),
+		resumeIDs:     b.signals.ResumeSessionIDs(ctx),
+		liveUnknown:   !b.signals.LiveIDsKnown(),
 		transcripts: &transcriptMemo{
-			probe:  b.transcriptProbe(),
-			values: map[string]*libtime.DateTime{},
+			probe:    b.transcriptProbe(),
+			evidence: b.evidenceProbe(),
+			values:   map[string]*libtime.DateTime{},
 		},
 	}
 }
@@ -410,9 +415,45 @@ func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 // share a session all cost one lookup. A nil answer is memoized too, so an
 // absent transcript is asked about once, not once per row.
 type transcriptMemo struct {
-	probe  activity.TranscriptMtimeGetter
-	mu     sync.Mutex
-	values map[string]*libtime.DateTime
+	probe    activity.TranscriptMtimeGetter
+	evidence func(context.Context, string) (session.Evidence, bool)
+	mu       sync.Mutex
+	values   map[string]*libtime.DateTime
+	ev       map[string]*session.Evidence
+}
+
+// SessionEvidence memoizes the wrapper's typed resume evidence per session for
+// the build, so rows sharing a session cost one lookup.
+func (m *transcriptMemo) SessionEvidence(
+	ctx context.Context,
+	sessionID string,
+) (session.Evidence, bool) {
+	if m.evidence == nil || sessionID == "" {
+		return session.Evidence{}, false
+	}
+	m.mu.Lock()
+	if value, ok := m.ev[sessionID]; ok {
+		m.mu.Unlock()
+		if value == nil {
+			return session.Evidence{}, false
+		}
+		return *value, true
+	}
+	m.mu.Unlock()
+
+	value, ok := m.evidence(ctx, sessionID)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ev == nil {
+		m.ev = map[string]*session.Evidence{}
+	}
+	if !ok {
+		m.ev[sessionID] = nil
+		return session.Evidence{}, false
+	}
+	m.ev[sessionID] = &value
+	return value, true
 }
 
 // TranscriptMtime returns the memoized transcript mtime for the session,
@@ -490,7 +531,13 @@ func (b *board) deriveTaskRow(
 		// 105,000 — take the branch that allocates nothing.
 		probe = sig.transcripts.TranscriptMtime
 	}
-	state := session.ClassifySessionState(ctx, session.ClassifyParams{
+	var evidence *session.Evidence
+	if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+		if ev, ok := sig.transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
+			evidence = &ev
+		}
+	}
+	state, reason := session.ClassifySession(ctx, session.ClassifyParams{
 		SessionID:           item.ClaudeSessionID,
 		Now:                 b.clock.Now().UTC(),
 		LiveWindow:          session.DefaultLiveWindow,
@@ -498,16 +545,19 @@ func (b *board) deriveTaskRow(
 		RegistrySessionIDs:  sig.registryIDs,
 		SeenSessionIDs:      sig.seenIDs,
 		SeenLocalSessionIDs: sig.seenLocalIDs,
+		SeenLocations:       sig.seenLocations,
 		LiveIDsUnknown:      sig.liveUnknown,
 		TranscriptMtime:     probe,
+		Evidence:            evidence,
 	})
 	return taskSnapshotRow{
-		item:         item,
-		vault:        vault,
-		blockers:     blockers,
-		blocked:      len(blockers) > 0,
-		started:      b.sessionStarted(vault.Name, item.Name),
-		sessionState: sessionStatePtr(state),
+		item:          item,
+		vault:         vault,
+		blockers:      blockers,
+		blocked:       len(blockers) > 0,
+		started:       b.sessionStarted(vault.Name, item.Name),
+		sessionState:  sessionStatePtr(state),
+		sessionReason: sessionReasonPtr(reason),
 		location: liveLocationPtr(
 			state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID),
 		),
@@ -620,6 +670,7 @@ func (b *board) refreshTaskRows(
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
 	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
+	seenLocations := b.signals.SeenLocations(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -630,8 +681,9 @@ func (b *board) refreshTaskRows(
 	// rows can bind to one session, so the memo keeps the refresh to one lookup
 	// per distinct session instead of two per row.
 	transcripts := &transcriptMemo{
-		probe:  b.transcriptProbe(),
-		values: map[string]*libtime.DateTime{},
+		probe:    b.transcriptProbe(),
+		evidence: b.evidenceProbe(),
+		values:   map[string]*libtime.DateTime{},
 	}
 
 	refreshed := make([]taskSnapshotRow, len(rows))
@@ -653,7 +705,13 @@ func (b *board) refreshTaskRows(
 		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
 			probe = noTranscriptProbe
 		}
-		state := session.ClassifySessionState(
+		var evidence *session.Evidence
+		if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+			if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
+				evidence = &ev
+			}
+		}
+		state, reason := session.ClassifySession(
 			ctx,
 			session.ClassifyParams{
 				SessionID:           item.ClaudeSessionID,
@@ -663,11 +721,14 @@ func (b *board) refreshTaskRows(
 				RegistrySessionIDs:  registryIDs,
 				SeenSessionIDs:      seenIDs,
 				SeenLocalSessionIDs: seenLocalIDs,
+				SeenLocations:       seenLocations,
 				LiveIDsUnknown:      liveIDsUnknown,
 				TranscriptMtime:     probe,
+				Evidence:            evidence,
 			},
 		)
 		refreshed[i].sessionState = sessionStatePtr(state)
+		refreshed[i].sessionReason = sessionReasonPtr(reason)
 		refreshed[i].location = liveLocationPtr(
 			state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID),
 		)
@@ -1047,6 +1108,7 @@ func (b *board) taskResponse(
 		Stopped:              b.stoppedFor(item),
 		ActivityDate:         dateTimeString(activityDate),
 		SessionState:         row.sessionState,
+		SessionReason:        row.sessionReason,
 		Location:             row.location,
 		JumpPane:             row.jumpPane,
 		Jira:                 row.jira,
@@ -1161,6 +1223,16 @@ func sessionStatePtr(state session.SessionState) *string {
 		return nil
 	}
 	value := string(state)
+	return &value
+}
+
+// sessionReasonPtr renders the classifier's reason as a nullable wire value:
+// nil when no reason applies (live, quiet or unbound cards).
+func sessionReasonPtr(reason session.Reason) *string {
+	if reason == session.ReasonNone {
+		return nil
+	}
+	value := string(reason)
 	return &value
 }
 

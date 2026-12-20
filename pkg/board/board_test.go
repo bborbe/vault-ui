@@ -28,6 +28,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
+	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
@@ -168,6 +169,19 @@ func (f fakeSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} 
 	return local
 }
 
+func (f fakeSignals) SeenLocations(_ context.Context) map[string]string {
+	locations := make(map[string]string, len(f.seen))
+	for _, id := range f.seenLocal {
+		locations[id] = "local"
+	}
+	for _, id := range f.seen {
+		if _, ok := locations[id]; !ok {
+			locations[id] = "pod"
+		}
+	}
+	return locations
+}
+
 func (f fakeSignals) RegistryLocation(_ context.Context, sessionID string) string {
 	f.locationCalls.inc()
 	for _, session := range f.registry {
@@ -192,6 +206,7 @@ type fakeProbe struct {
 	mu         sync.Mutex
 	mtime      *libtime.DateTime
 	mtimes     map[string]*libtime.DateTime
+	evidence   map[string]session.Evidence
 	generation uint64
 	// transcriptCalls counts TranscriptMtime calls, so a spec can prove a path
 	// never probed a transcript.
@@ -209,6 +224,20 @@ func (f *fakeProbe) TranscriptMtime(
 		return f.mtimes[sessionID]
 	}
 	return f.mtime
+}
+
+func (f *fakeProbe) SessionEvidence(
+	_ context.Context,
+	sessionID string,
+) (session.Evidence, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.evidence != nil {
+		if ev, ok := f.evidence[sessionID]; ok {
+			return ev, true
+		}
+	}
+	return session.Evidence{}, false
 }
 
 func (f *fakeProbe) Generation() uint64 {
@@ -1834,6 +1863,7 @@ var _ = Describe("ListTopics", func() {
 			"obsidian_url",
 			"phase",
 			"priority",
+			"session_reason",
 			"session_state",
 			"status",
 			"title",

@@ -29,6 +29,12 @@ func (stubWrapperClient) ActivityBatch(context.Context, []string) (map[string]st
 	return map[string]string{}, nil
 }
 
+func (stubWrapperClient) ActivityEvidence(
+	context.Context, []string,
+) (map[string]wrapperapi.ResumeEvidence, error) {
+	return map[string]wrapperapi.ResumeEvidence{}, nil
+}
+
 func (stubWrapperClient) Pane(context.Context, string) (wrapperapi.Pane, error) {
 	return wrapperapi.Pane{}, nil
 }

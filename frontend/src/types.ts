@@ -85,6 +85,12 @@ export interface TaskResponse {
   activity_date?: string;
   session_state?: string;
   /**
+   * SessionReason names the specific reason a non-live card is not resumable
+   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+   * applies.
+   */
+  session_reason?: string;
+  /**
    * Location is the location the attention store reports for the card's live
    * session (e.g. "local", "pod"), so the wall's live badge can say where the
    * session runs. It is Go-only (see the package doc) — the superseded Python
@@ -182,6 +188,12 @@ export interface GoalResponse {
   activity_date?: string;
   session_state?: string;
   /**
+   * SessionReason names the specific reason a non-live card is not resumable
+   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+   * applies.
+   */
+  session_reason?: string;
+  /**
    * Flag is the same picked-for-today marker a task carries. The key is always
    * emitted (no omitempty), so a cleared flag reads back as "flag": false
    * rather than vanishing from the payload.
@@ -247,6 +259,12 @@ export interface TopicResponse {
    * records no manager id.
    */
   session_state?: string;
+  /**
+   * SessionReason names the specific reason a non-live card is not resumable
+   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+   * applies.
+   */
+  session_reason?: string;
   /**
    * ClaudeSessionID is the topic page's own `claude_session_id` frontmatter
    * value, on the same terms as GoalResponse.ClaudeSessionID: always emitted,

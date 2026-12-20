@@ -152,13 +152,22 @@ type Deps struct {
 // Service is the mutating board service.
 type Service interface {
 	RunTask(ctx context.Context, vault, taskID string) (api.SessionResponse, error)
+	// StartNewTask replaces a task's recorded session binding with a fresh
+	// session when the recorded id still equals expectedSessionID.
+	StartNewTask(ctx context.Context, vault, taskID, expectedSessionID string) (api.SessionResponse, error)
 	JumpTask(ctx context.Context, vault, taskID string, sameOrigin bool) error
 	TakeOverTask(ctx context.Context, vault, taskID string) (api.SessionResponse, error)
 	ResumeTaskCommand(ctx context.Context, vault, taskID string) (api.SessionResponse, error)
 	RunGoal(ctx context.Context, vault, goalID string) (api.SessionResponse, error)
+	// StartNewGoal replaces a goal's recorded session binding with a fresh
+	// session when the recorded id still equals expectedSessionID.
+	StartNewGoal(ctx context.Context, vault, goalID, expectedSessionID string) (api.SessionResponse, error)
 	JumpGoal(ctx context.Context, vault, goalID string, sameOrigin bool) error
 	TakeOverGoal(ctx context.Context, vault, goalID string) (api.SessionResponse, error)
 	RunTopic(ctx context.Context, vault, topicID string) (api.SessionResponse, error)
+	// StartNewTopic replaces a topic's recorded session binding with a fresh
+	// session when the recorded id still equals expectedSessionID.
+	StartNewTopic(ctx context.Context, vault, topicID, expectedSessionID string) (api.SessionResponse, error)
 	JumpTopic(ctx context.Context, vault, topicID string, sameOrigin bool) error
 	TakeOverTopic(ctx context.Context, vault, topicID string) (api.SessionResponse, error)
 	ExecuteTaskCommand(

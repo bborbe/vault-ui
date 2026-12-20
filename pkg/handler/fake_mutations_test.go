@@ -16,6 +16,9 @@ import (
 // handler passed; a nil field panics, surfacing an unexpected call.
 type fakeMutations struct {
 	runTask            func(context.Context, string, string) (api.SessionResponse, error)
+	startNewTask       func(context.Context, string, string, string) (api.SessionResponse, error)
+	startNewGoal       func(context.Context, string, string, string) (api.SessionResponse, error)
+	startNewTopic      func(context.Context, string, string, string) (api.SessionResponse, error)
 	jumpTask           func(context.Context, string, string, bool) error
 	jumpGoal           func(context.Context, string, string, bool) error
 	jumpTopic          func(context.Context, string, string, bool) error
@@ -68,6 +71,24 @@ func (f *fakeMutations) RunTask(
 	ctx context.Context, vault, taskID string,
 ) (api.SessionResponse, error) {
 	return f.runTask(ctx, vault, taskID)
+}
+
+func (f *fakeMutations) StartNewTask(
+	ctx context.Context, vault, taskID, expectedSessionID string,
+) (api.SessionResponse, error) {
+	return f.startNewTask(ctx, vault, taskID, expectedSessionID)
+}
+
+func (f *fakeMutations) StartNewGoal(
+	ctx context.Context, vault, goalID, expectedSessionID string,
+) (api.SessionResponse, error) {
+	return f.startNewGoal(ctx, vault, goalID, expectedSessionID)
+}
+
+func (f *fakeMutations) StartNewTopic(
+	ctx context.Context, vault, topicID, expectedSessionID string,
+) (api.SessionResponse, error) {
+	return f.startNewTopic(ctx, vault, topicID, expectedSessionID)
 }
 
 func (f *fakeMutations) JumpTask(

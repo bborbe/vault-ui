@@ -22,6 +22,7 @@ import {
 
 export interface CardActions {
   onRun: (kind: CardKind, card: CardModel) => void;
+  onStartNew: (kind: CardKind, card: CardModel) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -316,6 +317,7 @@ function SessionControl({
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
   const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
   const sessionState = (card as { session_state?: string }).session_state;
+  const sessionReason = (card as { session_reason?: string }).session_reason;
   const location = (card as { location?: string }).location;
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
   const flag = Boolean((card as { flag?: boolean }).flag);
@@ -380,17 +382,42 @@ function SessionControl({
     );
   }
 
+  if (sessionID && sessionState === "transcript_missing") {
+    // The wrapper proved the recorded session local and stopped with no
+    // transcript: a resume cannot succeed, so the card states that and offers
+    // a fresh start. The old id stays on the page until the operator starts.
+    return (
+      <span
+        className="transcript-missing"
+        title="No transcript exists for the recorded session — a resume cannot succeed; start a new session to replace it"
+      >
+        transcript missing
+        <button
+          type="button"
+          className="start-btn"
+          title="Start a new session and replace the recorded session id"
+          onClick={() => actions.onStartNew(kind, card)}
+        >
+          ▶ Start new
+        </button>
+      </span>
+    );
+  }
+
   if (sessionID) {
     // Resume is offered only on an explicit `quiet` classification. A missing,
     // unrecognised or `indeterminate` state cannot prove the session dead, so
     // the control fails closed rather than enabling a second resume.
     const resumable = sessionState === "quiet";
+    const disabledTitle = sessionReason
+      ? `Not resumable: ${sessionReason} — resume disabled`
+      : "Session state unknown — may be open elsewhere; resume disabled";
     return (
       <button
         type="button"
         className={`resume-btn${resumable ? "" : " indeterminate"}`}
         disabled={!resumable}
-        title={resumable ? undefined : "Session state unknown — may be open elsewhere; resume disabled"}
+        title={resumable ? undefined : disabledTitle}
         onClick={() => actions.onRun(kind, card)}
       >
         ▶ Resume

@@ -38,6 +38,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
 	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
+	seenLocations := b.signals.SeenLocations(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -45,7 +46,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 	for _, vault := range selected {
 		rows, rowErr := b.goalsForVault(
 			ctx, vault, statusFilter, assigneeFilter, now, cutoff,
-			registryIDs, seenIDs, resumeIDs, seenLocalIDs, liveIDsUnknown,
+			registryIDs, seenIDs, resumeIDs, seenLocalIDs, seenLocations, liveIDsUnknown,
 		)
 		if rowErr != nil {
 			return nil, rowErr
@@ -78,6 +79,7 @@ func (b *board) goalsForVault(
 	now, cutoff time.Time,
 	registryIDs, seenIDs, resumeIDs []string,
 	seenLocalIDs map[string]struct{},
+	seenLocations map[string]string,
 	liveIDsUnknown bool,
 ) ([]api.GoalResponse, error) {
 	items, err := b.ops.List(vault).Execute(
@@ -132,15 +134,16 @@ func (b *board) goalsForVault(
 	// rows can share a session, so the memo keeps the vault to one lookup per
 	// distinct session instead of one per row per field.
 	transcripts := &transcriptMemo{
-		probe:  b.transcriptProbe(),
-		values: map[string]*libtime.DateTime{},
+		probe:    b.transcriptProbe(),
+		evidence: b.evidenceProbe(),
+		values:   map[string]*libtime.DateTime{},
 	}
 
 	responses := make([]api.GoalResponse, 0, len(rows))
 	for _, row := range rows {
 		response := b.goalResponse(
 			ctx, vault, row, goalsFolder,
-			registryIDs, seenIDs, resumeIDs, seenLocalIDs, liveIDsUnknown,
+			registryIDs, seenIDs, resumeIDs, seenLocalIDs, seenLocations, liveIDsUnknown,
 			statuses, transcripts,
 			pageFieldsByGoal[row.item.Name],
 		)
@@ -236,6 +239,7 @@ func (b *board) goalResponse(
 	goalsFolder string,
 	registryIDs, seenIDs, resumeIDs []string,
 	seenLocalIDs map[string]struct{},
+	seenLocations map[string]string,
 	liveIDsUnknown bool,
 	statuses map[string]string,
 	transcripts *transcriptMemo,
@@ -256,6 +260,12 @@ func (b *board) goalResponse(
 		probe = noTranscriptProbe
 	}
 
+	var evidence *session.Evidence
+	if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+		if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
+			evidence = &ev
+		}
+	}
 	params := session.ClassifyParams{
 		Now:                 b.clock.Now().UTC(),
 		LiveWindow:          session.DefaultLiveWindow,
@@ -263,16 +273,18 @@ func (b *board) goalResponse(
 		RegistrySessionIDs:  registryIDs,
 		SeenSessionIDs:      seenIDs,
 		SeenLocalSessionIDs: seenLocalIDs,
+		SeenLocations:       seenLocations,
 		LiveIDsUnknown:      liveIDsUnknown,
 		TranscriptMtime:     probe,
+		Evidence:            evidence,
 	}
 
 	// A goal page records the session serving it in `claude_session_id`, the same field a
 	// task uses for the session working it — one id to classify rather than two to
 	// combine. It goes through
-	// classifySessionID, not ClassifySessionState directly, so a malformed (non-UUID) id
+	// classifySessionID, not ClassifySession directly, so a malformed (non-UUID) id
 	// reads indeterminate instead of being probed.
-	ownState := classifySessionID(ctx, item.ClaudeSessionID, params)
+	ownState, ownReason := classifySessionID(ctx, item.ClaudeSessionID, params)
 	var location *string
 	if ownState == session.SessionStateLive {
 		location = liveLocationPtr(ownState, b.signals.RegistryLocation(ctx, item.ClaudeSessionID))
@@ -305,10 +317,11 @@ func (b *board) goalResponse(
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
 		)),
-		SessionState: sessionStatePtr(ownState),
-		Location:     location,
-		Mode:         fields.mode,
-		Jira:         fields.jira,
+		SessionState:  sessionStatePtr(ownState),
+		SessionReason: sessionReasonPtr(ownReason),
+		Location:      location,
+		Mode:          fields.mode,
+		Jira:          fields.jira,
 	}
 }
 
@@ -320,15 +333,15 @@ func classifySessionID(
 	ctx context.Context,
 	sessionID string,
 	params session.ClassifyParams,
-) session.SessionState {
+) (session.SessionState, session.Reason) {
 	if sessionID == "" {
-		return session.SessionStateNone
+		return session.SessionStateNone, session.ReasonNone
 	}
 	if err := uuid.Validate(sessionID); err != nil {
-		return session.SessionStateIndeterminate
+		return session.SessionStateIndeterminate, session.ReasonMalformedID
 	}
 	params.SessionID = sessionID
-	return session.ClassifySessionState(ctx, params)
+	return session.ClassifySession(ctx, params)
 }
 
 // goalsFolderName returns the vault's first Goals folder name as vault-api

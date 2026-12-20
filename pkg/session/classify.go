@@ -54,6 +54,18 @@ type ClassifyParams struct {
 	// answer is the proof, and the probe is never consulted. The board passes its
 	// cached probe so a request never touches the filesystem.
 	TranscriptMtime activity.TranscriptMtimeGetter
+
+	// SeenLocations maps every store-seen id to the location its row carried
+	// ("local", "pod", or empty when absent). It refines the reason a
+	// store-seen non-local row reports (pod vs location_unknown); nil means
+	// locations are unknown and such a row reports location_unknown.
+	SeenLocations map[string]string
+
+	// Evidence is claude-wrapper's typed resume evidence for the session, when
+	// the wrapper answered for it. Nil means "no evidence" (an older wrapper,
+	// or a failed read): the probe-only rules apply. With evidence, the
+	// wrapper's transcript search, process check and origin decide the outcome.
+	Evidence *Evidence
 }
 
 // ClassifySessionState classifies one session's liveness state.
@@ -89,17 +101,31 @@ type ClassifyParams struct {
 // carried location `local`; a `pod` or absent location reads indeterminate
 // whatever the transcript says, because a local resume cannot reach it.
 //
+// With Evidence the wrapper's typed answer decides a session the store has
+// never seen: a live or starting local process reads live; unknown process,
+// pod or unknown origin, an ambiguous or failed transcript search read
+// indeterminate with that reason; a proven-missing transcript for a local,
+// stopped session reads transcript_missing; a found transcript reads live
+// within the recency window and quiet otherwise.
+//
 // Recency remains the only signal for a session the store has never seen, and an
 // unreachable store (LiveIDsUnknown) is "cannot tell", never "dead".
 func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionState {
+	state, _ := ClassifySession(ctx, params)
+	return state
+}
+
+// ClassifySession is ClassifySessionState plus the specific Reason behind a
+// non-live outcome, so a card can name why Resume is disabled.
+func ClassifySession(ctx context.Context, params ClassifyParams) (SessionState, Reason) {
 	if params.SessionID == "" {
-		return SessionStateNone
+		return SessionStateNone, ReasonNone
 	}
 	if slices.Contains(params.RegistrySessionIDs, params.SessionID) {
-		return SessionStateLive
+		return SessionStateLive, ReasonNone
 	}
 	if slices.Contains(params.ResumeSessionIDs, params.SessionID) {
-		return SessionStateLive
+		return SessionStateLive, ReasonNone
 	}
 
 	storeSaysNotLive := !params.LiveIDsUnknown &&
@@ -113,7 +139,7 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 		// overridden by the store's answer — and requiring it made every dead
 		// session claude-wrapper never ran indeterminate, because that endpoint
 		// answers 404 for a session outside its registry.
-		return SessionStateQuiet
+		return SessionStateQuiet, ReasonNone
 	}
 
 	if storeSaysNotLive {
@@ -124,29 +150,93 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 		// Refused before the probe on purpose: the recency branch is already
 		// disabled for a store-seen row, so without this guard a pod row carrying
 		// any mtime fell through to quiet.
-		return SessionStateIndeterminate
+		if params.SeenLocations[params.SessionID] == OriginPod {
+			return SessionStateIndeterminate, ReasonPod
+		}
+		return SessionStateIndeterminate, ReasonLocationUnknown
+	}
+
+	if evidence := params.Evidence; evidence != nil {
+		return classifyFromEvidence(ctx, params, *evidence)
 	}
 
 	probe := params.TranscriptMtime
-	if probe == nil {
-		// No transcript signal: neither "live" nor "quiet" can be concluded.
-		return SessionStateIndeterminate
+	var mtime *libtime.DateTime
+	if probe != nil {
+		mtime = probe(ctx, params.SessionID)
 	}
-	mtime := probe(ctx, params.SessionID)
 	if mtime == nil {
-		return SessionStateIndeterminate
+		if params.LiveIDsUnknown {
+			return SessionStateIndeterminate, ReasonStoreUnreachable
+		}
+		return SessionStateIndeterminate, ReasonTranscriptNotFound
 	}
 
 	now := params.Now.UTC()
 	if now.Sub(*mtime).Duration() <= params.LiveWindow {
-		return SessionStateLive
+		return SessionStateLive, ReasonNone
 	}
 
 	if params.LiveIDsUnknown {
 		// The live-id source could not be read, so "not live" cannot be
 		// concluded: an idle session the store would have listed live must not
 		// read quiet, which would offer a Resume.
-		return SessionStateIndeterminate
+		return SessionStateIndeterminate, ReasonStoreUnreachable
 	}
-	return SessionStateQuiet
+	return SessionStateQuiet, ReasonNone
+}
+
+// classifyFromEvidence applies the wrapper's typed evidence to a session the
+// store has never answered about. Every value outside the vocabulary fails
+// closed to indeterminate.
+func classifyFromEvidence(
+	ctx context.Context,
+	params ClassifyParams,
+	evidence Evidence,
+) (SessionState, Reason) {
+	switch evidence.LocalProcess {
+	case LocalProcessLive, LocalProcessStarting:
+		// A live process or an in-flight resume holds the session: never offer
+		// Resume, whatever the transcript says.
+		return SessionStateLive, ReasonNone
+	case LocalProcessUnknown:
+		return SessionStateIndeterminate, ReasonProcessUnknown
+	case LocalProcessAbsent:
+	default:
+		return SessionStateIndeterminate, ReasonEvidenceUnrecognised
+	}
+
+	switch evidence.Origin {
+	case OriginLocal:
+	case OriginPod:
+		return SessionStateIndeterminate, ReasonPod
+	case OriginUnknown:
+		return SessionStateIndeterminate, ReasonLocationUnknown
+	default:
+		return SessionStateIndeterminate, ReasonEvidenceUnrecognised
+	}
+
+	switch evidence.TranscriptStatus {
+	case TranscriptStatusAmbiguous:
+		return SessionStateIndeterminate, ReasonTranscriptAmbiguous
+	case TranscriptStatusUnknown:
+		return SessionStateIndeterminate, ReasonTranscriptSearchFailed
+	case TranscriptStatusMissing:
+		return SessionStateTranscriptMissing, ReasonTranscriptMissing
+	case TranscriptStatusFound:
+		mtime := evidence.TranscriptMtime
+		if mtime == nil && params.TranscriptMtime != nil {
+			mtime = params.TranscriptMtime(ctx, params.SessionID)
+		}
+		if mtime == nil {
+			return SessionStateIndeterminate, ReasonTranscriptSearchFailed
+		}
+		now := params.Now.UTC()
+		if now.Sub(*mtime).Duration() <= params.LiveWindow {
+			return SessionStateLive, ReasonNone
+		}
+		return SessionStateQuiet, ReasonNone
+	default:
+		return SessionStateIndeterminate, ReasonEvidenceUnrecognised
+	}
 }

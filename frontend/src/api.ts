@@ -238,6 +238,20 @@ export function runSession(kind: "tasks" | "goals" | "topics", id: string, vault
   return sendJSON<SessionResponse>("POST", sessionURL(kind, id, "run", vault));
 }
 
+// startNewSession asks the backend to replace the recorded session binding
+// (expectedSessionId) with a fresh session. The backend refuses with 409 when
+// the page's binding no longer equals expectedSessionId.
+export function startNewSession(
+  kind: "tasks" | "goals" | "topics",
+  id: string,
+  vault: string,
+  expectedSessionId: string,
+) {
+  return sendJSON<SessionResponse>("POST", sessionURL(kind, id, "run", vault), {
+    expected_session_id: expectedSessionId,
+  });
+}
+
 export function takeOverSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<SessionResponse>("POST", sessionURL(kind, id, "take-over", vault));
 }

@@ -6,6 +6,7 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,6 +56,32 @@ func decodeBody(resp http.ResponseWriter, req *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+// runSessionRequest is the optional body of the run route. An absent or empty
+// body is a plain Run; a non-empty expected_session_id selects Start new, which
+// replaces the recorded binding only when it still equals that id.
+type runSessionRequest struct {
+	ExpectedSessionID string `json:"expected_session_id"`
+}
+
+// optionalRunBody decodes the optional run body. An empty body is the zero
+// request; a malformed body is a 422 like every other route.
+func optionalRunBody(resp http.ResponseWriter, req *http.Request) (runSessionRequest, bool) {
+	var body runSessionRequest
+	if req.Body == nil {
+		return body, true
+	}
+	err := json.NewDecoder(req.Body).Decode(&body)
+	if err != nil && !stderrors.Is(err, io.EOF) {
+		writeValidation(resp, []validationItem{{
+			Type: "json_invalid",
+			Loc:  []string{"body"},
+			Msg:  "JSON decode error",
+		}})
+		return body, false
+	}
+	return body, true
 }
 
 // validateAnswers writes the FastAPI 422 body and reports false when the
@@ -201,7 +228,19 @@ func NewRunTaskHandler(m mutations.Service) http.Handler {
 		if !ok {
 			return
 		}
-		result, err := m.RunTask(req.Context(), vault, pathVar(req, "task_id"))
+		body, ok := optionalRunBody(resp, req)
+		if !ok {
+			return
+		}
+		var result api.SessionResponse
+		var err error
+		if body.ExpectedSessionID != "" {
+			result, err = m.StartNewTask(
+				req.Context(), vault, pathVar(req, "task_id"), body.ExpectedSessionID,
+			)
+		} else {
+			result, err = m.RunTask(req.Context(), vault, pathVar(req, "task_id"))
+		}
 		if err != nil {
 			writeMutationError(resp, err)
 			return
@@ -301,7 +340,19 @@ func NewRunGoalHandler(m mutations.Service) http.Handler {
 		if !ok {
 			return
 		}
-		result, err := m.RunGoal(req.Context(), vault, pathVar(req, "goal_id"))
+		body, ok := optionalRunBody(resp, req)
+		if !ok {
+			return
+		}
+		var result api.SessionResponse
+		var err error
+		if body.ExpectedSessionID != "" {
+			result, err = m.StartNewGoal(
+				req.Context(), vault, pathVar(req, "goal_id"), body.ExpectedSessionID,
+			)
+		} else {
+			result, err = m.RunGoal(req.Context(), vault, pathVar(req, "goal_id"))
+		}
 		if err != nil {
 			writeMutationError(resp, err)
 			return
@@ -333,7 +384,19 @@ func NewRunTopicHandler(m mutations.Service) http.Handler {
 		if !ok {
 			return
 		}
-		result, err := m.RunTopic(req.Context(), vault, pathVar(req, "topic_id"))
+		body, ok := optionalRunBody(resp, req)
+		if !ok {
+			return
+		}
+		var result api.SessionResponse
+		var err error
+		if body.ExpectedSessionID != "" {
+			result, err = m.StartNewTopic(
+				req.Context(), vault, pathVar(req, "topic_id"), body.ExpectedSessionID,
+			)
+		} else {
+			result, err = m.RunTopic(req.Context(), vault, pathVar(req, "topic_id"))
+		}
 		if err != nil {
 			writeMutationError(resp, err)
 			return

@@ -49,6 +49,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
 	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
+	seenLocations := b.signals.SeenLocations(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -69,8 +70,9 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		// rows can share a session, so the memo keeps the vault to one lookup per
 		// distinct session instead of one per row per field.
 		transcripts := &transcriptMemo{
-			probe:  b.transcriptProbe(),
-			values: map[string]*libtime.DateTime{},
+			probe:    b.transcriptProbe(),
+			evidence: b.evidenceProbe(),
+			values:   map[string]*libtime.DateTime{},
 		}
 
 		params := session.ClassifyParams{
@@ -80,6 +82,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			RegistrySessionIDs:  registryIDs,
 			SeenSessionIDs:      seenIDs,
 			SeenLocalSessionIDs: seenLocalIDs,
+			SeenLocations:       seenLocations,
 			LiveIDsUnknown:      liveIDsUnknown,
 		}
 
@@ -118,7 +121,13 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				probe = noTranscriptProbe
 			}
 			params.TranscriptMtime = probe
-			state := classifySessionID(ctx, item.ClaudeSessionID, params)
+			params.Evidence = nil
+			if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+				if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
+					params.Evidence = &ev
+				}
+			}
+			state, reason := classifySessionID(ctx, item.ClaudeSessionID, params)
 			var location *string
 			if state == session.SessionStateLive {
 				location = liveLocationPtr(state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID))
@@ -129,6 +138,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Status:               item.Status,
 				Phase:                strPtr(item.Phase),
 				SessionState:         sessionStatePtr(state),
+				SessionReason:        sessionReasonPtr(reason),
 				Location:             location,
 				ClaudeSessionID:      strPtr(item.ClaudeSessionID),
 				ClaudeSessionStarted: pageFieldsByTopic[item.Name].started,

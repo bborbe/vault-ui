@@ -43,6 +43,12 @@ func (c *stubWrapperClient) ActivityBatch(
 	return map[string]string{}, nil
 }
 
+func (c *stubWrapperClient) ActivityEvidence(
+	context.Context, []string,
+) (map[string]wrapperapi.ResumeEvidence, error) {
+	return map[string]wrapperapi.ResumeEvidence{}, nil
+}
+
 func (c *stubWrapperClient) Pane(context.Context, string) (wrapperapi.Pane, error) {
 	return wrapperapi.Pane{}, nil
 }
