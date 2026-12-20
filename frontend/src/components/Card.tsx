@@ -381,13 +381,16 @@ function SessionControl({
   }
 
   if (sessionID) {
-    const indeterminate = sessionState === "indeterminate";
+    // Resume is offered only on an explicit `quiet` classification. A missing,
+    // unrecognised or `indeterminate` state cannot prove the session dead, so
+    // the control fails closed rather than enabling a second resume.
+    const resumable = sessionState === "quiet";
     return (
       <button
         type="button"
-        className={`resume-btn${indeterminate ? " indeterminate" : ""}`}
-        disabled={indeterminate}
-        title={indeterminate ? "Session state unknown — may be open elsewhere; resume disabled" : undefined}
+        className={`resume-btn${resumable ? "" : " indeterminate"}`}
+        disabled={!resumable}
+        title={resumable ? undefined : "Session state unknown — may be open elsewhere; resume disabled"}
         onClick={() => actions.onRun(kind, card)}
       >
         ▶ Resume
