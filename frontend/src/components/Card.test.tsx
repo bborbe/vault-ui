@@ -144,3 +144,44 @@ describe("Card priority chip", () => {
     expect(container.querySelector(".priority-chip")?.textContent).toBe("P2");
   });
 });
+
+describe("Card session control", () => {
+  const sessionID = "11111111-1111-1111-1111-111111111111";
+
+  it("enables Resume only on an explicit quiet classification", () => {
+    const { container } = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "quiet" }),
+    );
+    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    expect(button).not.toBeNull();
+    expect(button?.disabled).toBe(false);
+    expect(button?.className).not.toContain("indeterminate");
+  });
+
+  it("disables Resume on indeterminate", () => {
+    const { container } = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "indeterminate" }),
+    );
+    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    expect(button).not.toBeNull();
+    expect(button?.disabled).toBe(true);
+    expect(button?.className).toContain("indeterminate");
+  });
+
+  it("disables Resume when the session state is missing", () => {
+    const { container } = renderCard(makeCard({ claude_session_id: sessionID }));
+    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    expect(button).not.toBeNull();
+    expect(button?.disabled).toBe(true);
+  });
+
+  it("disables Resume on a state it does not recognise", () => {
+    const { container } = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "transcript_missing" }),
+    );
+    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    expect(button).not.toBeNull();
+    expect(button?.disabled).toBe(true);
+    expect(button?.className).toContain("indeterminate");
+  });
+});

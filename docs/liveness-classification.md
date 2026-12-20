@@ -84,14 +84,14 @@ fires decides the outcome.
    there made `quiet` unreachable for every dead local session and disabled
    Resume on their cards (measured 2026-12-11: 43 of 52 session-bearing goals
    `indeterminate`, 0 `quiet`). The missing-transcript `indeterminate` return
-   stays in force for a session the store has **never seen** and for a
-   store-seen row whose location is `pod` (or absent): a pod or cloud session
-   that posted a heartbeat but has no transcript the wrapper can resolve cannot
-   be honoured by a local `claude --resume`, so it reads `indeterminate`, never
-   `quiet`. A store-reported session with a stale transcript falls through to
-   `quiet` — **unless the store could not be reached** (see below). For a
-   session the store has never seen, recency remains the only signal and applies
-   exactly as before.
+   stays in force for a session the store has **never seen**. A store-seen row
+   the store reports not live reads `quiet` only when its location is `local`;
+   a `pod` or absent location reads `indeterminate` whatever the transcript
+   says — a local `claude --resume` cannot reach it, and a transcript on this
+   host (fresh or stale) must not enable Resume. A store-seen `local` session
+   with a stale transcript falls through to `quiet` — **unless the store could
+   not be reached** (see below). For a session the store has never seen,
+   recency remains the only signal and applies exactly as before.
 
 ## The session id on a card
 

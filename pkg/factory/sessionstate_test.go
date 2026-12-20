@@ -53,12 +53,19 @@ func (s *fakeStore) LiveSessions(_ context.Context) (heartbeat.Listing, bool) {
 	defer s.mu.Unlock()
 	sessions := make([]heartbeat.Session, 0, len(s.ids))
 	seen := make([]string, 0, len(s.ids))
+	locations := make(map[string]string, len(s.ids)+len(s.notLive))
 	for _, id := range s.ids {
 		sessions = append(sessions, heartbeat.Session{ID: id})
 		seen = append(seen, id)
+		locations[id] = "local"
 	}
-	seen = append(seen, s.notLive...)
-	return heartbeat.Listing{Live: sessions, SeenIDs: seen}, s.known
+	for _, id := range s.notLive {
+		seen = append(seen, id)
+		// A session whose previous run ended ran on this host, so the store's row
+		// carries location `local` — the one location a local resume can reach.
+		locations[id] = "local"
+	}
+	return heartbeat.Listing{Live: sessions, SeenIDs: seen, SeenLocations: locations}, s.known
 }
 
 func (s *fakeStore) IsLive(_ context.Context, sessionID string) (bool, bool) {
@@ -175,14 +182,15 @@ var _ = Describe("CreateSessionStateWatcher", func() {
 		}
 		classify := func() session.SessionState {
 			return session.ClassifySessionState(ctx, session.ClassifyParams{
-				SessionID:          "resumed",
-				Now:                now,
-				LiveWindow:         session.DefaultLiveWindow,
-				RegistrySessionIDs: snapshot.RegistrySessionIDs(ctx),
-				SeenSessionIDs:     snapshot.SeenSessionIDs(ctx),
-				ResumeSessionIDs:   snapshot.ResumeSessionIDs(ctx),
-				LiveIDsUnknown:     !snapshot.LiveIDsKnown(),
-				TranscriptMtime:    fresh,
+				SessionID:           "resumed",
+				Now:                 now,
+				LiveWindow:          session.DefaultLiveWindow,
+				RegistrySessionIDs:  snapshot.RegistrySessionIDs(ctx),
+				SeenSessionIDs:      snapshot.SeenSessionIDs(ctx),
+				SeenLocalSessionIDs: snapshot.SeenLocalSessionIDs(ctx),
+				ResumeSessionIDs:    snapshot.ResumeSessionIDs(ctx),
+				LiveIDsUnknown:      !snapshot.LiveIDsKnown(),
+				TranscriptMtime:     fresh,
 			})
 		}
 

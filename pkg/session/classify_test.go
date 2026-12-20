@@ -100,11 +100,13 @@ var _ = Describe("ClassifySessionState", func() {
 			},
 			session.SessionStateQuiet,
 		),
-		Entry("store-seen-with-fresh-transcript-is-quiet",
+		Entry("store-seen-without-local-provenance-and-fresh-transcript-is-indeterminate",
 			func() session.ClassifyParams {
 				// The killed session: the store has answered about it and no
 				// longer reports it live, so the transcript written at the kill
-				// instant must not hold the card live.
+				// instant must not hold the card live. Its row carried no `local`
+				// location, so the card cannot prove a local resume would work
+				// either: it reads indeterminate, never quiet.
 				writeTranscript(projectDir, sessionID, 0)
 				return session.ClassifyParams{
 					TranscriptMtime: diskProbeFor(projectDir),
@@ -114,7 +116,40 @@ var _ = Describe("ClassifySessionState", func() {
 					SeenSessionIDs:  []string{sessionID},
 				}
 			},
-			session.SessionStateQuiet,
+			session.SessionStateIndeterminate,
+		),
+		Entry("store-seen-pod-with-fresh-transcript-is-indeterminate",
+			func() session.ClassifyParams {
+				// A pod session is store-seen but not local: a local resume
+				// cannot reach it, so a fresh transcript on this host must not
+				// enable Resume.
+				writeTranscript(projectDir, sessionID, 0)
+				return session.ClassifyParams{
+					TranscriptMtime:     diskProbeFor(projectDir),
+					SessionID:           sessionID,
+					Now:                 nowUTC(),
+					LiveWindow:          session.DefaultLiveWindow,
+					SeenSessionIDs:      []string{sessionID},
+					SeenLocalSessionIDs: map[string]struct{}{"some-other-session": {}},
+				}
+			},
+			session.SessionStateIndeterminate,
+		),
+		Entry("store-seen-pod-with-stale-transcript-is-indeterminate",
+			func() session.ClassifyParams {
+				// The pod fall-through: a store-seen row that is not local used
+				// to fall past the recency branch into quiet.
+				writeTranscript(projectDir, sessionID, 3*time.Hour)
+				return session.ClassifyParams{
+					TranscriptMtime:     diskProbeFor(projectDir),
+					SessionID:           sessionID,
+					Now:                 nowUTC(),
+					LiveWindow:          session.DefaultLiveWindow,
+					SeenSessionIDs:      []string{sessionID},
+					SeenLocalSessionIDs: map[string]struct{}{"some-other-session": {}},
+				}
+			},
+			session.SessionStateIndeterminate,
 		),
 		Entry("never-seen-with-fresh-transcript-is-live",
 			func() session.ClassifyParams {
