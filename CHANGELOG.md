@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.160.3
 
 - fix: **switching the board from Tasks to Goals shows a loading state instead of the previous view's task cards until the Goals fetch lands, and a live `board` wake-up no longer discards an in-flight load.** `frontend/src/App.tsx` tags the fetched card list with the view it belongs to, so task cards are no longer re-classed as goal cards (and their actions routed to `/api/goals/…`) while the slow `/api/goals` read is in flight; a `board` wake-up arriving during an in-flight load queues one follow-up reload instead of superseding it via the `loadSeq` guard. `pkg/pane/resolver.go` caches resolved pane answers for `DefaultPaneCacheTTL` (30 s; successes and definite `no-pane`/`not_found` answers, not transport failures) and resolves the batch of live-session misses with `run.All` under a semaphore bounded at `DefaultResolveConcurrency` (8), keeping `DefaultBatchTimeout` and partial results — claude-wrapper serializes pane lookups, so a board with a dozen live goals spent ~2 s on every `/api/goals` request and now pays it only on a cold cache (~11 ms warm). Change set: `frontend/src/App.tsx`, `frontend/src/App.test.tsx`, `pkg/pane/resolver.go`, `pkg/pane/wrapper_test.go`, `e2e/harness.go`, `e2e/e2e_suite_test.go`, `e2e/board_views_test.go`, `docs/pane-resolution.md`, `CHANGELOG.md`. Task: ad4f0747-7301-4430-9505-fa30f0c78ea8
 
