@@ -6,19 +6,26 @@ claude-wrapper: `GET /api/1.0/sessions/{id}/pane` resolves the session to a
 pane, and `POST /api/1.0/sessions/{id}/jump` activates it. vault-ui runs no
 `wezterm` subprocess and reads no registry directory of its own.
 
-There is no pane cache and no background pane work of any interval. A list build
-resolves the panes of the rows it is about to publish, and a click resolves
-fresh; both happen on demand, never on a timer.
+There is no background pane work of any interval. A list build resolves the
+panes of the rows it is about to publish, and a click resolves fresh; both
+happen on demand, never on a timer. Resolved answers are cached for
+`DefaultPaneCacheTTL` (30 s) in `pkg/pane` keyed by session id: claude-wrapper
+answers pane lookups one at a time (~170 ms each), so resolving every live row
+on every list request cost ~2 s for a board with a dozen live goals. A
+successful answer and a definite `no-pane` / `not_found` answer are cached; a
+transport failure is not.
 
 ## When a pane is resolved
 
 - A list response now carries pane availability, so the board offers a jump
   control only on a card whose session actually has a terminal. The list path
   resolves the panes of its live sessions once per snapshot build (and once per
-  session-generation refresh) with one `ResolveAll` batch, which issues one
-  `GET /api/1.0/sessions/{id}/pane` per live session. `/api/tasks`,
-  `/api/goals` and `/api/topics` each carry the resulting `jump_pane` on a live
-  row and `null` otherwise.
+  session-generation refresh) with one `ResolveAll` batch: a cached session id
+  costs no request, and each miss issues one `GET /api/1.0/sessions/{id}/pane`
+  with at most `DefaultResolveConcurrency` (8) lookups in flight at once, under
+  the `DefaultBatchTimeout` (10 s) batch budget. `/api/tasks`, `/api/goals` and
+  `/api/topics` each carry the resulting `jump_pane` on a live row and `null`
+  otherwise.
 - The click path does not resolve a pane at all: the jump is addressed by
   session id and `POST /api/1.0/sessions/{id}/jump` asks claude-wrapper to
   activate the pane it resolves. The route is
@@ -34,8 +41,8 @@ fresh; both happen on demand, never on a timer.
 
   `Resolve` returns `("", false)` for every failure and `(paneID, true)` on a
   pane answer. `ResolveAll` is the batch form the list path uses: one
-  `GET /api/1.0/sessions/{id}/pane` per live session, keyed by the caller's own
-  session id, with an unresolved id simply absent.
+  `GET /api/1.0/sessions/{id}/pane` per uncached live session, keyed by the
+  caller's own session id, with an unresolved id simply absent.
 - **The wrapper's answer is the answer.** A session with no pane is reported by
   the wrapper as a typed `no-pane` 404; vault-ui maps that to "no pane" and
   never reinterprets it. There is no registry read, no `wezterm cli list`, and

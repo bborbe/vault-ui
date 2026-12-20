@@ -99,7 +99,15 @@ export default function App() {
     named: string[];
     hasUnassigned: boolean;
   }>({ named: [], hasUnassigned: false });
-  const [cards, setCards] = useState<CardModel[] | null>(null);
+  // loaded holds the last fetched list tagged with the view it was fetched
+  // for. The view toggle flips state.view before the new view's fetch lands;
+  // tagging the list keeps the previous view's cards from rendering under the
+  // new view's kind (task cards shown — and routed — as goals while the slow
+  // /api/goals read is in flight).
+  const [loaded, setLoaded] = useState<{
+    view: BoardState["view"];
+    cards: CardModel[];
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
   const [sourceStarting, setSourceStarting] = useState(false);
@@ -130,7 +138,7 @@ export default function App() {
   // and rows through refs the effects keep current rather than through a
   // closure the subscription effect captured once.
   const filtersRef = useRef(state);
-  const cardsRef = useRef<CardModel[] | null>(null);
+  const loadedRef = useRef<{ view: BoardState["view"]; cards: CardModel[] } | null>(null);
   // A refusal can reach the stream before the 202 that queued the write has
   // been handled here, so there is no pending entry yet to drop. The refusal is
   // remembered by key and the 202's optimistic value is then discarded.
@@ -153,6 +161,10 @@ export default function App() {
   const [ready, setReady] = useState(false);
 
   const kind = VIEW_KIND[state.view];
+  // cards is the active view's rows only: a list fetched for another view
+  // reads as null here, so the board shows its loading state until the new
+  // view's fetch resolves.
+  const cards = loaded !== null && loaded.view === state.view ? loaded.cards : null;
 
   const addToast = useCallback((message: string, isError = false) => {
     const id = ++toastID.current;
@@ -168,8 +180,8 @@ export default function App() {
     filtersRef.current = state;
   }, [state]);
   useEffect(() => {
-    cardsRef.current = cards;
-  }, [cards]);
+    loadedRef.current = loaded;
+  }, [loaded]);
 
   // The clock behind the activity-age labels. Thirty seconds is enough for a
   // glanceable age and cheap enough to leave running.
@@ -245,9 +257,17 @@ export default function App() {
   // without this a slow response for the old filters could land on top of the
   // cards a newer filter already produced.
   const loadSeq = useRef(0);
+  // loadingRef is true while a loadView call is in flight. A board wake-up
+  // that arrives meanwhile queues one follow-up reload instead of starting a
+  // second load: the newer seq would drop the in-flight response, and a
+  // stream of wake-ups would keep restarting the fetch so a slow view
+  // (/api/goals) never landed.
+  const loadingRef = useRef(false);
+  const reloadQueuedRef = useRef(false);
   const loadView = useCallback(
     async (signal?: AbortSignal) => {
       const seq = ++loadSeq.current;
+      loadingRef.current = true;
       const viewKind = VIEW_KIND[state.view];
       try {
         const query = buildQuery(state);
@@ -266,7 +286,7 @@ export default function App() {
                   matchesAssignee(state.assignees, card as TopicResponse),
               );
         if (seq !== loadSeq.current) return;
-        setCards(mergePending(viewKind, filtered as CardModel[]));
+        setLoaded({ view: state.view, cards: mergePending(viewKind, filtered as CardModel[]) });
         setError(null);
       } catch (err) {
         if (seq === loadSeq.current && (err as Error).name !== "AbortError") {
@@ -281,6 +301,12 @@ export default function App() {
         setUnavailableVaults(status.unavailable_vaults ?? []);
       } catch {
         // A failing status endpoint is itself an outage; leave the banner as-is.
+      }
+      if (seq !== loadSeq.current) return;
+      loadingRef.current = false;
+      if (reloadQueuedRef.current) {
+        reloadQueuedRef.current = false;
+        void loadRef.current();
       }
     },
     // The filter fields are the fetch's inputs; `sort` is deliberately absent —
@@ -364,13 +390,17 @@ export default function App() {
         // never arrived must not hold the gate shut forever.
         expirePending(pending.current, expired.current, Date.now());
         if (pending.current.size > 0) return;
+        if (loadingRef.current) {
+          reloadQueuedRef.current = true;
+          return;
+        }
         void loadRef.current();
       },
       setConnected,
       (failure) => {
         // A mutation route carries the file name (writeID), not the row's UUID,
         // so the refusal names the file. Resolve it back to the card's key.
-        const named = cardsRef.current?.find(
+        const named = loadedRef.current?.cards.find(
           (candidate) =>
             cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id,
         );
@@ -386,15 +416,23 @@ export default function App() {
       (change) => {
         const filters = filtersRef.current;
         if (change.kind !== kindOfView(filters.view)) return;
+        // A frame for the active view is patched only once that view's list is
+        // the loaded one; during a view switch the previous view's list is
+        // still held and must not receive it.
+        const held = loadedRef.current;
+        if (held === null || held.view !== filters.view) return;
 
         // Resolve the row the change names by id + path, which is stable across
         // a vault_name override (the event's vault is raw, the row's is display).
-        const held = cardsRef.current;
-        const row = held?.find((candidate) => rowMatchesChange(candidate, change));
+        const row = held.cards.find((candidate) => rowMatchesChange(candidate, change));
 
         if (change.deleted) {
           if (row) {
-            setCards((current) => (current ? applyRowChange(current, change) : current));
+            setLoaded((current) =>
+              current && current.view === filters.view
+                ? { ...current, cards: applyRowChange(current.cards, change) }
+                : current,
+            );
           }
           return;
         }
@@ -424,16 +462,21 @@ export default function App() {
           // fetch uses. A row that no longer matches must leave the store, not
           // stay on screen stale.
           if (!matchesBoardFilters(updated, filters)) {
-            setCards((current) =>
-              current
-                ? applyRowChange(current, { ...change, deleted: true })
+            setLoaded((current) =>
+              current && current.view === filters.view
+                ? { ...current, cards: applyRowChange(current.cards, { ...change, deleted: true }) }
                 : current,
             );
             return;
           }
-          setCards((current) =>
-            current
-              ? current.map((candidate) => (cardKey(change.kind, candidate) === changedKey ? updated : candidate))
+          setLoaded((current) =>
+            current && current.view === filters.view
+              ? {
+                  ...current,
+                  cards: current.cards.map((candidate) =>
+                    cardKey(change.kind, candidate) === changedKey ? updated : candidate,
+                  ),
+                }
               : current,
           );
           return;
@@ -442,7 +485,11 @@ export default function App() {
         // Insert only a row the open view would have fetched.
         const inserted = applyRowChange([], change)[0];
         if (!matchesBoardFilters(inserted, filters)) return;
-        setCards((current) => (current ? applyRowChange(current, change) : current));
+        setLoaded((current) =>
+          current && current.view === filters.view
+            ? { ...current, cards: applyRowChange(current.cards, change) }
+            : current,
+        );
       },
     );
   }, [addToast]);
@@ -478,11 +525,14 @@ export default function App() {
     if (Object.keys(fields).some((field) => WRITE_FIELDS.has(field))) {
       setSyncLog((log) => addWaiting(log, key, cardTitle(card), fields, Date.now()));
     }
-    setCards((current) =>
-      current
-        ? current.map((candidate) =>
-            cardKey(viewKind, candidate) === key ? { ...candidate, ...fields } : candidate,
-          )
+    setLoaded((current) =>
+      current && kindOfView(current.view) === viewKind
+        ? {
+            ...current,
+            cards: current.cards.map((candidate) =>
+              cardKey(viewKind, candidate) === key ? { ...candidate, ...fields } : candidate,
+            ),
+          }
         : current,
     );
   }, []);

@@ -75,6 +75,9 @@ var _ = AfterEach(func(ctx SpecContext) {
 	// family would strand every spec after it with no verdicts. Restoring the
 	// healthy defaults makes that outage spec-local too.
 	resetFlaggedStatesStub()
+	// A spec that slowed the folders route to hold the Goals view loading must
+	// not slow every goals read scheduled after it.
+	resetStubFoldersDelay()
 	if stubServer == nil {
 		Expect(restartStub(ctx)).To(Succeed(), "restore the fixture stub for the next spec")
 	}

@@ -129,6 +129,40 @@ var _ = Describe("Scenario 001: the three views, their filters, and the URL", fu
 			Should(Equal(0), "the Goals view renders no task cards")
 	})
 
+	It("shows Loading instead of the task cards while the Goals view fetches", func() {
+		// The board reads /api/v1/folders on the /api/goals request path, so
+		// slowing that route holds the Goals fetch in flight long enough to
+		// observe the switch: without the fix the task cards stay on screen
+		// (re-classed as goal cards) until the response lands.
+		armStubFoldersDelay(800 * time.Millisecond)
+		defer resetStubFoldersDelay()
+
+		page := newPage("/")
+		defer func() { _ = page.Close() }()
+
+		Eventually(func() int { return countOf(page, ".task-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0), "the Tasks view renders first")
+
+		clickView(page, "goals")
+
+		// The previous view's task cards must leave at once: the Goals view
+		// shows its loading state until /api/goals lands.
+		Eventually(func() int {
+			return countOf(page, ".task-card:not(.goal-card):not(.topic-card)")
+		}, "1s", "50ms").Should(Equal(0), "task cards must not stay on screen under the Goals view")
+		Expect(countOf(page, ".goal-card")).To(Equal(0), "no card renders while Goals loads")
+		Eventually(func() string {
+			text, err := page.Locator(".subtitle").InnerText()
+			if err != nil {
+				return ""
+			}
+			return text
+		}, "1s", "50ms").Should(ContainSubstring("Loading"))
+
+		Eventually(func() int { return countOf(page, ".goal-card") }, "15s", "200ms").
+			Should(BeNumerically(">", 0), "the goal cards render once the fetch lands")
+	})
+
 	It("keeps the operator's status filter when switching views", func() {
 		// setView() used to reset currentStatuses to a per-view default on every
 		// tab switch, and updateURL() then persisted that reset. A filter that
