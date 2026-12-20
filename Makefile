@@ -65,8 +65,15 @@ format:
 vet: dist
 	go vet ./...
 
+# The ownership grep guard shells out to `git grep`, which Go's test cache
+# cannot see: a cached pass would survive a new non-owner match in another
+# file, so the guard's own run must carry -count=1.
+.PHONY: test-ownership-guard
+test-ownership-guard: dist
+	go test -count=1 -run TestSuite -ginkgo.focus "ownership grep guard" .
+
 .PHONY: test
-test: dist
+test: dist test-ownership-guard
 	go test -race ./...
 
 .PHONY: precommit
