@@ -85,6 +85,10 @@ type ClassifyParams struct {
 // disabled Resume on every idle card (measured 2026-12-11: 43 of 52
 // session-bearing goals indeterminate, 0 quiet).
 //
+// A store-seen session the store reports not live reads quiet only when its row
+// carried location `local`; a `pod` or absent location reads indeterminate
+// whatever the transcript says, because a local resume cannot reach it.
+//
 // Recency remains the only signal for a session the store has never seen, and an
 // unreachable store (LiveIDsUnknown) is "cannot tell", never "dead".
 func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionState {
@@ -108,10 +112,19 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 		// consulting the probe. The probe cannot help here — recency is already
 		// overridden by the store's answer — and requiring it made every dead
 		// session claude-wrapper never ran indeterminate, because that endpoint
-		// answers 404 for a session outside its registry. A store-seen `pod` row
-		// is excluded on purpose: it is not in SeenLocalSessionIDs, so it keeps
-		// the indeterminate outcome a local resume could not honour.
+		// answers 404 for a session outside its registry.
 		return SessionStateQuiet
+	}
+
+	if storeSaysNotLive {
+		// The store has answered about this session and reports it not live, but
+		// its row did not say the session ran on this host (`pod`, or no location
+		// at all): a local `claude --resume` cannot reach it, so no transcript on
+		// this host — fresh or stale — may turn the card into an enabled Resume.
+		// Refused before the probe on purpose: the recency branch is already
+		// disabled for a store-seen row, so without this guard a pod row carrying
+		// any mtime fell through to quiet.
+		return SessionStateIndeterminate
 	}
 
 	probe := params.TranscriptMtime
@@ -125,7 +138,7 @@ func ClassifySessionState(ctx context.Context, params ClassifyParams) SessionSta
 	}
 
 	now := params.Now.UTC()
-	if !storeSaysNotLive && now.Sub(*mtime).Duration() <= params.LiveWindow {
+	if now.Sub(*mtime).Duration() <= params.LiveWindow {
 		return SessionStateLive
 	}
 

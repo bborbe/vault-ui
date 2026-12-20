@@ -932,12 +932,31 @@ var _ = Describe("ListTasks", func() {
 		Expect(*responses[0].SessionState).To(Equal("live"))
 	})
 
-	It("classifies a store-seen session with a fresh transcript as quiet", func() {
+	It("classifies a store-seen local session with a fresh transcript as quiet", func() {
 		h := newHarness(item("Killed", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
 		}))
 		// A fresh transcript would read live on recency alone; the store has seen
-		// this id and reports it not live, which is authoritative.
+		// this id, says it ran on this host, and reports it not live, which is
+		// authoritative.
+		h.sessions = &fakeProbe{mtime: libtime.DateTime(baseTime).UTC().Ptr()}
+		h.signals.seen = []string{"22222222-2222-2222-2222-222222222222"}
+		h.signals.seenLocal = []string{"22222222-2222-2222-2222-222222222222"}
+		h.build()
+
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).NotTo(BeNil())
+		Expect(*responses[0].SessionState).To(Equal("quiet"))
+	})
+
+	It("classifies a store-seen session without a local location as indeterminate despite a fresh transcript", func() {
+		h := newHarness(item("Pod", func(i *ops.TaskListItem) {
+			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
+		}))
+		// A pod or absent-location row cannot be resumed locally, so neither a
+		// fresh nor a stale transcript on this host may enable Resume.
 		h.sessions = &fakeProbe{mtime: libtime.DateTime(baseTime).UTC().Ptr()}
 		h.signals.seen = []string{"22222222-2222-2222-2222-222222222222"}
 		h.build()
@@ -946,7 +965,7 @@ var _ = Describe("ListTasks", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
 		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("quiet"))
+		Expect(*responses[0].SessionState).To(Equal("indeterminate"))
 	})
 
 	It("classifies from the injected session probe, not the filesystem", func() {
