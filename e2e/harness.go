@@ -110,6 +110,29 @@ func resetFlaggedStatesStub() {
 	setFlaggedStatesStub(http.StatusOK, defaultFlaggedStatesBody)
 }
 
+var (
+	// stubFoldersDelayMu guards stubFoldersDelay, the artificial delay the stub
+	// adds before answering /api/v1/folders. The board's /api/goals reads the
+	// folders on the request path, so a spec holds the Goals view in its
+	// loading state deterministically by arming this.
+	stubFoldersDelayMu sync.Mutex
+	stubFoldersDelay   time.Duration
+)
+
+// armStubFoldersDelay makes the next /api/v1/folders answers wait d before
+// replying, so the board's /api/goals stays in flight for a spec to observe.
+func armStubFoldersDelay(d time.Duration) {
+	stubFoldersDelayMu.Lock()
+	defer stubFoldersDelayMu.Unlock()
+	stubFoldersDelay = d
+}
+
+// resetStubFoldersDelay restores the immediate answer, so a spec that slowed
+// the folders route cannot strand the specs scheduled after it.
+func resetStubFoldersDelay() {
+	armStubFoldersDelay(0)
+}
+
 // stubSubscriber is one live event-stream connection: frames carries the rows
 // the broadcaster fans out, and done is closed by blockStreams to end the
 // handler (and with it the HTTP connection).
@@ -335,6 +358,15 @@ func stubHandler() http.Handler {
 	})
 	mux.HandleFunc("/api/v1/goals", func(w http.ResponseWriter, _ *http.Request) {
 		writeStubJSON(w, stubList("24 Goals", nil))
+	})
+	mux.HandleFunc("/api/v1/folders", func(w http.ResponseWriter, _ *http.Request) {
+		stubFoldersDelayMu.Lock()
+		delay := stubFoldersDelay
+		stubFoldersDelayMu.Unlock()
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		writeStubJSON(w, `{"vault":"fixture","folders":["25 Tasks","24 Goals","23 Topics"],"themes":[],"objectives":[],"goals":["24 Goals"],"tasks":["25 Tasks"]}`)
 	})
 	mux.HandleFunc("/api/v1/topics", func(w http.ResponseWriter, _ *http.Request) {
 		writeStubJSON(w, stubList("23 Topics", nil))

@@ -822,3 +822,129 @@ describe("the sync badge", () => {
     expect(list).toHaveTextContent("waiting");
   });
 });
+
+describe("switching views", () => {
+  // FakeEventSource stands in for the stream jsdom lacks, so a spec can emit a
+  // `board` wake-up while a load is in flight.
+  class FakeEventSource {
+    static current: FakeEventSource | null = null;
+    private listeners = new Map<string, ((event: MessageEvent) => void)[]>();
+    constructor(public url: string) {
+      FakeEventSource.current = this;
+    }
+    addEventListener(name: string, listener: (event: MessageEvent) => void) {
+      this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+    }
+    close() {}
+    emit(name: string, data = "{}") {
+      act(() => {
+        (this.listeners.get(name) ?? []).forEach((listener) =>
+          listener(new MessageEvent(name, { data })),
+        );
+      });
+    }
+  }
+
+  const goals = [
+    {
+      id: "g-1",
+      title: "Ship the goal",
+      status: "in_progress",
+      phase: "execution",
+      vault: "private-personal",
+      obsidian_url: "obsidian://open?vault=private-personal&file=24%20Goals%2FShip.md",
+      blocked_by: [],
+      blocked: false,
+      blockers: [],
+      upcoming: false,
+      recently_completed: false,
+      goals: [],
+      flag: false,
+      priority: 1,
+      open_questions: [],
+    },
+  ];
+
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/");
+    window.localStorage.clear();
+    FakeEventSource.current = null;
+    vi.stubGlobal("EventSource", FakeEventSource);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // boardRoutes answers every endpoint except /api/goals, which the spec drives
+  // through goalsResponse so the loading window is deterministic.
+  function boardRoutes(goalsResponse: () => Promise<unknown>) {
+    return vi.fn().mockImplementation((url: string) => {
+      const target = String(url);
+      const body = (value: unknown) =>
+        Promise.resolve({ ok: true, status: 200, json: async () => value });
+      if (target.startsWith("/api/goals")) {
+        return goalsResponse().then((value) => ({ ok: true, status: 200, json: async () => value }));
+      }
+      if (target.startsWith("/api/tasks")) return body(tasks);
+      if (target.startsWith("/api/source-status")) return body({ unavailable: false });
+      if (target.startsWith("/api/vaults")) return body([{ name: "private-personal", source: true }]);
+      if (target.startsWith("/api/assignees")) return body({ named: [], has_unassigned: false });
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+    });
+  }
+
+  it("shows Loading instead of the previous view's cards while Goals loads", async () => {
+    let resolveGoals: (value: unknown) => void = () => undefined;
+    vi.stubGlobal(
+      "fetch",
+      boardRoutes(() =>
+        new Promise((resolve) => {
+          resolveGoals = resolve;
+        }),
+      ),
+    );
+
+    render(<App />);
+    expect(await screen.findByRole("link", { name: /Migrate the board/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Goals" }));
+
+    // The task card must leave at once — not stay on screen re-classed as a
+    // goal card until /api/goals resolves.
+    expect(screen.queryByRole("link", { name: /Migrate the board/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+
+    await act(async () => resolveGoals(goals));
+    expect(await screen.findByRole("link", { name: /Ship the goal/ })).toBeInTheDocument();
+  });
+
+  it("lands the in-flight load when a board wake-up arrives and reloads once after", async () => {
+    const goalAnswers: ((value: unknown) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      boardRoutes(
+        () =>
+          new Promise((resolve) => {
+            goalAnswers.push((value) => resolve(value));
+          }),
+      ),
+    );
+
+    render(<App />);
+    await screen.findByRole("link", { name: /Migrate the board/ });
+
+    fireEvent.click(screen.getByRole("button", { name: "Goals" }));
+    await waitFor(() => expect(goalAnswers).toHaveLength(1));
+
+    // A wake-up during the in-flight load must not start a second request that
+    // would make the loadSeq guard drop the in-flight response.
+    FakeEventSource.current!.emit("board");
+    await act(async () => undefined);
+    expect(goalAnswers).toHaveLength(1);
+
+    // The in-flight response lands...
+    await act(async () => goalAnswers[0](goals));
+    expect(await screen.findByRole("link", { name: /Ship the goal/ })).toBeInTheDocument();
+
+    // ...and the wake-up produces exactly one follow-up reload.
+    await waitFor(() => expect(goalAnswers).toHaveLength(2));
+  });
+});
