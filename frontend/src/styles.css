@@ -565,13 +565,14 @@ h1 {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 0.7rem;
-    line-height: 1rem;
-    color: #cbd5e1;             /* slate-300 */
-    background: #334155;        /* slate-700 */
-    padding: 1px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--ui-text);
+    background: #3a3f48;
+    border: 1px solid var(--ui-border-strong);
+    padding: 1px 8px;
     border-radius: 999px;
-    max-width: fit-content;
     white-space: nowrap;
 }
 
@@ -1074,16 +1075,6 @@ a.obsidian-handoff:hover {
 @keyframes spin {
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
-}
-
-.task-card.upcoming {
-    border-left: 4px solid #9ca3af; /* gray-400 — upcoming/deferred */
-    opacity: 0.55;
-}
-
-.task-card.deferred {
-    border-left: 4px solid #9ca3af; /* gray-400 — parked beyond the upcoming window */
-    opacity: 0.55;
 }
 
 .flag-btn {
@@ -1984,9 +1975,9 @@ a.obsidian-handoff:hover {
     --ui-blue: #78acff;
     --ui-green: #51d19a;
     --ui-amber: #f3b951;
+    --ui-orange: #ff9350;
     --ui-red: #f47777;
     --ui-violet: #b79cff;
-    --ui-pink: #ff8fdc;
 }
 
 .task-card {
@@ -2004,66 +1995,55 @@ a.obsidian-handoff:hover {
     background: var(--ui-surface-hover);
 }
 
-/* The left edge means a deadline; a flag is the pink card, a colour nothing
-   else uses. The two combine: pink card, amber edge. */
+/* A flag is a yellow border around the whole card, and no date uses yellow. The
+   left edge is the date: red overdue, orange due today, blue planned for today or
+   earlier. It stays visible inside a flag's border. */
 .task-card.flagged {
-    background: #38243a;
-    border: 1px solid #8d4f86;
+    border: 2px solid var(--ui-amber);
 }
 
-.task-card.flagged:hover {
-    background: #422a44;
-}
-
-.task-card.urgency-overdue,
-.task-card.flagged.urgency-overdue {
+.task-card.urgency-overdue {
     border-left: 4px solid var(--ui-red);
 }
 
-.task-card.urgency-today,
-.task-card.flagged.urgency-today {
-    border-left: 4px solid var(--ui-amber);
+.task-card.urgency-today {
+    border-left: 4px solid var(--ui-orange);
 }
 
-/* A deferred card keeps a quiet edge over urgency and flag accents. */
-.task-card.upcoming,
-.task-card.upcoming.flagged,
-.task-card.deferred,
-.task-card.deferred.flagged {
-    border-left: 3px solid var(--ui-border-strong);
+.task-card.urgency-scheduled {
+    border-left: 4px solid var(--ui-blue);
 }
 
-/* Completed and on-hold accents win over urgency and flag accents: a finished
-   or paused card keeps its own left edge whatever its due date says. */
+/* Finished, held and deferred cards are not today's work, so none of them takes
+   the yellow border or a deadline edge: a left edge of their own instead. */
 .task-card.recently-completed,
-.task-card.recently-completed.urgency-overdue,
-.task-card.recently-completed.urgency-today,
-.task-card.recently-completed.flagged {
-    border-left: 3px solid var(--ui-green);
+.task-card.on-hold,
+.task-card.upcoming,
+.task-card.deferred {
+    border: 1px solid var(--ui-border);
+    border-left: 4px solid var(--ui-border-strong);
 }
 
-.task-card.on-hold,
-.task-card.on-hold.urgency-overdue,
-.task-card.on-hold.urgency-today,
-.task-card.on-hold.flagged {
-    border-left: 4px solid var(--ui-violet);
+.task-card.recently-completed {
+    border-left-color: var(--ui-green);
 }
 
-/* Paused work reads as paused even when flagged: no pink card, everything dimmed
-   but the HOLD badge and the flag. */
+.task-card.on-hold {
+    border-left-color: var(--ui-violet);
+}
+
+/* A parked card is dimmed except for what says why (HOLD, the defer date), its
+   flag, and the status of a session that still runs. */
 .task-card.on-hold,
-.task-card.on-hold.flagged {
+.task-card.upcoming,
+.task-card.deferred {
     background: var(--ui-surface);
-    border-top-color: var(--ui-border);
-    border-right-color: var(--ui-border);
-    border-bottom-color: var(--ui-border);
     opacity: 1;
 }
 
-.task-card.on-hold .card-title-region,
-.task-card.on-hold .card-exception,
-.task-card.on-hold .card-status-row,
-.task-card.on-hold .card-context > :not(.flag-btn, .hold-badge) {
+:is(.task-card.on-hold, .task-card.upcoming, .task-card.deferred) :is(.card-title-region, .card-exception),
+:is(.task-card.on-hold, .task-card.upcoming, .task-card.deferred) .card-status-row:not(:has(.tone-live)),
+:is(.task-card.on-hold, .task-card.upcoming, .task-card.deferred) .card-context > :not(.flag-btn, .hold-badge, .deferred-badge) {
     opacity: 0.55;
 }
 
@@ -2220,15 +2200,20 @@ a.obsidian-handoff:hover {
 }
 
 .date-chip-due {
-    background: var(--ui-amber);
-    border-color: var(--ui-amber);
-    color: #1c1503;
+    background: var(--ui-orange);
+    border-color: var(--ui-orange);
+    color: #1f0f03;
 }
 
 .date-chip-plan {
-    background: #c3c8d0;
-    border-color: #c3c8d0;
-    color: #1b1e23;
+    background: var(--ui-blue);
+    border-color: var(--ui-blue);
+    color: #0d1626;
+}
+
+.date-chip-planned-before {
+    border-color: rgba(120, 172, 255, 0.55);
+    color: var(--ui-blue);
 }
 
 .card-context .role-badge.role-agent {
@@ -2403,7 +2388,7 @@ a.obsidian-handoff:hover {
 }
 
 .card-context .flag-btn.flagged {
-    color: var(--ui-pink);
+    color: var(--ui-amber);
     opacity: 1;
 }
 

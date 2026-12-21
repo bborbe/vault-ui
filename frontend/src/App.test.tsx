@@ -105,6 +105,7 @@ describe("App", () => {
 
     it.each([
       ["live", true, "Stop", false],
+      ["live", false, "Stop", false],
       ["quiet", true, "Stop", false],
       ["quiet", false, "Start", true],
       ["indeterminate", false, "Start", true],

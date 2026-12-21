@@ -319,6 +319,17 @@ describe("Card dates, flag and hold", () => {
     }
   });
 
+  it.each([
+    ["overdue", { due_date: "2026-12-19", planned_date: "2026-12-21" }, "urgency-overdue"],
+    ["due today", { due_date: "2026-12-21", planned_date: "2026-12-21" }, "urgency-today"],
+    ["planned today", { planned_date: "2026-12-21" }, "urgency-scheduled"],
+    ["planned before", { planned_date: "2026-12-15" }, "urgency-scheduled"],
+    ["planned later", { planned_date: "2026-12-23" }, null],
+  ])("gives the card the one edge of its most urgent date: %s", (_name, fields, cls) => {
+    const card = show(fields).querySelector(".task-card") as HTMLElement;
+    expect([...card.classList].filter((name) => name.startsWith("urgency-"))).toEqual(cls ? [cls] : []);
+  });
+
   it("marks hold with its badge, flagged or not", () => {
     for (const flag of [false, true]) {
       const card = show({ status: "hold", flag });
@@ -455,8 +466,15 @@ describe("Card session safety controls", () => {
     ["running", { running: true, running_set: true }, "Stop", "running"],
   ];
 
-  it.each(states.flatMap(([state, fields]) => wanted.map((w) => [state, fields, ...w] as const)))(
-    "has the one Start or Stop button, from the page's running alone: %s, %s wanted %s",
+  it.each(
+    states.flatMap(([state, fields]) =>
+      wanted.map(([name, page, label, key]) => {
+        const stops = label === "Stop" || state === "live" || state === "starting";
+        return [state, fields, name, page, stops ? "Stop" : "Start", key] as const;
+      }),
+    ),
+  )(
+    "has the one Start or Stop button, and Stop whenever a session runs: %s, %s wanted %s",
     (_state, fields, _wanted, page, label, key) => {
       const onToggleSession = vi.fn();
       const { container } = renderCard(makeCard({ ...fields, ...page }), {
@@ -469,7 +487,9 @@ describe("Card session safety controls", () => {
       expect(toggle.disabled).toBe(false);
       expect(toggle.getAttribute("data-running")).toBe(key);
       toggle.click();
+      expect(toggle.getAttribute("aria-pressed")).toBe(String(label === "Stop"));
       expect(onToggleSession).toHaveBeenCalledTimes(1);
+      expect(onToggleSession.mock.calls[0][2]).toBe(label === "Start");
     },
   );
 

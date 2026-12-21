@@ -429,12 +429,12 @@ describe("formatDeferBadge", () => {
   const iso = (d: Date) => d.toISOString();
 
   it("renders HH:MM for a defer later today", () => {
-    expect(formatDeferBadge(iso(new Date(2026, 11, 11, 18, 0, 0)), now)).toBe("18:00");
+    expect(formatDeferBadge(iso(new Date(2026, 11, 11, 18, 0, 0)), now)).toBe("Until 18:00");
   });
 
-  it("renders YYYY-MM-DD for a defer on any other day", () => {
-    expect(formatDeferBadge(iso(new Date(2026, 11, 12, 9, 30, 0)), now)).toBe("2026-12-12");
-    expect(formatDeferBadge(iso(new Date(2026, 11, 10, 9, 30, 0)), now)).toBe("2026-12-10");
+  it("writes the date for a defer on any other day", () => {
+    expect(formatDeferBadge(iso(new Date(2026, 11, 12, 9, 30, 0)), now)).toBe("Until Sat 12 Dec");
+    expect(formatDeferBadge(iso(new Date(2026, 11, 10, 9, 30, 0)), now)).toBe("Until Thu 10 Dec");
   });
 
   it("returns empty for an absent or unparseable date", () => {
@@ -479,7 +479,8 @@ describe("dateChips", () => {
     [{ due_date: "2026-12-24" }, [["Due Thu 24 Dec", "other"]]],
     [{ due_date: "2027-01-04" }, [["Due Mon 4 Jan 2027", "other"]]],
     [{ planned_date: "2026-12-21" }, [["Planned today", "plan"]]],
-    [{ planned_date: "2026-11-26" }, [["Planned Thu 26 Nov", "other"]]],
+    [{ planned_date: "2026-11-26" }, [["Planned Thu 26 Nov", "planned-before"]]],
+    [{ planned_date: "2026-12-23" }, [["Planned Wed 23 Dec", "other"]]],
     [{ planned_date: "2026-12-21", due_date: "2026-12-21" }, [["Due today", "due"], ["Planned today", "plan"]]],
     [{ due_date: "soon", planned_date: "" }, []],
   ])("writes %j", (card, expected) => {

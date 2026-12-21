@@ -48,10 +48,11 @@ every card: **title → context → exception → status**.
 
 | State | Look |
 | --- | --- |
-| due or planned date | a chip with the date in words (`dateChips` in `model.ts`): `Overdue 2 days` red, `Due today` amber, `Planned today` light, any other date outlined. None on a finished card |
-| overdue / due today | also a red / amber left edge; the left edge means nothing else on an open, active card |
-| flag | a pink card and a pink flag, a colour nothing else uses |
-| hold | the HOLD badge and a violet edge, the rest dimmed; a flagged held card keeps its pink flag but not the pink card |
+| due or planned date | a chip with the date in words (`dateChips` in `model.ts`): `Overdue 2 days` red, `Due today` orange, `Planned today` blue, an earlier planned date outlined in blue, a later date outlined in grey. None on a finished card |
+| overdue / due today / planned for today or earlier | also a red / orange / blue left edge, the most urgent one; the left edge means nothing else on an open, active card |
+| flag | a yellow border around the whole card and a yellow flag; no date uses yellow |
+| deferred | `Until Tue 22 Dec` (or `Until 18:00` today) and a grey edge, the rest dimmed; flagged, it keeps its yellow flag but not the yellow border. A session that still runs keeps its status row bright |
+| hold | the HOLD badge and a violet edge, the rest dimmed; a flagged held card keeps its yellow flag but not the yellow border |
 
 ### Flagged state marker
 
@@ -128,8 +129,9 @@ Colour tells a running row from the rest: a green Live pill and a red Stop,
 against grey status text and a blue Start.
 
 
-- **Start / Stop** — one button on every open card, from the page's `running`
-  alone: Stop when it is `true`, else Start. Always enabled.
+- **Start / Stop** — one button on every open card, always enabled. Stop while a
+  session is live or starting, whatever the page says, and while the page's
+  `running` is `true`; else Start. Stop always writes `running: false`.
 - **Take over** — a click on the `live` or `starting` status, confirmed first.
 - **Jump** — beside the button, on a live card with a pane.
 - **Details** — a click on any other status opens the diagnostic popover:
@@ -143,9 +145,9 @@ hold / resume) and **Show / Hide Metadata**.
 ## Colour
 
 Tokens live in `frontend/src/styles.css` (`--ui-*`). Surfaces are neutral; red is
-overdue, broken or the Stop button, amber is due today, a mismatch or attention, green is live or
-completed, violet is waiting or on hold, blue is selection and controls. Pink is the flag. A deadline
-is a left accent; a completed, on-hold or deferred card keeps its own.
+overdue, broken or the Stop button, orange is due today, amber is the flag, a mismatch or attention, green is live or
+completed, violet is waiting or on hold, blue is selection and controls. A yellow border around the
+whole card is the flag. A deadline is a left accent; a completed, on-hold or deferred card keeps its own.
 Control glyphs are inline SVG from one set (`Icon` in `Card.tsx`). No card kind
 renders a `.status-badge`: the column is the phase.
 

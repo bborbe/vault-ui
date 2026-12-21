@@ -147,11 +147,11 @@ export function urgencyTier(
 }
 
 // DateChip is one date written on a card. The tone picks its look: `over` and
-// `due` are deadlines that need attention now, `plan` is planned for today, and
-// `other` is any other date.
+// `due` are deadlines that need attention now, `plan` is planned for today,
+// `planned-before` for an earlier day, and `other` is a date still to come.
 export interface DateChip {
   text: string;
-  tone: "over" | "due" | "plan" | "other";
+  tone: "over" | "due" | "plan" | "planned-before" | "other";
 }
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -184,7 +184,10 @@ export function dateChips(card: { due_date?: string; planned_date?: string }, no
     chips.push(
       planned === today
         ? { text: "Planned today", tone: "plan" }
-        : { text: `Planned ${shortDate(planned, today)}`, tone: "other" },
+        : {
+            text: `Planned ${shortDate(planned, today)}`,
+            tone: planned < today ? "planned-before" : "other",
+          },
     );
   }
   return chips;
@@ -519,8 +522,8 @@ export function formatActivityAge(iso: string | null | undefined, now: Date): st
 }
 
 // formatDeferBadge is the defer-date badge's text. A defer landing today reads
-// `HH:MM` (the time is the useful part); any other future day reads
-// `YYYY-MM-DD`. The caller renders it only while the defer is in the future —
+// `Until HH:MM` (the time is the useful part); any other day reads
+// `Until Thu 24 Dec`. The caller renders it only while the defer is in the future —
 // the server owns that flag (`upcoming`/`deferred`), so this function never
 // decides "past".
 export function formatDeferBadge(deferDate: string | null | undefined, now: Date): string {
@@ -528,12 +531,13 @@ export function formatDeferBadge(deferDate: string | null | undefined, now: Date
   const d = new Date(deferDate);
   if (Number.isNaN(d.getTime())) return deferDate.slice(0, 10);
   const pad = (n: number) => String(n).padStart(2, "0");
+  const day = (value: Date) => `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
-  if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  if (sameDay) return `Until ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `Until ${shortDate(day(d), day(now))}`;
 }
 
 // startingElapsed is the "Starting…" badge's elapsed clock, from the durable

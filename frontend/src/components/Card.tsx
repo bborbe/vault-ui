@@ -20,7 +20,8 @@ import {
 } from "../model";
 
 export interface CardActions {
-  onToggleSession: (kind: CardKind, card: CardModel) => void;
+  /** run is the wanted state the button writes: true for Start, false for Stop. */
+  onToggleSession: (kind: CardKind, card: CardModel, run: boolean) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -238,7 +239,7 @@ export default function Card({
   const classes = [
     "task-card",
     config.extraClass,
-    tier === 0 ? "urgency-overdue" : tier === 1 ? "urgency-today" : "",
+    tier === 0 ? "urgency-overdue" : tier === 1 ? "urgency-today" : tier === 2 ? "urgency-scheduled" : "",
     upcoming ? "upcoming" : "",
     deferred ? "deferred" : "",
     recentlyCompleted || (config.greyWhenTerminal && isTerminal(status)) ? "recently-completed" : "",
@@ -261,6 +262,9 @@ export default function Card({
   // and resumes it, after a confirm. Every other status opens the details.
   const takesOver = op.key === "live" || op.key === "starting";
   const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
+  // A session that runs or is being launched can only be stopped, even when the
+  // page never asked for it or already asks for a stop.
+  const stops = running || takesOver;
   const showAssignee = assignee !== "";
   // A live card shows what its session really is; the page's mode only says how
   // the next Start opens the row, and the two can differ.
@@ -554,18 +558,18 @@ export default function Card({
           {op.key !== "done" && (
             <button
               type="button"
-              className={`session-toggle${running ? " on" : ""}`}
-              aria-pressed={running}
+              className={`session-toggle${stops ? " on" : ""}`}
+              aria-pressed={stops}
               data-running={wantedKey}
               title={
-                running
+                stops
                   ? "Write running: false on the page and ask the fleet to close the session"
                   : "Write running: true on the page and ask the fleet to open a session"
               }
-              onClick={() => actions.onToggleSession(kind, card)}
+              onClick={() => actions.onToggleSession(kind, card, !stops)}
             >
-              <Icon name={running ? "stop" : "play"} />
-              {running ? "Stop" : "Start"}
+              <Icon name={stops ? "stop" : "play"} />
+              {stops ? "Stop" : "Start"}
             </button>
           )}
           {op.key === "live" && jumpPane && (

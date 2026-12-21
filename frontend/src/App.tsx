@@ -583,13 +583,12 @@ export default function App() {
   // claude-wrapper's reconcile endpoint. The fleet decides whether to open,
   // close or leave the row alone.
   const toggleSession = useCallback(
-    async (viewKind: CardKind, card: CardModel) => {
+    async (viewKind: CardKind, card: CardModel, next: boolean) => {
       const id = (card as { id: string }).id;
       if (id.startsWith("-")) {
         addToast("Invalid id", true);
         return;
       }
-      const next = !((card as { running?: boolean }).running === true);
       const route = routeFor(viewKind);
       try {
         const result = await api.updateRunning(route, writeID(card), vaultOf(card), next);
@@ -941,7 +940,7 @@ export default function App() {
 
   const actions: CardActions = useMemo(
     () => ({
-      onToggleSession: (viewKind, card) => void toggleSession(viewKind, card),
+      onToggleSession: (viewKind, card, run) => void toggleSession(viewKind, card, run),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
