@@ -58,6 +58,7 @@ type taskRow struct {
 	sessionReason     *string
 	location          *string
 	jumpPane          *string
+	sessionType       *string
 	jira              *string
 	mode              *string
 	role              *string
@@ -141,6 +142,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.sessionReason = row.sessionReason
 			visibleTask.location = row.location
 			visibleTask.jumpPane = row.jumpPane
+			visibleTask.sessionType = row.sessionType
 			visibleTask.jira = row.jira
 			visibleTask.mode = row.mode
 			visibleTask.role = row.role
@@ -329,6 +331,7 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 		)
 	}
 	b.attachJumpPanes(ctx, rows)
+	b.attachSessionTypes(ctx, rows)
 	return rows, nil
 }
 
@@ -618,6 +621,33 @@ func (b *board) attachJumpPanes(ctx context.Context, rows []taskSnapshotRow) {
 	}
 }
 
+// attachSessionTypes stamps each live row's session type and clears it on every
+// other row, so a refreshed row that left live does not keep the old answer.
+func (b *board) attachSessionTypes(ctx context.Context, rows []taskSnapshotRow) {
+	sessionIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if isLiveRow(row) {
+			sessionIDs = append(sessionIDs, row.item.ClaudeSessionID)
+		}
+	}
+	types := b.resolveSessionTypes(ctx, sessionIDs)
+	for i := range rows {
+		rows[i].sessionType = nil
+		if isLiveRow(rows[i]) {
+			rows[i].sessionType = strPtr(types[rows[i].item.ClaudeSessionID])
+		}
+	}
+}
+
+// resolveSessionTypes returns the type of each live session id, and an empty map
+// when no source is wired or no session is live.
+func (b *board) resolveSessionTypes(ctx context.Context, sessionIDs []string) map[string]string {
+	if b.sessionTypes == nil || len(sessionIDs) == 0 {
+		return map[string]string{}
+	}
+	return b.sessionTypes.ResolveTypes(ctx, sessionIDs)
+}
+
 // isLiveRow reports whether the row's classified session state is live.
 func isLiveRow(row taskSnapshotRow) bool {
 	return row.sessionState != nil && *row.sessionState == string(session.SessionStateLive)
@@ -776,6 +806,7 @@ func (b *board) refreshTaskRows(
 			}
 		}
 	}
+	b.attachSessionTypes(ctx, refreshed)
 	return refreshed, nil
 }
 
@@ -1127,6 +1158,7 @@ func (b *board) taskResponse(
 		SessionReason:        row.sessionReason,
 		Location:             row.location,
 		JumpPane:             row.jumpPane,
+		SessionType:          row.sessionType,
 		Jira:                 row.jira,
 		Mode:                 row.mode,
 		Role:                 row.role,

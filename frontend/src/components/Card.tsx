@@ -4,6 +4,8 @@ import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
+  dateChips,
+  formatActivityAge,
   formatDeferBadge,
   hasPriority,
   isTerminal,
@@ -18,9 +20,8 @@ import {
 } from "../model";
 
 export interface CardActions {
-  onToggleSession: (kind: CardKind, card: CardModel) => void;
-  onStartSession: (kind: CardKind, card: CardModel) => void;
-  onStopSession: (kind: CardKind, card: CardModel) => void;
+  /** run is the wanted state the button writes: true for Start, false for Stop. */
+  onToggleSession: (kind: CardKind, card: CardModel, run: boolean) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -39,9 +40,12 @@ type IconName =
   | "flag"
   | "user"
   | "clock"
+  | "calendar"
   | "tag"
   | "clipboard"
-  | "arrow-up-right";
+  | "arrow-up-right"
+  | "terminal"
+  | "bot";
 
 // ICON_PATHS are the Lucide-style 24x24 outlines the Icon component draws.
 const ICON_PATHS: Record<IconName, ReactNode> = {
@@ -66,6 +70,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <polyline points="12 6 12 12 16 14" />
     </>
   ),
+  calendar: (
+    <>
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
+    </>
+  ),
   tag: (
     <>
       <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" />
@@ -82,6 +92,19 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M7 7h10v10" />
       <path d="M7 17 17 7" />
+    </>
+  ),
+  terminal: (
+    <>
+      <polyline points="4 17 10 11 4 5" />
+      <line x1="12" x2="20" y1="19" y2="19" />
+    </>
+  ),
+  bot: (
+    <>
+      <path d="M12 8V4H8" />
+      <rect x="4" y="8" width="16" height="12" rx="2" />
+      <path d="M2 14h2M20 14h2M15 13v2M9 13v2" />
     </>
   ),
 };
@@ -110,7 +133,7 @@ function Icon({ name }: { name: IconName }) {
 // Card renders one board card in a fixed region order — title → context →
 // exception → status — so the operator's eyes find the same information in the
 // same place on every card. The session state is ONE derived operational
-// status (model.operationalStatus) with ONE primary action; raw state lives in
+// status (model.operationalStatus) beside one Start / Stop button; raw state lives in
 // the diagnostic popover. The class names the e2e suite relies on
 // (`.task-card`, `.goal-card`, `.topic-card`, `.task-title-link`, `.menu-btn`,
 // `.session-toggle`, `.jump-btn`, `.flag-btn`, `.role-badge`, `.priority-chip`)
@@ -122,6 +145,7 @@ export default function Card({
   now,
   starting,
   activeAssignees,
+  showMetadata = false,
   onDragStart,
   onDragEnd,
 }: {
@@ -131,10 +155,11 @@ export default function Card({
   now: Date;
   starting: Set<string>;
   activeAssignees: string[];
+  /** Set from the card menu; reveals the metadata hidden by default. */
+  showMetadata?: boolean;
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
 }) {
-  const [showMetadata, setShowMetadata] = useState(false);
   const [statusPos, setStatusPos] = useState<PopoverPosition | null>(null);
   const statusOpen = statusPos !== null;
   const statusRef = useRef<HTMLButtonElement | null>(null);
@@ -193,7 +218,6 @@ export default function Card({
   const upcoming = Boolean((card as { upcoming?: boolean }).upcoming);
   const deferred = Boolean((card as { deferred?: boolean }).deferred);
   const deferDate = (card as { defer_date?: string }).defer_date || "";
-  const dueDate = (card as { due_date?: string }).due_date || "";
   const recentlyCompleted = Boolean((card as { recently_completed?: boolean }).recently_completed);
   const onHold = status === "hold";
   const obsidianUrl = (card as { obsidian_url?: string }).obsidian_url || "";
@@ -232,31 +256,38 @@ export default function Card({
   if (config.vaultDataset) dataAttrs["data-vault"] = (card as { vault: string }).vault;
 
   // Hidden-by-default metadata: low-value values render only when the operator
-  // opens "Show full metadata".
+  // picks Show Metadata in the card menu.
   const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
-  // A quiet session is the one resumable state, whatever the page asks for; its
-  // Stop lives in the card menu.
-  const resumable = rawState === "quiet";
+  // Live and Starting are the take-over control: a click ends the running turn
+  // and resumes it, after a confirm. Every other status opens the details.
+  const takesOver = op.key === "live" || op.key === "starting";
   const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
+  // A session that runs or is being launched can only be stopped, even when the
+  // page never asked for it or already asks for a stop.
+  const stops = running || takesOver;
   const showAssignee = assignee !== "";
-  const showMode = mode !== "" && (mode !== "headless" || showMetadata);
+  // A live card shows what its session really is; the page's mode only says how
+  // the next Start opens the row, and the two can differ.
+  const sessionType =
+    rawState === "live"
+      ? (card as { session_type?: string }).session_type || (jumpPane ? "interactive" : "")
+      : "";
+  const shownType = sessionType || mode;
+  const detached = sessionType === "interactive" && !jumpPane;
   // The flag button is a control (present on every card so the operator can
   // flag); the *flag indicator* (`.flagged` + the flag badge) is what stays
   // hidden on an unflagged card.
   const showFlagButton = true;
   const holdPr = safeHttpUrl(hold?.pr_url);
   const exceptionText = op.exception ?? "";
-  const exceptionClass =
-    op.exceptionTone === "mismatch" ? "mismatch" : op.exceptionTone === "blocked" ? "blocked" : "";
-  // A finished card has no urgency left to report.
-  const urgent = !isTerminal(status) && exceptionText === "";
-  const urgencyLine =
-    urgent && tier === 0
-      ? `Overdue${dueDate ? ` · due ${dueDate}` : ""}`
-      : urgent && tier === 1
-        ? "Due today"
-        : "";
-  const urgencyClass = tier === 0 ? "overdue" : tier === 1 ? "due" : "";
+  // The blocker line shows whatever the status is, so a live or waiting row
+  // still names what blocks it.
+  const showBlockers = blockers.length > 0 && !isTerminal(status);
+  // A finished card has no date left to keep.
+  const dates =
+    kind === "task" && !isTerminal(status)
+      ? dateChips(card as { due_date?: string; planned_date?: string }, now)
+      : [];
   const popoverRows: [string, string][] = [
     ["Requested", wantedLabel],
     ["Observed", rawState === "none" ? "none" : rawState],
@@ -336,6 +367,32 @@ export default function Card({
             <Icon name="flag" />
           </button>
         )}
+        {shownType && (
+          <span
+            className={`mode-badge${sessionType ? ` session-type session-type-${sessionType}` : ""}`}
+            title={
+              sessionType === "headless"
+                ? "This session runs headless: it has no terminal to jump to"
+                : detached
+                  ? "This session is interactive, but no terminal tab shows it, so there is nothing to jump to. Click Live to take it over"
+                  : sessionType
+                    ? "This session runs in a terminal tab: Jump brings you there"
+                    : modeTitle(mode)
+            }
+          >
+            {(shownType === "headless" || shownType === "interactive") && (
+              <Icon name={shownType === "headless" ? "bot" : "terminal"} />
+            )}
+            {modeLabel(shownType)}
+            {detached && " · no tab"}
+          </span>
+        )}
+        {dates.map((date) => (
+          <span key={date.text} className={`date-chip date-chip-${date.tone}`}>
+            <Icon name="calendar" />
+            {date.text}
+          </span>
+        ))}
         {onHold && (
           <span className="hold-badge" title={config.holdTitle}>
             <Icon name="pause" />
@@ -381,11 +438,6 @@ export default function Card({
             P{String(priority)}
           </span>
         )}
-        {showMode && (
-          <span className="mode-badge" title={modeTitle(mode)}>
-            {modeLabel(mode)}
-          </span>
-        )}
         {(upcoming || deferred) && deferDate && (
           <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
             <Icon name="clock" />
@@ -412,15 +464,6 @@ export default function Card({
           </button>
         )}
         {marker}
-        <button
-          type="button"
-          className="metadata-toggle"
-          aria-expanded={showMetadata}
-          title={showMetadata ? "Hide full metadata" : "Show full metadata"}
-          onClick={() => setShowMetadata((v) => !v)}
-        >
-          {showMetadata ? "Hide metadata" : "Show metadata"}
-        </button>
         {showMetadata && (
           <span className="metadata-extra">
             <span className="metadata-item">flag: {flag ? "flagged" : "unflagged"}</span>
@@ -433,25 +476,19 @@ export default function Card({
         )}
       </div>
 
-      {exceptionText !== "" && (
-        <div className={`card-exception card-exception-${exceptionClass}`}>
-          {op.exceptionTone === "blocked" && blockers.length > 0 ? (
-            <span
-              className="blocked-badge clickable"
-              title={`blocked by ${blockers.join(", ")}`}
-              onClick={() => actions.onBlocker(kind, blockers[0])}
-            >
-              {`Blocked by ${blockers.join(", ")}`} →
-            </span>
-          ) : (
-            exceptionText
-          )}
+      {showBlockers && (
+        <div className="card-exception card-exception-blocked">
+          <span
+            className="blocked-badge clickable"
+            title={`blocked by ${blockers.join(", ")}`}
+            onClick={() => actions.onBlocker(kind, blockers[0])}
+          >
+            {`Blocked by ${blockers.join(", ")}`} →
+          </span>
         </div>
       )}
-      {exceptionText === "" && urgencyLine !== "" && (
-        <div className={`card-exception card-exception-${urgencyClass}`}>{urgencyLine}</div>
-      )}
-      {hold && exceptionText === "" && urgencyLine === "" && (
+      {exceptionText !== "" && <div className="card-exception card-exception-mismatch">{exceptionText}</div>}
+      {hold && !showBlockers && exceptionText === "" && (
         <div className="card-exception card-exception-hold" title={holdDetail(hold)}>
           {hold.summary || hold.label || hold.reason}
           {holdPr && (
@@ -472,12 +509,23 @@ export default function Card({
           data-operational-status
           data-status-key={op.key}
           data-tone={op.tone}
-          aria-expanded={statusOpen}
+          aria-expanded={takesOver ? undefined : statusOpen}
           aria-controls={statusOpen ? popoverId : undefined}
           aria-describedby={statusOpen ? popoverId : undefined}
-          title="Session details"
+          title={
+            op.key === "live"
+              ? `Session is live${activityDate ? `, last active ${formatActivityAge(activityDate, now)} ago` : ""} — click to take over and resume (ends the running turn; in-flight work is lost)`
+              : op.key === "starting"
+                ? "Launch turn in flight — click to take over and resume (ends the running launch turn; in-flight work is lost)"
+                : "Session details"
+          }
           ref={statusRef}
           onClick={(event) => {
+            if (takesOver) {
+              setStatusPos(null);
+              actions.onTakeOver(kind, card);
+              return;
+            }
             if (statusOpen) {
               setStatusPos(null);
               return;
@@ -507,60 +555,24 @@ export default function Card({
             document.body,
           )}
         <div className="card-status-actions">
-          {op.action === "toggle" && (
+          {op.key !== "done" && (
             <button
               type="button"
-              className={`session-toggle${running && !resumable ? " on" : ""}`}
-              aria-pressed={resumable ? undefined : running}
+              className={`session-toggle${stops ? " on" : ""}`}
+              aria-pressed={stops}
               data-running={wantedKey}
               title={
-                running && !resumable
+                stops
                   ? "Write running: false on the page and ask the fleet to close the session"
                   : "Write running: true on the page and ask the fleet to open a session"
               }
-              onClick={() => (resumable ? actions.onStartSession(kind, card) : actions.onToggleSession(kind, card))}
+              onClick={() => actions.onToggleSession(kind, card, !stops)}
             >
-              <Icon name={running && !resumable ? "stop" : "play"} />
-              {resumable ? "Resume" : running ? "Stop" : "Start"}
+              <Icon name={stops ? "stop" : "play"} />
+              {stops ? "Stop" : "Start"}
             </button>
           )}
-          {op.action === "take-over" && (
-            <button type="button" className="take-over-btn" onClick={() => actions.onTakeOver(kind, card)}>
-              Take over
-            </button>
-          )}
-          {op.action === "manage" && (
-            <>
-              <button
-                type="button"
-                className="status-action-btn"
-                onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
-              >
-                Manage
-              </button>
-              <button
-                type="button"
-                className={`session-toggle${running ? " on" : ""}`}
-                aria-pressed={running}
-                data-running={wantedKey}
-                title="Write running: false on the page and ask the fleet to close the session"
-                onClick={() => actions.onStopSession(kind, card)}
-              >
-                <Icon name="stop" />
-                Stop
-              </button>
-            </>
-          )}
-          {(op.action === "review" || op.action === "inspect") && (
-            <button
-              type="button"
-              className={`status-action-btn${op.action === "review" ? " primary" : ""}`}
-              onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
-            >
-              {op.action === "review" ? "Review" : "Inspect"}
-            </button>
-          )}
-          {op.key !== "done" && rawState === "live" && jumpPane && (
+          {op.key === "live" && jumpPane && (
             <button
               type="button"
               className="jump-btn"
@@ -569,6 +581,7 @@ export default function Card({
               onClick={() => actions.onJump(kind, card)}
             >
               <Icon name="arrow-up-right" />
+              Jump
             </button>
           )}
         </div>

@@ -106,6 +106,12 @@ export interface TaskResponse {
    */
   jump_pane?: string;
   /**
+   * SessionType is the live session's real type, "headless" or "interactive".
+   * It is not Mode, which only says how the next Start should open the row. It
+   * is Go-only and null unless the session is live and the type is known.
+   */
+  session_type?: string;
+  /**
    * Jira is the task page's own `jira:` frontmatter value, carried verbatim —
    * in the vaults it is as often a bare key as a full browse URL. It is Go-only
    * (see the package doc) and always emitted, null when the page carries no
@@ -228,6 +234,11 @@ export interface GoalResponse {
    */
   jump_pane?: string;
   /**
+   * SessionType is the goal's live session type, on the same terms as
+   * TaskResponse.SessionType.
+   */
+  session_type?: string;
+  /**
    * Mode is the goal page's own `mode:` frontmatter value, carried verbatim
    * and null when the page carries none, on the same terms as
    * TaskResponse.Mode.
@@ -307,6 +318,11 @@ export interface TopicResponse {
    * same terms as TaskResponse.JumpPane: Go-only, null when no pane resolves.
    */
   jump_pane?: string;
+  /**
+   * SessionType is the topic's live session type, on the same terms as
+   * TaskResponse.SessionType.
+   */
+  session_type?: string;
   /**
    * ClaudeSessionStarted is the durable launch marker a Start writes and the
    * take-over clears, on the same terms as

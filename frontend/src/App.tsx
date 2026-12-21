@@ -5,8 +5,8 @@ import Menu, { type MenuAction, type MenuState } from "./components/Menu";
 import {
   ApproveModal,
   type ApproveResult,
-  ForceCloseModal,
   type Dialog,
+  ForceCloseModal,
   LoadingModal,
   ReasonModal,
   type ReasonResult,
@@ -140,6 +140,7 @@ export default function App() {
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [starting, setStarting] = useState<Set<string>>(new Set());
+  const [metadataOpen, setMetadataOpen] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(() => new Date());
   const [syncLog, setSyncLog] = useState<SyncEntry[]>([]);
   const [syncNow, setSyncNow] = useState(() => Date.now());
@@ -578,10 +579,11 @@ export default function App() {
 
   const vaultOf = (card: CardModel) => (card as { vault: string }).vault;
 
-  // setRunningAndReconcile writes the page's `running` field (the wanted state,
-  // through vault-api) and then nudges claude-wrapper's reconcile endpoint. The
-  // fleet decides whether to open, close or leave the row alone.
-  const setRunningAndReconcile = useCallback(
+  // toggleSession is the card's session toggle: it writes only the page's
+  // `running` field (the wanted state, through vault-api) and then nudges
+  // claude-wrapper's reconcile endpoint. The fleet decides whether to open,
+  // close or leave the row alone.
+  const toggleSession = useCallback(
     async (viewKind: CardKind, card: CardModel, next: boolean) => {
       const id = (card as { id: string }).id;
       if (id.startsWith("-")) {
@@ -611,28 +613,6 @@ export default function App() {
       }
     },
     [addToast, markStarting, optimistic],
-  );
-
-  // toggleSession is the card's session toggle: it flips the page's `running`.
-  const toggleSession = useCallback(
-    (viewKind: CardKind, card: CardModel) =>
-      setRunningAndReconcile(viewKind, card, !((card as { running?: boolean }).running === true)),
-    [setRunningAndReconcile],
-  );
-
-  // stopSession writes `running: false` and reconciles even when the page
-  // already says stop, so a stop-requested mismatch asks the fleet to close
-  // the still-live session instead of flipping running back to true.
-  const stopSession = useCallback(
-    (viewKind: CardKind, card: CardModel) => setRunningAndReconcile(viewKind, card, false),
-    [setRunningAndReconcile],
-  );
-
-  // startSession writes `running: true` and reconciles again, so Resume works on
-  // a page that already asks for a run whose session went quiet.
-  const startSession = useCallback(
-    (viewKind: CardKind, card: CardModel) => setRunningAndReconcile(viewKind, card, true),
-    [setRunningAndReconcile],
   );
 
   // forceClose kills the session without the fleet's guards, after a confirm.
@@ -673,6 +653,7 @@ export default function App() {
     },
     [addToast, ask, optimistic],
   );
+
 
   const takeOver = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
@@ -853,18 +834,15 @@ export default function App() {
     async (viewKind: CardKind, card: CardModel, action: MenuAction) => {
       setMenu(null);
       switch (action) {
-        case "start_session":
-          await startSession(viewKind, card);
+        case "toggle_metadata": {
+          const key = cardKey(viewKind, card);
+          setMetadataOpen((open) => {
+            const next = new Set(open);
+            if (!next.delete(key)) next.add(key);
+            return next;
+          });
           return;
-        case "take_over":
-          await takeOver(viewKind, card);
-          return;
-        case "jump":
-          await jump(viewKind, card);
-          return;
-        case "stop_session":
-          await stopSession(viewKind, card);
-          return;
+        }
         case "force_close":
           await forceClose(viewKind, card);
           return;
@@ -948,18 +926,7 @@ export default function App() {
           return;
       }
     },
-    [
-      addToast,
-      ask,
-      forceClose,
-      jump,
-      optimistic,
-      patchStatus,
-      runTaskCommand,
-      startSession,
-      stopSession,
-      takeOver,
-    ],
+    [addToast, ask, forceClose, optimistic, patchStatus, runTaskCommand],
   );
 
   // A drop writes a phase. Dropping a todo item into Planning is the
@@ -1017,9 +984,7 @@ export default function App() {
 
   const actions: CardActions = useMemo(
     () => ({
-      onToggleSession: (viewKind, card) => void toggleSession(viewKind, card),
-      onStartSession: (viewKind, card) => void startSession(viewKind, card),
-      onStopSession: (viewKind, card) => void stopSession(viewKind, card),
+      onToggleSession: (viewKind, card, run) => void toggleSession(viewKind, card, run),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
@@ -1029,7 +994,7 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onTakeOver: (viewKind, card) => void takeOver(viewKind, card),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, startSession, stopSession, takeOver, toggleFlag, toggleSession],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, takeOver, toggleFlag, toggleSession],
   );
 
   const noSource =
@@ -1113,6 +1078,7 @@ export default function App() {
             actions={actions}
             now={now}
             starting={starting}
+            metadataOpen={metadataOpen}
             activeAssignees={state.assignees}
             onDropPhase={(itemID, vault, phase) => void dropPhase(kind, itemID, vault, phase)}
           />
@@ -1122,7 +1088,7 @@ export default function App() {
       {menu && (
         <Menu
           state={menu}
-          launching={starting.has((menu.card as { id: string }).id)}
+          showsMetadata={metadataOpen.has(cardKey(menu.kind, menu.card))}
           onClose={() => setMenu(null)}
           onSelect={(action) => void dispatchMenu(menu.kind, menu.card, action)}
         />

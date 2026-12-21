@@ -8,6 +8,7 @@ package e2e
 
 import (
 	"path/filepath"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 	. "github.com/onsi/ginkgo/v2"
@@ -78,13 +79,20 @@ var _ = Describe("deferred visibility across the three views", func() {
 			farClass, err := far.GetAttribute("class")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(farClass).To(ContainSubstring("deferred"), "a far-future defer is marked deferred")
-			farText, err := far.InnerText()
+			farBadge, err := far.Locator(".deferred-badge").InnerText()
 			Expect(err).NotTo(HaveOccurred())
 			rawDefer := stubFrontmatter(
 				filepath.Join(vaultPath, view.dir, "Defer Fixture Far Future.md"),
 			)["defer_date"]
 			Expect(rawDefer).NotTo(BeEmpty(), "the far-future fixture carries a defer_date")
-			Expect(farText).To(ContainSubstring(rawDefer[:10]), "the card shows the defer date as its YYYY-MM-DD prefix")
+			deferDate, err := time.Parse(time.RFC3339, rawDefer)
+			Expect(err).NotTo(HaveOccurred())
+			deferDate = deferDate.Local()
+			want := "Until " + deferDate.Format("Mon 2 Jan")
+			if deferDate.Year() != time.Now().Year() {
+				want += deferDate.Format(" 2006")
+			}
+			Expect(farBadge).To(Equal(want), "the card writes the defer date in words")
 		})
 	}
 })

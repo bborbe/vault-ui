@@ -146,6 +146,53 @@ export function urgencyTier(
   return 3;
 }
 
+// DateChip is one date written on a card. The tone picks its look: `over` and
+// `due` are deadlines that need attention now, `plan` is planned for today,
+// `planned-before` for an earlier day, and `other` is a date still to come.
+export interface DateChip {
+  text: string;
+  tone: "over" | "due" | "plan" | "planned-before" | "other";
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// shortDate renders a YYYY-MM-DD date as "Thu 24 Dec", with the year only when
+// it is not the current one.
+function shortDate(value: string, today: string): string {
+  const date = new Date(`${value}T00:00:00Z`);
+  const year = value.slice(0, 4) === today.slice(0, 4) ? "" : ` ${value.slice(0, 4)}`;
+  return `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}${year}`;
+}
+
+// dateChips writes a task's due and planned dates, the due date first. It reads
+// the dates by the same rules as urgencyTier, so the chip and the card's edge
+// always agree.
+export function dateChips(card: { due_date?: string; planned_date?: string }, now: Date): DateChip[] {
+  const today = now.toISOString().slice(0, 10);
+  const valid = (value?: string) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null);
+  const due = valid(card.due_date);
+  const planned = valid(card.planned_date);
+  const chips: DateChip[] = [];
+  if (due && due < today) {
+    const days = Math.round((Date.parse(today) - Date.parse(due)) / 86_400_000);
+    chips.push({ text: `Overdue ${days} day${days === 1 ? "" : "s"}`, tone: "over" });
+  } else if (due) {
+    chips.push(due === today ? { text: "Due today", tone: "due" } : { text: `Due ${shortDate(due, today)}`, tone: "other" });
+  }
+  if (planned) {
+    chips.push(
+      planned === today
+        ? { text: "Planned today", tone: "plan" }
+        : {
+            text: `Planned ${shortDate(planned, today)}`,
+            tone: planned < today ? "planned-before" : "other",
+          },
+    );
+  }
+  return chips;
+}
+
 // activityDateMs is the epoch of a card's activity_date, or -Infinity so a
 // missing date sinks under the descending "modified" order.
 function activityDateMs(card: Card): number {
@@ -475,8 +522,8 @@ export function formatActivityAge(iso: string | null | undefined, now: Date): st
 }
 
 // formatDeferBadge is the defer-date badge's text. A defer landing today reads
-// `HH:MM` (the time is the useful part); any other future day reads
-// `YYYY-MM-DD`. The caller renders it only while the defer is in the future —
+// `Until HH:MM` (the time is the useful part); any other day reads
+// `Until Thu 24 Dec`. The caller renders it only while the defer is in the future —
 // the server owns that flag (`upcoming`/`deferred`), so this function never
 // decides "past".
 export function formatDeferBadge(deferDate: string | null | undefined, now: Date): string {
@@ -484,12 +531,13 @@ export function formatDeferBadge(deferDate: string | null | undefined, now: Date
   const d = new Date(deferDate);
   if (Number.isNaN(d.getTime())) return deferDate.slice(0, 10);
   const pad = (n: number) => String(n).padStart(2, "0");
+  const day = (value: Date) => `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
-  if (sameDay) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  if (sameDay) return `Until ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `Until ${shortDate(day(d), day(now))}`;
 }
 
 // startingElapsed is the "Starting…" badge's elapsed clock, from the durable
@@ -596,19 +644,18 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
 // OperationalStatus is the ONE derived, human-readable status a card renders in
 // place of the raw session badge cluster (wanted state + session state +
 // pending marker + live/starting badge + activity age). Precedence: Starting
-// (launch in flight) › Broken › Needs input › Blocked › mismatch › Live ›
-// Waiting › Idle › Ready. `action` names the single primary control.
+// (launch in flight) › Live › Broken › Needs input › Blocked › mismatch ›
+// Waiting › Idle › Ready. Live comes early because its status is also the
+// take-over control; the blocker line and the flagged marker still say why the
+// row waits. The status never decides which controls a card has.
 export type OperationalTone = "live" | "wait" | "needs" | "bad" | "idle" | "done";
-export type OperationalAction = "toggle" | "take-over" | "manage" | "review" | "inspect" | "none";
 
 export interface OperationalStatus {
   key: string;
   label: string;
   tone: OperationalTone;
-  action: OperationalAction;
-  /** Exception line rendered above the status row (mismatch or blocker). */
+  /** Mismatch line rendered above the status row. */
   exception?: string;
-  exceptionTone?: "mismatch" | "blocked";
   mismatch: boolean;
 }
 
@@ -618,7 +665,7 @@ export interface OperationalStatus {
 export function operationalStatus(card: Card, now: Date, starting = false): OperationalStatus {
   const status = (card as { status?: string }).status;
   if (isTerminal(status)) {
-    return { key: "done", label: "✓ Done", tone: "done", action: "none", mismatch: false };
+    return { key: "done", label: "✓ Done", tone: "done", mismatch: false };
   }
   const running = (card as { running?: boolean }).running === true;
   const runningSet = (card as { running_set?: boolean }).running_set === true;
@@ -635,83 +682,61 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   const flagged = (card as { flagged_state?: { state?: string; known?: boolean } }).flagged_state;
   const blockers = ((card as { blockers?: string[] }).blockers ?? []) as string[];
 
+  const live = raw === "live";
   if (starting || startedMarker) {
     const elapsed = startingElapsed(startedMarker, now);
-    return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", action: "none", mismatch: false };
+    return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", mismatch: false };
+  }
+  if (live) {
+    const base = { key: "live", label: `● Live${age ? ` · ${age}` : ""}`, tone: "live" as const };
+    // Mismatch: the page requests a stop, but a session is live.
+    if (runningSet && !running) {
+      return { ...base, exception: "Stop requested · session still live", mismatch: true };
+    }
+    return { ...base, mismatch: false };
   }
   if (flagged && flagged.known !== false && flagged.state === "broken") {
-    return { key: "broken", label: "Broken · session failed", tone: "bad", action: "inspect", mismatch: false };
+    return { key: "broken", label: "Broken · session failed", tone: "bad", mismatch: false };
   }
   if (flagged && flagged.known !== false && flagged.state === "waiting-on-operator") {
-    return { key: "needs-input", label: "◆ Needs your input", tone: "needs", action: "review", mismatch: false };
+    return { key: "needs-input", label: "◆ Needs your input", tone: "needs", mismatch: false };
   }
   if (blockers.length > 0) {
-    return {
-      key: "blocked",
-      label: "Blocked",
-      tone: "idle",
-      action: "none",
-      exception: `Blocked by ${blockers.join(", ")}`,
-      exceptionTone: "blocked",
-      mismatch: false,
-    };
+    return { key: "blocked", label: "Blocked", tone: "idle", mismatch: false };
   }
 
-  const live = raw === "live";
   const quiet = raw === "quiet";
   const transcriptMissing = raw === "transcript_missing";
   const waiting = Boolean(hold) || (flagged && flagged.known !== false && flagged.state === "waiting");
-  const unknownState = raw !== "none" && !live && !quiet && !transcriptMissing;
+  const unknownState = raw !== "none" && !quiet && !transcriptMissing;
   const idleLabel = `◐ Inactive${age ? ` · last active ${age} ago` : ""}`;
   const waitingLabel = `◷ Waiting for event${age ? ` · ${age}` : ""}`;
-  const liveLabel = `● Live${age ? ` · active ${age} ago` : ""}`;
 
   // Mismatch: the page requests a run, but no session is live.
-  if (runningSet && running && !live) {
+  if (runningSet && running) {
     let base: OperationalStatus;
     if (waiting) {
-      base = { key: "waiting", label: waitingLabel, tone: "wait", action: "toggle", mismatch: true };
+      base = { key: "waiting", label: waitingLabel, tone: "wait", mismatch: true };
     } else if (transcriptMissing) {
-      base = { key: "transcript-missing", label: "Transcript missing", tone: "bad", action: "none", mismatch: true };
+      base = { key: "transcript-missing", label: "Transcript missing", tone: "bad", mismatch: true };
     } else if (unknownState) {
-      base = { key: "unknown", label: "Session unknown", tone: "idle", action: "inspect", mismatch: true };
+      base = { key: "unknown", label: "Session unknown", tone: "idle", mismatch: true };
     } else {
-      base = { key: "idle", label: idleLabel, tone: "idle", action: "toggle", mismatch: true };
+      base = { key: "idle", label: idleLabel, tone: "idle", mismatch: true };
     }
-    return { ...base, exception: "Should be running · not live", exceptionTone: "mismatch" };
-  }
-  // Mismatch: the page requests a stop, but a session is live.
-  if (runningSet && !running && live) {
-    return {
-      key: "live",
-      label: liveLabel,
-      tone: "live",
-      action: "manage",
-      exception: "Stop requested · session still live",
-      exceptionTone: "mismatch",
-      mismatch: true,
-    };
-  }
-  if (live) {
-    return { key: "live", label: liveLabel, tone: "live", action: "take-over", mismatch: false };
+    return { ...base, exception: "Should be running · not live" };
   }
   if (waiting) {
-    return {
-      key: "waiting",
-      label: waitingLabel,
-      tone: "wait",
-      action: quiet ? "toggle" : "none",
-      mismatch: false,
-    };
+    return { key: "waiting", label: waitingLabel, tone: "wait", mismatch: false };
   }
   if (transcriptMissing) {
-    return { key: "transcript-missing", label: "Transcript missing", tone: "bad", action: "none", mismatch: false };
+    return { key: "transcript-missing", label: "Transcript missing", tone: "bad", mismatch: false };
   }
   if (quiet) {
-    return { key: "idle", label: idleLabel, tone: "idle", action: "toggle", mismatch: false };
+    return { key: "idle", label: idleLabel, tone: "idle", mismatch: false };
   }
   if (unknownState || sessionID) {
-    return { key: "unknown", label: "Session unknown", tone: "idle", action: "inspect", mismatch: false };
+    return { key: "unknown", label: "Session unknown", tone: "idle", mismatch: false };
   }
-  return { key: "ready", label: "Ready", tone: "idle", action: "toggle", mismatch: false };
+  return { key: "ready", label: "Ready", tone: "idle", mismatch: false };
 }

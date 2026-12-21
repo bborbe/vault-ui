@@ -38,12 +38,21 @@ every card: **title → context → exception → status**.
 | Region | Markup |
 | --- | --- |
 | Title | `.card-title-region`: the title link (`.task-title-link`, two lines at most), then the Obsidian hand-off (`.obsidian-handoff`) and the `⋯` menu (`.menu-btn`). The title links to the in-app page view when the Obsidian deep link resolves (`pageUrlFromObsidianUrl`), else to `obsidian://`. |
-| Context | `.card-context`: flag button, hold badge, assignee (or `+ Assign to me`), role, priority (P1 emphasised, the rest neutral), mode, defer date, Jira key, the topic detail button, the flagged-state marker and **Show metadata**. |
-| Exception | `.card-exception`, only when there is something to say, first match wins: the blocker link (`Blocked by X →`), the mismatch in words, the urgency line (`Overdue · due …`, `Due today`; never on a finished card), or the hold's summary, falling back to its label, with a link to its pull request. |
-| Status | `.card-status-row`, always last: the operational status and its action. |
+| Context | `.card-context`: flag button, hold badge, assignee (or `+ Assign to me`), role, priority (P1 emphasised, the rest neutral), mode, defer date, Jira key, the topic detail button, and the flagged-state marker. |
+| Exception | `.card-exception`, only when there is something to say: the blocker link (`Blocked by X →`) and the mismatch in words, and without either of them the hold's summary, falling back to its label, with a link to its pull request. |
+| Status | `.card-status-row`, always last: the operational status, Jump and the Start / Stop button. |
 
-`not set`, `none`, the default `headless` mode, an inactive `stopped` and the
-unflagged state stay hidden until **Show metadata**. The assignee always shows.
+`not set`, `none`, an inactive `stopped` and the unflagged state stay hidden until **Show Metadata** in the card menu. The assignee always shows.
+
+### Dates, flag and hold
+
+| State | Look |
+| --- | --- |
+| due or planned date | a chip with the date in words (`dateChips` in `model.ts`): `Overdue 2 days` red, `Due today` orange, `Planned today` blue, an earlier planned date outlined in blue, a later date outlined in grey. None on a finished card |
+| overdue / due today / planned for today or earlier | also a red / orange / blue left edge, the most urgent one; the left edge means nothing else on an open, active card |
+| flag | a yellow border around the whole card and a yellow flag; no date uses yellow |
+| deferred | `Until Tue 22 Dec` (or `Until 18:00` today) and a grey edge, the rest dimmed; flagged, it keeps its yellow flag but not the yellow border. A session that still runs keeps its status row bright |
+| hold | the HOLD badge and a violet edge, the rest dimmed; a flagged held card keeps its yellow flag but not the yellow border |
 
 ### Flagged state marker
 
@@ -81,51 +90,69 @@ This is the one case where a parked row is not visible at the bottom of its colu
 element carries `data-operational-status`, `data-status-key` and `data-tone`.
 Precedence, first match wins:
 
-| Key | When | Action on the card |
-| --- | --- | --- |
-| `done` | `completed` / `aborted` | none |
-| `starting` | launch marker, or a start sent from this board | none |
-| `broken` | flagged verdict `broken` | Inspect (opens the menu) |
-| `needs-input` | flagged verdict `waiting-on-operator` | Review (opens the menu) |
-| `blocked` | open blockers | none |
-| `live` | live session | Take over; when the page says stop: Manage (opens the menu) and Stop |
-| `waiting` | hold on a flagged card, or flagged verdict `waiting` | Resume when `quiet`, else Stop when the page wants a run, else none |
-| `transcript-missing` | `transcript_missing` | none |
-| `idle` | `quiet`, or a run is wanted and there is no session | Resume when `quiet`, else Stop |
-| `unknown` | any other session state, or an id with no state | Inspect (opens the menu) |
-| `ready` | no session | Start |
+| Key | When |
+| --- | --- |
+| `done` | `completed` / `aborted` |
+| `starting` | launch marker, or a start sent from this board |
+| `live` | live session |
+| `broken` | flagged verdict `broken` |
+| `needs-input` | flagged verdict `waiting-on-operator` |
+| `blocked` | open blockers |
+| `waiting` | hold on a flagged card, or flagged verdict `waiting` |
+| `transcript-missing` | `transcript_missing` |
+| `idle` | `quiet`, or a run is wanted and there is no session |
+| `unknown` | any other session state, or an id with no state |
+| `ready` | no session |
 
-A page and session that disagree add a mismatch line: `Should be running · not
-live` or `Stop requested · session still live`. Jump shows on every open, live
-card with a pane, whatever its status.
+The status describes; it never decides which controls a card has. A page and
+session that disagree add a mismatch line: `Should be running · not live` or
+`Stop requested · session still live`. The blocker line shows on every open
+blocked card, and the flagged marker stays in the context row, so a live row
+still says why it waits.
 
-Clicking the status opens the diagnostic popover: Requested, Observed, Last
-activity, Mode, Wait reason, Transcript. It is rendered into `document.body`, so
-the scrolling column cannot clip it, and follows its button on scroll.
+### Headless or interactive
 
-### Session controls in the menu
+A live card always shows what its session really is, in a filled pill from the
+response's `session_type`: **headless** (claude-wrapper runs it, no terminal) or
+**interactive** (a terminal; blue). `interactive · no tab` is a terminal session
+detached from every tab, which has nothing to jump to. While no session is live,
+the outlined pill is the page's `mode`: how the next Start opens the row. The two
+can differ, because the page's `mode` does not follow a session.
 
-A status that outranks the session must not hide its controls, so the `⋯` menu
-carries them for every open card (`sessionItems` in `Menu.tsx`):
+`session_type` comes from claude-wrapper's session list (`session.NewWrapperTypes`):
+a live session the wrapper runs itself is headless, any other is interactive, and
+the field is null when the list cannot be read.
 
-- **Take Over Session** — live session, or a launch in flight.
-- **Jump to Terminal** — live session with a pane.
-- **Resume Session** — `quiet` only: the one state proven safe to resume.
-- **Start Session** — no session at all. Neither shows while a start is in flight.
-- **Stop Session** — live session, or a page that wants a run.
-- **Force Close Session…** — live session; destructive style, confirmed first.
-  Writes `running: false`, then nudges the reconcile with the one-shot
-  `{"now": true}` flag even if that write failed; the fleet force-closes the
-  session mid-turn and vault-ui calls no `force-stop` route.
+### Session controls
 
-A session in any other state offers no Resume; **Clear Session** is the way out.
+Colour tells a running row from the rest: a green Live pill and a red Stop,
+against grey status text and a blue Start.
+
+
+- **Start / Stop** — one button on every open card, always enabled. Stop while a
+  session is live or starting, whatever the page says, and while the page's
+  `running` is `true`; else Start. Stop always writes `running: false`.
+- **Take over** — a click on the `live` or `starting` status, confirmed first.
+- **Jump** — beside the button, on a live card with a pane.
+- **Details** — a click on any other status opens the diagnostic popover:
+  Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
+  rendered into `document.body`, so the scrolling column cannot clip it, and
+  follows its button on scroll.
+- **Force Close Session…** — in the `⋯` menu on a live session; destructive
+  style, confirmed first. Writes `running: false`, then nudges the reconcile
+  with the one-shot `{"now": true}` flag even if that write failed; the fleet
+  force-closes the session mid-turn and vault-ui calls no `force-stop` route.
+
+The `⋯` menu holds the lifecycle entries (clear, complete, defer, abort,
+hold / resume), **Force Close Session…** for a live session, and
+**Show / Hide Metadata**.
 
 ## Colour
 
 Tokens live in `frontend/src/styles.css` (`--ui-*`). Surfaces are neutral; red is
-overdue or broken, amber is due today, a mismatch or attention, green is live or
-completed, violet is waiting or on hold, blue is selection and controls. Urgency
-is a narrow left accent; a completed, on-hold or deferred card keeps its own.
+overdue, broken or the Stop button, orange is due today, amber is the flag, a mismatch or attention, green is live or
+completed, violet is waiting or on hold, blue is selection and controls. A yellow border around the
+whole card is the flag. A deadline is a left accent; a completed, on-hold or deferred card keeps its own.
 Control glyphs are inline SVG from one set (`Icon` in `Card.tsx`). No card kind
 renders a `.status-badge`: the column is the phase.
 
@@ -140,7 +167,7 @@ raw HTML sink: the component has no `dangerouslySetInnerHTML`.
 The card's session button is `.session-toggle`. `StopControl.tsx` is no longer
 rendered; the board uses only its refusal labels.
 
-Start, Resume and Stop each make exactly two calls: `PATCH /api/{kind}/{id}/running` with
+Start and Stop each make exactly two calls: `PATCH /api/{kind}/{id}/running` with
 `{"running": true|false}` (a queued frontmatter write, 202, applied optimistically
 to the card), then `POST /api/{kind}/{id}/reconcile`, which vault-ui proxies to
 claude-wrapper's `POST /api/1.0/reconcile`. The wrapper compares the page's
