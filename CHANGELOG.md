@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## v0.164.0
+## Unreleased
 
 - feat: **Force stop goes through the page-write-plus-nudge path: the card menu's `Force Close Session…` item writes `running: false` through vault-api and sends the reconcile nudge with a one-shot `now` flag instead of calling the `force-stop` route.** `frontend/src/api.ts` `reconcileSession` takes `{ now: true }` and posts `{"now": true}` to `POST /api/{tasks,goals,topics}/{id}/reconcile`; `forceStopSession` is removed. `pkg/handler/api_reconcile.go` reads the optional JSON body `{"now": true}` (absent or empty body means false; a malformed body is 422) and `pkg/reconcile/reconcile.go` forwards `now` to claude-wrapper's `POST /api/1.0/reconcile`; `Response` gains `forced`. `frontend/src/App.tsx` `forceClose` writes `running: false` and then nudges the reconcile with `now`, and `Menu.tsx`/`Dialogs.tsx` carry the single `Force Close Session…` menu item and its confirm; no card button is added and the rest of the card is unchanged. Tests: `pkg/handler/api_reconcile_test.go`, `frontend/src/App.test.tsx`. Docs: `docs/frontend-card-render.md`. Change set: `pkg/reconcile/reconcile.go`, `pkg/handler/api_reconcile.go`, `pkg/handler/api_reconcile_test.go`, `frontend/src/api.ts`, `frontend/src/App.tsx`, `frontend/src/App.test.tsx`, `frontend/src/components/Menu.tsx`, `frontend/src/components/Menu.test.tsx`, `frontend/src/components/Dialogs.tsx`, `frontend/src/styles.css`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: 33d553b8-987e-445c-9343-fa0899a352ea
 
