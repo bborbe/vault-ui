@@ -16,37 +16,57 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// The board posts to /api/tasks/{id}/run?vault=… — a query-bearing URL. A glob
-// like "**/api/tasks/*/run" does not match the query string, so the stub would
+// The board posts to /api/tasks/{id}/running?vault=… and
+// /api/tasks/{id}/reconcile?vault=… — query-bearing URLs. A glob like
+// "**/api/tasks/*/running" does not match the query string, so the stub would
 // never engage and the click would reach the real handler. A regexp is what
 // actually matches.
 var (
-	runRoutePattern  = regexp.MustCompile(`.*/api/tasks/[^/]+/run.*`)
-	jumpRoutePattern = regexp.MustCompile(`.*/api/tasks/[^/]+/jump.*`)
+	runningRoutePattern   = regexp.MustCompile(`.*/api/tasks/[^/]+/running.*`)
+	reconcileRoutePattern = regexp.MustCompile(`.*/api/tasks/[^/]+/reconcile.*`)
+	jumpRoutePattern      = regexp.MustCompile(`.*/api/tasks/[^/]+/jump.*`)
 )
 
-var _ = Describe("Scenario 002: running and jumping to a task session", func() {
-	It("renders ▶ Start and posts to the run route", func() {
+var _ = Describe("Scenario 002: the session toggle and jumping to a task session", func() {
+	It("renders the running toggle and posts the running write then the reconcile nudge", func() {
 		page := newPage("/")
 		defer func() { _ = page.Close() }()
 		checkStubs := stubSessionRoutes(page)
 
 		rec := &recorder{}
 		page.OnRequest(func(req playwright.Request) {
-			if runRoutePattern.MatchString(req.URL()) {
-				rec.add(req.URL())
+			switch {
+			case runningRoutePattern.MatchString(req.URL()):
+				rec.add("running:" + req.Method())
+			case reconcileRoutePattern.MatchString(req.URL()):
+				rec.add("reconcile:" + req.Method())
+			case strings.Contains(req.URL(), "/run"):
+				rec.add("run:" + req.Method())
 			}
 		})
 
-		start := page.Locator(".start-btn").First()
-		label, err := start.InnerText()
+		card := page.Locator(".task-card").Filter(
+			playwright.LocatorFilterOptions{HasText: "Sessionless Fixture Task"})
+		Eventually(func() int {
+			count, err := card.Count()
+			if err != nil {
+				return 0
+			}
+			return count
+		}, "15s", "500ms").Should(Equal(1))
+
+		toggle := card.Locator(".session-toggle")
+		label, err := toggle.InnerText()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(label).To(ContainSubstring("Start"),
-			"the control reads Start; there is no Run button")
+			"a card with no running key offers Start on the toggle")
 
-		Expect(start.Click()).To(Succeed())
-		Eventually(func() int { return rec.len() }, "10s", "200ms").Should(BeNumerically(">", 0))
-		Expect(rec.first()).To(ContainSubstring("/run"))
+		Expect(toggle.Click()).To(Succeed())
+		Eventually(func() int { return rec.len() }, "10s", "200ms").Should(BeNumerically(">=", 2))
+		Expect(rec.joined()).To(ContainSubstring("running:PATCH"))
+		Expect(rec.joined()).To(ContainSubstring("reconcile:POST"))
+		Expect(rec.joined()).NotTo(ContainSubstring("run:"),
+			"the toggle must not call the direct run route")
 		checkStubs()
 	})
 
@@ -72,14 +92,14 @@ var _ = Describe("Scenario 002: running and jumping to a task session", func() {
 		checkStubs()
 	})
 
-	It("does not fabricate a jump control from a stubbed run", func() {
+	It("does not fabricate a jump control from a stubbed reconcile", func() {
 		page := newPage("/")
 		defer func() { _ = page.Close() }()
 		checkStubs := stubSessionRoutes(page)
 
-		Eventually(func() int { return countOf(page, ".start-btn") }, "15s", "500ms").
+		Eventually(func() int { return countOf(page, ".session-toggle") }, "15s", "500ms").
 			Should(BeNumerically(">", 0))
-		Expect(page.Locator(".start-btn").First().Click()).To(Succeed())
+		Expect(page.Locator(".session-toggle").First().Click()).To(Succeed())
 
 		// The stub answers 200 but creates no session and resolves no pane, so
 		// the board must not start offering a jump target it does not have.
@@ -96,20 +116,20 @@ var _ = Describe("Scenario 002: running and jumping to a task session", func() {
 
 		rec := &recorder{}
 		page.OnRequest(func(req playwright.Request) {
-			if runRoutePattern.MatchString(req.URL()) {
+			if reconcileRoutePattern.MatchString(req.URL()) {
 				rec.add(req.URL())
 			}
 		})
 
-		Eventually(func() int { return countOf(page, ".start-btn") }, "15s", "500ms").
+		Eventually(func() int { return countOf(page, ".session-toggle") }, "15s", "500ms").
 			Should(BeNumerically(">", 0))
-		Expect(page.Locator(".start-btn").First().Click()).To(Succeed())
+		Expect(page.Locator(".session-toggle").First().Click()).To(Succeed())
 		Eventually(func() int { return rec.len() }, "10s", "200ms").Should(BeNumerically(">=", 1))
 
 		// A stubbed 200 reports success but starts nothing, so a live badge
 		// here is a shown-versus-actual defect, not a slow start.
 		Expect(countOf(page, ".live-badge")).To(Equal(0),
-			"a stubbed run must not render a live session")
+			"a stubbed reconcile must not render a live session")
 		checkStubs()
 	})
 
@@ -171,24 +191,29 @@ func (r *recorder) joined() string {
 	return strings.Join(r.items, "; ")
 }
 
-// stubSessionRoutes fulfils the run and jump routes so the suite never spawns a
-// real session — that keeps `vault-cli` and `claude` off the harness's
-// requirements and leaves nothing for AfterSuite to clean up. It returns a
-// checker for any fulfil error, because a Ginkgo assertion cannot be made from
-// inside the Playwright callback.
+// stubSessionRoutes fulfils the running, reconcile and jump routes so the suite
+// never writes the fixture vault or nudges a real wrapper — that keeps
+// `vault-cli` and `claude` off the harness's requirements and leaves nothing for
+// AfterSuite to clean up. It returns a checker for any fulfil error, because a
+// Ginkgo assertion cannot be made from inside the Playwright callback.
 func stubSessionRoutes(page playwright.Page) func() {
 	errs := &recorder{}
-	fulfil := func(route playwright.Route) {
-		if err := route.Fulfill(playwright.RouteFulfillOptions{
-			Status:      playwright.Int(200),
-			ContentType: playwright.String("application/json"),
-			Body:        playwright.String(`{"ok":true}`),
-		}); err != nil {
-			errs.add(err.Error())
+	fulfilJSON := func(status int, body string) func(playwright.Route) {
+		return func(route playwright.Route) {
+			if err := route.Fulfill(playwright.RouteFulfillOptions{
+				Status:      playwright.Int(status),
+				ContentType: playwright.String("application/json"),
+				Body:        playwright.String(body),
+			}); err != nil {
+				errs.add(err.Error())
+			}
 		}
 	}
-	ExpectWithOffset(1, page.Route(runRoutePattern, fulfil)).To(Succeed())
-	ExpectWithOffset(1, page.Route(jumpRoutePattern, fulfil)).To(Succeed())
+	ExpectWithOffset(1, page.Route(runningRoutePattern, fulfilJSON(202,
+		`{"status":"success","task_id":"x","running":true,"running_set":true}`))).To(Succeed())
+	ExpectWithOffset(1, page.Route(reconcileRoutePattern, fulfilJSON(200,
+		`{"result":"opened","action":"open","detail":"created session s1","session_id":"s1"}`))).To(Succeed())
+	ExpectWithOffset(1, page.Route(jumpRoutePattern, fulfilJSON(200, `{"ok":true}`))).To(Succeed())
 
 	return func() {
 		ExpectWithOffset(1, errs.len()).To(Equal(0),

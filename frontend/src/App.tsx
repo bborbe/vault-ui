@@ -90,6 +90,21 @@ function buildQuery(state: BoardState): api.BoardQuery {
   return query;
 }
 
+// reconcileToast names the fleet's answer to the session toggle in words.
+function reconcileToast(result: api.ReconcileResponse): string {
+  if (result.result.startsWith("refused:")) {
+    return `Fleet refused: ${result.detail || result.result.slice("refused:".length)}`;
+  }
+  switch (result.result) {
+    case "opened":
+      return result.detail || "Session opened";
+    case "closed":
+      return result.detail || "Session closed";
+    default:
+      return result.detail || "Nothing to do";
+  }
+}
+
 export default function App() {
   const [state, setState] = useState<BoardState>(() =>
     parseSearch(window.location.search, readUpcoming(storage())),
@@ -562,65 +577,35 @@ export default function App() {
 
   const vaultOf = (card: CardModel) => (card as { vault: string }).vault;
 
-  const runCard = useCallback(
+  // toggleSession is the card's session toggle: it writes only the page's
+  // `running` field (the wanted state, through vault-api) and then nudges
+  // claude-wrapper's reconcile endpoint. The fleet decides whether to open,
+  // close or leave the row alone.
+  const toggleSession = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const id = (card as { id: string }).id;
-      const vault = vaultOf(card);
       if (id.startsWith("-")) {
         addToast("Invalid id", true);
         return;
       }
+      const next = !((card as { running?: boolean }).running === true);
       const route = routeFor(viewKind);
-      const item = card as { claude_session_id?: string; title?: string };
-
-      // Resume short-circuit: an item that already carries a session opens the
-      // hand-off modal directly.
-      if (item.claude_session_id) {
-        try {
-          if (viewKind === "task") {
-            const data = await api.resumeCommand(writeID(card), vault);
-            setSession(data);
-            return;
-          }
-          const all = await api.fetchVaults();
-          const config = all.find((candidate) => candidate.name === vault);
-          if (!config) throw new Error("Vault not found");
-          setSession({
-            session_id: item.claude_session_id,
-            command: `${config.claude_script} --resume ${item.claude_session_id}`,
-            working_dir: config.vault_path,
-            task_title: item.title ?? "",
-          });
-        } catch (err) {
-          addToast(api.errorText(err), true);
-        }
+      try {
+        const result = await api.updateRunning(route, writeID(card), vaultOf(card), next);
+        optimistic(viewKind, card, { running: result.running, running_set: true });
+      } catch (err) {
+        addToast(api.errorText(err), true);
         return;
       }
-
-      if (viewKind === "task") setLoading(true);
       markStarting(id, true);
       try {
-        // The route resolves the page by name, so the launch does not pay the
-        // UUID's directory walk. `id` stays the card's own identity for the
-        // Starting badge and the local state above.
-        const data = await api.runSession(route, writeID(card), vault);
-        markStarting(id, false);
-        setLoading(false);
-        optimistic(viewKind, card, {
-          claude_session_id: data.session_id,
-          claude_session_started: null,
-        });
-        setSession(data);
+        const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card));
+        const refused = reconciled.result.startsWith("refused:");
+        addToast(reconcileToast(reconciled), refused);
       } catch (err) {
-        markStarting(id, false);
-        setLoading(false);
-        if (err instanceof api.ApiError && err.status === 409) {
-          addToast("Launch ended by take-over — resume from the session modal");
-          optimistic(viewKind, card, { claude_session_started: null });
-          void loadRef.current();
-          return;
-        }
         addToast(api.errorText(err), true);
+      } finally {
+        markStarting(id, false);
         void loadRef.current();
       }
     },
@@ -669,44 +654,6 @@ export default function App() {
       }
     },
     [addToast],
-  );
-
-  // stop asks the wrapper to close the card's session. A closed or stopped
-  // answer means the session is gone: the live state is dropped from the card
-  // at once and the board re-read. A refusal is left to the card's StopControl,
-  // which shows it and offers Close to ask again; a transport failure throws so
-  // the control shows it the same way.
-  const stop = useCallback(
-    async (viewKind: CardKind, card: CardModel): Promise<api.StopResponse> => {
-      const id = (card as { id: string }).id;
-      if (id.startsWith("-")) throw new Error("Invalid id");
-      const result = await api.stopSession(routeFor(viewKind), id, vaultOf(card));
-      if (result.result === "closed" || result.result === "stopped") {
-        optimistic(viewKind, card, { session_state: null });
-        addToast(result.result === "closed" ? "Session closed" : "No live session — marked stopped");
-        void loadRef.current();
-      }
-      return result;
-    },
-    [addToast, optimistic],
-  );
-
-  // forceStop is the operator's second press on Force Close: it asks the wrapper
-  // to kill the card's session with no guards. A closed answer drops the live
-  // state at once and re-reads the board; a refusal is left to the StopControl.
-  const forceStop = useCallback(
-    async (viewKind: CardKind, card: CardModel): Promise<api.StopResponse> => {
-      const id = (card as { id: string }).id;
-      if (id.startsWith("-")) throw new Error("Invalid id");
-      const result = await api.forceStopSession(routeFor(viewKind), id, vaultOf(card));
-      if (result.result === "closed" || result.result === "stopped") {
-        optimistic(viewKind, card, { session_state: null });
-        addToast("Session force-closed");
-        void loadRef.current();
-      }
-      return result;
-    },
-    [addToast, optimistic],
   );
 
   const toggleFlag = useCallback(
@@ -982,7 +929,7 @@ export default function App() {
 
   const actions: CardActions = useMemo(
     () => ({
-      onRun: (viewKind, card) => void runCard(viewKind, card),
+      onToggleSession: (viewKind, card) => void toggleSession(viewKind, card),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
@@ -991,10 +938,8 @@ export default function App() {
       onDetail: (viewKind, card) => void openTopic(viewKind, card),
       onBlocker: navigateToBlocker,
       onTakeOver: (viewKind, card) => void takeOver(viewKind, card),
-      onStop: (viewKind, card) => stop(viewKind, card),
-      onForceStop: (viewKind, card) => forceStop(viewKind, card),
     }),
-    [assign, filterByAssignee, forceStop, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, takeOver, toggleFlag, toggleSession],
   );
 
   const noSource =

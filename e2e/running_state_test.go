@@ -64,4 +64,25 @@ var _ = Describe("Scenario: cards show wanted state, session state and pending m
 			return label
 		}, "15s", "500ms").Should(Equal("not set"))
 	})
+
+	It("renders the session toggle from running and never disables it on a non-live card", func() {
+		page := newPage("/")
+		defer func() { _ = page.Close() }()
+
+		// Running wanted, no live session: the toggle reads Stop, is pressed and
+		// is enabled — a session that is not live never disables it.
+		Eventually(func() bool {
+			return countOf(page, ".task-card:has-text('Running Wanted Fixture Task') .session-toggle[aria-pressed=\"true\"][data-running=\"running\"]:not([disabled])") == 1
+		}, "15s", "500ms").Should(BeTrue(), "the running-wanted toggle is pressed and enabled")
+
+		// Stopped wanted: the toggle reads Start and is not pressed.
+		Eventually(func() bool {
+			return countOf(page, ".task-card:has-text('Stopped Wanted Fixture Task') .session-toggle[aria-pressed=\"false\"][data-running=\"stopped\"]:not([disabled])") == 1
+		}, "15s", "500ms").Should(BeTrue(), "the stopped-wanted toggle is unpressed and enabled")
+
+		// Sessionless: no running key, Start offered, enabled.
+		Eventually(func() bool {
+			return countOf(page, ".task-card:has-text('Sessionless Fixture Task') .session-toggle[aria-pressed=\"false\"][data-running=\"unset\"]:not([disabled])") == 1
+		}, "15s", "500ms").Should(BeTrue(), "the sessionless toggle is unpressed and enabled")
+	})
 })

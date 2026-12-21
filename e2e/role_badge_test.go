@@ -7,6 +7,9 @@
 package e2e
 
 import (
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -93,5 +96,49 @@ var _ = Describe("Scenario: the role badge and the Human quick filter", func() {
 		// Absence half: they exist only inside the popover, never on the bar.
 		Expect(countOf(page, "header > .header-controls > #upcoming-window")).To(Equal(0))
 		Expect(countOf(page, "header > .header-controls > #sort-select")).To(Equal(0))
+	})
+
+	It("keeps goals and topics visible while role=human rides the URL, and hides the chip there", func() {
+		// Goals and topics carry no role on the board, so the role filter is
+		// scoped to the Tasks view. A URL that still carries role=human (the
+		// operator's own board) must not blank either view.
+		goals := newPage("/?view=goals&role=human")
+		defer func() { _ = goals.Close() }()
+
+		Eventually(func() int { return countOf(goals, ".goal-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0), "a stale role=human must not blank the Goals view")
+		Eventually(func() int { return countOf(goals, ".goal-card:has-text('Fixture Goal')") },
+			"10s", "300ms").Should(Equal(1))
+		Eventually(func() int { return countOf(goals, ".goal-card:has-text('Cross Folder Fixture')") },
+			"10s", "300ms").Should(Equal(1))
+		Expect(countOf(goals, "#human-filter")).To(Equal(0),
+			"the role filter is a Tasks-view filter and must not be offered on Goals")
+
+		topics := newPage("/?view=topics&role=human")
+		defer func() { _ = topics.Close() }()
+
+		Eventually(func() int { return countOf(topics, ".topic-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0), "a stale role=human must not blank the Topics view")
+		Expect(countOf(topics, "#human-filter")).To(Equal(0),
+			"the role filter is a Tasks-view filter and must not be offered on Topics")
+	})
+
+	It("applies a live goal row_changed while role=human is active", func(ctx SpecContext) {
+		// The SSE row_changed handler gates rows through matchesBoardFilters
+		// too. With role=human in the URL a goal created mid-run must still
+		// reach the open Goals board.
+		page := newPage("/?view=goals&role=human")
+		defer func() { _ = page.Close() }()
+
+		Eventually(func() int { return countOf(page, ".goal-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0))
+
+		body := pageBody("goal", "Arrived Goal Fixture", "")
+		Expect(os.WriteFile(filepath.Join(vaultPath, "24 Goals", "Arrived Goal Fixture.md"),
+			[]byte(body), 0o600)).To(Succeed())
+
+		Eventually(func() int { return countOf(page, ".goal-card:has-text('Arrived Goal Fixture')") },
+			"30s", "1s").Should(Equal(1),
+			"the live row_changed for a goal must not be dropped by an active role=human filter")
 	})
 })

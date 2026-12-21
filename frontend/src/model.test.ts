@@ -174,6 +174,7 @@ describe("matchesAssignee", () => {
 
 describe("matchesBoardFilters", () => {
   const filters = {
+    view: "tasks" as const,
     vaults: [],
     assignees: [],
     statuses: [],
@@ -214,6 +215,7 @@ describe("matchesBoardFilters", () => {
       matchesBoardFilters(
         task({ assignee: "bob", goals: ["g1"], session_state: "live", vault: "v" }),
         {
+          view: "tasks",
           vaults: ["V"],
           assignees: ["bob"],
           statuses: ["in_progress"],
@@ -222,6 +224,19 @@ describe("matchesBoardFilters", () => {
           liveOnly: true,
         },
       ),
+    ).toBe(true);
+  });
+
+  it("applies the role filter on the Tasks view only", () => {
+    const roleless = task({ role: null });
+    expect(matchesBoardFilters(roleless, { ...filters, roles: ["human"] })).toBe(false);
+    // Goals and topics carry no role on the board, so an active Human filter
+    // must not hide them: the same row matches on those views.
+    expect(
+      matchesBoardFilters(roleless, { ...filters, view: "goals", roles: ["human"] }),
+    ).toBe(true);
+    expect(
+      matchesBoardFilters(roleless, { ...filters, view: "topics", roles: ["human"] }),
     ).toBe(true);
   });
 });
