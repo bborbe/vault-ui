@@ -1965,6 +1965,7 @@ a.obsidian-handoff:hover {
    violet hold/waiting). See docs/frontend-card-render.md.
    --------------------------------------------------------------------------- */
 :root {
+    color-scheme: dark;
     --ui-page: #15171a;
     --ui-panel: #1d2024;
     --ui-surface: #25282d;
@@ -2614,6 +2615,27 @@ header select:focus-visible {
 :is(.vault-selector-item, .status-selector-item, .assignee-selector-item) {
     color: var(--ui-text);
     padding: 6px 12px;
+}
+
+/* A long name is cut with an ellipsis (its row carries the full name as the
+   tooltip), and the assignee list opens towards the left, so no list leaves the
+   window or scrolls sideways. */
+:is(.vault-selector-dropdown, .status-selector-dropdown, .assignee-selector-dropdown) {
+    width: max-content;
+    max-width: 340px;
+    max-height: min(420px, calc(100vh - 80px));
+    overflow-x: hidden;
+}
+
+.assignee-selector-dropdown {
+    left: auto;
+    right: 0;
+}
+
+:is(.vault-selector-item, .status-selector-item, .assignee-selector-item) label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 :is(.vault-selector-item, .status-selector-item, .assignee-selector-item):hover {
