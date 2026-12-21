@@ -338,7 +338,7 @@ func openRowSessionIDs(items []ops.TaskListItem) []string {
 	seen := make(map[string]struct{}, len(items))
 	ids := make([]string, 0, len(items))
 	for _, item := range items {
-		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" || uuid.Validate(item.ClaudeSessionID) != nil {
 			continue
 		}
 		if _, ok := seen[item.ClaudeSessionID]; ok {
@@ -520,7 +520,7 @@ func (b *board) deriveTaskRow(
 	// request into 8,480 wrapper calls and a dropped response. Only the open rows
 	// (~250 there) can render a session badge, so only they need the probe.
 	var probe activity.TranscriptMtimeGetter = b.transcriptProbe()
-	if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+	if finishedStatuses[item.Status] || item.ClaudeSessionID == "" || uuid.Validate(item.ClaudeSessionID) != nil {
 		// No probe can answer anything here: a finished row's session is over, an
 		// unbound row has no session to ask about, and a malformed id is never
 		// sent to the wrapper. Answering nil without the call also keeps the
@@ -540,7 +540,7 @@ func (b *board) deriveTaskRow(
 			evidence = &ev
 		}
 	}
-	state, reason := session.ClassifySession(ctx, session.ClassifyParams{
+	state, reason := classifySessionID(ctx, item.ClaudeSessionID, session.ClassifyParams{
 		SessionID:           item.ClaudeSessionID,
 		Now:                 b.clock.Now().UTC(),
 		LiveWindow:          session.DefaultLiveWindow,
@@ -553,9 +553,6 @@ func (b *board) deriveTaskRow(
 		TranscriptMtime:     probe,
 		Evidence:            evidence,
 	})
-	if uuid.Validate(item.ClaudeSessionID) != nil && state == session.SessionStateIndeterminate {
-		reason = session.ReasonMalformedID
-	}
 	return taskSnapshotRow{
 		item:          item,
 		vault:         vault,
@@ -708,7 +705,7 @@ func (b *board) refreshTaskRows(
 		// unbound row classifies from the in-memory live sets alone and costs no
 		// wrapper call, so the refresh path agrees with the full build.
 		var probe activity.TranscriptMtimeGetter = transcripts.TranscriptMtime
-		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
+		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" || uuid.Validate(item.ClaudeSessionID) != nil {
 			probe = noTranscriptProbe
 		}
 		var evidence *session.Evidence
@@ -717,8 +714,9 @@ func (b *board) refreshTaskRows(
 				evidence = &ev
 			}
 		}
-		state, reason := session.ClassifySession(
+		state, reason := classifySessionID(
 			ctx,
+			item.ClaudeSessionID,
 			session.ClassifyParams{
 				SessionID:           item.ClaudeSessionID,
 				Now:                 b.clock.Now().UTC(),
@@ -733,9 +731,6 @@ func (b *board) refreshTaskRows(
 				Evidence:            evidence,
 			},
 		)
-		if uuid.Validate(item.ClaudeSessionID) != nil && state == session.SessionStateIndeterminate {
-			reason = session.ReasonMalformedID
-		}
 		refreshed[i].sessionState = sessionStatePtr(state)
 		refreshed[i].sessionReason = sessionReasonPtr(reason)
 		refreshed[i].location = liveLocationPtr(

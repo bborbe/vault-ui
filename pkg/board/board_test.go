@@ -2885,26 +2885,26 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 		h := newHarness(
 			item("Done", func(i *ops.TaskListItem) {
 				i.Status = "completed"
-				i.ClaudeSessionID = "s-done"
+				i.ClaudeSessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddd01"
 				i.CompletedDate = baseTime.Format(time.RFC3339)
 			}),
 			item("Aborted", func(i *ops.TaskListItem) {
 				i.Status = "aborted"
-				i.ClaudeSessionID = "s-aborted"
+				i.ClaudeSessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddd02"
 			}),
 			item("Held", func(i *ops.TaskListItem) {
 				i.Status = "hold"
-				i.ClaudeSessionID = "s-hold"
+				i.ClaudeSessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddd03"
 			}),
 			item("Open", func(i *ops.TaskListItem) {
 				i.Status = "in_progress"
-				i.ClaudeSessionID = "s-open"
+				i.ClaudeSessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddd04"
 			}),
 			// A second row on the same session: the build memoizes per session id,
 			// so this row costs no second probe.
 			item("OpenAgain", func(i *ops.TaskListItem) {
 				i.Status = "in_progress"
-				i.ClaudeSessionID = "s-open"
+				i.ClaudeSessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddd04"
 			}),
 		)
 		h.sessions = &fakeProbe{}
@@ -2924,12 +2924,12 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 		h := newHarness(
 			item("Done", func(i *ops.TaskListItem) {
 				i.Status = "completed"
-				i.ClaudeSessionID = "s-done"
+				i.ClaudeSessionID = "dddddddd-dddd-4ddd-8ddd-dddddddddd01"
 				i.CompletedDate = baseTime.Format(time.RFC3339)
 			}),
 		)
 		h.sessions = &fakeProbe{}
-		h.signals.registry = []heartbeat.Session{{ID: "s-done", Location: "tab"}}
+		h.signals.registry = []heartbeat.Session{{ID: "dddddddd-dddd-4ddd-8ddd-dddddddddd01", Location: "tab"}}
 		h.build()
 
 		responses, err := h.board.ListTasks(
