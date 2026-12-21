@@ -1128,12 +1128,14 @@ a.obsidian-handoff:hover {
     cursor: not-allowed;
 }
 
-#reason-cancel-btn {
+#reason-cancel-btn,
+#force-close-cancel-btn {
     background: #3a3a3a;
     color: #e0e0e0;
 }
 
-#reason-cancel-btn:hover {
+#reason-cancel-btn:hover,
+#force-close-cancel-btn:hover {
     background: #4a4a4a;
 }
 
