@@ -63,16 +63,50 @@ func (l *startNewLocks) lock(key string) func() {
 // wrapper has proven that transcript missing a resume can never succeed, so
 // the card offers Start new instead. The operation, under a per-card lock:
 //
-//  1. re-reads the page and refuses with 409 when the recorded id is no longer
-//     the expected one (the card was rendered from a stale binding);
+//  1. reads the page's current binding through the storage finder — a fresh
+//     page read from vault-api, not the board's cached source — and refuses
+//     with 409 when it is no longer the expected one (the card was rendered
+//     from a stale binding);
 //  2. clears the recorded id and launch marker so the Run path starts fresh;
 //  3. launches the fresh session through the normal Run path;
-//  4. when the launch fails and the page still records no session, restores the
-//     previous binding, so a failed start loses nothing. A failed launch that
-//     already persisted a fresh id keeps that fresh id.
+//  4. when the launch fails, re-reads the page on a context that survives a
+//     cancelled request: a page still recording no session gets the previous
+//     binding restored, a page that already records a fresh id keeps it (and
+//     the pending overlay is pointed at it). When the re-read itself fails the
+//     rollback writes nothing, so a fresh id is never overwritten blind.
 //
 // The old id stays on the page until the operator chooses Start new; nothing
 // here clears it automatically.
+
+// currentBinding reads the page's recorded claude_session_id fresh through the
+// storage finder, which fetches the page from vault-api rather than the board's
+// cached source. The compare-and-swap and the rollback decision must see the
+// file's current binding, not a snapshot that can lag the clear.
+func (s *service) currentBinding(
+	ctx context.Context, kind string, resolved vaultconfig.Vault, set vaultui.OpSet, id string,
+) (string, bool, error) {
+	switch kind {
+	case "goal":
+		goal, err := set.GoalStorage.FindGoalByName(ctx, resolved.Path, id)
+		if err != nil {
+			return "", false, err
+		}
+		return goal.ClaudeSessionID(), true, nil
+	case "task":
+		task, err := set.TaskStorage.FindTaskByName(ctx, resolved.Path, id)
+		if err != nil {
+			return "", false, err
+		}
+		return task.ClaudeSessionID(), true, nil
+	case "topic":
+		topic, err := set.TopicStorage.FindTopicByName(ctx, resolved.Path, id)
+		if err != nil {
+			return "", false, err
+		}
+		return topic.GetField("claude_session_id"), true, nil
+	}
+	return "", false, nil
+}
 
 // StartNewGoal replaces a goal's recorded session binding with a fresh session.
 func (s *service) StartNewGoal(
@@ -93,20 +127,16 @@ func (s *service) StartNewGoal(
 	if !ok {
 		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
 	}
-	goal, found, err := s.findGoal(ctx, resolved, goalID)
-	if err != nil {
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	if !found {
+	set := s.opsForVault(resolved)
+	old, found, readErr := s.currentBinding(ctx, "goal", resolved, set, goalID)
+	if readErr != nil || !found {
 		return api.SessionResponse{}, newHTTPError(404, goalNotFound(goalID))
 	}
-	if goal.ClaudeSessionID != expectedSessionID {
+	if old != expectedSessionID {
 		return api.SessionResponse{}, newHTTPError(
 			409, "session binding changed since the card was rendered — reload the board",
 		)
 	}
-	old := goal.ClaudeSessionID
-	set := s.opsForVault(resolved)
 	if clearErr := set.GoalClear.Execute(
 		ctx, resolved.Path, goalID, "claude_session_id",
 	); clearErr != nil {
@@ -118,7 +148,7 @@ func (s *service) StartNewGoal(
 	})
 	response, runErr := s.RunGoal(ctx, vault, goalID)
 	if runErr != nil {
-		s.restoreGoalBinding(ctx, resolved, goalID, old, set)
+		s.restoreGoalBinding(context.WithoutCancel(ctx), resolved, goalID, old, set)
 		return api.SessionResponse{}, runErr
 	}
 	s.recordPending(resolved, vaultapi.KindGoal, goalID, vaultapi.PendingFields{
@@ -135,12 +165,16 @@ func (s *service) restoreGoalBinding(
 	goalID, old string,
 	set vaultui.OpSet,
 ) {
-	current, found, err := s.findGoal(ctx, resolved, goalID)
-	if err == nil && found && current.ClaudeSessionID != "" {
+	current, found, err := s.currentBinding(ctx, "goal", resolved, set, goalID)
+	if err != nil || !found {
+		glog.Errorf("[StartNew] cannot re-read goal %s to decide rollback: %v", goalID, err)
+		return
+	}
+	if current != "" {
 		// A fresh session was persisted before the failure: keep it, and point
 		// the pending overlay at it instead of the cleared empty id.
 		s.recordPending(resolved, vaultapi.KindGoal, goalID, vaultapi.PendingFields{
-			ClaudeSessionID: strPtr(current.ClaudeSessionID),
+			ClaudeSessionID: strPtr(current),
 		})
 		return
 	}
@@ -175,16 +209,15 @@ func (s *service) StartNewTask(
 		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
 	}
 	set := s.opsForVault(resolved)
-	task, showErr := set.Show.Execute(ctx, resolved.Path, resolved.Name, taskID)
-	if showErr != nil {
+	old, found, readErr := s.currentBinding(ctx, "task", resolved, set, taskID)
+	if readErr != nil || !found {
 		return api.SessionResponse{}, newHTTPError(404, taskNotFound(taskID))
 	}
-	if task.ClaudeSessionID != expectedSessionID {
+	if old != expectedSessionID {
 		return api.SessionResponse{}, newHTTPError(
 			409, "session binding changed since the card was rendered — reload the board",
 		)
 	}
-	old := task.ClaudeSessionID
 	if clearErr := set.ClearField.Execute(
 		ctx, resolved.Path, taskID, "claude_session_id",
 	); clearErr != nil {
@@ -196,7 +229,7 @@ func (s *service) StartNewTask(
 	})
 	response, runErr := s.RunTask(ctx, vault, taskID)
 	if runErr != nil {
-		s.restoreTaskBinding(ctx, resolved, taskID, old, set)
+		s.restoreTaskBinding(context.WithoutCancel(ctx), resolved, taskID, old, set)
 		return api.SessionResponse{}, runErr
 	}
 	s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
@@ -213,12 +246,16 @@ func (s *service) restoreTaskBinding(
 	taskID, old string,
 	set vaultui.OpSet,
 ) {
-	current, showErr := set.Show.Execute(ctx, resolved.Path, resolved.Name, taskID)
-	if showErr == nil && current.ClaudeSessionID != "" {
+	current, found, err := s.currentBinding(ctx, "task", resolved, set, taskID)
+	if err != nil || !found {
+		glog.Errorf("[StartNew] cannot re-read task %s to decide rollback: %v", taskID, err)
+		return
+	}
+	if current != "" {
 		// A fresh session was persisted before the failure: keep it, and point
 		// the pending overlay at it instead of the cleared empty id.
 		s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
-			ClaudeSessionID: strPtr(current.ClaudeSessionID),
+			ClaudeSessionID: strPtr(current),
 		})
 		return
 	}
@@ -250,22 +287,18 @@ func (s *service) StartNewTopic(
 		return api.SessionResponse{}, err
 	}
 	if !ok {
-		return api.SessionResponse{}, newHTTPError(400, unknownVault(vault))
+		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
 	}
-	topic, found, err := s.findTopic(ctx, resolved, topicID)
-	if err != nil {
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	if !found {
+	set := s.opsForVault(resolved)
+	old, found, readErr := s.currentBinding(ctx, "topic", resolved, set, topicID)
+	if readErr != nil || !found {
 		return api.SessionResponse{}, newHTTPError(404, topicNotFound(topicID))
 	}
-	if topic.ClaudeSessionID != expectedSessionID {
+	if old != expectedSessionID {
 		return api.SessionResponse{}, newHTTPError(
 			409, "session binding changed since the card was rendered — reload the board",
 		)
 	}
-	old := topic.ClaudeSessionID
-	set := s.opsForVault(resolved)
 	if clearErr := set.TopicClear.Execute(
 		ctx, resolved.Path, topicID, "claude_session_id",
 	); clearErr != nil {
@@ -277,7 +310,7 @@ func (s *service) StartNewTopic(
 	})
 	response, runErr := s.RunTopic(ctx, vault, topicID)
 	if runErr != nil {
-		s.restoreTopicBinding(ctx, resolved, topicID, old, set)
+		s.restoreTopicBinding(context.WithoutCancel(ctx), resolved, topicID, old, set)
 		return api.SessionResponse{}, runErr
 	}
 	s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
@@ -294,12 +327,16 @@ func (s *service) restoreTopicBinding(
 	topicID, old string,
 	set vaultui.OpSet,
 ) {
-	current, found, err := s.findTopic(ctx, resolved, topicID)
-	if err == nil && found && current.ClaudeSessionID != "" {
+	current, found, err := s.currentBinding(ctx, "topic", resolved, set, topicID)
+	if err != nil || !found {
+		glog.Errorf("[StartNew] cannot re-read topic %s to decide rollback: %v", topicID, err)
+		return
+	}
+	if current != "" {
 		// A fresh session was persisted before the failure: keep it, and point
 		// the pending overlay at it instead of the cleared empty id.
 		s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
-			ClaudeSessionID: strPtr(current.ClaudeSessionID),
+			ClaudeSessionID: strPtr(current),
 		})
 		return
 	}

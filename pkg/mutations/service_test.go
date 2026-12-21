@@ -291,6 +291,7 @@ func opsFactory(
 		return vaultui.OpSet{
 			TaskStorage:   taskStore,
 			GoalStorage:   goalStore,
+			TopicStorage:  topicStore,
 			Show:          vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
@@ -342,6 +343,7 @@ func opsFactoryWithSessionAdapter(
 		return vaultui.OpSet{
 			TaskStorage:  taskStore,
 			GoalStorage:  goalStore,
+			TopicStorage: topicStore,
 			Show:         vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:     fieldwrite.NewSet(taskStore, clock),
 			ClearField:   fieldwrite.NewClear(taskStore),

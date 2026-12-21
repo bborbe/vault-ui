@@ -20,6 +20,7 @@ import (
 type OpSet struct {
 	TaskStorage   storage.TaskStorage
 	GoalStorage   storage.GoalStorage
+	TopicStorage  storage.TopicStorage
 	Show          ops.ShowOperation
 	SetField      fieldwrite.SetOperation
 	ClearField    fieldwrite.ClearOperation

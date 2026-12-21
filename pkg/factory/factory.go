@@ -101,12 +101,13 @@ func CreateOpSet(
 		VaultName:          vaultAPIName,
 	})
 	return vaultui.OpSet{
-		TaskStorage: taskStore,
-		GoalStorage: goalStore,
-		Show:        vaultapiread.NewTaskShow(reader, source, vaultAPIName, vault.GetTasksDir()),
-		SetField:    fieldwrite.NewSet(taskStore, currentDateTime),
-		ClearField:  fieldwrite.NewClear(taskStore),
-		WorkOn:      dailyOps.WorkOn,
+		TaskStorage:  taskStore,
+		GoalStorage:  goalStore,
+		TopicStorage: topicStore,
+		Show:         vaultapiread.NewTaskShow(reader, source, vaultAPIName, vault.GetTasksDir()),
+		SetField:     fieldwrite.NewSet(taskStore, currentDateTime),
+		ClearField:   fieldwrite.NewClear(taskStore),
+		WorkOn:       dailyOps.WorkOn,
 		Approve: &taskApproveAdapter{
 			store: taskStore, writer: writer, vault: vaultAPIName,
 		},
