@@ -106,6 +106,8 @@ var _ = Describe("Scenario: the role badge and the Human quick filter", func() {
 			Should(BeNumerically(">", 0), "a stale role=human must not blank the Goals view")
 		Eventually(func() int { return countOf(goals, ".goal-card:has-text('Fixture Goal')") },
 			"10s", "300ms").Should(Equal(1))
+		Eventually(func() int { return countOf(goals, ".goal-card:has-text('Cross Folder Fixture')") },
+			"10s", "300ms").Should(Equal(1))
 		Expect(countOf(goals, "#human-filter")).To(Equal(0),
 			"the role filter is a Tasks-view filter and must not be offered on Goals")
 
