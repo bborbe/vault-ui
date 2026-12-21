@@ -1,7 +1,7 @@
 ---
 spec: ["046-show-through-vault-api"]
 status: draft
-created: "2026-12-21T13:00:00Z"
+created: "2026-12-14T20:50:00Z"
 ---
 
 # Wire the production op set to the vault-api read implementation
@@ -9,9 +9,9 @@ created: "2026-12-21T13:00:00Z"
 <summary>
 - The board's production op set builds its three single-row reads from the vault-api reader, not from vault-cli's show constructors.
 - The factory keeps its vault-cli storage imports for the write path; only the read wiring changes.
-- Every op-set construction site (mutation service, cleanup sweep, tests) passes an op-set reader and, where it has one, the source cache.
+- Every op-set construction site (mutation service, cleanup sweep, tests) passes a page reader and, where it has one, the source cache.
 - No non-test code constructs a vault-cli show operation.
-- A test proves the wired op set answers from a sentinel reader rather than the on-disk page.
+- A test proves the wired op set answers from a sentinel client rather than the on-disk page.
 - Existing routes, status codes and bodies are unchanged.
 </summary>
 
@@ -22,22 +22,22 @@ Wire `pkg/vaultapiread`'s three constructors into the production op set built by
 <context>
 Read these before making changes.
 
-- `pkg/factory/factory.go` — `OpSetReader` (embeds `vaultapiread.DocumentReader` and `vaultapi.PageReader`; `vaultapi.Client` satisfies it) and `CreateOpSet(vault *config.Vault, vaultAPIName string, currentDateTime libtime.CurrentDateTime, publisher ops.EscalationPublisher, sessionAdapter vaultuiops.SessionAdapter, interactionCounter ops.InteractionCounter, uuidGenerator func() string, writer vaultapi.Writer, reader OpSetReader, source *vaultapi.Source) vaultui.OpSet`. In the target state the three read fields are `vaultapiread.NewTaskShow` / `NewGoalShow` / `NewTopicShow`. If the tree still builds them with `ops.NewShowOperation` / `ops.NewGoalShowOperation` / `ops.NewTopicShowOperation`, replace those.
-- `pkg/factory/mutations.go` — `mutationOpsFactory(vault vaultconfig.Vault, source *vaultapi.Source, client wrapperapi.Client)` calls `vaultOpsFactory(vault, source.Client(), source, client)`; `vaultOpsFactory(vault vaultconfig.Vault, reader OpSetReader, source *vaultapi.Source, client wrapperapi.Client)` forwards `reader` and `source` to `CreateOpSet`.
-- `pkg/factory/cleanup.go` — `cleanupLister` declares `ListTasks`, `ListGoals`, `ListTopics`, `Page` and `Document` (so it satisfies `OpSetReader`); `cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister, wrapper wrapperapi.Client) cleanup.VaultOps` calls `vaultOpsFactory(vault, client, nil, wrapper)`. The sweep has no source cache, so `source` is nil and the task read falls through to one document request.
-- `pkg/factory/ops_test.go` — `createOpSet(vaultDir string)` and one direct `factory.CreateOpSet(...)` call; both pass `diskPageReader{vaultDir}` and `nil`. `diskPageReader` implements both `Page` and `Document`.
-- `pkg/factory/opset_reads_test.go` — `sentinelReader` (implements both `Page` and `Document`) and `TestOpSetReadsUseClient`.
-- `main.go` — builds `client := vaultapi.New(vaultapi.ConfigFromEnv())` and `vaultSource := vaultapi.NewSource(client, libtime.NewCurrentDateTime())`; `vaultSource` flows to the mutation service via `CreateMutationService` (whose factory reads `source.Client()` as the op-set reader) and the cleanup sweep via `CreateCleanupSweep`. `main.go` does not call `CreateOpSet` directly.
+- `pkg/factory/factory.go` — `CreateOpSet(vault *config.Vault, vaultAPIName string, currentDateTime libtime.CurrentDateTime, publisher ops.EscalationPublisher, starter ops.ClaudeSessionStarter, resumer ops.ClaudeResumer, interactionCounter ops.InteractionCounter, uuidGenerator func() string, launcherFactory ops.LauncherFactory, writer vaultapi.Writer, reader vaultapiread.PageReader, source *vaultapi.Source) vaultui.OpSet`. In the target state its final two parameters are `reader vaultapiread.PageReader, source *vaultapi.Source`, and the three read fields are `vaultapiread.NewTaskShow` / `NewGoalShow` / `NewTopicShow`. If the tree still builds them with `ops.NewShowOperation` / `ops.NewGoalShowOperation` / `ops.NewTopicShowOperation`, replace those.
+- `pkg/factory/mutations.go` — `mutationOpsFactory(vault vaultconfig.Vault, source *vaultapi.Source)` calls `vaultOpsFactory(vault, source.Client(), source)`; `vaultOpsFactory(vault vaultconfig.Vault, reader vaultapiread.PageReader, source *vaultapi.Source)` forwards `reader` and `source` to `CreateOpSet`.
+- `pkg/factory/cleanup.go` — `cleanupOpsFor(vault vaultconfig.Vault, client cleanupLister) cleanup.VaultOps` calls `vaultOpsFactory(vault, client, nil)`. The `cleanupLister` interface declares `Page(ctx, vaultName, pagePath string) (*vaultapi.Page, error)`, so it satisfies `vaultapiread.PageReader`; the sweep has no source cache, so `source` is nil and the task read falls through to one page request.
+- `main.go` — builds `client := vaultapi.New(vaultapi.ConfigFromEnv())` and `vaultSource := vaultapi.NewSource(client, libtime.NewCurrentDateTime())`; `vaultSource` flows to the mutation service via `CreateMutationService`, whose factory reads `source.Client()` as the page reader. `main.go` does not call `CreateOpSet` directly.
+- `pkg/factory/ops_test.go` — `createOpSet(vaultDir string)` builds the op set with `diskPageReader{vaultDir}` and a nil source; the launcher-factory `It(...)` case calls `factory.CreateOpSet` directly and must pass the same.
+- `pkg/factory/opset_reads_test.go` — `TestOpSetReadsUseClient` builds the op set with a `sentinelReader` and a decoy task on disk, asserting each of the three reads returns the sentinel's name.
 - `/home/node/.claude/plugins/marketplaces/coding/docs/go-factory-pattern.md` — the zero-logic `Create*` factory composition-root convention this rewiring follows.
-- vault-cli (`github.com/bborbe/vault-cli v0.216.1`, pinned in `go.mod`): the constructors to remove are `ops.NewShowOperation` (`pkg/ops/show.go`), `ops.NewGoalShowOperation` and `ops.NewTopicShowOperation` (`pkg/ops/frontmatter_entity.go`). `config.Vault` provides `GetTasksDir()`, `GetGoalsDir()`, `GetTopicsDir()`.
+- vault-cli (`github.com/bborbe/vault-cli`, pinned in `go.mod`): the constructors to remove are `ops.NewShowOperation` (`pkg/ops/show.go`), `ops.NewGoalShowOperation` and `ops.NewTopicShowOperation` (`pkg/ops/frontmatter_entity.go`). `config.Vault` provides `GetTasksDir()`, `GetGoalsDir()`, `GetTopicsDir()`.
 
-The branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If the wiring already matches, verify and do NOT rewrite working code; implement only what is missing or divergent.
+The branch may already carry this change — it is recorded in `CHANGELOG.md` under the released `v0.153.0` section. If the wiring already matches, verify and do NOT rewrite working code.
 
-The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this container. Prefix every `go` command with `GOFLAGS=-buildvcs=false` (as the verification commands do) so VCS stamping does not fail.
+The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this container. If a `go` command fails with a VCS-stamping error, prefix it with `GOFLAGS=-buildvcs=false`.
 </context>
 
 <requirements>
-1. In `pkg/factory/factory.go`, ensure `OpSetReader` embeds `vaultapiread.DocumentReader` and `vaultapi.PageReader`, `CreateOpSet` takes `reader OpSetReader` and `source *vaultapi.Source` as its final two parameters (after `writer vaultapi.Writer`), and the three read fields are built as:
+1. In `pkg/factory/factory.go`, make `CreateOpSet` take `reader vaultapiread.PageReader` and `source *vaultapi.Source` as its final two parameters (after `writer vaultapi.Writer`), and build the three read fields:
    ```go
    Show:      vaultapiread.NewTaskShow(reader, source, vaultAPIName, vault.GetTasksDir()),
    GoalShow:  vaultapiread.NewGoalShow(reader, source, vaultAPIName, vault.GetGoalsDir()),
@@ -47,20 +47,20 @@ The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this
 
 2. Remove every non-test construction of a vault-cli show operation. After the change,
    `grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go'`
-   must return 0 lines. Delete `pkg/factory/show_adapter.go` if it still exists — it existed only to wrap the vault-cli show constructors and is replaced by `pkg/vaultapiread`. Keep `pkg/factory`'s vault-cli `storage` import for the write path (`storage.NewTaskStorage(...)` etc. and the remaining vault-cli op constructors); only the read constructors are removed.
+   must return 0 lines. Delete `pkg/factory/show_adapter.go` if it still exists — it existed only to wrap the vault-cli show constructors and is replaced by `pkg/vaultapiread`. Keep `pkg/factory`'s vault-cli `storage` import for the write path (`storage.NewTaskStorage(...)` etc.); only the read constructors are removed.
 
-3. In `pkg/factory/mutations.go`, ensure `vaultOpsFactory` forwards its `reader` and `source` to `CreateOpSet`, and `mutationOpsFactory(vault, source, client)` passes `source.Client()` as the reader and `source` as the source. Do not otherwise change the mutation service's call sites.
+3. In `pkg/factory/mutations.go`, ensure `vaultOpsFactory` forwards its `reader` and `source` to `CreateOpSet`, and `mutationOpsFactory(vault, source)` passes `source.Client()` as the reader and `source` as the source. Do not otherwise change the mutation service's call sites.
 
-4. In `pkg/factory/cleanup.go`, ensure `cleanupLister` declares both `Page` and `Document` so it satisfies `OpSetReader`, and `cleanupOpsFor` passes its `client` as the reader and `nil` as the source.
+4. In `pkg/factory/cleanup.go`, ensure `cleanupOpsFor` passes its `client` (the `cleanupLister`, which satisfies `PageReader`) as the reader and `nil` as the source.
 
-5. Update every `CreateOpSet` caller so it compiles with the two read parameters. Run `grep -rn "CreateOpSet(" --include='*.go' pkg/ main.go` to confirm before finishing. The call sites are:
+5. Update every `CreateOpSet` caller so it compiles with the new two parameters. There are exactly these call sites — run `grep -rn "CreateOpSet(" pkg/ main.go` to confirm before finishing:
    - `pkg/factory/mutations.go` `vaultOpsFactory` (production mutation path);
    - `pkg/factory/cleanup.go` `cleanupOpsFor` (cleanup path, nil source);
-   - `pkg/factory/ops_test.go` `createOpSet` and the direct `factory.CreateOpSet` call — pass `diskPageReader{vaultDir}` and `nil`;
-   - `pkg/factory/opset_reads_test.go` `TestOpSetReadsUseClient` — pass `&sentinelReader{}` and `nil`.
+   - `pkg/factory/ops_test.go` `createOpSet` and the launcher-factory `It(...)` case — pass `diskPageReader{vaultDir}` and `nil`;
+   - `pkg/factory/opset_reads_test.go` — pass `&sentinelReader{}` and `nil`.
    `main.go` needs no change beyond the `client`/`vaultSource` it already builds; verify its wiring still compiles.
 
-6. Ensure `pkg/factory/opset_reads_test.go`'s `TestOpSetReadsUseClient` proves AC6: with a `sentinelReader` whose `Document` returns `Title: "Sentinel " + id` (and whose `Page` returns `Name: "Sentinel " + name`) and a decoy task written to the temp vault's `Tasks/` dir, each of `set.Show`, `set.GoalShow`, `set.TopicShow` returns the sentinel name (an operation still backed by vault-cli returns the on-disk name and fails). If the test already exists, verify it.
+6. Ensure `pkg/factory/opset_reads_test.go`'s `TestOpSetReadsUseClient` proves AC6: with a `sentinelReader` that returns a `Sentinel <name>` page and a decoy task written to the temp vault's `Tasks/` dir, each of `set.Show`, `set.GoalShow`, `set.TopicShow` returns the sentinel name (an operation still backed by vault-cli returns the on-disk name and fails). If the test already exists, verify it.
 
 7. Before finishing, re-run `<verification>` and confirm it passes; walk AC1 and AC6 against the change.
 </requirements>
@@ -71,13 +71,12 @@ The repo's `.dark-factory.yaml` sets `hideGit: true`, which masks `.git` in this
 - `pkg/factory` only wires the new package; it keeps its vault-cli storage imports for the write path.
 - `pageerr.ErrNotFound` stays the only not-found sentinel the route layer classifies.
 - The source cache's polling set and its 8-hour completed lookback are unchanged.
-- Follow the existing error idiom (`github.com/bborbe/errors`) and GoDoc rules (every exported identifier has a comment starting with its name).
+- Follow the existing error idiom and GoDoc rules.
 - Do NOT commit — dark-factory handles git.
 - Do NOT add a `## Unreleased` CHANGELOG entry: this change is already recorded under the released `v0.153.0` section.
 </constraints>
 
 <verification>
-Run `make dist` — ensures `frontend/dist/index.html` exists (the root package embeds it; a fresh worktree carries only `.gitkeep`); must exit 0.
 Run `test -z "$(grep -rnE 'ops\.New(Show|GoalShow|TopicShow)Operation' pkg/ --include='*.go' | grep -v '_test.go')"` — must exit 0 with no output (AC1: no non-test vault-cli show constructor remains).
 Run `GOFLAGS=-buildvcs=false go test ./pkg/factory/... -run 'OpSet|CreateOpSet' -v` — must exit 0 and quote the sentinel names for the task, goal and topic reads (AC6).
 Run `GOFLAGS=-buildvcs=false go build ./...` — must succeed.
