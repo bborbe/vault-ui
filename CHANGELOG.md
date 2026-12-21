@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## v0.161.1
 
+- refactor: **the board reads task, goal and topic frontmatter from vault-api's typed content endpoints instead of parsing it locally, so vault-api is the only frontmatter parser.** `pkg/vaultapi/document.go` adds `DocumentReader.Document`, reading `GET /api/v1/tasks/{id}`, `/api/v1/goals/{id}/content` and `/api/v1/topics/{id}/content`; `pkg/vaultapi/storage.go`, `pkg/vaultapiread/{read,entity,task}.go`, `pkg/vaultuiops/closure_gate.go` and `pkg/entitywrite/entitywrite.go` consume the returned frontmatter map and markdown body — `storage.ParseFrontmatterMap`, `parseFrontmatter`, `frontmatterBody` and the direct `domain.FrontmatterMap` access are gone, and the `e2e/harness.go` stub serves the three content routes. Change set: `pkg/vaultapi/document.go`, `pkg/vaultapi/client.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapiread/read.go`, `pkg/vaultapiread/entity.go`, `pkg/vaultapiread/task.go`, `pkg/vaultuiops/closure_gate.go`, `pkg/vaultuiops/goal_complete.go`, `pkg/vaultuiops/topic_complete.go`, `pkg/entitywrite/entitywrite.go`, `pkg/factory/factory.go`, `pkg/factory/mutations.go`, `pkg/factory/cleanup.go`, `e2e/harness.go`, `CHANGELOG.md`. Task: 4039ec06-a9ed-41c1-af04-eaaf4a2b309b
+
+## v0.161.1
+
 - fix: **the board now receives claude-wrapper's resume evidence, so a dead local session with no transcript reads `transcript_missing` and one with a transcript reads `quiet`.** `pkg/sessionsnapshot` prefetches evidence only for the registry, resume and board row ids instead of every store-seen id — the 853-id batch took ~9 s and exceeded the wrapper client's 5 s timeout — and a failed evidence batch (nil answer) no longer caches a negative verdict for every id in the window, leaving the per-id lazy lookup to recover.
 
 ## v0.161.0

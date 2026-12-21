@@ -413,6 +413,16 @@ func stubHandler() http.Handler {
 	// until it lands. A 4xx would be definitive too, but the refusal spec
 	// asserts on the 503 code, so the plain refusal keeps it.
 	mux.HandleFunc("/api/v1/tasks/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			id := strings.TrimPrefix(r.URL.Path, "/api/v1/tasks/")
+			if id == "" || strings.Contains(id, "/") {
+				w.WriteHeader(http.StatusNotFound)
+				writeStubJSON(w, `{"error":"not_found"}`)
+				return
+			}
+			stubDocument(w, "25 Tasks", id)
+			return
+		}
 		if r.Method != http.MethodPatch {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -441,7 +451,113 @@ func stubHandler() http.Handler {
 		}
 		writeStubJSON(w, `{"status":"success"}`)
 	})
+	// The typed entity content endpoints the board's storage and single-row
+	// reads call: each serves the parsed frontmatter map and the markdown body
+	// vault-api produces, so the board parses no frontmatter itself.
+	mux.HandleFunc("/api/v1/goals/", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := stubContentID(r.URL.Path, "/api/v1/goals/")
+		if r.Method != http.MethodGet || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			writeStubJSON(w, `{"error":"not_found"}`)
+			return
+		}
+		stubDocument(w, "24 Goals", id)
+	})
+	mux.HandleFunc("/api/v1/topics/", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := stubContentID(r.URL.Path, "/api/v1/topics/")
+		if r.Method != http.MethodGet || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			writeStubJSON(w, `{"error":"not_found"}`)
+			return
+		}
+		stubDocument(w, "23 Topics", id)
+	})
 	return mux
+}
+
+// stubConsumePageReadFailure consumes one armed read failure and reports
+// whether this request is the one it answers. Both the page route and the
+// typed document routes count as reads: the board's write path reads the
+// previous entity through a document read.
+func stubConsumePageReadFailure() bool {
+	stubPageReadFailsMu.Lock()
+	defer stubPageReadFailsMu.Unlock()
+	if stubPageReadFails <= 0 {
+		return false
+	}
+	stubPageReadFails--
+	stubPageReadFailsConsumed++
+	return true
+}
+
+// stubContentID extracts the entity id from a .../{id}/content route.
+func stubContentID(urlPath, prefix string) (string, bool) {
+	rest := strings.TrimPrefix(urlPath, prefix)
+	if rest == urlPath || !strings.HasSuffix(rest, "/content") {
+		return "", false
+	}
+	id := strings.TrimSuffix(rest, "/content")
+	if id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
+}
+
+// stubDocument answers a typed entity content read from the fixture vault: the
+// page's parsed frontmatter map and the markdown body after it. An unknown id
+// answers vault-api's not_found.
+func stubDocument(w http.ResponseWriter, dir, id string) {
+	if stubConsumePageReadFailure() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		writeStubJSON(w, `{"status":"starting"}`)
+		return
+	}
+	entries, err := os.ReadDir(filepath.Join(stubRoot, dir))
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		writeStubJSON(w, `{"error":"not_found"}`)
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".md")
+		if name != id && vaultapi.Slugify(name) != id {
+			continue
+		}
+		pagePath := filepath.Join(stubRoot, dir, entry.Name())
+		frontmatter := map[string]any{}
+		for key, value := range stubFrontmatter(pagePath) {
+			frontmatter[key] = value
+		}
+		writeStubJSON(w, mustStubJSON(map[string]any{
+			"id":          id,
+			"title":       name,
+			"frontmatter": frontmatter,
+			"body":        stubBody(pagePath),
+		}))
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
+	writeStubJSON(w, `{"error":"not_found"}`)
+}
+
+// stubBody returns the markdown after a page's frontmatter block.
+func stubBody(pagePath string) string {
+	raw, err := os.ReadFile(pagePath)
+	if err != nil {
+		return ""
+	}
+	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if !strings.HasPrefix(content, "---\n") {
+		return content
+	}
+	rest := strings.TrimPrefix(content, "---\n")
+	if end := strings.Index(rest, "\n---\n"); end >= 0 {
+		return rest[end+len("\n---\n"):]
+	}
+	return ""
 }
 
 // stubWriteFailsMu guards stubWriteFails, the number of upcoming write requests
@@ -514,14 +630,7 @@ var stubEmbedPattern = regexp.MustCompile(`(?m)^\s*!\[\[([^\]|#]+)(?:[|#][^\]]*)
 // stubPage answers GET /api/v1/pages/{path} from the fixture vault, computing
 // the link and embed maps the renderer needs.
 func stubPage(w http.ResponseWriter, r *http.Request) {
-	stubPageReadFailsMu.Lock()
-	remaining := stubPageReadFails
-	if remaining > 0 {
-		stubPageReadFails--
-		stubPageReadFailsConsumed++
-	}
-	stubPageReadFailsMu.Unlock()
-	if remaining > 0 {
+	if stubConsumePageReadFailure() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		writeStubJSON(w, `{"status":"starting"}`)
 		return

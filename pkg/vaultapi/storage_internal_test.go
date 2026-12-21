@@ -6,42 +6,40 @@ package vaultapi
 
 import (
 	"context"
-	"path"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
 )
 
-// mapPageReader serves canned page content by vault-relative path, returning a
+// mapDocumentReader serves canned entity documents by document id, returning a
 // NotFoundError on a miss so the list tests exercise the skip path.
-type mapPageReader struct {
-	pages map[string]string
+type mapDocumentReader struct {
+	docs map[string]*EntityDocument
 }
 
-func (r mapPageReader) Page(_ context.Context, _, pagePath string) (*Page, error) {
-	content, ok := r.pages[pagePath]
+func (r mapDocumentReader) Document(
+	_ context.Context, _ string, _ DocumentKind, id string,
+) (*EntityDocument, error) {
+	doc, ok := r.docs[id]
 	if !ok {
-		return nil, NotFoundError{Message: "page not found: " + pagePath}
+		return nil, NotFoundError{Message: "document not found: " + id}
 	}
-	return &Page{
-		Name:    strings.TrimSuffix(path.Base(pagePath), ".md"),
-		Path:    pagePath,
-		Content: content,
-	}, nil
+	return doc, nil
 }
 
-var _ PageReader = mapPageReader{}
+var _ DocumentReader = mapDocumentReader{}
 
 // TestListTasksReadsSourceRowsThroughThePageReader proves ListTasks builds each
-// task from a source row read through the page reader, so the full frontmatter
-// — including goal_close_exempt — reaches the goal-complete closure gate.
+// task from a source row read through the document reader, so the full
+// frontmatter — including goal_close_exempt — reaches the goal-complete closure
+// gate.
 func TestListTasksReadsSourceRowsThroughThePageReader(t *testing.T) {
-	reader := mapPageReader{pages: map[string]string{
-		"Tasks/Alpha.md": "---\nstatus: next\ngoal_close_exempt: true\n---\n\n# Alpha\n",
-		"Tasks/Beta.md":  "---\nstatus: next\n---\n\n# Beta\n",
+	reader := mapDocumentReader{docs: map[string]*EntityDocument{
+		"Alpha": {Title: "Alpha", Frontmatter: map[string]any{
+			"status": "next", "goal_close_exempt": true,
+		}, Body: "\n# Alpha\n"},
+		"Beta": {Title: "Beta", Frontmatter: map[string]any{"status": "next"}, Body: "\n# Beta\n"},
 	}}
 	source := NewSourceFromData([]Task{
 		{Vault: "private-personal", Title: "Alpha", Path: "Tasks/Alpha.md"},
@@ -75,8 +73,8 @@ func TestListTasksReadsSourceRowsThroughThePageReader(t *testing.T) {
 // TestListTasksTolerantNamesSkippedRows proves a row whose page cannot be read
 // is skipped and named, while the readable rows still come back.
 func TestListTasksTolerantNamesSkippedRows(t *testing.T) {
-	reader := mapPageReader{pages: map[string]string{
-		"Tasks/Alpha.md": "---\nstatus: next\n---\n\n# Alpha\n",
+	reader := mapDocumentReader{docs: map[string]*EntityDocument{
+		"Alpha": {Title: "Alpha", Frontmatter: map[string]any{"status": "next"}, Body: "\n# Alpha\n"},
 	}}
 	source := NewSourceFromData([]Task{
 		{Vault: "private-personal", Title: "Alpha", Path: "Tasks/Alpha.md"},
@@ -99,7 +97,7 @@ func TestListTasksTolerantNamesSkippedRows(t *testing.T) {
 // TestListTasksWithNilSourceReturnsEmpty proves a wrapper built without a source
 // serves no tasks rather than panicking.
 func TestListTasksWithNilSourceReturnsEmpty(t *testing.T) {
-	store := NewTaskStorage(mapPageReader{}, nil, nil, "/vault", "Tasks", "private-personal")
+	store := NewTaskStorage(mapDocumentReader{}, nil, nil, "/vault", "Tasks", "private-personal")
 
 	tasks, err := store.ListTasks(context.Background(), "/vault")
 	if err != nil {
@@ -110,26 +108,28 @@ func TestListTasksWithNilSourceReturnsEmpty(t *testing.T) {
 	}
 }
 
-// stubTaskPage serves the one read WriteTask performs — the previous page — as a
-// vault-api page. It leaves every other read to the interface.
-type stubTaskPage struct {
-	content string
+// stubTaskDocument serves the one document read WriteTask performs — the
+// previous task — as a vault-api document. It leaves every other read to the
+// interface.
+type stubTaskDocument struct {
+	doc *EntityDocument
 }
 
-func (s stubTaskPage) Page(context.Context, string, string) (*Page, error) {
-	return &Page{Name: "Alpha", Path: "Tasks/Alpha.md", Content: s.content}, nil
+func (s stubTaskDocument) Document(
+	context.Context, string, DocumentKind, string,
+) (*EntityDocument, error) {
+	return s.doc, nil
 }
 
-// taskPage renders a task's frontmatter as the page content the reader returns.
-func taskPage(t *testing.T, task *domain.Task) stubTaskPage {
+// taskDocument renders a task's frontmatter map and body as the document the
+// reader returns.
+func taskDocument(t *testing.T, task *domain.Task) stubTaskDocument {
 	t.Helper()
-	content, err := storage.SerializeFrontmatter(
-		context.Background(), task.RawMap(), string(task.Content),
-	)
-	if err != nil {
-		t.Fatalf("serialize task page: %v", err)
-	}
-	return stubTaskPage{content: content}
+	return stubTaskDocument{doc: &EntityDocument{
+		Title:       task.Name,
+		Frontmatter: task.RawMap(),
+		Body:        string(task.Content),
+	}}
 }
 
 // recordingWriter captures the clear sequence WriteTask emits. The embedded
@@ -168,7 +168,7 @@ func TestWriteTaskNamesTheStorageVault(t *testing.T) {
 	)
 
 	writer := &recordingWriter{}
-	store := NewTaskStorage(taskPage(t, previous), nil, writer, "/vault", "Tasks", "private-trading")
+	store := NewTaskStorage(taskDocument(t, previous), nil, writer, "/vault", "Tasks", "private-trading")
 
 	if err := store.WriteTask(context.Background(), flagged); err != nil {
 		t.Fatalf("write task: %v", err)
@@ -212,7 +212,7 @@ func TestWriteTaskDoesNotDeleteProvenanceAfterFlagClear(t *testing.T) {
 	)
 
 	writer := &recordingWriter{}
-	store := NewTaskStorage(taskPage(t, previous), nil, writer, "/vault", "Tasks", "private-personal")
+	store := NewTaskStorage(taskDocument(t, previous), nil, writer, "/vault", "Tasks", "private-personal")
 
 	if err := store.WriteTask(context.Background(), cleared); err != nil {
 		t.Fatalf("write task: %v", err)

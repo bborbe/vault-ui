@@ -6,8 +6,6 @@ package vaultapi
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -19,18 +17,17 @@ type recordingGoalPageReader struct {
 	calls  []string
 }
 
-func (r *recordingGoalPageReader) Page(
-	_ context.Context, _ string, pagePath string,
-) (*Page, error) {
-	name := strings.TrimSuffix(filepath.Base(pagePath), ".md")
-	r.calls = append(r.calls, name)
-	if name != r.accept {
-		return nil, NotFoundError{Message: "goal not found: " + name}
+func (r *recordingGoalPageReader) Document(
+	_ context.Context, _ string, _ DocumentKind, id string,
+) (*EntityDocument, error) {
+	r.calls = append(r.calls, id)
+	if id != r.accept {
+		return nil, NotFoundError{Message: "goal not found: " + id}
 	}
-	return &Page{Name: name, Path: pagePath, Content: "---\npage_type: goal\n---\n"}, nil
+	return &EntityDocument{Frontmatter: map[string]any{"page_type": "goal"}}, nil
 }
 
-var _ PageReader = &recordingGoalPageReader{}
+var _ DocumentReader = &recordingGoalPageReader{}
 
 // TestGoalStorageFindGoalByNameFallsBackToTheSlug pins the call site, not just
 // the helper: the first lookup carries the slug the board sends and fails, the

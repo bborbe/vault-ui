@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/bborbe/vault-cli/pkg/domain"
 )
 
 func TestChangedFieldsSkipsUnchangedAndIdentifiers(t *testing.T) {
@@ -46,10 +48,18 @@ func TestChangedFieldsReportsClearsSeparately(t *testing.T) {
 	}
 }
 
-func TestBodyOfStripsFrontmatter(t *testing.T) {
-	content := "---\nflag: true\n---\n\n# Body\n\ntext\n"
-	if got := bodyOf(content); got != "\n# Body\n\ntext\n" {
-		t.Fatalf("unexpected body %q", got)
+func TestChangedBodyReportsBodyOnlyContent(t *testing.T) {
+	prev := domain.NewTask(
+		map[string]any{"status": "next"},
+		domain.FileMetadata{Name: "A"},
+		domain.Content("# Body\n"),
+	)
+	body, changed := changedBody(prev, "# Body\n\nmore\n")
+	if !changed || body != "# Body\n\nmore\n" {
+		t.Fatalf("want the body alone, got changed=%v body=%q", changed, body)
+	}
+	if _, changed := changedBody(prev, "# Body\n"); changed {
+		t.Fatal("an unchanged body must not be reported as changed")
 	}
 }
 
