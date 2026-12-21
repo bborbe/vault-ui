@@ -9,14 +9,34 @@ This is the durable contract for how a card's Claude session is classified as
 `pkg/session` (`ClassifySessionState`); this document describes that contract so
 it survives the Python backend's removal.
 
-## The four outcomes
+## The five outcomes
 
 | Outcome | Meaning | Signal behind it |
 |---|---|---|
 | `live` | A Claude session for this card is running right now; the wall must not offer Resume. | The attention store lists the session id live, **or** claude-wrapper reports the transcript was written within the five-minute window and the store has not reported the session (it applies only to a session the store has never seen), **or** claude-wrapper reports the session id running. |
 | `quiet` | The session ended and Resume is safe (vault-cli's per-session flock releases on process death). | claude-wrapper reports a transcript that is older than the five-minute window, the store does not list the session, claude-wrapper does not report the session running, **and** the store answered — **or** the store answered, reports the session not live, and carries `location: local` for it (see below). |
 | `indeterminate` | A session id is set but the session cannot be proven dead, so a Resume that cannot be honored must not be offered. | No transcript exists on this host (a manual terminal `/resume` in another cwd, a cloud/container session, or an entity-name session the resolver cannot match) for a session the store has never seen or reported as `pod` — **or** the attention store could not be reached. |
+| `transcript_missing` | The session is proven local and stopped and no transcript exists for it on this host: a resume cannot succeed, so the card states `transcript missing` instead of rendering a disabled Resume. | claude-wrapper's typed resume evidence (see below) reports `local_process: absent`, `origin: local`, `transcript.status: missing`. |
 | none | The card records no `claude_session_id` — a human task or an unmigrated page, nothing to classify. | The recorded session id is empty — regardless of what the attention store holds. |
+
+**Typed resume evidence.** For a session the store has never answered about,
+claude-wrapper's `POST /api/1.0/activity` with `include_resume_evidence: true`
+answers a typed `resume` object per session id: `transcript.status`
+(`found` with `mtime`, `missing`, `ambiguous`, `unknown`), `local_process`
+(`live`, `starting`, `absent`, `unknown`) and `origin` (`local`, `pod`,
+`unknown`). With evidence the classifier reads: a live or starting process as
+`live`; an unknown process, a `pod` or unknown origin, or an ambiguous or
+failed transcript search as `indeterminate`; a missing transcript for a local,
+stopped session as `transcript_missing`; a found transcript as `live` within
+the recency window and `quiet` otherwise. Any value outside that vocabulary
+fails closed to `indeterminate`. Without evidence (an older wrapper, or a
+failed read) the probe-only rules below are unchanged.
+
+**Reasons.** Every non-live outcome names a `session_reason` on the wire
+(`pod`, `location_unknown`, `process_unknown`, `transcript_ambiguous`,
+`transcript_search_failed`, `transcript_not_found`, `transcript_missing`,
+`store_unreachable`, `malformed_id`, `evidence_unrecognised`); the card shows
+it on the disabled Resume's tooltip instead of a generic unknown.
 
 A `completed` or `aborted` row is classified from the in-memory live sets alone:
 its session is over, so it never consults the transcript and reads `live` only

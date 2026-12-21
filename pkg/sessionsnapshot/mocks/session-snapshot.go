@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/bborbe/time"
+	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 )
 
@@ -82,6 +83,15 @@ type Snapshot struct {
 	seenLocalSessionIDsReturnsOnCall map[int]struct {
 		result1 map[string]struct{}
 	}
+	SeenLocationsStub        func(context.Context) map[string]string
+	seenLocationsMutex       sync.RWMutex
+	seenLocationsArgsForCall []SnapshotSeenLocationsArgs
+	seenLocationsReturns     struct {
+		result1 map[string]string
+	}
+	seenLocationsReturnsOnCall map[int]struct {
+		result1 map[string]string
+	}
 	SeenSessionIDsStub        func(context.Context) []string
 	seenSessionIDsMutex       sync.RWMutex
 	seenSessionIDsArgsForCall []SnapshotSeenSessionIDsArgs
@@ -90,6 +100,17 @@ type Snapshot struct {
 	}
 	seenSessionIDsReturnsOnCall map[int]struct {
 		result1 []string
+	}
+	SessionEvidenceStub        func(context.Context, string) (session.Evidence, bool)
+	sessionEvidenceMutex       sync.RWMutex
+	sessionEvidenceArgsForCall []SnapshotSessionEvidenceArgs
+	sessionEvidenceReturns     struct {
+		result1 session.Evidence
+		result2 bool
+	}
+	sessionEvidenceReturnsOnCall map[int]struct {
+		result1 session.Evidence
+		result2 bool
 	}
 	SetRowSessionIDsStub        func(context.Context, string, []string)
 	setRowSessionIDsMutex       sync.RWMutex
@@ -142,9 +163,20 @@ type SnapshotSeenLocalSessionIDsArgs struct {
 	Arg1 context.Context
 }
 
+// SnapshotSeenLocationsArgs holds the arguments of one call to SeenLocations.
+type SnapshotSeenLocationsArgs struct {
+	Arg1 context.Context
+}
+
 // SnapshotSeenSessionIDsArgs holds the arguments of one call to SeenSessionIDs.
 type SnapshotSeenSessionIDsArgs struct {
 	Arg1 context.Context
+}
+
+// SnapshotSessionEvidenceArgs holds the arguments of one call to SessionEvidence.
+type SnapshotSessionEvidenceArgs struct {
+	Arg1 context.Context
+	Arg2 string
 }
 
 // SnapshotSetRowSessionIDsArgs holds the arguments of one call to SetRowSessionIDs.
@@ -671,6 +703,73 @@ func (fake *Snapshot) SeenLocalSessionIDsReturnsOnCall(i int, result1 map[string
 	}{result1}
 }
 
+func (fake *Snapshot) SeenLocations(arg1 context.Context) map[string]string {
+	fake.seenLocationsMutex.Lock()
+	ret, specificReturn := fake.seenLocationsReturnsOnCall[len(fake.seenLocationsArgsForCall)]
+	fake.seenLocationsArgsForCall = append(fake.seenLocationsArgsForCall, SnapshotSeenLocationsArgs{arg1})
+	stub := fake.SeenLocationsStub
+	fakeReturns := fake.seenLocationsReturns
+	fake.recordInvocation("SeenLocations", []interface{}{arg1})
+	fake.seenLocationsMutex.Unlock()
+	if stub != nil {
+		return stub(arg1)
+	}
+	if specificReturn {
+		return ret.result1
+	}
+	return fakeReturns.result1
+}
+
+func (fake *Snapshot) SeenLocationsCallCount() int {
+	fake.seenLocationsMutex.RLock()
+	defer fake.seenLocationsMutex.RUnlock()
+	return len(fake.seenLocationsArgsForCall)
+}
+
+func (fake *Snapshot) SeenLocationsCalls(stub func(context.Context) map[string]string) {
+	fake.seenLocationsMutex.Lock()
+	defer fake.seenLocationsMutex.Unlock()
+	fake.SeenLocationsStub = stub
+}
+
+func (fake *Snapshot) SeenLocationsArgsForCall(i int) context.Context {
+	fake.seenLocationsMutex.RLock()
+	defer fake.seenLocationsMutex.RUnlock()
+	argsForCall := fake.seenLocationsArgsForCall[i]
+	return argsForCall.Arg1
+}
+
+func (fake *Snapshot) SeenLocationsArgs() []SnapshotSeenLocationsArgs {
+	fake.seenLocationsMutex.RLock()
+	defer fake.seenLocationsMutex.RUnlock()
+	args := make([]SnapshotSeenLocationsArgs, len(fake.seenLocationsArgsForCall))
+	copy(args, fake.seenLocationsArgsForCall)
+	return args
+}
+
+func (fake *Snapshot) SeenLocationsReturns(result1 map[string]string) {
+	fake.seenLocationsMutex.Lock()
+	defer fake.seenLocationsMutex.Unlock()
+	fake.SeenLocationsStub = nil
+	fake.seenLocationsReturns = struct {
+		result1 map[string]string
+	}{result1}
+}
+
+func (fake *Snapshot) SeenLocationsReturnsOnCall(i int, result1 map[string]string) {
+	fake.seenLocationsMutex.Lock()
+	defer fake.seenLocationsMutex.Unlock()
+	fake.SeenLocationsStub = nil
+	if fake.seenLocationsReturnsOnCall == nil {
+		fake.seenLocationsReturnsOnCall = make(map[int]struct {
+			result1 map[string]string
+		})
+	}
+	fake.seenLocationsReturnsOnCall[i] = struct {
+		result1 map[string]string
+	}{result1}
+}
+
 func (fake *Snapshot) SeenSessionIDs(arg1 context.Context) []string {
 	fake.seenSessionIDsMutex.Lock()
 	ret, specificReturn := fake.seenSessionIDsReturnsOnCall[len(fake.seenSessionIDsArgsForCall)]
@@ -736,6 +835,76 @@ func (fake *Snapshot) SeenSessionIDsReturnsOnCall(i int, result1 []string) {
 	fake.seenSessionIDsReturnsOnCall[i] = struct {
 		result1 []string
 	}{result1}
+}
+
+func (fake *Snapshot) SessionEvidence(arg1 context.Context, arg2 string) (session.Evidence, bool) {
+	fake.sessionEvidenceMutex.Lock()
+	ret, specificReturn := fake.sessionEvidenceReturnsOnCall[len(fake.sessionEvidenceArgsForCall)]
+	fake.sessionEvidenceArgsForCall = append(fake.sessionEvidenceArgsForCall, SnapshotSessionEvidenceArgs{arg1, arg2})
+	stub := fake.SessionEvidenceStub
+	fakeReturns := fake.sessionEvidenceReturns
+	fake.recordInvocation("SessionEvidence", []interface{}{arg1, arg2})
+	fake.sessionEvidenceMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *Snapshot) SessionEvidenceCallCount() int {
+	fake.sessionEvidenceMutex.RLock()
+	defer fake.sessionEvidenceMutex.RUnlock()
+	return len(fake.sessionEvidenceArgsForCall)
+}
+
+func (fake *Snapshot) SessionEvidenceCalls(stub func(context.Context, string) (session.Evidence, bool)) {
+	fake.sessionEvidenceMutex.Lock()
+	defer fake.sessionEvidenceMutex.Unlock()
+	fake.SessionEvidenceStub = stub
+}
+
+func (fake *Snapshot) SessionEvidenceArgsForCall(i int) (context.Context, string) {
+	fake.sessionEvidenceMutex.RLock()
+	defer fake.sessionEvidenceMutex.RUnlock()
+	argsForCall := fake.sessionEvidenceArgsForCall[i]
+	return argsForCall.Arg1, argsForCall.Arg2
+}
+
+func (fake *Snapshot) SessionEvidenceArgs() []SnapshotSessionEvidenceArgs {
+	fake.sessionEvidenceMutex.RLock()
+	defer fake.sessionEvidenceMutex.RUnlock()
+	args := make([]SnapshotSessionEvidenceArgs, len(fake.sessionEvidenceArgsForCall))
+	copy(args, fake.sessionEvidenceArgsForCall)
+	return args
+}
+
+func (fake *Snapshot) SessionEvidenceReturns(result1 session.Evidence, result2 bool) {
+	fake.sessionEvidenceMutex.Lock()
+	defer fake.sessionEvidenceMutex.Unlock()
+	fake.SessionEvidenceStub = nil
+	fake.sessionEvidenceReturns = struct {
+		result1 session.Evidence
+		result2 bool
+	}{result1, result2}
+}
+
+func (fake *Snapshot) SessionEvidenceReturnsOnCall(i int, result1 session.Evidence, result2 bool) {
+	fake.sessionEvidenceMutex.Lock()
+	defer fake.sessionEvidenceMutex.Unlock()
+	fake.SessionEvidenceStub = nil
+	if fake.sessionEvidenceReturnsOnCall == nil {
+		fake.sessionEvidenceReturnsOnCall = make(map[int]struct {
+			result1 session.Evidence
+			result2 bool
+		})
+	}
+	fake.sessionEvidenceReturnsOnCall[i] = struct {
+		result1 session.Evidence
+		result2 bool
+	}{result1, result2}
 }
 
 func (fake *Snapshot) SetRowSessionIDs(arg1 context.Context, arg2 string, arg3 []string) {

@@ -316,6 +316,7 @@ function SessionControl({
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
   const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
   const sessionState = (card as { session_state?: string }).session_state;
+  const sessionReason = (card as { session_reason?: string }).session_reason;
   const location = (card as { location?: string }).location;
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
   const flag = Boolean((card as { flag?: boolean }).flag);
@@ -380,17 +381,34 @@ function SessionControl({
     );
   }
 
+  if (sessionID && sessionState === "transcript_missing") {
+    // The wrapper proved the recorded session local and stopped with no
+    // transcript: a resume cannot succeed, so the card states that instead of
+    // rendering a disabled Resume.
+    return (
+      <span
+        className="transcript-missing"
+        title="No transcript exists for the recorded session — a resume cannot succeed"
+      >
+        transcript missing
+      </span>
+    );
+  }
+
   if (sessionID) {
     // Resume is offered only on an explicit `quiet` classification. A missing,
     // unrecognised or `indeterminate` state cannot prove the session dead, so
     // the control fails closed rather than enabling a second resume.
     const resumable = sessionState === "quiet";
+    const disabledTitle = sessionReason
+      ? `Not resumable: ${sessionReason} — resume disabled`
+      : "Session state unknown — may be open elsewhere; resume disabled";
     return (
       <button
         type="button"
         className={`resume-btn${resumable ? "" : " indeterminate"}`}
         disabled={!resumable}
-        title={resumable ? undefined : "Session state unknown — may be open elsewhere; resume disabled"}
+        title={resumable ? undefined : disabledTitle}
         onClick={() => actions.onRun(kind, card)}
       >
         ▶ Resume

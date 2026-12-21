@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -24,6 +25,7 @@ type stubSignals struct{}
 func (stubSignals) RegistrySessionIDs(_ context.Context) []string             { return nil }
 func (stubSignals) SeenSessionIDs(_ context.Context) []string                 { return nil }
 func (stubSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} { return nil }
+func (stubSignals) SeenLocations(_ context.Context) map[string]string         { return nil }
 func (stubSignals) RegistryLocation(_ context.Context, _ string) string {
 	return ""
 }
@@ -36,6 +38,9 @@ type stubProbe struct{}
 
 func (stubProbe) TranscriptMtime(_ context.Context, _ string) *libtime.DateTime {
 	return nil
+}
+func (stubProbe) SessionEvidence(_ context.Context, _ string) (session.Evidence, bool) {
+	return session.Evidence{}, false
 }
 func (stubProbe) Generation() uint64 { return 0 }
 
@@ -53,6 +58,10 @@ func (p *countingProbe) TranscriptMtime(_ context.Context, _ string) *libtime.Da
 	defer p.mu.Unlock()
 	p.calls++
 	return p.mtime
+}
+
+func (p *countingProbe) SessionEvidence(_ context.Context, _ string) (session.Evidence, bool) {
+	return session.Evidence{}, false
 }
 
 func (p *countingProbe) Generation() uint64 { return 0 }
@@ -79,6 +88,13 @@ func (s testSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} 
 		local[id] = struct{}{}
 	}
 	return local
+}
+func (s testSignals) SeenLocations(_ context.Context) map[string]string {
+	locations := make(map[string]string, len(s.seenLocal))
+	for _, id := range s.seenLocal {
+		locations[id] = "local"
+	}
+	return locations
 }
 func (s testSignals) RegistryLocation(_ context.Context, _ string) string { return "" }
 func (s testSignals) LiveIDsKnown() bool                                  { return true }

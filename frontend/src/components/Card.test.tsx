@@ -177,11 +177,37 @@ describe("Card session control", () => {
 
   it("disables Resume on a state it does not recognise", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "transcript_missing" }),
+      makeCard({ claude_session_id: sessionID, session_state: "something_new" }),
     );
     const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
     expect(button).not.toBeNull();
     expect(button?.disabled).toBe(true);
     expect(button?.className).toContain("indeterminate");
+  });
+
+  it("renders the missing-transcript state instead of a disabled Resume on transcript_missing", () => {
+    const { container } = renderCard(
+      makeCard({
+        claude_session_id: sessionID,
+        session_state: "transcript_missing",
+        session_reason: "transcript_missing",
+      }),
+    );
+    expect(container.querySelector(".transcript-missing")?.textContent).toContain("transcript missing");
+    expect(container.querySelector(".resume-btn")).toBeNull();
+  });
+
+  it("shows the specific reason on a disabled Resume", () => {
+    const { container } = renderCard(
+      makeCard({
+        claude_session_id: sessionID,
+        session_state: "indeterminate",
+        session_reason: "pod",
+      }),
+    );
+    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    expect(button).not.toBeNull();
+    expect(button?.disabled).toBe(true);
+    expect(button?.title).toContain("pod");
   });
 });

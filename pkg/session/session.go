@@ -22,6 +22,10 @@ const (
 	// SessionStateIndeterminate means a session id is set but no transcript can
 	// be found, so the session cannot be proven dead.
 	SessionStateIndeterminate SessionState = "indeterminate"
+	// SessionStateTranscriptMissing means the session is proven local and not
+	// running and the wrapper's complete transcript search found no transcript:
+	// a local resume cannot succeed, so the card offers a fresh start instead.
+	SessionStateTranscriptMissing SessionState = "transcript_missing"
 )
 
 // DefaultLiveWindow is the transcript-recency window from the Python LIVE_WINDOW

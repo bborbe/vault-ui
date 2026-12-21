@@ -149,6 +149,23 @@ type Liveness struct {
 	Name      string `json:"name,omitempty"`
 }
 
+// ResumeEvidence is claude-wrapper's typed per-session resume evidence, as
+// POST /api/1.0/activity answers it when the request opts in with
+// include_resume_evidence.
+type ResumeEvidence struct {
+	Transcript   TranscriptEvidence `json:"transcript"`
+	LocalProcess string             `json:"local_process"`
+	Origin       string             `json:"origin"`
+}
+
+// TranscriptEvidence is the transcript half of ResumeEvidence: whether an
+// exact-filename <id>.jsonl exists on the wrapper's host, and when it was last
+// written. Status is found | missing | ambiguous | unknown.
+type TranscriptEvidence struct {
+	Status string  `json:"status"`
+	Mtime  *string `json:"mtime,omitempty"`
+}
+
 // NotFoundError reports a 404 from the wrapper. Code is a symbolic reason —
 // ReasonNoPane or ReasonNotFound — so a caller can tell "this session has no
 // pane" apart from "this session is unknown".
@@ -186,6 +203,11 @@ type Client interface {
 	// wrapper answered with a null last_activity, or did not answer at all, is
 	// absent from the map — an absence is "no activity", never an error.
 	ActivityBatch(ctx context.Context, sessionIDs []string) (map[string]string, error)
+	// ActivityEvidence posts POST /api/1.0/activity with include_resume_evidence
+	// and returns the typed resume evidence per session id. An id the wrapper
+	// answered without a resume object — an older wrapper, or a row it skipped —
+	// is absent from the map: an absence is "no evidence", never an error.
+	ActivityEvidence(ctx context.Context, sessionIDs []string) (map[string]ResumeEvidence, error)
 	// Pane reads GET /api/1.0/sessions/{id}/pane. A session with no pane yields
 	// a *NotFoundError whose Code is ReasonNoPane.
 	Pane(ctx context.Context, sessionID string) (Pane, error)
@@ -297,6 +319,51 @@ func (c *httpClient) ActivityBatch(
 			continue
 		}
 		answer[row.SessionID] = *row.LastActivity
+	}
+	return answer, nil
+}
+
+// activityEvidenceRequest is the body of an evidence-opted POST /api/1.0/activity.
+type activityEvidenceRequest struct {
+	Sessions              []string `json:"sessions"`
+	IncludeResumeEvidence bool     `json:"include_resume_evidence"`
+}
+
+// activityEvidenceResponse is the evidence-opted response body.
+type activityEvidenceResponse struct {
+	Activities []struct {
+		SessionID string          `json:"session_id"`
+		Resume    *ResumeEvidence `json:"resume"`
+	} `json:"activities"`
+}
+
+// ActivityEvidence performs one POST of many sessions' activity with the
+// resume-evidence opt-in and returns the evidence per session id.
+//
+// An empty id list is answered without a request: there is nothing to ask, and
+// the wrapper refuses a request naming no session.
+func (c *httpClient) ActivityEvidence(
+	ctx context.Context,
+	sessionIDs []string,
+) (map[string]ResumeEvidence, error) {
+	answer := make(map[string]ResumeEvidence, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return answer, nil
+	}
+	var body activityEvidenceResponse
+	if err := c.post(
+		ctx,
+		activityBatchPath,
+		activityEvidenceRequest{Sessions: sessionIDs, IncludeResumeEvidence: true},
+		&body,
+	); err != nil {
+		return nil, err
+	}
+	for _, row := range body.Activities {
+		if row.Resume == nil {
+			continue
+		}
+		answer[row.SessionID] = *row.Resume
 	}
 	return answer, nil
 }
