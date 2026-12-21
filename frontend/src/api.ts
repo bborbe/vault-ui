@@ -243,7 +243,8 @@ export function updateRunning(
 
 // ReconcileResponse is claude-wrapper's answer to the session-toggle nudge,
 // proxied by the vault-ui reconcile routes. result is `opened`, `closed`,
-// `noop` or `refused:<token>`.
+// `noop` or `refused:<token>`. forced is true when the request carried the
+// one-shot now flag and the wrapper closed the session with no guards.
 export interface ReconcileResponse {
   vault: string;
   kind: string;
@@ -254,10 +255,19 @@ export interface ReconcileResponse {
   action: string;
   result: string;
   detail?: string;
+  forced?: boolean;
 }
 
-export function reconcileSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
-  return sendJSON<ReconcileResponse>("POST", sessionURL(kind, id, "reconcile", vault));
+// reconcileSession nudges claude-wrapper to reconcile one row. opts.now sends
+// the one-shot force flag: the wrapper force-closes the row's session mid-turn.
+export function reconcileSession(
+  kind: "tasks" | "goals" | "topics",
+  id: string,
+  vault: string,
+  opts?: { now?: boolean },
+) {
+  const body = opts?.now ? { now: true } : undefined;
+  return sendJSON<ReconcileResponse>("POST", sessionURL(kind, id, "reconcile", vault), body);
 }
 
 export function updateStatus(
@@ -300,12 +310,6 @@ export interface StopResponse {
 
 export function stopSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<StopResponse>("POST", sessionURL(kind, id, "stop", vault));
-}
-
-// forceStopSession is the operator's second press on Force Close: the wrapper's
-// stop with force=true, which closes the session with no guards.
-export function forceStopSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
-  return sendJSON<StopResponse>("POST", sessionURL(kind, id, "force-stop", vault));
 }
 
 export function clearSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {

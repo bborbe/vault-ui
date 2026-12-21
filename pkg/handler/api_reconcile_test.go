@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing/fstest"
 
 	"github.com/gorilla/mux"
@@ -39,6 +40,13 @@ var _ = Describe("reconcile routes", func() {
 	post := func(router http.Handler, target string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, target, nil))
+		return recorder
+	}
+	postBody := func(router http.Handler, target, body string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, request)
 		return recorder
 	}
 
@@ -78,6 +86,26 @@ var _ = Describe("reconcile routes", func() {
 		var got reconcile.Response
 		Expect(json.Unmarshal(recorder.Body.Bytes(), &got)).To(Succeed())
 		Expect(got.Result).To(Equal("refused:busy-target"))
+	})
+
+	It("forwards the one-shot now flag from the JSON body", func() {
+		recorder := postBody(newRouter(wrapper.URL), "/api/tasks/T/reconcile?vault=v", `{"now":true}`)
+		Expect(recorder.Code).To(Equal(http.StatusOK))
+		Expect(received).To(Equal(map[string]any{
+			"vault": "v", "kind": "task", "name": "T", "now": true,
+		}))
+	})
+
+	It("omits now when the body carries none", func() {
+		recorder := postBody(newRouter(wrapper.URL), "/api/tasks/T/reconcile?vault=v", `{}`)
+		Expect(recorder.Code).To(Equal(http.StatusOK))
+		Expect(received).NotTo(HaveKey("now"))
+	})
+
+	It("rejects a malformed JSON body with 422 and calls no wrapper", func() {
+		recorder := postBody(newRouter(wrapper.URL), "/api/tasks/T/reconcile?vault=v", `nope`)
+		Expect(recorder.Code).To(Equal(http.StatusUnprocessableEntity))
+		Expect(received).To(BeNil())
 	})
 
 	It("answers 502 when the wrapper is unreachable", func() {

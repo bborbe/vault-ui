@@ -114,7 +114,9 @@ carries them for every open card (`sessionItems` in `Menu.tsx`):
 - **Start Session** — no session at all. Neither shows while a start is in flight.
 - **Stop Session** — live session, or a page that wants a run.
 - **Force Close Session…** — live session; destructive style, confirmed first.
-  Writes `running: false`, then calls `force-stop` even if that write failed.
+  Writes `running: false`, then nudges the reconcile with the one-shot
+  `{"now": true}` flag even if that write failed; the fleet force-closes the
+  session mid-turn and vault-ui calls no `force-stop` route.
 
 A session in any other state offers no Resume; **Clear Session** is the way out.
 

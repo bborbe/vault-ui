@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import Board from "./components/Board";
-import { refusalLabel, refusalToken } from "./components/StopControl";
 import Menu, { type MenuAction, type MenuState } from "./components/Menu";
 import {
   ApproveModal,
@@ -638,8 +637,10 @@ export default function App() {
 
   // forceClose kills the session without the fleet's guards, after a confirm.
   // `running: false` is written first, because a page still asking for a run has
-  // its session reopened by the next tick. A failed write must not keep a
-  // runaway session alive, so the kill is sent either way and the toast says so.
+  // its session reopened by the next tick, and then the reconcile nudge carries
+  // the one-shot `now` flag: the fleet force-closes the session mid-turn and
+  // vault-ui decides nothing about sessions. A failed write must not keep a
+  // runaway session alive, so the nudge is sent either way and the toast says so.
   const forceClose = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const confirmed = await ask<boolean>({ type: "force_close", title: cardTitle(card) });
@@ -653,10 +654,12 @@ export default function App() {
         writeError = api.errorText(err);
       }
       try {
-        const result = await api.forceStopSession(route, writeID(card), vaultOf(card));
-        const token = refusalToken(result.result);
-        if (token !== null) {
-          addToast(`Not closed: ${result.detail || refusalLabel(token)}`, true);
+        const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card), { now: true });
+        if (reconciled.result.startsWith("refused:")) {
+          addToast(
+            `Not closed: ${reconciled.detail || reconciled.result.slice("refused:".length)}`,
+            true,
+          );
         } else if (writeError !== "") {
           addToast(`Session closed, but the page still asks for a run and may reopen it: ${writeError}`, true);
         } else {

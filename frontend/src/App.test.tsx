@@ -125,12 +125,13 @@ describe("App", () => {
       expect(calls).toEqual([]);
     });
 
-    it("clears running, then force-stops, once confirmed", async () => {
+    it("clears running, then nudges the reconcile with now, once confirmed", async () => {
       await openForceClose();
       fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
       await waitFor(() => expect(calls).toHaveLength(2));
       expect(calls[0]).toMatch(/^PATCH .*\/running .*false/);
-      expect(calls[1]).toMatch(/^POST .*\/force-stop/);
+      expect(calls[1]).toMatch(/^POST .*\/reconcile \{"now":true\}$/);
+      expect(calls.some((call) => call.includes("/force-stop"))).toBe(false);
     });
 
     it.each([
@@ -148,11 +149,11 @@ describe("App", () => {
       expect(calls[0]).toMatch(route);
     });
 
-    it("still force-stops when the page write fails, and says the page may reopen it", async () => {
+    it("still sends the force nudge when the page write fails, and says the page may reopen it", async () => {
       failRunning = true;
       await openForceClose();
       fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
-      await waitFor(() => expect(calls.at(-1)).toMatch(/^POST .*\/force-stop/));
+      await waitFor(() => expect(calls.at(-1)).toMatch(/^POST .*\/reconcile \{"now":true\}$/));
       expect(await screen.findByText(/may reopen it/)).toBeInTheDocument();
     });
 

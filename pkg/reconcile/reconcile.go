@@ -56,12 +56,16 @@ type Response struct {
 	Action     string `json:"action"`
 	Result     string `json:"result"`
 	Detail     string `json:"detail"`
+	Forced     bool   `json:"forced,omitempty"`
 }
 
 type request struct {
 	Vault string `json:"vault"`
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
+	// Now is the one-shot force flag: when true the wrapper force-closes the
+	// row's session mid-turn, skipping the idle/busy and gate guards.
+	Now bool `json:"now,omitempty"`
 }
 
 // UnavailableError reports a wrapper that could not be reached or answered
@@ -76,9 +80,10 @@ func (e *UnavailableError) Error() string { return e.Reason }
 // Unwrap returns the underlying cause, if any.
 func (e *UnavailableError) Unwrap() error { return e.Cause }
 
-// Client reconciles one row through the wrapper.
+// Client reconciles one row through the wrapper. now is the one-shot force
+// flag: when true the wrapper force-closes the row's session mid-turn.
 type Client interface {
-	Reconcile(ctx context.Context, vault, kind, name string) (*Response, error)
+	Reconcile(ctx context.Context, vault, kind, name string, now bool) (*Response, error)
 }
 
 // NewClient creates a Client for baseURL. A blank baseURL falls back to
@@ -101,9 +106,9 @@ type httpClient struct {
 // Reconcile performs one POST of the reconcile endpoint. Any failure to reach
 // the wrapper or to read a 200 reconcile response is an *UnavailableError.
 func (c *httpClient) Reconcile(
-	ctx context.Context, vault, kind, name string,
+	ctx context.Context, vault, kind, name string, now bool,
 ) (*Response, error) {
-	payload, err := json.Marshal(request{Vault: vault, Kind: kind, Name: name})
+	payload, err := json.Marshal(request{Vault: vault, Kind: kind, Name: name, Now: now})
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "marshal reconcile request")
 	}
