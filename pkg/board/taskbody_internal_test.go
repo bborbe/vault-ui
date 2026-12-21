@@ -889,6 +889,7 @@ var _ = Describe("task-list body cache content gate", func() {
 		Entry("blocked", func(row *taskSnapshotRow) { row.blocked = false }),
 		Entry("blockers", func(row *taskSnapshotRow) { row.blockers = []string{"Gamma"} }),
 		Entry("session_state", func(row *taskSnapshotRow) { row.sessionState = strPtr("quiet") }),
+		Entry("session_reason", func(row *taskSnapshotRow) { row.sessionReason = strPtr("pod") }),
 		Entry("activity_date", func(row *taskSnapshotRow) {
 			activity := libtime.DateTime(bodyBaseTime.Add(time.Hour))
 			row.activityDate = &activity

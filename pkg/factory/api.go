@@ -347,8 +347,12 @@ func CreateSessionSnapshot(
 		LiveIDs: session.NewWrapperLiveIDs(client),
 		Probe:   activity.LazyGetter(batchProbe),
 		Batch:   batchProbe,
-		Clock:   libtime.NewCurrentDateTime(),
-		Waiter:  libtime.NewWaiterDuration(),
+		// The typed resume evidence rides the same batched route with the
+		// include_resume_evidence opt-in; a wrapper that answers without it
+		// yields no evidence and the classifier keeps its probe-only rules.
+		EvidenceBatch: activity.NewWrapperEvidenceProbe(client),
+		Clock:         libtime.NewCurrentDateTime(),
+		Waiter:        libtime.NewWaiterDuration(),
 	})
 }
 

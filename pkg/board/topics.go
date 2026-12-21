@@ -14,6 +14,8 @@ import (
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
+	"github.com/google/uuid"
+
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/session"
@@ -49,6 +51,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 	registryIDs := b.signals.RegistrySessionIDs(ctx)
 	seenIDs := b.signals.SeenSessionIDs(ctx)
 	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
+	seenLocations := b.signals.SeenLocations(ctx)
 	liveIDsUnknown := !b.signals.LiveIDsKnown()
 	resumeIDs := b.signals.ResumeSessionIDs(ctx)
 
@@ -69,8 +72,9 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		// rows can share a session, so the memo keeps the vault to one lookup per
 		// distinct session instead of one per row per field.
 		transcripts := &transcriptMemo{
-			probe:  b.transcriptProbe(),
-			values: map[string]*libtime.DateTime{},
+			probe:    b.transcriptProbe(),
+			evidence: b.evidenceProbe(),
+			values:   map[string]*libtime.DateTime{},
 		}
 
 		params := session.ClassifyParams{
@@ -80,6 +84,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			RegistrySessionIDs:  registryIDs,
 			SeenSessionIDs:      seenIDs,
 			SeenLocalSessionIDs: seenLocalIDs,
+			SeenLocations:       seenLocations,
 			LiveIDsUnknown:      liveIDsUnknown,
 		}
 
@@ -118,7 +123,13 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				probe = noTranscriptProbe
 			}
 			params.TranscriptMtime = probe
-			state := classifySessionID(ctx, item.ClaudeSessionID, params)
+			params.Evidence = nil
+			if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
+				if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
+					params.Evidence = &ev
+				}
+			}
+			state, reason := classifySessionID(ctx, item.ClaudeSessionID, params)
 			var location *string
 			if state == session.SessionStateLive {
 				location = liveLocationPtr(state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID))
@@ -129,6 +140,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Status:               item.Status,
 				Phase:                strPtr(item.Phase),
 				SessionState:         sessionStatePtr(state),
+				SessionReason:        sessionReasonPtr(reason),
 				Location:             location,
 				ClaudeSessionID:      strPtr(item.ClaudeSessionID),
 				ClaudeSessionStarted: pageFieldsByTopic[item.Name].started,
@@ -147,6 +159,8 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				)),
 				Jira:       pageFieldsByTopic[item.Name].jira,
 				Mode:       pageFieldsByTopic[item.Name].mode,
+				Running:    pageFieldsByTopic[item.Name].running,
+				RunningSet: pageFieldsByTopic[item.Name].runningSet,
 				Blockers:   blockers,
 				Blocked:    len(blockers) > 0,
 				Upcoming:   upcoming,
@@ -229,9 +243,11 @@ func topicSessionID(response api.TopicResponse) string {
 // Named pageKeyFields, not pageFields: tasks.go declares a local `pageFields`
 // variable, and a package-scope type of that name would shadow it.
 type pageKeyFields struct {
-	jira    *string
-	mode    *string
-	started *string
+	jira       *string
+	mode       *string
+	started    *string
+	running    bool
+	runningSet bool
 }
 
 // topicPageFieldsByTopic returns each topic's `jira:` and `mode:` values from the
@@ -246,8 +262,10 @@ func (b *board) topicPageFieldsByTopic(vault Vault) map[string]pageKeyFields {
 	}
 	for _, t := range b.source.Topics(vault.VaultName) {
 		byName[t.Title] = pageKeyFields{
-			mode: stringPtrOrNil(t.Mode),
-			jira: t.Jira,
+			mode:       stringPtrOrNil(t.Mode),
+			jira:       t.Jira,
+			running:    t.Running,
+			runningSet: t.RunningSet,
 		}
 	}
 	return byName

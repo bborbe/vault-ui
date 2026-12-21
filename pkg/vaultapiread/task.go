@@ -18,17 +18,18 @@ import (
 // no HTTP; it omits aborted rows and completions older than its lookback, which
 // the page fallback covers.
 type taskShow struct {
-	reader      PageReader
+	reader      DocumentReader
 	source      *vaultapi.Source
 	vaultName   string
 	tasksFolder string
 }
 
 // NewTaskShow returns the single-task read served from the source cache with a
-// by-name page fallback. vaultName is the vault's identity at vault-api (not the
-// board's config key); tasksFolder is the vault's tasks directory (e.g. "Tasks").
+// by-name document fallback. vaultName is the vault's identity at vault-api
+// (not the board's config key); tasksFolder is the vault's tasks directory
+// (e.g. "Tasks").
 func NewTaskShow(
-	reader PageReader,
+	reader DocumentReader,
 	source *vaultapi.Source,
 	vaultName, tasksFolder string,
 ) ops.ShowOperation {
@@ -65,20 +66,24 @@ func (s *taskShow) Execute(
 	if s.reader == nil {
 		return ops.TaskDetail{}, errors.Errorf(ctx, "no vault-api page reader configured")
 	}
-	page, err := s.reader.Page(ctx, s.vaultName, s.tasksFolder+"/"+taskName+".md")
+	doc, err := s.reader.Document(ctx, s.vaultName, vaultapi.DocumentKindTask, taskName)
 	if err != nil {
 		return ops.TaskDetail{}, mapReadError(ctx, err)
 	}
-	fields := parseFrontmatter(page.Content)
+	fields := stringFields(doc.Frontmatter)
+	name := doc.Title
+	if name == "" {
+		name = taskName
+	}
 	return ops.TaskDetail{
-		Name:            page.Name,
+		Name:            name,
 		Status:          normalizeStatus(fields["status"]),
 		Phase:           fields["phase"],
 		Assignee:        fields["assignee"],
 		ClaudeSessionID: fields["claude_session_id"],
-		Vault:           page.Vault,
-		Content:         page.Content,
-		FilePath:        page.Path,
+		Vault:           s.vaultName,
+		Content:         doc.Body,
+		FilePath:        s.tasksFolder + "/" + name + ".md",
 	}, nil
 }
 

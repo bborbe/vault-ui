@@ -39,6 +39,12 @@ func (c *listClient) Page(_ context.Context, _, _ string) (*vaultapi.Page, error
 	return nil, vaultapi.NotFoundError{Message: "not found"}
 }
 
+func (c *listClient) Document(
+	_ context.Context, _ string, _ vaultapi.DocumentKind, _ string,
+) (*vaultapi.EntityDocument, error) {
+	return nil, vaultapi.NotFoundError{Message: "not found"}
+}
+
 var _ cleanupLister = &listClient{}
 
 var _ = Describe("cleanup ops through vault-api", func() {

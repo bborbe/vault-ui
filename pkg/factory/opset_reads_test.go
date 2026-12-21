@@ -37,6 +37,16 @@ func (s *sentinelReader) Page(_ context.Context, _, pagePath string) (*vaultapi.
 	}, nil
 }
 
+func (s *sentinelReader) Document(
+	_ context.Context, _ string, _ vaultapi.DocumentKind, id string,
+) (*vaultapi.EntityDocument, error) {
+	return &vaultapi.EntityDocument{
+		Title:       "Sentinel " + id,
+		Frontmatter: map[string]any{"status": "in_progress"},
+		Body:        "# Sentinel\n",
+	}, nil
+}
+
 // TestOpSetReadsUseClient proves the three single-row reads answer from the
 // vault-api reader rather than from a vault file: a decoy task exists on disk,
 // and every read must return the sentinel's name instead.

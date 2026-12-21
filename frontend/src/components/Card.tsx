@@ -316,6 +316,7 @@ function SessionControl({
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
   const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
   const sessionState = (card as { session_state?: string }).session_state;
+  const sessionReason = (card as { session_reason?: string }).session_reason;
   const location = (card as { location?: string }).location;
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
   const flag = Boolean((card as { flag?: boolean }).flag);
@@ -328,27 +329,71 @@ function SessionControl({
     );
   }
 
+  // Display-only summary of what the page wants (`running`) and what the
+  // session is actually doing (`session_state`), plus a pending marker when
+  // the two disagree. Rendered before the existing control on every
+  // non-terminal branch.
+  const running = (card as { running?: boolean }).running === true;
+  const runningSet = (card as { running_set?: boolean }).running_set === true;
+  const wantedState = !runningSet
+    ? { key: "unset", label: "not set", title: "The page carries no running key" }
+    : running
+      ? { key: "running", label: "running", title: "The page says this row should run" }
+      : { key: "stopped", label: "stopped", title: "The page says this row should stop" };
+  const rawSessionState = (card as { session_state?: string }).session_state;
+  const sessionStateKey =
+    rawSessionState === undefined || rawSessionState === null || rawSessionState === ""
+      ? "none"
+      : rawSessionState;
+  const sessionStateLabel =
+    sessionStateKey === "transcript_missing" ? "transcript missing" : sessionStateKey;
+  const pendingTitle =
+    runningSet && running && rawSessionState !== "live"
+      ? "The page says this row should run, but no session is live"
+      : runningSet && !running && rawSessionState === "live"
+        ? "The page says this row should stop, but a session is live"
+        : null;
+  const stateSummary = (
+    <>
+      <span className="wanted-state" data-wanted={wantedState.key} title={wantedState.title}>
+        {wantedState.label}
+      </span>
+      <span className="session-state" data-session-state={sessionStateKey}>
+        {sessionStateLabel}
+      </span>
+      {pendingTitle && (
+        <span className="pending-marker" title={pendingTitle}>
+          ⏳ pending
+        </span>
+      )}
+    </>
+  );
+
   // Marker means "launch turn in flight": Starting wins even once the id lands,
   // so a reload mid-launch stays "Starting…" instead of offering a take-over on
   // a booting session.
   if (startedMarker || starting.has(id)) {
     const elapsed = startingElapsed(startedMarker, now);
     return (
-      <span
-        className="starting-badge"
-        role="button"
-        tabIndex={0}
-        title={`Launch turn in flight${elapsed ? ` (${elapsed.trim()})` : ""} — click to take over and resume (ends the running launch turn; in-flight work is lost).`}
-        onClick={() => actions.onTakeOver(kind, card)}
-      >
-        ⏳ Starting...{elapsed}
-      </span>
+      <>
+        {stateSummary}
+        <span
+          className="starting-badge"
+          role="button"
+          tabIndex={0}
+          title={`Launch turn in flight${elapsed ? ` (${elapsed.trim()})` : ""} — click to take over and resume (ends the running launch turn; in-flight work is lost).`}
+          onClick={() => actions.onTakeOver(kind, card)}
+        >
+          ⏳ Starting...{elapsed}
+        </span>
+      </>
     );
   }
 
   if (sessionState === "live") {
     return (
       <>
+        {stateSummary}
         <span
           className="live-badge"
           role="button"
@@ -380,28 +425,54 @@ function SessionControl({
     );
   }
 
+  if (sessionID && sessionState === "transcript_missing") {
+    // The wrapper proved the recorded session local and stopped with no
+    // transcript: a resume cannot succeed, so the card states that instead of
+    // rendering a disabled Resume.
+    return (
+      <>
+        {stateSummary}
+        <span
+          className="transcript-missing"
+          title="No transcript exists for the recorded session — a resume cannot succeed"
+        >
+          transcript missing
+        </span>
+      </>
+    );
+  }
+
   if (sessionID) {
     // Resume is offered only on an explicit `quiet` classification. A missing,
     // unrecognised or `indeterminate` state cannot prove the session dead, so
     // the control fails closed rather than enabling a second resume.
     const resumable = sessionState === "quiet";
+    const disabledTitle = sessionReason
+      ? `Not resumable: ${sessionReason} — resume disabled`
+      : "Session state unknown — may be open elsewhere; resume disabled";
     return (
-      <button
-        type="button"
-        className={`resume-btn${resumable ? "" : " indeterminate"}`}
-        disabled={!resumable}
-        title={resumable ? undefined : "Session state unknown — may be open elsewhere; resume disabled"}
-        onClick={() => actions.onRun(kind, card)}
-      >
-        ▶ Resume
-      </button>
+      <>
+        {stateSummary}
+        <button
+          type="button"
+          className={`resume-btn${resumable ? "" : " indeterminate"}`}
+          disabled={!resumable}
+          title={resumable ? undefined : disabledTitle}
+          onClick={() => actions.onRun(kind, card)}
+        >
+          ▶ Resume
+        </button>
+      </>
     );
   }
 
   return (
-    <button type="button" className="start-btn" onClick={() => actions.onRun(kind, card)}>
-      ▶ Start
-    </button>
+    <>
+      {stateSummary}
+      <button type="button" className="start-btn" onClick={() => actions.onRun(kind, card)}>
+        ▶ Start
+      </button>
+    </>
   );
 }
 

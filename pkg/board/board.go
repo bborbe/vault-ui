@@ -24,6 +24,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
+	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
@@ -82,6 +83,10 @@ type SessionSignals interface {
 	// live set is provably dead and resumable here, so the classifier reads it
 	// quiet; a `pod` row is deliberately absent and keeps indeterminate.
 	SeenLocalSessionIDs(ctx context.Context) map[string]struct{}
+	// SeenLocations returns every store-seen id mapped to the location its row
+	// carried ("local", "pod", or empty when absent). It refines the reason a
+	// store-seen non-local row reports. Never nil.
+	SeenLocations(ctx context.Context) map[string]string
 	// RegistryLocation returns the location the live set carries for sessionID,
 	// or "" when the session is not in it or its location is empty.
 	RegistryLocation(ctx context.Context, sessionID string) string
@@ -98,6 +103,10 @@ type SessionSignals interface {
 // that a new session snapshot is available.
 type SessionProbe interface {
 	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
+	// SessionEvidence returns the wrapper's typed resume evidence for the
+	// session when the wrapper answered for it. The bool is false when no
+	// evidence is available; the classifier then keeps its probe-only rules.
+	SessionEvidence(ctx context.Context, sessionID string) (session.Evidence, bool)
 	Generation() uint64
 }
 
@@ -268,6 +277,18 @@ func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
 		}
 	}
 	return b.sessions.TranscriptMtime
+}
+
+// evidenceProbe returns the resume-evidence probe the board classifies with. A
+// nil Sessions dependency answers "no evidence", so a board built without a
+// snapshot still works and the classifier keeps its probe-only rules.
+func (b *board) evidenceProbe() func(context.Context, string) (session.Evidence, bool) {
+	if b.sessions == nil {
+		return func(context.Context, string) (session.Evidence, bool) {
+			return session.Evidence{}, false
+		}
+	}
+	return b.sessions.SessionEvidence
 }
 
 // registerRowSessionIDs hands the deduplicated, non-finished row session ids

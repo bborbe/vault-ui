@@ -31,11 +31,12 @@ import (
 )
 
 // baseFixtureTaskCount is how many task pages seedFixture writes outside the
-// deferred set: the sessionless task, the second hold fixture task, the
-// refusal fixture task, the held task, the aborted task, the card-page task,
-// the link-target task, the two role fixtures the badge and chip specs read,
-// and the six flagged-state fixtures the marker specs read.
-const baseFixtureTaskCount = 15
+// deferred set: the sessionless task, the two running-wanted fixtures, the
+// second hold fixture task, the refusal fixture task, the held task, the
+// aborted task, the card-page task, the link-target task, the two role
+// fixtures the badge and chip specs read, and the six flagged-state fixtures
+// the marker specs read.
+const baseFixtureTaskCount = 17
 
 // TestFreePortReturnsABindablePort proves freePort hands back a port the caller
 // can actually bind — the whole harness depends on it and a stale or reused

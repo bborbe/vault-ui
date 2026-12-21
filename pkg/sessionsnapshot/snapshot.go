@@ -30,6 +30,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/session"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // SessionRefreshInterval is how often the session snapshot re-reads the session
@@ -56,6 +57,10 @@ type Snapshot interface {
 	// host, so one of them that the store does not list live is provably dead and
 	// resumable here — unlike a `pod` row, which a local resume cannot reach.
 	SeenLocalSessionIDs(ctx context.Context) map[string]struct{}
+	// SeenLocations returns every store-seen id mapped to the location its row
+	// carried ("local", "pod", or empty when absent). It refines the reason a
+	// store-seen non-local row reports. Never nil.
+	SeenLocations(ctx context.Context) map[string]string
 	// RegistryLocation returns the location the last refresh's live set carried
 	// for sessionID, or "" when the session is not in that set or its location
 	// is empty.
@@ -78,6 +83,13 @@ type Snapshot interface {
 	// missing or blank session id, for a transcript that cannot be found, and
 	// when no probe is configured (no transcript signal).
 	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
+	// SessionEvidence returns the wrapper's typed resume evidence for the
+	// session, served from the cache while the cached verdict is still inside
+	// the current refresh window and probed lazily otherwise. The bool is false
+	// when no evidence is available (an older wrapper, a failed read, or no
+	// evidence batch configured): the classifier then keeps its probe-only
+	// rules.
+	SessionEvidence(ctx context.Context, sessionID string) (session.Evidence, bool)
 	// Generation advances by one on every successful refresh and on every
 	// SyncRegistry; it is how a consumer detects that a new session snapshot is
 	// available.
@@ -120,6 +132,11 @@ type Params struct {
 	// HTTP call per session. A nil Batch means "no prefetch": every lookup falls
 	// back to Probe.
 	Batch activity.BatchGetter
+	// EvidenceBatch answers many sessions' resume evidence in one request,
+	// filling the window's evidence cache on each refresh. A nil EvidenceBatch
+	// means "no evidence": SessionEvidence answers false and the classifier
+	// keeps its probe-only rules.
+	EvidenceBatch activity.EvidenceBatchGetter
 	// Clock is the injected clock; never read the wall clock.
 	Clock libtime.CurrentDateTimeGetter
 	// Waiter is the injected sleeper, so a test drives the interval. There is
@@ -135,11 +152,20 @@ func NewSnapshot(params Params) Snapshot {
 		registryLocations: map[string]string{},
 		seenSessionIDs:    []string{},
 		seenLocalIDs:      map[string]struct{}{},
+		seenLocations:     map[string]string{},
 		liveKnown:         true,
 		resumeIDs:         []string{},
 		rowSessionIDs:     map[string][]string{},
 		transcripts:       map[transcriptKey]transcriptEntry{},
+		evidence:          map[string]evidenceEntry{},
 	}
+}
+
+// evidenceEntry is one cached resume-evidence verdict with the instant it was
+// probed, so a verdict is discarded once a later refresh has been published.
+type evidenceEntry struct {
+	probedAt libtime.DateTime
+	value    *session.Evidence
 }
 
 // transcriptKey identifies one cached transcript verdict: the session id.
@@ -168,6 +194,7 @@ type snapshot struct {
 	liveKnown         bool
 	resumeIDs         []string
 	seenLocalIDs      map[string]struct{}
+	seenLocations     map[string]string
 	// rowSessionIDs holds the board's deduplicated row session ids per source
 	// (the vault name), so the refresh prefetches what the board asks about
 	// instead of only what the registry, live set and store have seen.
@@ -175,6 +202,7 @@ type snapshot struct {
 	refreshedAt   *libtime.DateTime
 	generation    uint64
 	transcripts   map[transcriptKey]transcriptEntry
+	evidence      map[string]evidenceEntry
 }
 
 // RegistrySessionIDs returns a copy of the last refresh's live session ids. The
@@ -208,6 +236,20 @@ func (s *snapshot) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
 		local[id] = struct{}{}
 	}
 	return local
+}
+
+// SeenLocations returns a copy of every store-seen id mapped to the location
+// its row carried ("local", "pod", or empty when absent). The result is never
+// nil and never aliases the internal map.
+func (s *snapshot) SeenLocations(_ context.Context) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reads++
+	out := make(map[string]string, len(s.seenLocations))
+	for id, location := range s.seenLocations {
+		out[id] = location
+	}
+	return out
 }
 
 // RegistryLocation returns the location the last refresh's live set carried for
@@ -318,6 +360,68 @@ func (s *snapshot) TranscriptMtime(
 	return value
 }
 
+// SessionEvidence returns the wrapper's typed resume evidence for the session,
+// served from the cache while the cached verdict is still inside the current
+// refresh window and probed lazily (one single-id batch request) otherwise.
+//
+// A negative result is cached too, so an id with no evidence is probed once
+// per window, not once per call. A nil EvidenceBatch answers false without a
+// request. The mutex is never held across the probe.
+func (s *snapshot) SessionEvidence(
+	ctx context.Context,
+	sessionID string,
+) (session.Evidence, bool) {
+	if sessionID == "" {
+		return session.Evidence{}, false
+	}
+
+	s.mu.Lock()
+	s.reads++
+	if entry, ok := s.evidence[sessionID]; ok &&
+		s.refreshedAt != nil && !entry.probedAt.Before(*s.refreshedAt) {
+		value := entry.value
+		s.mu.Unlock()
+		if value == nil {
+			return session.Evidence{}, false
+		}
+		return *value, true
+	}
+	s.mu.Unlock()
+
+	var value *session.Evidence
+	if batch := s.params.EvidenceBatch; batch != nil {
+		values := batch(ctx, []string{sessionID})
+		if raw, ok := values[sessionID]; ok {
+			converted := evidenceFromWrapper(raw)
+			value = &converted
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.evidence[sessionID] = evidenceEntry{probedAt: s.params.Clock.Now(), value: value}
+	if value == nil {
+		return session.Evidence{}, false
+	}
+	return *value, true
+}
+
+// evidenceFromWrapper converts the wrapper's wire evidence into the
+// classifier's form, parsing the transcript mtime when present.
+func evidenceFromWrapper(raw wrapperapi.ResumeEvidence) session.Evidence {
+	evidence := session.Evidence{
+		TranscriptStatus: session.TranscriptStatus(raw.Transcript.Status),
+		LocalProcess:     session.LocalProcessState(raw.LocalProcess),
+		Origin:           session.Origin(raw.Origin),
+	}
+	if raw.Transcript.Mtime != nil {
+		if parsed, err := time.Parse(time.RFC3339, *raw.Transcript.Mtime); err == nil {
+			evidence.TranscriptMtime = libtime.DateTime(parsed.UTC()).Ptr()
+		}
+	}
+	return evidence
+}
+
 // RefreshOnce reads the live ids from claude-wrapper and the attention store
 // and swaps both in atomically, advancing Generation. A live-id read that could
 // not reach the wrapper keeps the previous ids — "cannot tell" must not be
@@ -333,6 +437,7 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 		s.resumeIDs = append([]string{}, resumeIDs...)
 	}
 	prefetchIDs := s.prefetchIDsLocked()
+	evidenceIDs := s.evidencePrefetchIDsLocked()
 	// The window's start is stamped BEFORE the batch is fetched and published
 	// only AFTER it lands. Publishing refreshedAt first invalidated every cache
 	// entry while the batch was in flight, so each concurrent lookup fell
@@ -343,9 +448,11 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 	// Outside the lock: the batch is I/O, and the snapshot's own rule is that
 	// the mutex is never held across a probe.
 	values := s.prefetchValues(ctx, prefetchIDs)
+	evidenceValues := s.prefetchEvidence(ctx, evidenceIDs)
 
 	s.mu.Lock()
 	s.publishPrefetchLocked(windowStart, prefetchIDs, values)
+	s.publishEvidenceLocked(windowStart, evidenceIDs, evidenceValues)
 	s.refreshedAt = windowStart.Ptr()
 	s.generation++
 	s.readsAtRefresh = s.reads
@@ -378,6 +485,42 @@ func (s *snapshot) prefetchIDsLocked() []string {
 		add(id)
 	}
 	for _, id := range s.seenSessionIDs {
+		add(id)
+	}
+	for _, rowIDs := range s.rowSessionIDs {
+		for _, id := range rowIDs {
+			add(id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// evidencePrefetchIDsLocked returns the ids the evidence prefetch asks about:
+// the registry and resume ids plus the board's own row ids, never the
+// store-seen ids. The wrapper answers resume evidence per id with a ledger
+// lookup and a transcript search, so a batch over every seen id takes seconds
+// and exceeds the wrapper client's request timeout; a timeout would also cache
+// a negative verdict for every id in the batch. The board's rows are what a
+// card renders, and any other id keeps the lazy SessionEvidence path.
+// The caller must hold the mutex.
+func (s *snapshot) evidencePrefetchIDsLocked() []string {
+	seen := make(map[string]struct{}, len(s.registryIDs)+len(s.resumeIDs))
+	ids := make([]string, 0, len(s.registryIDs)+len(s.resumeIDs))
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, id := range s.registryIDs {
+		add(id)
+	}
+	for _, id := range s.resumeIDs {
 		add(id)
 	}
 	for _, rowIDs := range s.rowSessionIDs {
@@ -430,6 +573,59 @@ func (s *snapshot) publishPrefetchLocked(
 	}
 }
 
+// prefetchEvidence performs the one batched resume-evidence read for a refresh.
+// A nil EvidenceBatch or an empty id list answers nil, leaving the cache
+// untouched and the lazy SessionEvidence path in charge.
+func (s *snapshot) prefetchEvidence(
+	ctx context.Context,
+	ids []string,
+) map[string]wrapperapi.ResumeEvidence {
+	if s.params.EvidenceBatch == nil || len(ids) == 0 {
+		return nil
+	}
+	// A failed batch (wrapper timeout or outage) answers nil and leaves the
+	// cache untouched: caching it would stamp a negative verdict on every id in
+	// the window, so the per-id lazy path could not recover when the wrapper is
+	// healthy again. Only a real answer — even an empty one — is cached.
+	return s.params.EvidenceBatch(ctx, ids)
+}
+
+// publishEvidenceLocked fills the window's evidence cache from one batched
+// read, stamped with the window's start so every lookup in the window is a
+// cache hit. An id the wrapper answered without evidence is cached as a
+// negative verdict for the window. A nil values map (no EvidenceBatch or no
+// ids) leaves the cache untouched. The caller must hold the mutex.
+func (s *snapshot) publishEvidenceLocked(
+	at libtime.DateTime,
+	ids []string,
+	values map[string]wrapperapi.ResumeEvidence,
+) {
+	if values == nil {
+		return
+	}
+	// Prune entries from earlier windows that are not part of this refresh, so
+	// the cache tracks the board's current ids instead of growing forever.
+	current := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		current[id] = struct{}{}
+	}
+	for id, entry := range s.evidence {
+		if entry.probedAt.Before(at) {
+			if _, ok := current[id]; !ok {
+				delete(s.evidence, id)
+			}
+		}
+	}
+	for _, id := range ids {
+		entry := evidenceEntry{probedAt: at}
+		if raw, ok := values[id]; ok {
+			converted := evidenceFromWrapper(raw)
+			entry.value = &converted
+		}
+		s.evidence[id] = entry
+	}
+}
+
 // SyncRegistry copies the current store listing into the snapshot and advances
 // Generation, without a `ps` scan. It leaves readsAtRefresh alone, so the next
 // timer tick still runs the full refresh a read demanded.
@@ -472,6 +668,10 @@ func (s *snapshot) applyRegistryLocked(registryListing heartbeat.Listing, liveKn
 		s.registryLocations = registryLocations
 		s.seenSessionIDs = append([]string{}, registryListing.SeenIDs...)
 		s.seenLocalIDs = localSeenIDs(registryListing.SeenLocations)
+		s.seenLocations = make(map[string]string, len(registryListing.SeenLocations))
+		for id, location := range registryListing.SeenLocations {
+			s.seenLocations[id] = location
+		}
 	}
 	s.liveKnown = liveKnown
 }

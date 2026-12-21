@@ -74,6 +74,10 @@ type TaskResponse struct {
 	Stopped      bool    `json:"stopped"`
 	ActivityDate *string `json:"activity_date"`
 	SessionState *string `json:"session_state"`
+	// SessionReason names the specific reason a non-live card is not resumable
+	// (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+	// applies.
+	SessionReason *string `json:"session_reason"`
 	// Location is the location the attention store reports for the card's live
 	// session (e.g. "local", "pod"), so the wall's live badge can say where the
 	// session runs. It is Go-only (see the package doc) — the superseded Python
@@ -118,6 +122,14 @@ type TaskResponse struct {
 	// hold: the hold is why the tick did not open the row, this is the wrapper's
 	// verdict on the row.
 	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run. Always emitted (no omitempty); false when the page
+	// carries no `running` key, so a reader checks RunningSet to tell an
+	// explicit `running: false` from an absent field.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all, on
+	// the same terms vault-api serves it. Always emitted.
+	RunningSet bool `json:"running_set"`
 }
 
 // GoalResponse is the wire shape of a goal card.
@@ -150,6 +162,10 @@ type GoalResponse struct {
 	Deferred     bool    `json:"deferred"`
 	ActivityDate *string `json:"activity_date"`
 	SessionState *string `json:"session_state"`
+	// SessionReason names the specific reason a non-live card is not resumable
+	// (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+	// applies.
+	SessionReason *string `json:"session_reason"`
 	// Flag is the same picked-for-today marker a task carries. The key is always
 	// emitted (no omitempty), so a cleared flag reads back as "flag": false
 	// rather than vanishing from the payload.
@@ -180,6 +196,14 @@ type GoalResponse struct {
 	// FlaggedState is the wrapper's verdict for the goal, on the same terms as
 	// TaskResponse.FlaggedState.
 	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run. Always emitted (no omitempty); false when the page
+	// carries no `running` key, so a reader checks RunningSet to tell an
+	// explicit `running: false` from an absent field.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all, on
+	// the same terms vault-api serves it. Always emitted.
+	RunningSet bool `json:"running_set"`
 }
 
 // TopicResponse is the wire shape of a topic list entry.
@@ -195,6 +219,10 @@ type TopicResponse struct {
 	// as GoalResponse.SessionState: always emitted, null when the topic page
 	// records no manager id.
 	SessionState *string `json:"session_state"`
+	// SessionReason names the specific reason a non-live card is not resumable
+	// (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+	// applies.
+	SessionReason *string `json:"session_reason"`
 	// ClaudeSessionID is the topic page's own `claude_session_id` frontmatter
 	// value, on the same terms as GoalResponse.ClaudeSessionID: always emitted,
 	// null when the page records none. It is the id the card's Resume button
@@ -266,6 +294,14 @@ type TopicResponse struct {
 	// FlaggedState is the wrapper's verdict for the topic, on the same terms as
 	// TaskResponse.FlaggedState.
 	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run. Always emitted (no omitempty); false when the page
+	// carries no `running` key, so a reader checks RunningSet to tell an
+	// explicit `running: false` from an absent field.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all, on
+	// the same terms vault-api serves it. Always emitted.
+	RunningSet bool `json:"running_set"`
 }
 
 // HoldResponse is why claude-wrapper's flagged tick holds a row rather than

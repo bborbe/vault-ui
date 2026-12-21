@@ -7,6 +7,7 @@ package vaultapi
 import (
 	"context"
 	stderrors "errors"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -18,8 +19,8 @@ import (
 	"github.com/bborbe/vault-cli/pkg/storage"
 )
 
-// PageReader is the one vault-api read the storage wrappers need. Client
-// satisfies it, and so does vaultapiread.PageReader structurally.
+// PageReader is the one vault-api read the daily-note storage needs. Client
+// satisfies it.
 type PageReader interface {
 	Page(ctx context.Context, vaultName string, pagePath string) (*Page, error)
 }
@@ -32,16 +33,18 @@ type PageReader interface {
 // vault-api stays the single writer and the write lands through git-rest with a
 // change event.
 //
-// Reads go through vault-api's page endpoint too. The read a write operation
-// needs — find the page it is about to change, diff it — is a live page request,
-// so no non-test code reads a vault page from disk.
+// Reads go through vault-api's typed entity content endpoints too. The read a
+// write operation needs — find the entity it is about to change, diff it — is a
+// live document request that returns the frontmatter map vault-api already
+// parsed plus the markdown body, so no non-test code reads a vault page from
+// disk or parses frontmatter itself.
 
 // NewTaskStorage returns a storage.TaskStorage whose reads go through reader and
 // whose writes go through w. vaultPath is the vault the storage is configured
 // for; it is retained for the finder signature. tasksDir is the vault's tasks
 // directory, used to resolve a name to a page path when the source has no row.
 func NewTaskStorage(
-	reader PageReader,
+	reader DocumentReader,
 	source *Source,
 	w Writer,
 	vaultPath, tasksDir, vault string,
@@ -57,7 +60,7 @@ func NewTaskStorage(
 }
 
 type taskStorage struct {
-	reader    PageReader
+	reader    DocumentReader
 	source    *Source
 	writer    Writer
 	vaultPath string
@@ -97,9 +100,10 @@ func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
 	return s.writer.PatchTask(ctx, s.vault, id, fields)
 }
 
-// FindTaskByName reads the page from vault-api. When the source holds a row for
-// name it is used to resolve the page path; otherwise the name is read as the
-// exact file in the tasks directory, the old disk lookup's case.
+// FindTaskByName reads the task document from vault-api. When the source holds
+// a row for name it is used to resolve the document id and page path;
+// otherwise the name is read as the document id in the tasks directory, the old
+// disk lookup's case.
 func (s *taskStorage) FindTaskByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Task, error) {
@@ -108,18 +112,22 @@ func (s *taskStorage) FindTaskByName(
 			if row.Title != name && Slugify(row.Title) != name && row.ID != name {
 				continue
 			}
-			page, err := s.reader.Page(ctx, s.vault, row.Path)
+			pagePath := row.Path
+			if pagePath == "" {
+				pagePath = s.tasksDir + "/" + row.Title + ".md"
+			}
+			doc, err := s.reader.Document(ctx, s.vault, DocumentKindTask, rowID(row.ID, row.Title))
 			if err != nil {
 				return nil, findError(ctx, err, name)
 			}
-			return taskFromPage(ctx, s.vaultPath, page)
+			return taskFromDocument(s.vaultPath, pagePath, doc), nil
 		}
 	}
-	page, err := s.reader.Page(ctx, s.vault, s.tasksDir+"/"+name+".md")
+	doc, err := s.reader.Document(ctx, s.vault, DocumentKindTask, name)
 	if err != nil {
 		return nil, findError(ctx, err, name)
 	}
-	return taskFromPage(ctx, s.vaultPath, page)
+	return taskFromDocument(s.vaultPath, s.tasksDir+"/"+name+".md", doc), nil
 }
 
 // ListTasks reads every task page through the reader, skipping an unreadable
@@ -140,15 +148,15 @@ func (s *taskStorage) ListTasksStrict(
 	rows := s.source.Tasks(s.vault)
 	tasks := make([]*domain.Task, 0, len(rows))
 	for _, row := range rows {
-		page, pageErr := s.reader.Page(ctx, s.vault, row.Path)
-		if pageErr != nil {
-			return nil, errors.Wrapf(ctx, pageErr, "read task %s", row.Path)
+		doc, docErr := s.reader.Document(ctx, s.vault, DocumentKindTask, rowID(row.ID, row.Title))
+		if docErr != nil {
+			return nil, errors.Wrapf(ctx, docErr, "read task %s", row.Path)
 		}
-		task, parseErr := taskFromPage(ctx, s.vaultPath, page)
-		if parseErr != nil {
-			return nil, errors.Wrapf(ctx, parseErr, "parse task %s", row.Path)
+		pagePath := row.Path
+		if pagePath == "" {
+			pagePath = s.tasksDir + "/" + row.Title + ".md"
 		}
-		tasks = append(tasks, task)
+		tasks = append(tasks, taskFromDocument(s.vaultPath, pagePath, doc))
 	}
 	return tasks, nil
 }
@@ -173,17 +181,16 @@ func (s *taskStorage) listTasks(
 	tasks := make([]*domain.Task, 0, len(rows))
 	var skipped []string
 	for _, row := range rows {
-		page, pageErr := s.reader.Page(ctx, s.vault, row.Path)
-		if pageErr != nil {
+		doc, docErr := s.reader.Document(ctx, s.vault, DocumentKindTask, rowID(row.ID, row.Title))
+		if docErr != nil {
 			skipped = append(skipped, row.Title)
 			continue
 		}
-		task, parseErr := taskFromPage(ctx, s.vaultPath, page)
-		if parseErr != nil {
-			skipped = append(skipped, row.Title)
-			continue
+		pagePath := row.Path
+		if pagePath == "" {
+			pagePath = s.tasksDir + "/" + row.Title + ".md"
 		}
-		tasks = append(tasks, task)
+		tasks = append(tasks, taskFromDocument(s.vaultPath, pagePath, doc))
 	}
 	return tasks, skipped, nil
 }
@@ -193,7 +200,7 @@ func (s *taskStorage) listTasks(
 // resolves against; goalsDir is the vault's goals directory, used to address the
 // page once a title is known.
 func NewGoalStorage(
-	reader PageReader, source *Source, w Writer, vaultPath, goalsDir, vault string,
+	reader DocumentReader, source *Source, w Writer, vaultPath, goalsDir, vault string,
 ) storage.GoalStorage {
 	return &goalStorage{
 		reader:    reader,
@@ -206,7 +213,7 @@ func NewGoalStorage(
 }
 
 type goalStorage struct {
-	reader    PageReader
+	reader    DocumentReader
 	source    *Source
 	writer    Writer
 	vaultPath string
@@ -240,15 +247,16 @@ func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	return s.writer.PatchGoal(ctx, s.vault, id, fields)
 }
 
-// FindGoalByName reads the page from vault-api. When the name does not resolve
-// it is retried as a slug: the board addresses a goal by slug while the file is
-// named by title, and every goal write fails at this lookup otherwise.
+// FindGoalByName reads the goal document from vault-api. When the name does not
+// resolve it is retried as a slug: the board addresses a goal by slug while the
+// file is named by title, and every goal write fails at this lookup otherwise.
 func (s *goalStorage) FindGoalByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Goal, error) {
-	page, err := s.reader.Page(ctx, s.vault, s.goalsDir+"/"+name+".md")
+	doc, err := s.reader.Document(ctx, s.vault, DocumentKindGoal, name)
 	if err == nil {
-		return goalFromPage(ctx, s.vaultPath, page)
+		title := s.resolvedTitle(name)
+		return goalFromDocument(s.vaultPath, s.goalsDir+"/"+title+".md", doc), nil
 	}
 	if s.source != nil {
 		rows := s.source.Goals(s.vault)
@@ -257,14 +265,29 @@ func (s *goalStorage) FindGoalByName(
 			titles = append(titles, row.Title)
 		}
 		if resolved, ok := ResolveSluggedFilename(titles, name); ok {
-			if bySlug, slugErr := s.reader.Page(
-				ctx, s.vault, s.goalsDir+"/"+resolved+".md",
+			if bySlug, slugErr := s.reader.Document(
+				ctx, s.vault, DocumentKindGoal, resolved,
 			); slugErr == nil {
-				return goalFromPage(ctx, s.vaultPath, bySlug)
+				return goalFromDocument(s.vaultPath, s.goalsDir+"/"+resolved+".md", bySlug), nil
 			}
 		}
 	}
 	return nil, findError(ctx, err, name)
+}
+
+// resolvedTitle maps a goal id (title, slug or identifier) to the page title the
+// source cache knows, so the built entity carries its real name. An id the
+// source does not hold is returned unchanged.
+func (s *goalStorage) resolvedTitle(name string) string {
+	if s.source == nil {
+		return name
+	}
+	for _, row := range s.source.Goals(s.vault) {
+		if row.Title == name || Slugify(row.Title) == name || row.ID == name {
+			return row.Title
+		}
+	}
+	return name
 }
 
 // NewTopicStorage returns a storage.TopicStorage whose reads go through reader
@@ -272,7 +295,7 @@ func (s *goalStorage) FindGoalByName(
 // the list reads; topicsDir is the vault's topics directory, used to resolve a
 // slug to the page name when the caller addressed the topic by slug.
 func NewTopicStorage(
-	reader PageReader, source *Source, w Writer, vaultPath, topicsDir, vault string,
+	reader DocumentReader, source *Source, w Writer, vaultPath, topicsDir, vault string,
 ) storage.TopicStorage {
 	return &topicStorage{
 		reader:    reader,
@@ -285,7 +308,7 @@ func NewTopicStorage(
 }
 
 type topicStorage struct {
-	reader    PageReader
+	reader    DocumentReader
 	source    *Source
 	writer    Writer
 	vaultPath string
@@ -314,15 +337,17 @@ func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) erro
 	return s.writer.PatchTopic(ctx, s.vault, id, fields)
 }
 
-// FindTopicByName reads the page from vault-api. When the name does not resolve
-// it is retried as a slug: the board addresses a topic by slug while the file is
-// named by title, and every topic write fails at this lookup otherwise.
+// FindTopicByName reads the topic document from vault-api. When the name does
+// not resolve it is retried as a slug: the board addresses a topic by slug
+// while the file is named by title, and every topic write fails at this lookup
+// otherwise.
 func (s *topicStorage) FindTopicByName(
 	ctx context.Context, vaultPath string, name string,
 ) (*domain.Topic, error) {
-	page, err := s.reader.Page(ctx, s.vault, s.topicsDir+"/"+name+".md")
+	doc, err := s.reader.Document(ctx, s.vault, DocumentKindTopic, name)
 	if err == nil {
-		return topicFromPage(ctx, s.vaultPath, page)
+		title := s.resolvedTitle(name)
+		return topicFromDocument(s.vaultPath, s.topicsDir+"/"+title+".md", doc), nil
 	}
 	if s.source != nil {
 		rows := s.source.Topics(s.vault)
@@ -331,14 +356,29 @@ func (s *topicStorage) FindTopicByName(
 			titles = append(titles, row.Title)
 		}
 		if resolved, ok := ResolveSluggedFilename(titles, name); ok {
-			if bySlug, slugErr := s.reader.Page(
-				ctx, s.vault, s.topicsDir+"/"+resolved+".md",
+			if bySlug, slugErr := s.reader.Document(
+				ctx, s.vault, DocumentKindTopic, resolved,
 			); slugErr == nil {
-				return topicFromPage(ctx, s.vaultPath, bySlug)
+				return topicFromDocument(s.vaultPath, s.topicsDir+"/"+resolved+".md", bySlug), nil
 			}
 		}
 	}
 	return nil, findError(ctx, err, name)
+}
+
+// resolvedTitle maps a topic id (title, slug or identifier) to the page title
+// the source cache knows, so the built entity carries its real name. An id the
+// source does not hold is returned unchanged.
+func (s *topicStorage) resolvedTitle(name string) string {
+	if s.source == nil {
+		return name
+	}
+	for _, row := range s.source.Topics(s.vault) {
+		if row.Title == name || Slugify(row.Title) == name || row.ID == name {
+			return row.Title
+		}
+	}
+	return name
 }
 
 // ListTopics reads every topic page through the reader, walking the source's
@@ -353,70 +393,67 @@ func (s *topicStorage) ListTopics(
 	rows := s.source.Topics(s.vault)
 	topics := make([]*domain.Topic, 0, len(rows))
 	for _, row := range rows {
-		page, pageErr := s.reader.Page(ctx, s.vault, row.Path)
-		if pageErr != nil {
+		doc, docErr := s.reader.Document(ctx, s.vault, DocumentKindTopic, rowID(row.ID, row.Title))
+		if docErr != nil {
 			continue
 		}
-		topic, parseErr := topicFromPage(ctx, s.vaultPath, page)
-		if parseErr != nil {
-			continue
+		pagePath := row.Path
+		if pagePath == "" {
+			pagePath = s.topicsDir + "/" + row.Title + ".md"
 		}
-		topics = append(topics, topic)
+		topics = append(topics, topicFromDocument(s.vaultPath, pagePath, doc))
 	}
 	return topics, nil
 }
 
-// taskFromPage builds the vault-cli task from a vault-api page. A page with no
-// frontmatter is an error, matching the old disk read. FilePath is the absolute
-// path the WorkOn launch prompt embeds, so vaultPath is joined with the
-// vault-relative page path.
-func taskFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Task, error) {
-	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "parse task frontmatter")
+// documentName returns the page name a document read carries: the title
+// vault-api returns when it has one, otherwise the page path's base name.
+func documentName(pagePath string, doc *EntityDocument) string {
+	if doc != nil && doc.Title != "" {
+		return doc.Title
 	}
+	return strings.TrimSuffix(path.Base(pagePath), ".md")
+}
+
+// taskFromDocument builds the vault-cli task from a vault-api document: the
+// frontmatter map vault-api already parsed and the markdown body. FilePath is
+// the absolute path the WorkOn launch prompt embeds, so vaultPath is joined
+// with the vault-relative page path.
+func taskFromDocument(vaultPath, pagePath string, doc *EntityDocument) *domain.Task {
 	return domain.NewTask(
-		data,
+		doc.Frontmatter,
 		domain.FileMetadata{
-			Name:     page.Name,
-			FilePath: filepath.Join(vaultPath, page.Path),
+			Name:     documentName(pagePath, doc),
+			FilePath: filepath.Join(vaultPath, pagePath),
 		},
-		domain.Content(page.Content),
-	), nil
+		domain.Content(doc.Body),
+	)
 }
 
-// goalFromPage builds the vault-cli goal from a vault-api page, joining vaultPath
-// with the vault-relative page path for the absolute FilePath.
-func goalFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Goal, error) {
-	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "parse goal frontmatter")
-	}
-	return domain.NewGoal(
-		data,
-		domain.FileMetadata{
-			Name:     page.Name,
-			FilePath: filepath.Join(vaultPath, page.Path),
-		},
-		domain.Content(page.Content),
-	), nil
-}
-
-// topicFromPage builds the vault-cli topic from a vault-api page, joining
+// goalFromDocument builds the vault-cli goal from a vault-api document, joining
 // vaultPath with the vault-relative page path for the absolute FilePath.
-func topicFromPage(ctx context.Context, vaultPath string, page *Page) (*domain.Topic, error) {
-	data, err := storage.ParseFrontmatterMap(ctx, []byte(page.Content))
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "parse topic frontmatter")
-	}
-	return domain.NewTopic(
-		data,
+func goalFromDocument(vaultPath, pagePath string, doc *EntityDocument) *domain.Goal {
+	return domain.NewGoal(
+		doc.Frontmatter,
 		domain.FileMetadata{
-			Name:     page.Name,
-			FilePath: filepath.Join(vaultPath, page.Path),
+			Name:     documentName(pagePath, doc),
+			FilePath: filepath.Join(vaultPath, pagePath),
 		},
-		domain.Content(page.Content),
-	), nil
+		domain.Content(doc.Body),
+	)
+}
+
+// topicFromDocument builds the vault-cli topic from a vault-api document,
+// joining vaultPath with the vault-relative page path for the absolute FilePath.
+func topicFromDocument(vaultPath, pagePath string, doc *EntityDocument) *domain.Topic {
+	return domain.NewTopic(
+		doc.Frontmatter,
+		domain.FileMetadata{
+			Name:     documentName(pagePath, doc),
+			FilePath: filepath.Join(vaultPath, pagePath),
+		},
+		domain.Content(doc.Body),
+	)
 }
 
 // findError maps a vault-api not-found to vault-cli's ErrNotFound so callers that
@@ -514,8 +551,9 @@ func identityField(key string) bool {
 }
 
 // changedBody reports whether the markdown body differs, and returns the new
-// body when it does. Content carries the whole file (frontmatter block
-// included); the body is everything after the closing delimiter.
+// body when it does. Content carries the markdown body alone: vault-api already
+// parsed the frontmatter out of the page and the body is what its document
+// endpoints return.
 func changedBody(prev any, nextContent string) (string, bool) {
 	var previousContent string
 	switch page := prev.(type) {
@@ -527,20 +565,7 @@ func changedBody(prev any, nextContent string) (string, bool) {
 	if previousContent == nextContent {
 		return "", false
 	}
-	return bodyOf(nextContent), true
-}
-
-// bodyOf returns the markdown after the frontmatter block. A file with no
-// frontmatter block is all body.
-func bodyOf(content string) string {
-	trimmed := strings.TrimPrefix(content, "---\n")
-	if trimmed == content {
-		return content
-	}
-	if end := strings.Index(trimmed, "\n---\n"); end >= 0 {
-		return trimmed[end+len("\n---\n"):]
-	}
-	return ""
+	return nextContent, true
 }
 
 // rowID is the id a write endpoint resolves: the stable identifier when the page

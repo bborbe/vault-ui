@@ -53,6 +53,12 @@ func (c *recordingWrapperClient) ActivityBatch(
 	return map[string]string{}, nil
 }
 
+func (c *recordingWrapperClient) ActivityEvidence(
+	context.Context, []string,
+) (map[string]wrapperapi.ResumeEvidence, error) {
+	return map[string]wrapperapi.ResumeEvidence{}, nil
+}
+
 func (c *recordingWrapperClient) Pane(context.Context, string) (wrapperapi.Pane, error) {
 	return wrapperapi.Pane{}, nil
 }

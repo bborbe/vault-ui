@@ -5,16 +5,12 @@
 package vaultuiops
 
 import (
-	"context"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/bborbe/errors"
-
 	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
 )
 
 // closureKind selects the section set a closure gate reads.
@@ -96,31 +92,21 @@ var (
 // with no items. On any refusal OpenItems holds one human-readable string per
 // blocking item, in document order (sections first, then members).
 func checkClosureGate(
-	ctx context.Context,
 	kind closureKind,
+	fields map[string]any,
 	content string,
 	members []closureMember,
-) (closureVerdict, error) {
-	doc := normaliseDocument(content)
-	fields, err := storage.ParseFrontmatterMap(ctx, []byte(doc))
-	if err != nil {
-		return closureVerdict{}, errors.Wrap(ctx, err, "parse frontmatter")
-	}
-
+) closureVerdict {
 	if status := stringField(fields, "status"); isTerminalStatus(status) {
-		return closureVerdict{Outcome: closureOutcomeTerminal}, nil
+		return closureVerdict{Outcome: closureOutcomeTerminal}
 	}
 
-	body, err := stripFrontmatter(ctx, doc)
-	if err != nil {
-		return closureVerdict{}, err
-	}
-	body, fenceOK := stripFencedBlocks(body)
+	body, fenceOK := stripFencedBlocks(normaliseDocument(content))
 	if !fenceOK {
 		return closureVerdict{
 			Outcome:   closureOutcomeUnmeasurable,
 			OpenItems: []string{"unterminated code fence"},
-		}, nil
+		}
 	}
 
 	items, unmeasurable := closureSectionItems(kind, body, createdField(fields))
@@ -133,7 +119,7 @@ func checkClosureGate(
 	case len(items) > 0:
 		outcome = closureOutcomeOpen
 	}
-	return closureVerdict{Outcome: outcome, OpenItems: items}, nil
+	return closureVerdict{Outcome: outcome, OpenItems: items}
 }
 
 // closureSectionItems walks the kind's fixed section set and returns the open
@@ -327,30 +313,6 @@ func normaliseDocument(content string) string {
 	return strings.ReplaceAll(doc, "\r", "\n")
 }
 
-// frontmatterBody returns the body after the frontmatter block.
-func frontmatterBody(doc string) (string, bool) {
-	const open = "---\n"
-	const delimiter = "\n---\n"
-	if !strings.HasPrefix(doc, open) {
-		return "", false
-	}
-	rest := doc[len(open):]
-	index := strings.Index(rest, delimiter)
-	if index < 0 {
-		return "", false
-	}
-	return rest[index+len(delimiter):], true
-}
-
-// stripFrontmatter returns the body after the frontmatter block.
-func stripFrontmatter(ctx context.Context, doc string) (string, error) {
-	body, ok := frontmatterBody(doc)
-	if !ok {
-		return "", errors.Errorf(ctx, "frontmatter block not found")
-	}
-	return body, nil
-}
-
 // stripFencedBlocks drops fenced code blocks and reports whether every fence
 // was terminated.
 func stripFencedBlocks(body string) (string, bool) {
@@ -480,12 +442,7 @@ func nonCheckboxListItems(lines []string) []string {
 // parseGoalSectionMembers returns the goal names declared in a topic page's
 // Goals section, bounded level-relative.
 func parseGoalSectionMembers(content string) []string {
-	doc := normaliseDocument(content)
-	body, ok := frontmatterBody(doc)
-	if !ok {
-		body = doc
-	}
-	body, fenceOK := stripFencedBlocks(body)
+	body, fenceOK := stripFencedBlocks(normaliseDocument(content))
 	if !fenceOK {
 		return nil
 	}

@@ -60,10 +60,7 @@ func (o *topicCompleteOperation) Execute(
 	if err != nil {
 		return ops.MutationResult{Success: false, Error: err.Error()}, err
 	}
-	verdict, err := checkClosureGate(ctx, closureKindTopic, string(topic.Content), members)
-	if err != nil {
-		return ops.MutationResult{Success: false, Error: err.Error()}, err
-	}
+	verdict := checkClosureGate(closureKindTopic, topic.RawMap(), string(topic.Content), members)
 	if verdict.Outcome == closureOutcomeTerminal {
 		return ops.MutationResult{Success: true, Name: topic.Name, Vault: vaultName}, nil
 	}

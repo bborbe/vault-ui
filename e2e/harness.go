@@ -310,6 +310,7 @@ func publishStubRow(rel string, deleted bool) {
 func stubItemFor(dir, name string) stubItem {
 	front := stubFrontmatter(filepath.Join(stubRoot, dir, name))
 	title := strings.TrimSuffix(name, ".md")
+	_, runningSet := front["running"]
 	return stubItem{
 		ID:        title,
 		Title:     title,
@@ -324,6 +325,12 @@ func stubItemFor(dir, name string) stubItem {
 		// row only. The stub's list item must carry the same flag the real
 		// vault-api emits, or the marker specs could not fail.
 		Flag: front["flag"] == "true",
+		// Running mirrors the page's own `running:` frontmatter value and
+		// RunningSet reports whether the key is present at all, so the card's
+		// wanted-state and pending-marker specs see the same values vault-api
+		// serves.
+		Running:    front["running"] == "true",
+		RunningSet: runningSet,
 	}
 }
 
@@ -413,6 +420,16 @@ func stubHandler() http.Handler {
 	// until it lands. A 4xx would be definitive too, but the refusal spec
 	// asserts on the 503 code, so the plain refusal keeps it.
 	mux.HandleFunc("/api/v1/tasks/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			id := strings.TrimPrefix(r.URL.Path, "/api/v1/tasks/")
+			if id == "" || strings.Contains(id, "/") {
+				w.WriteHeader(http.StatusNotFound)
+				writeStubJSON(w, `{"error":"not_found"}`)
+				return
+			}
+			stubDocument(w, "25 Tasks", id)
+			return
+		}
 		if r.Method != http.MethodPatch {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -441,7 +458,113 @@ func stubHandler() http.Handler {
 		}
 		writeStubJSON(w, `{"status":"success"}`)
 	})
+	// The typed entity content endpoints the board's storage and single-row
+	// reads call: each serves the parsed frontmatter map and the markdown body
+	// vault-api produces, so the board parses no frontmatter itself.
+	mux.HandleFunc("/api/v1/goals/", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := stubContentID(r.URL.Path, "/api/v1/goals/")
+		if r.Method != http.MethodGet || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			writeStubJSON(w, `{"error":"not_found"}`)
+			return
+		}
+		stubDocument(w, "24 Goals", id)
+	})
+	mux.HandleFunc("/api/v1/topics/", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := stubContentID(r.URL.Path, "/api/v1/topics/")
+		if r.Method != http.MethodGet || !ok {
+			w.WriteHeader(http.StatusNotFound)
+			writeStubJSON(w, `{"error":"not_found"}`)
+			return
+		}
+		stubDocument(w, "23 Topics", id)
+	})
 	return mux
+}
+
+// stubConsumePageReadFailure consumes one armed read failure and reports
+// whether this request is the one it answers. Both the page route and the
+// typed document routes count as reads: the board's write path reads the
+// previous entity through a document read.
+func stubConsumePageReadFailure() bool {
+	stubPageReadFailsMu.Lock()
+	defer stubPageReadFailsMu.Unlock()
+	if stubPageReadFails <= 0 {
+		return false
+	}
+	stubPageReadFails--
+	stubPageReadFailsConsumed++
+	return true
+}
+
+// stubContentID extracts the entity id from a .../{id}/content route.
+func stubContentID(urlPath, prefix string) (string, bool) {
+	rest := strings.TrimPrefix(urlPath, prefix)
+	if rest == urlPath || !strings.HasSuffix(rest, "/content") {
+		return "", false
+	}
+	id := strings.TrimSuffix(rest, "/content")
+	if id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
+}
+
+// stubDocument answers a typed entity content read from the fixture vault: the
+// page's parsed frontmatter map and the markdown body after it. An unknown id
+// answers vault-api's not_found.
+func stubDocument(w http.ResponseWriter, dir, id string) {
+	if stubConsumePageReadFailure() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		writeStubJSON(w, `{"status":"starting"}`)
+		return
+	}
+	entries, err := os.ReadDir(filepath.Join(stubRoot, dir))
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		writeStubJSON(w, `{"error":"not_found"}`)
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".md")
+		if name != id && vaultapi.Slugify(name) != id {
+			continue
+		}
+		pagePath := filepath.Join(stubRoot, dir, entry.Name())
+		frontmatter := map[string]any{}
+		for key, value := range stubFrontmatter(pagePath) {
+			frontmatter[key] = value
+		}
+		writeStubJSON(w, mustStubJSON(map[string]any{
+			"id":          id,
+			"title":       name,
+			"frontmatter": frontmatter,
+			"body":        stubBody(pagePath),
+		}))
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
+	writeStubJSON(w, `{"error":"not_found"}`)
+}
+
+// stubBody returns the markdown after a page's frontmatter block.
+func stubBody(pagePath string) string {
+	raw, err := os.ReadFile(pagePath)
+	if err != nil {
+		return ""
+	}
+	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if !strings.HasPrefix(content, "---\n") {
+		return content
+	}
+	rest := strings.TrimPrefix(content, "---\n")
+	if end := strings.Index(rest, "\n---\n"); end >= 0 {
+		return rest[end+len("\n---\n"):]
+	}
+	return ""
 }
 
 // stubWriteFailsMu guards stubWriteFails, the number of upcoming write requests
@@ -514,14 +637,7 @@ var stubEmbedPattern = regexp.MustCompile(`(?m)^\s*!\[\[([^\]|#]+)(?:[|#][^\]]*)
 // stubPage answers GET /api/v1/pages/{path} from the fixture vault, computing
 // the link and embed maps the renderer needs.
 func stubPage(w http.ResponseWriter, r *http.Request) {
-	stubPageReadFailsMu.Lock()
-	remaining := stubPageReadFails
-	if remaining > 0 {
-		stubPageReadFails--
-		stubPageReadFailsConsumed++
-	}
-	stubPageReadFailsMu.Unlock()
-	if remaining > 0 {
+	if stubConsumePageReadFailure() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		writeStubJSON(w, `{"status":"starting"}`)
 		return
@@ -637,15 +753,15 @@ func mustStubJSON(v any) string {
 }
 
 // stubTaskItemFields is vault-api's full TaskItem JSON field list, matching
-// pkg/model.go in vault-api. The stub's reduced stubItem models only 10 fields,
-// so `fields=` validation must use this set to accept the 25-name poll
+// pkg/model.go in vault-api. The stub's reduced stubItem models only 12 fields,
+// so `fields=` validation must use this set to accept the 27-name poll
 // projection and the 4-name cleanup projection and reject a misspelled name.
 var stubTaskItemFields = []string{
 	"id", "title", "path", "status", "phase", "task_type", "stage", "assignee",
 	"goals", "cluster", "flag", "vault", "updated_at", "blocked_by",
 	"claude_session_id", "due_date", "planned_date", "defer_date",
 	"completed_date", "priority", "jira", "mode", "role", "open_questions",
-	"stopped", "stop_date", "flag_set_by", "flag_set_at",
+	"stopped", "stop_date", "flag_set_by", "flag_set_at", "running", "running_set",
 }
 
 var stubTaskItemFieldSet = func() map[string]bool {
@@ -678,6 +794,11 @@ type stubItem struct {
 	// wrapper verdict to a flagged row, so without it the flagged-state marker
 	// specs could not fail.
 	Flag bool `json:"flag,omitempty"`
+	// Running and RunningSet mirror the vault-api's `running` and `running_set`
+	// projections. No omitempty: both keys are always emitted, so the card can
+	// tell an explicit `running: false` from an absent key.
+	Running    bool `json:"running"`
+	RunningSet bool `json:"running_set"`
 }
 
 // stubList renders the pages in the fixture's dir as list items, narrowed to the
@@ -951,15 +1072,17 @@ func seedFixture(ctx context.Context, root string) error {
 		}
 	}
 	files := map[string]string{
-		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"): taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
-		filepath.Join("25 Tasks", "Second Hold Fixture Task.md"): taskBody("Second Hold Fixture Task", "in_progress", "execution", ""),
-		filepath.Join("25 Tasks", "Refusal Fixture Task.md"):     taskBody("Refusal Fixture Task", "in_progress", "execution", ""),
-		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):  roleTaskBody("Human Role Fixture Task", "human"),
-		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):  roleTaskBody("Agent Role Fixture Task", "agent"),
-		filepath.Join("25 Tasks", "Held Fixture Task.md"):        taskBody("Held Fixture Task", "hold", "todo", ""),
-		filepath.Join("25 Tasks", "Aborted Fixture Task.md"):     taskBody("Aborted Fixture Task", "aborted", "todo", ""),
-		filepath.Join("25 Tasks", "Card Page Fixture.md"):        cardPageBody(),
-		filepath.Join("25 Tasks", "Link Target Fixture.md"):      linkTargetBody(),
+		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"):    taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Running Wanted Fixture Task.md"): runningTaskBody("Running Wanted Fixture Task", true),
+		filepath.Join("25 Tasks", "Stopped Wanted Fixture Task.md"): runningTaskBody("Stopped Wanted Fixture Task", false),
+		filepath.Join("25 Tasks", "Second Hold Fixture Task.md"):    taskBody("Second Hold Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Refusal Fixture Task.md"):        taskBody("Refusal Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):     roleTaskBody("Human Role Fixture Task", "human"),
+		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):     roleTaskBody("Agent Role Fixture Task", "agent"),
+		filepath.Join("25 Tasks", "Held Fixture Task.md"):           taskBody("Held Fixture Task", "hold", "todo", ""),
+		filepath.Join("25 Tasks", "Aborted Fixture Task.md"):        taskBody("Aborted Fixture Task", "aborted", "todo", ""),
+		filepath.Join("25 Tasks", "Card Page Fixture.md"):           cardPageBody(),
+		filepath.Join("25 Tasks", "Link Target Fixture.md"):         linkTargetBody(),
 		// Flagged-state fixtures: one page per wrapper state, five flagged and
 		// one unflagged. The unflagged page is classified by the stub too, which
 		// proves the card's flag gate rather than the wrapper's classification.
@@ -1100,6 +1223,27 @@ Tags: [[Task]]
 
 %s, written by the e2e fixture.
 `, status, phase, assigneeLine(assignee), title)
+}
+
+// runningTaskBody renders an in-progress execution task page carrying an
+// explicit `running:` frontmatter line, with no claude_session_id so its
+// session_state is none. The running-state specs read both the wanted state
+// and the pending marker from it.
+func runningTaskBody(title string, running bool) string {
+	return fmt.Sprintf(`---
+page_type: task
+status: in_progress
+phase: execution
+priority: 2
+running: %t
+created_date: "2026-11-13"
+---
+Tags: [[Task]]
+
+---
+
+%s, written by the e2e fixture.
+`, running, title)
 }
 
 // flaggedTaskBody renders an in-progress execution task page that carries a

@@ -85,6 +85,12 @@ export interface TaskResponse {
   activity_date?: string;
   session_state?: string;
   /**
+   * SessionReason names the specific reason a non-live card is not resumable
+   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+   * applies.
+   */
+  session_reason?: string;
+  /**
    * Location is the location the attention store reports for the card's live
    * session (e.g. "local", "pod"), so the wall's live badge can say where the
    * session runs. It is Go-only (see the package doc) — the superseded Python
@@ -144,6 +150,18 @@ export interface TaskResponse {
    * verdict on the row.
    */
   flagged_state?: FlaggedStateResponse;
+  /**
+   * Running is the page's own `running:` frontmatter value — what the page
+   * says should run. Always emitted (no omitempty); false when the page
+   * carries no `running` key, so a reader checks RunningSet to tell an
+   * explicit `running: false` from an absent field.
+   */
+  running: boolean;
+  /**
+   * RunningSet reports whether the page carries a `running` key at all, on
+   * the same terms vault-api serves it. Always emitted.
+   */
+  running_set: boolean;
 }
 /**
  * GoalResponse is the wire shape of a goal card.
@@ -181,6 +199,12 @@ export interface GoalResponse {
   deferred: boolean;
   activity_date?: string;
   session_state?: string;
+  /**
+   * SessionReason names the specific reason a non-live card is not resumable
+   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+   * applies.
+   */
+  session_reason?: string;
   /**
    * Flag is the same picked-for-today marker a task carries. The key is always
    * emitted (no omitempty), so a cleared flag reads back as "flag": false
@@ -227,6 +251,18 @@ export interface GoalResponse {
    * TaskResponse.FlaggedState.
    */
   flagged_state?: FlaggedStateResponse;
+  /**
+   * Running is the page's own `running:` frontmatter value — what the page
+   * says should run. Always emitted (no omitempty); false when the page
+   * carries no `running` key, so a reader checks RunningSet to tell an
+   * explicit `running: false` from an absent field.
+   */
+  running: boolean;
+  /**
+   * RunningSet reports whether the page carries a `running` key at all, on
+   * the same terms vault-api serves it. Always emitted.
+   */
+  running_set: boolean;
 }
 /**
  * TopicResponse is the wire shape of a topic list entry.
@@ -247,6 +283,12 @@ export interface TopicResponse {
    * records no manager id.
    */
   session_state?: string;
+  /**
+   * SessionReason names the specific reason a non-live card is not resumable
+   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
+   * applies.
+   */
+  session_reason?: string;
   /**
    * ClaudeSessionID is the topic page's own `claude_session_id` frontmatter
    * value, on the same terms as GoalResponse.ClaudeSessionID: always emitted,
@@ -354,6 +396,18 @@ export interface TopicResponse {
    * TaskResponse.FlaggedState.
    */
   flagged_state?: FlaggedStateResponse;
+  /**
+   * Running is the page's own `running:` frontmatter value — what the page
+   * says should run. Always emitted (no omitempty); false when the page
+   * carries no `running` key, so a reader checks RunningSet to tell an
+   * explicit `running: false` from an absent field.
+   */
+  running: boolean;
+  /**
+   * RunningSet reports whether the page carries a `running` key at all, on
+   * the same terms vault-api serves it. Always emitted.
+   */
+  running_set: boolean;
 }
 /**
  * HoldResponse is why claude-wrapper's flagged tick holds a row rather than

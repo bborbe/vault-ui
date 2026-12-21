@@ -117,6 +117,34 @@ func (r adapterPageReader) Page(_ context.Context, _, pagePath string) (*vaultap
 	}, nil
 }
 
+// Document serves the typed entity document read from the fixture vault's
+// files, splitting each page into its parsed frontmatter and its content.
+func (r adapterPageReader) Document(
+	ctx context.Context, _ string, _ vaultapi.DocumentKind, id string,
+) (*vaultapi.EntityDocument, error) {
+	matches, _ := filepath.Glob(filepath.Join(r.root, "*", "*.md"))
+	for _, match := range matches {
+		base := strings.TrimSuffix(filepath.Base(match), ".md")
+		if base != id && vaultapi.Slugify(base) != id {
+			continue
+		}
+		raw, err := os.ReadFile(match)
+		if err != nil {
+			return nil, vaultapi.NotFoundError{Message: err.Error()}
+		}
+		frontmatter, parseErr := storage.ParseFrontmatterMap(ctx, raw)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		return &vaultapi.EntityDocument{
+			Title:       base,
+			Frontmatter: frontmatter,
+			Body:        testDocumentBody(raw),
+		}, nil
+	}
+	return nil, vaultapi.NotFoundError{Message: "document not found: " + id}
+}
+
 const inboxTask = "---\nstatus: next\nphase: todo\npage_type: task\ntask_identifier: inbox\n---\n# Inbox\n"
 
 // TestApproveSendsApproverAndOwner pins the approve class: vault-api records the
@@ -426,4 +454,18 @@ func NewTopicClearForTest(
 			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetTopicsDir(), "test",
 		),
 	)
+}
+
+// testDocumentBody returns the markdown body after a page's frontmatter block,
+// matching the body-only document vault-api's content endpoints serve.
+func testDocumentBody(raw []byte) string {
+	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if !strings.HasPrefix(content, "---\n") {
+		return content
+	}
+	rest := strings.TrimPrefix(content, "---\n")
+	if end := strings.Index(rest, "\n---\n"); end >= 0 {
+		return rest[end+len("\n---\n"):]
+	}
+	return ""
 }

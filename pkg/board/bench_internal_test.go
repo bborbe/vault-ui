@@ -200,6 +200,10 @@ func (benchSignals) SeenLocalSessionIDs(context.Context) map[string]struct{} {
 	return nil
 }
 
+func (benchSignals) SeenLocations(context.Context) map[string]string {
+	return nil
+}
+
 func (benchSignals) RegistryLocation(_ context.Context, sessionID string) string {
 	if sessionID == benchLiveSessionID {
 		return benchRegistryLoc
@@ -225,6 +229,12 @@ func (benchProbe) TranscriptMtime(
 		return &benchMtime
 	}
 	return nil
+}
+
+func (benchProbe) SessionEvidence(
+	_ context.Context, _ string,
+) (session.Evidence, bool) {
+	return session.Evidence{}, false
 }
 
 func (benchProbe) Generation() uint64 { return 1 }

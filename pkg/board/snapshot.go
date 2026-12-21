@@ -42,11 +42,14 @@ type taskSnapshotRow struct {
 	blocked       bool
 	started       *string
 	sessionState  *string
+	sessionReason *string
 	location      *string
 	jumpPane      *string
 	jira          *string
 	mode          *string
 	role          *string
+	running       bool
+	runningSet    bool
 	activityDate  *libtime.DateTime
 	openQuestions []domain.OpenQuestion
 }
