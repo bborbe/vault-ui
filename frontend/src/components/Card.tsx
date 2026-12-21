@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
 import {
@@ -18,6 +19,8 @@ import {
 
 export interface CardActions {
   onToggleSession: (kind: CardKind, card: CardModel) => void;
+  onStartSession: (kind: CardKind, card: CardModel) => void;
+  onStopSession: (kind: CardKind, card: CardModel) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -26,6 +29,82 @@ export interface CardActions {
   onDetail: (kind: CardKind, card: CardModel) => void;
   onBlocker: (kind: CardKind, name: string) => void;
   onTakeOver: (kind: CardKind, card: CardModel) => void;
+}
+
+// IconName names one glyph of the card's single icon family.
+type IconName =
+  | "play"
+  | "stop"
+  | "pause"
+  | "flag"
+  | "user"
+  | "clock"
+  | "tag"
+  | "clipboard"
+  | "arrow-up-right";
+
+// ICON_PATHS are the Lucide-style 24x24 outlines the Icon component draws.
+const ICON_PATHS: Record<IconName, ReactNode> = {
+  play: <polygon points="6 3 20 12 6 21 6 3" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="1" />,
+  pause: (
+    <>
+      <rect x="6" y="4" width="4" height="16" rx="1" />
+      <rect x="14" y="4" width="4" height="16" rx="1" />
+    </>
+  ),
+  flag: <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />,
+  user: (
+    <>
+      <circle cx="12" cy="7" r="4" />
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" />
+      <circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />
+    </>
+  ),
+  clipboard: (
+    <>
+      <rect x="8" y="2" width="8" height="4" rx="1" />
+      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    </>
+  ),
+  "arrow-up-right": (
+    <>
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </>
+  ),
+};
+
+// Icon renders one 14px outline glyph from the card's single icon family.
+function Icon({ name }: { name: IconName }) {
+  return (
+    <svg
+      className="ui-icon"
+      viewBox="0 0 24 24"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {ICON_PATHS[name]}
+    </svg>
+  );
 }
 
 // Card renders one board card in a fixed region order — title → context →
@@ -43,7 +122,6 @@ export default function Card({
   now,
   starting,
   activeAssignees,
-  currentUser = "",
   onDragStart,
   onDragEnd,
 }: {
@@ -53,12 +131,50 @@ export default function Card({
   now: Date;
   starting: Set<string>;
   activeAssignees: string[];
-  currentUser?: string;
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
 }) {
   const [showMetadata, setShowMetadata] = useState(false);
-  const [statusOpen, setStatusOpen] = useState(false);
+  const [statusPos, setStatusPos] = useState<{ top: number; left: number } | null>(null);
+  const statusOpen = statusPos !== null;
+  const statusRef = useRef<HTMLButtonElement | null>(null);
+
+  // The popover is portaled to document.body, so it closes on an outside press
+  // or Escape (otherwise it lingers over a dialog opened from the card), and on
+  // scroll or resize it follows its status button — closing once the button
+  // leaves the visible area of the scrolled container.
+  useEffect(() => {
+    if (!statusOpen) return;
+    const close = () => setStatusPos(null);
+    const follow = (event: Event) => {
+      const button = statusRef.current;
+      if (!button) return close();
+      const rect = button.getBoundingClientRect();
+      const scroller = event.target instanceof Element ? event.target.getBoundingClientRect() : null;
+      const top = scroller ? scroller.top : 0;
+      const bottom = scroller ? scroller.bottom : window.innerHeight;
+      if (rect.bottom < top || rect.top > bottom) return close();
+      setStatusPos(popoverPosition(rect));
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    const onPress = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target && target.closest(".operational-popover, .operational-status")) return;
+      close();
+    };
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onPress);
+    return () => {
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPress);
+    };
+  }, [statusOpen]);
 
   const config = CARD_CONFIG[kind];
   const id = (card as { id: string }).id;
@@ -111,11 +227,14 @@ export default function Card({
   if (config.kindDataset !== null) dataAttrs["data-kind"] = config.kindDataset;
   if (config.vaultDataset) dataAttrs["data-vault"] = (card as { vault: string }).vault;
 
-  // Hidden-by-default metadata (SC5): only rendered when the operator opens
-  // "Show full metadata".
+  // Hidden-by-default metadata: low-value values render only when the operator
+  // opens "Show full metadata".
   const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
+  // A quiet session is the one resumable state, whatever the page asks for; its
+  // Stop lives in the card menu.
+  const resumable = rawState === "quiet";
   const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
-  const showAssignee = assignee !== "" && (assignee !== currentUser || showMetadata);
+  const showAssignee = assignee !== "";
   const showMode = mode !== "" && (mode !== "headless" || showMetadata);
   // The flag button is a control (present on every card so the operator can
   // flag); the *flag indicator* (`.flagged` + the flag badge) is what stays
@@ -124,10 +243,12 @@ export default function Card({
   const exceptionText = op.exception ?? "";
   const exceptionClass =
     op.exceptionTone === "mismatch" ? "mismatch" : op.exceptionTone === "blocked" ? "blocked" : "";
+  // A finished card has no urgency left to report.
+  const urgent = !isTerminal(status) && exceptionText === "";
   const urgencyLine =
-    exceptionText === "" && tier === 0
+    urgent && tier === 0
       ? `Overdue${dueDate ? ` · due ${dueDate}` : ""}`
-      : exceptionText === "" && tier === 1
+      : urgent && tier === 1
         ? "Due today"
         : "";
   const urgencyClass = tier === 0 ? "overdue" : tier === 1 ? "due" : "";
@@ -183,7 +304,7 @@ export default function Card({
               title="Open in Obsidian"
               aria-label="Open in Obsidian"
             >
-              ↗
+              <Icon name="arrow-up-right" />
             </a>
           )}
           {config.menu && (
@@ -193,7 +314,7 @@ export default function Card({
               aria-label="Card menu"
               onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
             >
-              ⋮
+              ⋯
             </button>
           )}
         </div>
@@ -207,12 +328,13 @@ export default function Card({
             onClick={() => actions.onFlag(kind, card)}
             title={flag ? "Unflag — not picked for today" : "Flag — picked for today"}
           >
-            {flag ? "🚩" : "⚑"}
+            <Icon name="flag" />
           </button>
         )}
         {onHold && (
           <span className="hold-badge" title={config.holdTitle}>
-            ⏸ HOLD
+            <Icon name="pause" />
+            HOLD
           </span>
         )}
         {showAssignee ? (
@@ -222,12 +344,16 @@ export default function Card({
               onClick={() => actions.onAssigneeFilter(assignee)}
               title={activeAssignees.includes(assignee) ? "Clear filter" : `Filter by ${assignee}`}
             >
-              <span className="assignee-icon">👤</span>
+              <span className="assignee-icon">
+                <Icon name="user" />
+              </span>
               <span>{assignee}</span>
             </span>
           ) : (
             <span className="assignee-badge">
-              <span className="assignee-icon">👤</span>
+              <span className="assignee-icon">
+                <Icon name="user" />
+              </span>
               <span>{assignee}</span>
             </span>
           )
@@ -257,12 +383,15 @@ export default function Card({
         )}
         {(upcoming || deferred) && deferDate && (
           <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
-            ⏰ {formatDeferBadge(deferDate, now)}
+            <Icon name="clock" />
+            {formatDeferBadge(deferDate, now)}
           </span>
         )}
         {jira.issueKey && jira.issueUrl && (
           <a href={jira.issueUrl} className="jira-badge" target="_blank" rel="noreferrer" title="Open in Jira">
-            <span className="jira-icon">🔖</span>
+            <span className="jira-icon">
+              <Icon name="tag" />
+            </span>
             <span>{jira.issueKey}</span>
           </a>
         )}
@@ -274,7 +403,7 @@ export default function Card({
             aria-label="Show tracked work"
             onClick={() => actions.onDetail(kind, card)}
           >
-            📋
+            <Icon name="clipboard" />
           </button>
         )}
         {marker}
@@ -330,35 +459,50 @@ export default function Card({
           data-tone={op.tone}
           aria-expanded={statusOpen}
           title="Session details"
-          onClick={() => setStatusOpen((v) => !v)}
+          ref={statusRef}
+          onClick={(event) => {
+            if (statusOpen) {
+              setStatusPos(null);
+              return;
+            }
+            setStatusPos(popoverPosition(event.currentTarget.getBoundingClientRect()));
+          }}
         >
           {op.label}
         </button>
-        {statusOpen && (
-          <div className="operational-popover" role="dialog" aria-label="Session details">
-            {popoverRows.map(([label, value]) => (
-              <div className="operational-popover-row" key={label}>
-                <span className="operational-popover-label">{label}</span>
-                <span className="operational-popover-value">{value}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        {statusPos &&
+          createPortal(
+            <div
+              className="operational-popover"
+              role="dialog"
+              aria-label="Session details"
+              style={{ top: statusPos.top, left: statusPos.left }}
+            >
+              {popoverRows.map(([label, value]) => (
+                <div className="operational-popover-row" key={label}>
+                  <span className="operational-popover-label">{label}</span>
+                  <span className="operational-popover-value">{value}</span>
+                </div>
+              ))}
+            </div>,
+            document.body,
+          )}
         <div className="card-status-actions">
           {op.action === "toggle" && (
             <button
               type="button"
-              className={`session-toggle${running ? " on" : ""}`}
-              aria-pressed={running}
+              className={`session-toggle${running && !resumable ? " on" : ""}`}
+              aria-pressed={resumable ? undefined : running}
               data-running={wantedKey}
               title={
-                running
+                running && !resumable
                   ? "Write running: false on the page and ask the fleet to close the session"
                   : "Write running: true on the page and ask the fleet to open a session"
               }
-              onClick={() => actions.onToggleSession(kind, card)}
+              onClick={() => (resumable ? actions.onStartSession(kind, card) : actions.onToggleSession(kind, card))}
             >
-              {running ? "⏹ Stop" : sessionID ? "▶ Resume" : "▶ Start"}
+              <Icon name={running && !resumable ? "stop" : "play"} />
+              {resumable ? "Resume" : running ? "Stop" : "Start"}
             </button>
           )}
           {(op.action === "take-over" || op.action === "manage") && (
@@ -373,9 +517,10 @@ export default function Card({
                   aria-pressed={running}
                   data-running={wantedKey}
                   title="Write running: false on the page and ask the fleet to close the session"
-                  onClick={() => actions.onToggleSession(kind, card)}
+                  onClick={() => actions.onStopSession(kind, card)}
                 >
-                  ⏹ Stop
+                  <Icon name="stop" />
+                  Stop
                 </button>
               )}
               {jumpPane && (
@@ -385,7 +530,7 @@ export default function Card({
                   title="Jump to this session's terminal pane"
                   onClick={() => actions.onJump(kind, card)}
                 >
-                  ↗
+                  <Icon name="arrow-up-right" />
                 </button>
               )}
             </>
@@ -403,6 +548,25 @@ export default function Card({
       </div>
     </div>
   );
+}
+
+// POPOVER_HEIGHT is the diagnostic popover's expected height, used to place it
+// below the status button or flip it above when the viewport has no room. A
+// taller popover (a long wait reason) scrolls inside its max-height.
+const POPOVER_HEIGHT = 168;
+
+// popoverPosition places the diagnostic popover in viewport coordinates next
+// to the status button's rect, keeping it inside the viewport.
+function popoverPosition(rect: DOMRect): { top: number; left: number } {
+  const below = rect.bottom + 6;
+  const above = rect.top - POPOVER_HEIGHT - 6;
+  const top =
+    below + POPOVER_HEIGHT <= window.innerHeight
+      ? below
+      : above >= 8
+        ? above
+        : Math.max(8, window.innerHeight - POPOVER_HEIGHT - 8);
+  return { top, left: Math.max(8, Math.min(rect.left, window.innerWidth - 260)) };
 }
 
 // visibleHold resolves the wrapper hold reason that actually renders. The
@@ -424,7 +588,7 @@ function visibleHold(card: CardModel, flag: boolean, status?: string): HoldRespo
 const FLAGGED_STATE_MARKERS: Record<string, { glyph: string; label: string }> = {
   broken: { glyph: "✖", label: "broken" },
   waiting: { glyph: "◷", label: "waiting" },
-  "waiting-on-operator": { glyph: "✋", label: "waiting on you" },
+  "waiting-on-operator": { glyph: "◆", label: "waiting on you" },
   unknown: { glyph: "?", label: "state unknown" },
 };
 

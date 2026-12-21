@@ -76,6 +76,56 @@ describe("App", () => {
     });
   });
 
+  describe("force close from the card menu", () => {
+    const live = [{ ...tasks[0], claude_session_id: "s-1", session_state: "live", running: true, running_set: true }];
+    let calls: string[];
+
+    beforeEach(() => {
+      calls = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          const path = String(url);
+          const method = init?.method ?? "GET";
+          if (method !== "GET") calls.push(`${method} ${path.split("?")[0]} ${init?.body ?? ""}`.trim());
+          let body: unknown = {};
+          if (path.includes("/running")) body = { running: false, running_set: true };
+          else if (path.includes("/force-stop")) body = { result: "closed" };
+          else if (path.startsWith("/api/tasks")) body = live;
+          else if (path.startsWith("/api/vaults")) body = [{ name: "private-personal", source: true }];
+          else if (path.startsWith("/api/assignees")) body = { named: [], has_unassigned: false };
+          return Promise.resolve({ ok: true, status: 200, json: async () => body });
+        }),
+      );
+    });
+
+    const openForceClose = async () => {
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+      expect(screen.getByText("Stop Session")).toBeInTheDocument();
+      const item = screen.getByText("Force Close Session…");
+      expect(item).toHaveClass("danger");
+      fireEvent.click(item);
+      return screen.findByRole("dialog", { name: "Force Close Session" });
+    };
+
+    it("does nothing until confirmed, and nothing on cancel", async () => {
+      await openForceClose();
+      expect(calls).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Force Close Session" })).toBeNull());
+      expect(calls).toEqual([]);
+    });
+
+    it("clears running, then force-stops, once confirmed", async () => {
+      await openForceClose();
+      fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      await waitFor(() => expect(calls).toHaveLength(2));
+      expect(calls[0]).toMatch(/^PATCH .*\/running .*false/);
+      expect(calls[1]).toMatch(/^POST .*\/force-stop/);
+    });
+  });
+
   describe("with a failing task endpoint", () => {
     beforeEach(() => {
       vi.stubGlobal(

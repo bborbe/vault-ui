@@ -1193,6 +1193,15 @@ a.obsidian-handoff:hover {
     padding: 0.4rem 1rem;
 }
 
+.task-menu-item.danger {
+    color: #f47777;
+}
+
+.modal-buttons .danger-btn {
+    background: #b91c1c;
+    color: #fff;
+}
+
 .task-menu-item.disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -2196,9 +2205,10 @@ a.obsidian-handoff:hover {
 }
 
 /* ---------------------------------------------------------------------------
-   Card redesign (P0): neutral surfaces, one derived operational status per
-   card, semantic colour reserved for exceptions. See
-   docs/frontend-card-render.md and the approved mockup in the task page.
+   Board card palette and layout: neutral surfaces for ordinary cards, with
+   semantic colour reserved for exceptions (red overdue/broken, amber due
+   today/mismatch/attention, green live/completed, blue selection/controls,
+   violet hold/waiting). See docs/frontend-card-render.md.
    --------------------------------------------------------------------------- */
 :root {
     --ui-surface: #25282d;
@@ -2258,6 +2268,22 @@ a.obsidian-handoff:hover {
     border-left-color: var(--ui-amber);
 }
 
+/* Completed and on-hold accents win over urgency and flag accents: a finished
+   or paused card keeps its own left edge whatever its due date says. */
+.task-card.recently-completed,
+.task-card.recently-completed.urgency-overdue,
+.task-card.recently-completed.urgency-today,
+.task-card.recently-completed.flagged {
+    border-left: 3px solid var(--ui-green);
+}
+
+.task-card.on-hold,
+.task-card.on-hold.urgency-overdue,
+.task-card.on-hold.urgency-today,
+.task-card.on-hold.flagged {
+    border-left: 3px solid var(--ui-violet);
+}
+
 .card-title-region {
     display: flex;
     align-items: flex-start;
@@ -2288,6 +2314,19 @@ a.obsidian-handoff:hover {
     flex-shrink: 0;
 }
 
+/* The card menu lives in the title-actions flex row, not the card's absolute
+   corner (the base .menu-btn rule pins it top-right and would overlap the
+   title). */
+.card-title-actions .menu-btn {
+    position: static;
+    top: auto;
+    right: auto;
+    padding: 0 4px;
+    font-size: 16px;
+    line-height: 1;
+    background: transparent;
+}
+
 .card-title-actions .menu-btn,
 .card-title-actions .obsidian-handoff {
     color: var(--ui-muted);
@@ -2296,8 +2335,16 @@ a.obsidian-handoff:hover {
 
 .card-title-actions .menu-btn:hover,
 .card-title-actions .obsidian-handoff:hover {
+    background: transparent;
     opacity: 1;
     color: var(--ui-text);
+}
+
+.ui-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    vertical-align: -2px;
 }
 
 .card-context {
@@ -2428,12 +2475,14 @@ a.obsidian-handoff:hover {
     color: var(--ui-green);
 }
 
+/* Rendered into document.body with viewport coordinates (Card computes top and
+   left from the status button) so the scrolling column cannot clip it. */
 .operational-popover {
-    position: absolute;
-    left: 0;
-    bottom: calc(100% + 6px);
-    z-index: 20;
+    position: fixed;
+    z-index: 900;
     min-width: 240px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
     background: var(--ui-surface);
     border: 1px solid var(--ui-border-strong);
     border-radius: 8px;
@@ -2468,6 +2517,9 @@ a.obsidian-handoff:hover {
 .take-over-btn,
 .status-action-btn,
 .metadata-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     background: transparent;
     border: 1px solid var(--ui-border-strong);
     border-radius: 5px;
@@ -2526,27 +2578,72 @@ a.obsidian-handoff:hover {
 }
 
 .card-context .flag-btn {
+    color: var(--ui-text-2);
     opacity: 0.55;
 }
 
 .card-context .flag-btn.flagged {
+    color: var(--ui-amber);
     opacity: 1;
 }
 
-.card-context .jump-btn {
+.card-context .flag-btn.flagged .ui-icon {
+    fill: currentColor;
+}
+
+/* The wrapper's verdict repeats the operational status, so it reads as quiet
+   coloured text, not as a second solid badge. */
+.card-context .flagged-state {
+    background: transparent;
+    border: 1px solid var(--ui-border);
+    color: var(--ui-text-2);
+}
+
+.card-context .flagged-state-broken {
+    color: var(--ui-red);
+}
+
+.card-context .flagged-state-waiting {
+    color: var(--ui-violet);
+}
+
+.card-context .flagged-state-waiting-on-operator {
+    color: var(--ui-amber);
+}
+
+.card-exception .blocked-badge {
+    display: block;
+    max-width: 100%;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: var(--ui-text-2);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.card-exception .blocked-badge:hover {
+    color: var(--ui-blue);
+}
+
+.card-context .topic-detail-btn {
+    color: var(--ui-text-2);
+    display: inline-flex;
+    align-items: center;
+}
+
+.card-status-actions .jump-btn {
+    display: inline-flex;
+    align-items: center;
     background: transparent;
     border: 1px solid var(--ui-border-strong);
     color: var(--ui-text-2);
     border-radius: 5px;
     padding: 2px 6px;
     font-size: 12px;
-}
-
-.done-chip {
-    background: transparent;
-    color: var(--ui-green);
-    border: 0;
-    padding: 0;
-    font-size: 12px;
-    font-weight: 500;
+    cursor: pointer;
 }

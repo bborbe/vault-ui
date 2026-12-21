@@ -267,9 +267,9 @@ export function matchesBoardFilters(card: Card, filters: BoardFilters): boolean 
 // free-form on disk, so the three known values get a friendly label and any
 // other value renders verbatim rather than being swallowed.
 export function roleLabel(role: string): string {
-  if (role === "human") return "👤 human";
-  if (role === "agent") return "🤖 agent";
-  if (role === "manager") return "🧭 manager";
+  if (role === "human") return "human";
+  if (role === "agent") return "agent";
+  if (role === "manager") return "manager";
   return role;
 }
 
@@ -507,8 +507,8 @@ export function startingElapsed(marker: string | null | undefined, now: Date): s
 // so the two known modes get a friendly label and any other value renders
 // verbatim.
 export function modeLabel(mode: string): string {
-  if (mode === "headless") return "⚙ headless";
-  if (mode === "interactive") return "🖥 interactive";
+  if (mode === "headless") return "headless";
+  if (mode === "interactive") return "interactive";
   return mode;
 }
 
@@ -595,8 +595,8 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
 
 // OperationalStatus is the ONE derived, human-readable status a card renders in
 // place of the raw session badge cluster (wanted state + session state +
-// pending marker + live/starting badge + activity age). Precedence, from the
-// operator-approved mockup: Broken › Needs input › Blocked › mismatch › Live ›
+// pending marker + live/starting badge + activity age). Precedence: Starting
+// (launch in flight) › Broken › Needs input › Blocked › mismatch › Live ›
 // Waiting › Idle › Ready. `action` names the single primary control.
 export type OperationalTone = "live" | "wait" | "needs" | "bad" | "idle" | "done";
 export type OperationalAction = "toggle" | "take-over" | "manage" | "review" | "inspect" | "none";
@@ -627,7 +627,11 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   const activityDate = (card as { activity_date?: string }).activity_date;
   const age = formatActivityAge(activityDate, now);
   const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
-  const hold = (card as { hold_reason?: { reason?: string } }).hold_reason;
+  const flag = (card as { flag?: boolean }).flag === true;
+  // A hold reason only renders on a flagged card (the same gating the hold
+  // summary row applies), so an unflagged row's stale hold never turns the
+  // derived status into Waiting.
+  const hold = flag ? (card as { hold_reason?: { reason?: string } }).hold_reason : undefined;
   const flagged = (card as { flagged_state?: { state?: string; known?: boolean } }).flagged_state;
   const blockers = ((card as { blockers?: string[] }).blockers ?? []) as string[];
 

@@ -198,7 +198,9 @@ func toggleFlagAndAssert(
 	}, "15s", "250ms").Should(want,
 		"the write lands in the second vault's file")
 
-	Expect(statuses.joined()).To(ContainSubstring("202"),
+	// The file can land before the browser reports the response event, so the
+	// status is awaited rather than read once.
+	Eventually(statuses.joined, "5s", "100ms").Should(ContainSubstring("202"),
 		"the board accepted the write with 202")
 	Expect(statuses.joined()).NotTo(MatchRegexp(`\b(4|5)\d\d\b`),
 		"no flag write answered 4xx/5xx")

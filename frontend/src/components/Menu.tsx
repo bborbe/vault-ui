@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Card as CardModel, CardKind } from "../model";
+import { isTerminal, type Card as CardModel, type CardKind } from "../model";
 
 export interface MenuState {
   kind: CardKind;
@@ -8,6 +8,8 @@ export interface MenuState {
 }
 
 export type MenuAction =
+  | "stop_session"
+  | "force_close"
   | "clear_session"
   | "complete_task"
   | "defer_task"
@@ -29,6 +31,23 @@ interface MenuItem {
   label: string;
   action: MenuAction;
   disabled?: boolean;
+  /** Renders in the destructive style. */
+  danger?: boolean;
+}
+
+// sessionItems are the session controls behind the card's one primary action.
+// Stop needs something to stop: a page that wants a run, or a live session.
+// Force Close only applies to a live session and is confirmed before it runs.
+function sessionItems(card: CardModel): MenuItem[] {
+  const running = (card as { running?: boolean }).running === true;
+  const live = (card as { session_state?: string }).session_state === "live";
+  const terminal = isTerminal((card as { status?: string }).status);
+  return [
+    ...((running && !terminal) || live
+      ? [{ label: "Stop Session", action: "stop_session" as const }]
+      : []),
+    ...(live ? [{ label: "Force Close Session…", action: "force_close" as const, danger: true }] : []),
+  ];
 }
 
 // menuItems is the per-kind lifecycle menu. Task, goal and topic share the
@@ -136,10 +155,10 @@ export default function Menu({
           : { position: "fixed", visibility: "hidden" }
       }
     >
-      {menuItems(state.kind, state.card).map((item) => (
+      {[...sessionItems(state.card), ...menuItems(state.kind, state.card)].map((item) => (
         <div
           key={item.action}
-          className={`task-menu-item${item.disabled ? " disabled" : ""}`}
+          className={`task-menu-item${item.disabled ? " disabled" : ""}${item.danger ? " danger" : ""}`}
           onClick={item.disabled ? undefined : () => onSelect(item.action)}
         >
           {item.label}

@@ -5,6 +5,8 @@ import type { TaskResponse } from "../types";
 
 const actions: CardActions = {
   onToggleSession: vi.fn(),
+  onStartSession: vi.fn(),
+  onStopSession: vi.fn(),
   onJump: vi.fn(),
   onFlag: vi.fn(),
   onMenu: vi.fn(),
@@ -69,7 +71,6 @@ describe("Card operational status", () => {
     expect(status?.textContent).toContain("Inactive");
     const toggle = container.querySelector(".session-toggle") as HTMLButtonElement;
     expect(toggle.textContent).toContain("Resume");
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("does not offer Resume for a non-quiet inactive session", () => {
@@ -228,9 +229,9 @@ describe("Card diagnostic popover", () => {
         hold_reason: { reason: "parked", label: "parked", summary: "parked on an event" },
       }),
     );
-    expect(container.querySelector(".operational-popover")).toBeNull();
+    expect(document.querySelector(".operational-popover")).toBeNull();
     fireEvent.click(container.querySelector("[data-operational-status]") as HTMLElement);
-    const popover = container.querySelector(".operational-popover");
+    const popover = document.querySelector(".operational-popover");
     expect(popover).not.toBeNull();
     const labels = Array.from(popover!.querySelectorAll(".operational-popover-label")).map((el) => el.textContent);
     expect(labels).toEqual(["Requested", "Observed", "Last activity", "Mode", "Wait reason", "Transcript"]);
@@ -265,15 +266,16 @@ describe("Card anatomy and progressive disclosure", () => {
   it("hides low-value metadata by default and reveals it with Show metadata", () => {
     const { container } = renderCard(
       makeCard({ flag: false, assignee: "bborbe", mode: "headless", running: false, running_set: true }),
-      { currentUser: "bborbe" },
     );
     const text = container.textContent ?? "";
     expect(text).not.toContain("not set");
     expect(text).not.toContain("none");
     expect(text).not.toContain("headless");
-    expect(container.querySelector(".assignee-badge")).toBeNull();
     expect(container.querySelector(".flag-btn.flagged")).toBeNull();
     expect(container.querySelector(".metadata-extra")).toBeNull();
+    // The assignee is ordinary metadata and stays visible; only the low-value
+    // values (default headless, inactive stopped, unflagged) wait for the toggle.
+    expect(container.querySelector(".assignee-badge")?.textContent).toContain("bborbe");
 
     fireEvent.click(container.querySelector(".metadata-toggle") as HTMLElement);
     const revealed = container.querySelector(".metadata-extra")?.textContent ?? "";
@@ -283,13 +285,24 @@ describe("Card anatomy and progressive disclosure", () => {
     expect(revealed).toContain("unflagged");
   });
 
-  it("keeps the non-default mode and assignee visible without the toggle", () => {
+  it("keeps the non-default mode visible without the toggle", () => {
     const { container } = renderCard(
       makeCard({ assignee: "someone-else", mode: "interactive" }),
-      { currentUser: "bborbe" },
     );
     expect(container.querySelector(".assignee-badge")?.textContent).toContain("someone-else");
     expect(container.querySelector(".mode-badge")?.textContent).toContain("interactive");
+  });
+});
+
+describe("Card urgency line", () => {
+  const due = { due_date: "2026-12-21" };
+  const now = new Date("2026-12-21T12:00:00Z");
+
+  it("shows Due today on an open card and nothing on a finished one", () => {
+    const open = renderCard(makeCard(due), { now });
+    expect(open.container.querySelector(".card-exception-due")?.textContent).toBe("Due today");
+    const done = renderCard(makeCard({ ...due, status: "completed" }), { now });
+    expect(done.container.querySelector(".card-exception")).toBeNull();
   });
 });
 
@@ -358,5 +371,198 @@ describe("Card priority chip", () => {
   it("renders the chip when priority is set", () => {
     const { container } = renderCard(makeCard({ priority: 2 }));
     expect(container.querySelector(".priority-chip")?.textContent).toBe("P2");
+  });
+});
+
+describe("Card session safety controls", () => {
+  it("calls onStopSession from the manage-state Stop, never onToggleSession", () => {
+    const onStopSession = vi.fn();
+    const onToggleSession = vi.fn();
+    const { container } = render(
+      <Card
+        kind="task"
+        card={makeCard({ running: false, running_set: true, session_state: "live" })}
+        actions={{ ...actions, onStopSession, onToggleSession }}
+        now={new Date()}
+        starting={new Set()}
+        activeAssignees={[]}
+      />,
+    );
+    const stop = container.querySelector(".session-toggle") as HTMLButtonElement;
+    expect(stop.textContent).toContain("Stop");
+    expect(stop.getAttribute("data-running")).toBe("stopped");
+    stop.click();
+    expect(onStopSession).toHaveBeenCalledTimes(1);
+    expect(onToggleSession).not.toHaveBeenCalled();
+  });
+
+  it("calls onToggleSession from the running Stop, which asks the fleet to close", () => {
+    const onStopSession = vi.fn();
+    const onToggleSession = vi.fn();
+    const { container } = render(
+      <Card
+        kind="task"
+        card={makeCard({ running: true, running_set: true, session_state: "none" })}
+        actions={{ ...actions, onStopSession, onToggleSession }}
+        now={new Date()}
+        starting={new Set()}
+        activeAssignees={[]}
+      />,
+    );
+    const toggle = container.querySelector(".session-toggle") as HTMLButtonElement;
+    expect(toggle.textContent).toContain("Stop");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    toggle.click();
+    expect(onToggleSession).toHaveBeenCalledTimes(1);
+    expect(onStopSession).not.toHaveBeenCalled();
+  });
+
+  it("offers Resume on a quiet session the page still wants running", () => {
+    const onStartSession = vi.fn();
+    const onToggleSession = vi.fn();
+    const { container } = render(
+      <Card
+        kind="task"
+        card={makeCard({
+          claude_session_id: sessionID,
+          running: true,
+          running_set: true,
+          session_state: "quiet",
+        })}
+        actions={{ ...actions, onStartSession, onToggleSession }}
+        now={new Date()}
+        starting={new Set()}
+        activeAssignees={[]}
+      />,
+    );
+    expect(container.querySelector(".card-exception-mismatch")?.textContent).toBe("Should be running · not live");
+    const button = container.querySelector(".session-toggle") as HTMLButtonElement;
+    expect(button.textContent).toBe("Resume");
+    button.click();
+    expect(onStartSession).toHaveBeenCalledTimes(1);
+    expect(onToggleSession).not.toHaveBeenCalled();
+  });
+
+  it("offers jump only for a live session with a pane and calls onJump", () => {
+    const onJump = vi.fn();
+    const live = render(
+      <Card
+        kind="task"
+        card={makeCard({ claude_session_id: sessionID, session_state: "live", jump_pane: "pane-1" })}
+        actions={{ ...actions, onJump }}
+        now={new Date()}
+        starting={new Set()}
+        activeAssignees={[]}
+      />,
+    );
+    const jump = live.container.querySelector(".jump-btn") as HTMLButtonElement;
+    expect(jump).not.toBeNull();
+    jump.click();
+    expect(onJump).toHaveBeenCalledTimes(1);
+
+    const noPane = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "live" }),
+    );
+    expect(noPane.container.querySelector(".jump-btn")).toBeNull();
+  });
+
+  it("renders no session control on a terminal card", () => {
+    const { container } = renderCard(
+      makeCard({ status: "completed", running: true, running_set: true, session_state: "live" }),
+    );
+    expect(container.querySelector(".session-toggle")).toBeNull();
+    expect(container.querySelector(".take-over-btn")).toBeNull();
+    expect(container.querySelector(".jump-btn")).toBeNull();
+    expect(container.querySelector(".status-action-btn")).toBeNull();
+  });
+});
+
+describe("Card flagged-state marker variants", () => {
+  it("renders the waiting marker", () => {
+    const { container } = renderCard(makeCard({ flagged_state: { state: "waiting", known: true } }));
+    expect(container.querySelector(".flagged-state-waiting")).not.toBeNull();
+    expect(container.querySelector(".flagged-state-label")?.textContent).toBe("waiting");
+  });
+
+  it("renders the waiting-on-operator marker", () => {
+    const { container } = renderCard(
+      makeCard({ flagged_state: { state: "waiting-on-operator", known: true } }),
+    );
+    expect(container.querySelector(".flagged-state-waiting-on-operator")).not.toBeNull();
+    expect(container.querySelector(".flagged-state-label")?.textContent).toBe("waiting on you");
+  });
+
+  it("renders no marker for an excluded state", () => {
+    const { container } = renderCard(makeCard({ flagged_state: { state: "excluded", known: true } }));
+    expect(container.querySelector(".flagged-state")).toBeNull();
+  });
+
+  it("renders state unknown when the wrapper did not answer", () => {
+    const { container } = renderCard(makeCard({ flagged_state: { state: "unknown", known: false } }));
+    expect(container.querySelector(".flagged-state-unknown")).not.toBeNull();
+    expect(container.querySelector(".flagged-state-label")?.textContent).toBe("state unknown");
+  });
+
+  it("uses a distinct glyph for each non-running state", () => {
+    const glyphs = ["broken", "waiting", "waiting-on-operator", "unknown"].map((state) => {
+      const { container, unmount } = renderCard(
+        makeCard({ flagged_state: { state, known: state !== "unknown" } }),
+      );
+      const glyph = container.querySelector(".flagged-state-glyph")?.textContent ?? "";
+      unmount();
+      return glyph;
+    });
+    expect(new Set(glyphs).size).toBe(glyphs.length);
+  });
+});
+
+describe("Card icon family and controls", () => {
+  it("draws every control glyph as an inline SVG and renders no emoji glyph", () => {
+    const ready = renderCard(makeCard({ assignee: "bborbe", mode: "interactive", role: "human" }));
+    for (const sel of [".session-toggle", ".flag-btn", ".assignee-badge"]) {
+      expect(ready.container.querySelector(`${sel} svg.ui-icon`), sel).not.toBeNull();
+    }
+    expect(ready.container.querySelector(".session-toggle svg")?.getAttribute("stroke-width")).toBe("1.6");
+
+    const live = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "live", jump_pane: "pane-1" }),
+    );
+    expect(live.container.querySelector(".jump-btn svg.ui-icon")).not.toBeNull();
+    // No emoji glyph remains in the card's controls, role badge or context.
+    const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
+    for (const container of [ready.container, live.container]) {
+      const controls = container.querySelector(".card-status-actions")?.textContent ?? "";
+      const context = container.querySelector(".card-context")?.textContent ?? "";
+      expect(emoji.test(controls), controls).toBe(false);
+      expect(emoji.test(context), context).toBe(false);
+    }
+    expect(ready.container.querySelector(".role-badge")?.textContent).toBe("human");
+  });
+});
+
+describe("Card diagnostic popover dismissal", () => {
+  it("closes on Escape and an outside press, and follows its button on scroll", () => {
+    const { container } = renderCard(makeCard());
+    const status = container.querySelector("[data-operational-status]") as HTMLElement;
+    const open = () => fireEvent.click(status);
+
+    open();
+    expect(document.querySelector(".operational-popover")).not.toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.querySelector(".operational-popover")).toBeNull();
+
+    open();
+    expect(document.querySelector(".operational-popover")).not.toBeNull();
+    fireEvent.mouseDown(document.body);
+    expect(document.querySelector(".operational-popover")).toBeNull();
+
+    // A scroll that keeps the button visible (here: the window, whose viewport
+    // still contains it) repositions the popover instead of closing it — the
+    // scroll that brings a clicked card into view must not dismiss it.
+    open();
+    expect(document.querySelector(".operational-popover")).not.toBeNull();
+    fireEvent.scroll(window);
+    expect(document.querySelector(".operational-popover")).not.toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
   });
 });
