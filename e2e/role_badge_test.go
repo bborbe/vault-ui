@@ -94,4 +94,27 @@ var _ = Describe("Scenario: the role badge and the Human quick filter", func() {
 		Expect(countOf(page, "header > .header-controls > #upcoming-window")).To(Equal(0))
 		Expect(countOf(page, "header > .header-controls > #sort-select")).To(Equal(0))
 	})
+
+	It("keeps goals and topics visible while role=human rides the URL, and hides the chip there", func() {
+		// Goals and topics carry no role on the board, so the role filter is
+		// scoped to the Tasks view. A URL that still carries role=human (the
+		// operator's own board) must not blank either view.
+		goals := newPage("/?view=goals&role=human")
+		defer func() { _ = goals.Close() }()
+
+		Eventually(func() int { return countOf(goals, ".goal-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0), "a stale role=human must not blank the Goals view")
+		Eventually(func() int { return countOf(goals, ".goal-card:has-text('Fixture Goal')") },
+			"10s", "300ms").Should(Equal(1))
+		Expect(countOf(goals, "#human-filter")).To(Equal(0),
+			"the role filter is a Tasks-view filter and must not be offered on Goals")
+
+		topics := newPage("/?view=topics&role=human")
+		defer func() { _ = topics.Close() }()
+
+		Eventually(func() int { return countOf(topics, ".topic-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0), "a stale role=human must not blank the Topics view")
+		Expect(countOf(topics, "#human-filter")).To(Equal(0),
+			"the role filter is a Tasks-view filter and must not be offered on Topics")
+	})
 })
