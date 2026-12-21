@@ -104,6 +104,9 @@ func (s *service) StartNewGoal(
 		s.restoreGoalBinding(ctx, resolved, goalID, old, set)
 		return api.SessionResponse{}, runErr
 	}
+	s.recordPending(resolved, vaultapi.KindGoal, goalID, vaultapi.PendingFields{
+		ClaudeSessionID: strPtr(response.SessionID),
+	})
 	return response, nil
 }
 
@@ -174,6 +177,9 @@ func (s *service) StartNewTask(
 		s.restoreTaskBinding(ctx, resolved, taskID, old, set)
 		return api.SessionResponse{}, runErr
 	}
+	s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
+		ClaudeSessionID: strPtr(response.SessionID),
+	})
 	return response, nil
 }
 
@@ -247,6 +253,9 @@ func (s *service) StartNewTopic(
 		s.restoreTopicBinding(ctx, resolved, topicID, old, set)
 		return api.SessionResponse{}, runErr
 	}
+	s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
+		ClaudeSessionID: strPtr(response.SessionID),
+	})
 	return response, nil
 }
 
