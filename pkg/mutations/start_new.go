@@ -19,25 +19,42 @@ import (
 // startNewLocks serialises Start new for one card: the check of the recorded
 // binding, its clear and the fresh launch must not interleave with a second
 // Start new carrying the same expected id, or both would pass the check and
-// launch duplicate sessions.
+// launch duplicate sessions. It is owned by the service, not a package global,
+// and an entry leaves the map when its last holder releases it.
 type startNewLocks struct {
 	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	locks map[string]*startNewLock
 }
 
-var startNewGuard = &startNewLocks{locks: map[string]*sync.Mutex{}}
+type startNewLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func newStartNewLocks() *startNewLocks {
+	return &startNewLocks{locks: map[string]*startNewLock{}}
+}
 
 // lock acquires the per-card mutex and returns its release function.
 func (l *startNewLocks) lock(key string) func() {
 	l.mu.Lock()
-	m, ok := l.locks[key]
+	entry, ok := l.locks[key]
 	if !ok {
-		m = &sync.Mutex{}
-		l.locks[key] = m
+		entry = &startNewLock{}
+		l.locks[key] = entry
 	}
+	entry.refs++
 	l.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		l.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(l.locks, key)
+		}
+		l.mu.Unlock()
+	}
 }
 
 // Start new replaces a card's recorded session binding with a fresh session.
@@ -67,7 +84,7 @@ func (s *service) StartNewGoal(
 	if expectedSessionID == "" {
 		return api.SessionResponse{}, newHTTPError(400, "expected_session_id is required")
 	}
-	release := startNewGuard.lock("goal|" + vault + "|" + goalID)
+	release := s.startNew.lock("goal|" + vault + "|" + goalID)
 	defer release()
 	resolved, ok, err := s.vaultByName(ctx, vault)
 	if err != nil {
@@ -148,7 +165,7 @@ func (s *service) StartNewTask(
 	if expectedSessionID == "" {
 		return api.SessionResponse{}, newHTTPError(400, "expected_session_id is required")
 	}
-	release := startNewGuard.lock("task|" + vault + "|" + taskID)
+	release := s.startNew.lock("task|" + vault + "|" + taskID)
 	defer release()
 	resolved, ok, err := s.vaultByName(ctx, vault)
 	if err != nil {
@@ -226,7 +243,7 @@ func (s *service) StartNewTopic(
 	if expectedSessionID == "" {
 		return api.SessionResponse{}, newHTTPError(400, "expected_session_id is required")
 	}
-	release := startNewGuard.lock("topic|" + vault + "|" + topicID)
+	release := s.startNew.lock("topic|" + vault + "|" + topicID)
 	defer release()
 	resolved, ok, err := s.vaultByName(ctx, vault)
 	if err != nil {

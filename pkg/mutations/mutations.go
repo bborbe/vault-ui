@@ -208,11 +208,15 @@ type Service interface {
 
 type service struct {
 	deps Deps
+	// startNew serialises Start new per card inside this service, so two
+	// concurrent Start new requests for one card cannot both pass the binding
+	// check and launch duplicate sessions.
+	startNew *startNewLocks
 }
 
 // New returns a Service backed by the given dependencies.
 func New(deps Deps) Service {
-	return &service{deps: deps}
+	return &service{deps: deps, startNew: newStartNewLocks()}
 }
 
 // enqueueWrite queues one frontmatter write on the vault's FIFO. write runs
