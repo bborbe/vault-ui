@@ -162,6 +162,13 @@ homebrew_casks:
         # file at a fixed path), signs it and runs that. Without the identity
         # it runs bin/vault-ui and creates no copy. A failed signing keeps the
         # previous signed copy and says so in the log.
+        #
+        # The copy must not carry com.apple.quarantine: Homebrew quarantines a
+        # freshly installed binary until the postflight strip, macOS re-applies
+        # the attribute to any copy of a quarantined file (even `cp -X`), and
+        # Gatekeeper then refuses the signed copy ("Not Opened"). The script
+        # removes it from the copy explicitly and never publishes a copy that
+        # still carries it.
         plist_path = File.join(home, "Library", "LaunchAgents", "#{label}.plist")
         FileUtils.mkdir_p(File.dirname(plist_path))
         File.write(plist_path, <<~PLIST)
@@ -178,12 +185,13 @@ homebrew_casks:
               <string>
                 bin="#{prefix}/bin/vault-ui"
                 signed="$bin.signed"
-                tmp="$signed.tmp"
+                tmp="$signed.tmp.$$"
                 id=$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | /usr/bin/grep -F '"bborbe local codesign"' | /usr/bin/head -n 1 | /usr/bin/awk '{print $2}')
                 if [ -n "$id" ]; then
                   /bin/rm -f "$tmp"
-                  if /bin/cp "$bin" "$tmp"; then
-                    if /usr/bin/codesign --force --sign "$id" --identifier de.bborbe.vault-ui "$tmp"; then
+                  if /bin/cp -X "$bin" "$tmp"; then
+                    /usr/bin/xattr -d com.apple.quarantine "$tmp" 2>/dev/null || true
+                    if ! /usr/bin/xattr -p com.apple.quarantine "$tmp" >/dev/null 2>&amp;1 &amp;&amp; /usr/bin/codesign --force --sign "$id" --identifier de.bborbe.vault-ui "$tmp" &amp;&amp; /usr/bin/codesign --verify --strict "$tmp"; then
                       /bin/mv -f "$tmp" "$signed"
                     else
                       echo "vault-ui launch: signing failed, keeping the previous signed copy" >&amp;2
