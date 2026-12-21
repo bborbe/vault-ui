@@ -242,27 +242,51 @@ describe("Card anatomy and progressive disclosure", () => {
 
   it("hides low-value metadata by default and reveals it with Show metadata", () => {
     const { container } = renderCard(
-      makeCard({ flag: false, assignee: "bborbe", mode: "headless", running: false, running_set: true }),
+      makeCard({ flag: false, assignee: "bborbe", running: false, running_set: true }),
     );
     const text = container.textContent ?? "";
     expect(text).not.toContain("not set");
     expect(text).not.toContain("none");
-    expect(text).not.toContain("headless");
     expect(container.querySelector(".flag-btn.flagged")).toBeNull();
     expect(container.querySelector(".metadata-extra")).toBeNull();
     // The assignee is ordinary metadata and stays visible; only the low-value
-    // values (default headless, inactive stopped, unflagged) wait for the toggle.
+    // values (inactive stopped, unflagged) wait for the toggle.
     expect(container.querySelector(".assignee-badge")?.textContent).toContain("bborbe");
 
     fireEvent.click(container.querySelector(".metadata-toggle") as HTMLElement);
     const revealed = container.querySelector(".metadata-extra")?.textContent ?? "";
-    expect(revealed).toContain("headless");
     expect(revealed).toContain("stopped");
     expect(revealed).toContain("bborbe");
     expect(revealed).toContain("unflagged");
   });
 
-  it("keeps the non-default mode visible without the toggle", () => {
+  it.each([
+    ["headless with no pane", { session_type: "headless" }, "headless", "session-type-headless"],
+    ["interactive in a tab", { session_type: "interactive", jump_pane: "7" }, "interactive", "session-type-interactive"],
+    ["interactive with no tab", { session_type: "interactive" }, "interactive · no tab", "session-type-interactive"],
+    ["interactive, told by its pane alone", { jump_pane: "7" }, "interactive", "session-type-interactive"],
+  ])("shows what a live session really is, not the page's mode: %s", (_name, fields, text, cls) => {
+    for (const mode of ["headless", "interactive", undefined]) {
+      const { container, unmount } = renderCard(makeCard({ session_state: "live", mode, ...fields }));
+      const badge = container.querySelector(".mode-badge");
+      expect(badge?.textContent).toBe(text);
+      expect(badge?.classList.contains(cls)).toBe(true);
+      expect(container.querySelector(".jump-btn") !== null).toBe("jump_pane" in fields);
+      unmount();
+    }
+  });
+
+  it("shows the page's mode while no session is live", () => {
+    for (const mode of ["headless", "interactive"]) {
+      const { container, unmount } = renderCard(makeCard({ mode, session_type: "interactive" }));
+      expect(container.querySelector(".mode-badge")?.textContent).toBe(mode);
+      expect(container.querySelector(".mode-badge.session-type")).toBeNull();
+      unmount();
+    }
+    expect(renderCard(makeCard()).container.querySelector(".mode-badge")).toBeNull();
+  });
+
+  it("keeps the assignee and the mode visible without the toggle", () => {
     const { container } = renderCard(
       makeCard({ assignee: "someone-else", mode: "interactive" }),
     );

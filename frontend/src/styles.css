@@ -2184,6 +2184,25 @@ a.obsidian-handoff:hover {
     color: var(--ui-text-2);
 }
 
+/* What a live session really is. Without this class the pill is the page's mode:
+   how the next Start opens the row. */
+.card-context .mode-badge {
+    gap: 4px;
+    max-width: 100%;
+}
+
+.card-context .mode-badge.session-type {
+    color: var(--ui-text);
+    background: rgba(162, 169, 180, 0.18);
+    border-color: var(--ui-border-strong);
+}
+
+.card-context .mode-badge.session-type-interactive {
+    color: var(--ui-blue);
+    background: rgba(120, 172, 255, 0.16);
+    border-color: rgba(120, 172, 255, 0.55);
+}
+
 .card-context .role-badge.role-human {
     color: var(--ui-amber);
 }
@@ -2242,8 +2261,16 @@ a.obsidian-handoff:hover {
     text-align: left;
 }
 
+/* A running session is the one thing to see at a glance: a filled green pill
+   beside a red Stop, against plain grey text beside a blue Start. */
 .operational-status.tone-live {
     color: var(--ui-green);
+    background: rgba(81, 209, 154, 0.16);
+    border: 1px solid rgba(81, 209, 154, 0.5);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-weight: 600;
+    white-space: nowrap;
 }
 
 .operational-status.tone-wait {
@@ -2328,6 +2355,12 @@ a.obsidian-handoff:hover {
 .session-toggle {
     color: var(--ui-blue);
     border-color: rgba(120, 172, 255, 0.55);
+}
+
+.session-toggle.on {
+    color: var(--ui-red);
+    background: rgba(244, 119, 119, 0.14);
+    border-color: rgba(244, 119, 119, 0.6);
 }
 
 .session-toggle:hover,
@@ -2425,7 +2458,10 @@ a.obsidian-handoff:hover {
     border: 1px solid var(--ui-border-strong);
     color: var(--ui-text-2);
     border-radius: 5px;
-    padding: 2px 6px;
+    gap: 4px;
+    padding: 3px 9px;
     font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
     cursor: pointer;
 }

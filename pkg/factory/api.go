@@ -218,8 +218,11 @@ func CreateAPIHandler(
 		// board uses it to stamp each live card's jump_pane. Left nil, the field is
 		// always null, the frontend renders no jump control on any card, and every
 		// test still passes — so this line is what makes the feature real.
-		Panes:  paneResolver,
-		Source: vaultSource,
+		Panes: paneResolver,
+		// Left nil, every live card's session_type is null and the board cannot
+		// tell a headless session from an interactive one.
+		SessionTypes: session.NewWrapperTypes(client),
+		Source:       vaultSource,
 		// Left nil, every card reads not stopped and every test still passes —
 		// this line is what makes a stopped-but-live card show after a reload.
 		StandDown:     standdown.NewOrder(),

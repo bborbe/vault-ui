@@ -156,6 +156,7 @@ func (b *board) goalsForVault(
 		responses = append(responses, response)
 	}
 	b.attachGoalJumpPanes(ctx, responses)
+	b.attachGoalSessionTypes(ctx, responses)
 	return responses, nil
 }
 
@@ -189,6 +190,23 @@ func (b *board) attachGoalJumpPanes(ctx context.Context, responses []api.GoalRes
 		if paneID, ok := panes[goalSessionID(responses[i])]; ok {
 			value := paneID
 			responses[i].JumpPane = &value
+		}
+	}
+}
+
+// attachGoalSessionTypes stamps each live goal's session type, mirroring
+// attachSessionTypes on the task path.
+func (b *board) attachGoalSessionTypes(ctx context.Context, responses []api.GoalResponse) {
+	sessionIDs := make([]string, 0, len(responses))
+	for i := range responses {
+		if goalRowLive(responses[i]) {
+			sessionIDs = append(sessionIDs, goalSessionID(responses[i]))
+		}
+	}
+	types := b.resolveSessionTypes(ctx, sessionIDs)
+	for i := range responses {
+		if goalRowLive(responses[i]) {
+			responses[i].SessionType = strPtr(types[goalSessionID(responses[i])])
 		}
 	}
 }

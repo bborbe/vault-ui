@@ -640,7 +640,7 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
     return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", mismatch: false };
   }
   if (live) {
-    const base = { key: "live", label: `● Live${age ? ` · active ${age} ago` : ""}`, tone: "live" as const };
+    const base = { key: "live", label: `● Live${age ? ` · ${age}` : ""}`, tone: "live" as const };
     // Mismatch: the page requests a stop, but a session is live.
     if (runningSet && !running) {
       return { ...base, exception: "Stop requested · session still live", mismatch: true };

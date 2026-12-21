@@ -4,6 +4,7 @@ import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
+  formatActivityAge,
   formatDeferBadge,
   hasPriority,
   isTerminal,
@@ -39,7 +40,9 @@ type IconName =
   | "clock"
   | "tag"
   | "clipboard"
-  | "arrow-up-right";
+  | "arrow-up-right"
+  | "terminal"
+  | "bot";
 
 // ICON_PATHS are the Lucide-style 24x24 outlines the Icon component draws.
 const ICON_PATHS: Record<IconName, ReactNode> = {
@@ -80,6 +83,19 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M7 7h10v10" />
       <path d="M7 17 17 7" />
+    </>
+  ),
+  terminal: (
+    <>
+      <polyline points="4 17 10 11 4 5" />
+      <line x1="12" x2="20" y1="19" y2="19" />
+    </>
+  ),
+  bot: (
+    <>
+      <path d="M12 8V4H8" />
+      <rect x="4" y="8" width="16" height="12" rx="2" />
+      <path d="M2 14h2M20 14h2M15 13v2M9 13v2" />
     </>
   ),
 };
@@ -237,7 +253,14 @@ export default function Card({
   const takesOver = op.key === "live" || op.key === "starting";
   const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
   const showAssignee = assignee !== "";
-  const showMode = mode !== "" && (mode !== "headless" || showMetadata);
+  // A live card shows what its session really is; the page's mode only says how
+  // the next Start opens the row, and the two can differ.
+  const sessionType =
+    rawState === "live"
+      ? (card as { session_type?: string }).session_type || (jumpPane ? "interactive" : "")
+      : "";
+  const shownType = sessionType || mode;
+  const detached = sessionType === "interactive" && !jumpPane;
   // The flag button is a control (present on every card so the operator can
   // flag); the *flag indicator* (`.flagged` + the flag badge) is what stays
   // hidden on an unflagged card.
@@ -335,6 +358,26 @@ export default function Card({
             <Icon name="flag" />
           </button>
         )}
+        {shownType && (
+          <span
+            className={`mode-badge${sessionType ? ` session-type session-type-${sessionType}` : ""}`}
+            title={
+              sessionType === "headless"
+                ? "This session runs headless: it has no terminal to jump to"
+                : detached
+                  ? "This session is interactive, but no terminal tab shows it, so there is nothing to jump to. Click Live to take it over"
+                  : sessionType
+                    ? "This session runs in a terminal tab: Jump brings you there"
+                    : modeTitle(mode)
+            }
+          >
+            {(shownType === "headless" || shownType === "interactive") && (
+              <Icon name={shownType === "headless" ? "bot" : "terminal"} />
+            )}
+            {modeLabel(shownType)}
+            {detached && " · no tab"}
+          </span>
+        )}
         {onHold && (
           <span className="hold-badge" title={config.holdTitle}>
             <Icon name="pause" />
@@ -378,11 +421,6 @@ export default function Card({
         {hasPriority(priority) && (
           <span className={`priority-chip${String(priority) === "1" ? " priority-p1" : ""}`} title={`Priority ${String(priority)}`}>
             P{String(priority)}
-          </span>
-        )}
-        {showMode && (
-          <span className="mode-badge" title={modeTitle(mode)}>
-            {modeLabel(mode)}
           </span>
         )}
         {(upcoming || deferred) && deferDate && (
@@ -473,7 +511,7 @@ export default function Card({
           aria-describedby={statusOpen ? popoverId : undefined}
           title={
             op.key === "live"
-              ? "Session is live — click to take over and resume (ends the running turn; in-flight work is lost)"
+              ? `Session is live${activityDate ? `, last active ${formatActivityAge(activityDate, now)} ago` : ""} — click to take over and resume (ends the running turn; in-flight work is lost)`
               : op.key === "starting"
                 ? "Launch turn in flight — click to take over and resume (ends the running launch turn; in-flight work is lost)"
                 : "Session details"
@@ -540,6 +578,7 @@ export default function Card({
               onClick={() => actions.onJump(kind, card)}
             >
               <Icon name="arrow-up-right" />
+              Jump
             </button>
           )}
         </div>

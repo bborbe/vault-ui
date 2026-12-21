@@ -199,6 +199,8 @@ var _ = Describe("Lazy pane resolution", func() {
 		elements := listElements(recorder.Body.String())
 		Expect(elements).To(HaveLen(1))
 		Expect(elements[0]).To(HaveKeyWithValue("jump_pane", "7"))
+		// The wrapper runs no session here, so the live one is in a terminal.
+		Expect(elements[0]).To(HaveKeyWithValue("session_type", "interactive"))
 
 		withoutPane := &recordingPaneResolver{panes: map[string]string{}}
 		handler = paneHandler(loader, configPath, homeDir, withoutPane, source)

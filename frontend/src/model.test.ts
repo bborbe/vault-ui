@@ -491,7 +491,7 @@ describe("operationalStatus", () => {
     );
     expect(s.key).toBe("live");
     expect(s.tone).toBe("live");
-    expect(s.label).toContain("Live");
+    expect(s.label).toBe("● Live · 1m");
   });
 
   it("derives Waiting for event from a hold reason on a flagged card", () => {

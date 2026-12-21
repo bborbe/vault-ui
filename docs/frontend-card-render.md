@@ -39,11 +39,10 @@ every card: **title → context → exception → status**.
 | --- | --- |
 | Title | `.card-title-region`: the title link (`.task-title-link`, two lines at most), then the Obsidian hand-off (`.obsidian-handoff`) and the `⋯` menu (`.menu-btn`). The title links to the in-app page view when the Obsidian deep link resolves (`pageUrlFromObsidianUrl`), else to `obsidian://`. |
 | Context | `.card-context`: flag button, hold badge, assignee (or `+ Assign to me`), role, priority (P1 emphasised, the rest neutral), mode, defer date, Jira key, the topic detail button, the flagged-state marker and **Show metadata**. |
-| Exception | `.card-exception`, only when there is something to say, first match wins: the blocker link (`Blocked by X →`), the mismatch in words, the urgency line (`Overdue · due …`, `Due today`; never on a finished card), or the hold's summary, falling back to its label, with a link to its pull request. |
-| Status | `.card-status-row`, always last: the operational status and its action. |
+| Exception | `.card-exception`, only when there is something to say: the blocker link (`Blocked by X →`) and the mismatch in words, and without either of them the first of the urgency line (`Overdue · due …`, `Due today`; never on a finished card), or the hold's summary, falling back to its label, with a link to its pull request. |
+| Status | `.card-status-row`, always last: the operational status, Jump and the Start / Stop button. |
 
-`not set`, `none`, the default `headless` mode, an inactive `stopped` and the
-unflagged state stay hidden until **Show metadata**. The assignee always shows.
+`not set`, `none`, an inactive `stopped` and the unflagged state stay hidden until **Show metadata**. The assignee always shows.
 
 ### Flagged state marker
 
@@ -101,12 +100,29 @@ session that disagree add a mismatch line: `Should be running · not live` or
 blocked card, and the flagged marker stays in the context row, so a live row
 still says why it waits.
 
+### Headless or interactive
+
+A live card always shows what its session really is, in a filled pill from the
+response's `session_type`: **headless** (claude-wrapper runs it, no terminal) or
+**interactive** (a terminal; blue). `interactive · no tab` is a terminal session
+detached from every tab, which has nothing to jump to. While no session is live,
+the outlined pill is the page's `mode`: how the next Start opens the row. The two
+can differ, because the page's `mode` does not follow a session.
+
+`session_type` comes from claude-wrapper's session list (`session.NewWrapperTypes`):
+a live session the wrapper runs itself is headless, any other is interactive, and
+the field is null when the list cannot be read.
+
 ### Session controls
+
+Colour tells a running row from the rest: a green Live pill and a red Stop,
+against grey status text and a blue Start.
+
 
 - **Start / Stop** — one button on every open card, from the page's `running`
   alone: Stop when it is `true`, else Start. Always enabled.
 - **Take over** — a click on the `live` or `starting` status, confirmed first.
-- **Jump** — the arrow beside the button, on a live card with a pane.
+- **Jump** — beside the button, on a live card with a pane.
 - **Details** — a click on any other status opens the diagnostic popover:
   Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
   rendered into `document.body`, so the scrolling column cannot clip it, and
@@ -118,7 +134,7 @@ hold / resume).
 ## Colour
 
 Tokens live in `frontend/src/styles.css` (`--ui-*`). Surfaces are neutral; red is
-overdue or broken, amber is due today, a mismatch or attention, green is live or
+overdue, broken or the Stop button, amber is due today, a mismatch or attention, green is live or
 completed, violet is waiting or on hold, blue is selection and controls. Urgency
 is a narrow left accent; a completed, on-hold or deferred card keeps its own.
 Control glyphs are inline SVG from one set (`Icon` in `Card.tsx`). No card kind
