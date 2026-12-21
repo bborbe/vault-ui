@@ -81,10 +81,7 @@ func (g *goalCompleteOperation) Execute(
 		}
 	}
 
-	verdict, err := checkClosureGate(ctx, closureKindGoal, string(goal.Content), members)
-	if err != nil {
-		return ops.MutationResult{Success: false, Error: err.Error()}, err
-	}
+	verdict := checkClosureGate(closureKindGoal, goal.RawMap(), string(goal.Content), members)
 	if verdict.Outcome == closureOutcomeTerminal {
 		result := ops.MutationResult{Success: true, Name: goal.Name, Vault: vaultName}
 		result.Parents = g.cascadeTopics(ctx, vaultPath, vaultName, goal)

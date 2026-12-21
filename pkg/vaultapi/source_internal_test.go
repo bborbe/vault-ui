@@ -70,6 +70,12 @@ func (f *fakeClient) Page(_ context.Context, _ string, _ string) (*Page, error) 
 	return nil, nil
 }
 
+func (f *fakeClient) Document(
+	_ context.Context, _ string, _ DocumentKind, _ string,
+) (*EntityDocument, error) {
+	return nil, nil
+}
+
 func (f *fakeClient) Backlinks(_ context.Context, _ string, _ string) ([]Backlink, error) {
 	return nil, nil
 }
@@ -104,6 +110,12 @@ func (f *failingClient) Folders(_ context.Context, _ string) (Folders, error) {
 }
 
 func (f *failingClient) Page(_ context.Context, _ string, _ string) (*Page, error) {
+	return nil, stderrors.New("vault-api unreachable")
+}
+
+func (f *failingClient) Document(
+	_ context.Context, _ string, _ DocumentKind, _ string,
+) (*EntityDocument, error) {
 	return nil, stderrors.New("vault-api unreachable")
 }
 

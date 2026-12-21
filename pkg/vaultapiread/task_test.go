@@ -16,30 +16,35 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 )
 
-// fakeReader serves the pages a test declared and reports every other path as a
-// vault-api not-found, counting its calls so a test can prove a cache hit made
-// none.
+// fakeReader serves the entity documents a test declared and reports every
+// other id as a vault-api not-found, counting its calls so a test can prove a
+// cache hit made none.
 type fakeReader struct {
-	pages map[string]*vaultapi.Page
+	docs  map[string]*vaultapi.EntityDocument
 	calls int
 }
 
-func (f *fakeReader) Page(_ context.Context, _, pagePath string) (*vaultapi.Page, error) {
+func (f *fakeReader) Document(
+	_ context.Context, _ string, _ vaultapi.DocumentKind, id string,
+) (*vaultapi.EntityDocument, error) {
 	f.calls++
-	if page, ok := f.pages[pagePath]; ok {
-		return page, nil
+	if doc, ok := f.docs[id]; ok {
+		return doc, nil
 	}
 	return nil, vaultapi.NotFoundError{Message: "not found"}
 }
 
 func TestShowTaskCarriesFiveFields(t *testing.T) {
-	reader := &fakeReader{pages: map[string]*vaultapi.Page{
-		"Tasks/Show Fixture Task.md": {
-			Name:  "Show Fixture Task",
-			Vault: "private-personal",
-			Path:  "Tasks/Show Fixture Task.md",
-			Content: "---\nstatus: in_progress\nphase: execution\nassignee: bborbe\n" +
-				"claude_session_id: 3f2a1c4e-0000-4000-8000-00000000abcd\n---\n# Show Fixture Task\n",
+	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{
+		"Show Fixture Task": {
+			Title: "Show Fixture Task",
+			Frontmatter: map[string]any{
+				"status":            "in_progress",
+				"phase":             "execution",
+				"assignee":          "bborbe",
+				"claude_session_id": "3f2a1c4e-0000-4000-8000-00000000abcd",
+			},
+			Body: "# Show Fixture Task\n",
 		},
 	}}
 	show := vaultapiread.NewTaskShow(reader, nil, "private-personal", "Tasks")
@@ -84,7 +89,7 @@ func TestShowTaskCacheHitMakesNoPageRequest(t *testing.T) {
 		}},
 		nil, nil, []string{"v"},
 	)
-	reader := &fakeReader{pages: map[string]*vaultapi.Page{}}
+	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{}}
 	show := vaultapiread.NewTaskShow(reader, source, "v", "Tasks")
 
 	warm, err := show.Execute(context.Background(), "/vault", "v", "Warm")
@@ -121,7 +126,7 @@ func TestShowTaskReportsNotFoundWithoutDiskFallback(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	reader := &fakeReader{pages: map[string]*vaultapi.Page{}}
+	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{}}
 	show := vaultapiread.NewTaskShow(reader, nil, "v", "Tasks")
 
 	_, err := show.Execute(context.Background(), vaultDir, "v", "Row")

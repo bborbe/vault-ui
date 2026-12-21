@@ -12,23 +12,27 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 )
 
-const entityFixture = "---\nstatus: in_progress\nphase: execution\nassignee: bborbe\n" +
-	"claude_session_id: 3f2a1c4e-0000-4000-8000-00000000abcd\n" +
-	"claude_session_started: 2026-12-12T12:00:00Z\n---\n"
+func entityFrontmatter() map[string]any {
+	return map[string]any{
+		"status":                 "in_progress",
+		"phase":                  "execution",
+		"assignee":               "bborbe",
+		"claude_session_id":      "3f2a1c4e-0000-4000-8000-00000000abcd",
+		"claude_session_started": "2026-12-12T12:00:00Z",
+	}
+}
 
 func TestShowEntityCarriesFrontmatterFields(t *testing.T) {
-	reader := &fakeReader{pages: map[string]*vaultapi.Page{
-		"Goals/Show Fixture Goal.md": {
-			Name:    "Show Fixture Goal",
-			Vault:   "private-personal",
-			Path:    "Goals/Show Fixture Goal.md",
-			Content: entityFixture + "# Show Fixture Goal\n",
+	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{
+		"Show Fixture Goal": {
+			Title:       "Show Fixture Goal",
+			Frontmatter: entityFrontmatter(),
+			Body:        "# Show Fixture Goal\n",
 		},
-		"23 Topics/Show Fixture Topic.md": {
-			Name:    "Show Fixture Topic",
-			Vault:   "private-personal",
-			Path:    "23 Topics/Show Fixture Topic.md",
-			Content: entityFixture + "# Show Fixture Topic\n",
+		"Show Fixture Topic": {
+			Title:       "Show Fixture Topic",
+			Frontmatter: entityFrontmatter(),
+			Body:        "# Show Fixture Topic\n",
 		},
 	}}
 	ctx := context.Background()

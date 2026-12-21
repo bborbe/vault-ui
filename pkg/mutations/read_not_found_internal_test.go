@@ -24,6 +24,12 @@ func (notFoundReader) Page(_ context.Context, _, _ string) (*vaultapi.Page, erro
 	return nil, vaultapi.NotFoundError{Message: "not found"}
 }
 
+func (notFoundReader) Document(
+	_ context.Context, _ string, _ vaultapi.DocumentKind, _ string,
+) (*vaultapi.EntityDocument, error) {
+	return nil, vaultapi.NotFoundError{Message: "not found"}
+}
+
 // TestShowEntityMapsClientNotFound proves the vault-api read feeds the route
 // layer the sentinel it classifies: a client not-found becomes
 // pageerr.ErrNotFound, clearFailure answers 404, and showByName reports the row

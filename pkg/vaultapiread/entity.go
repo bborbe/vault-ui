@@ -14,13 +14,14 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
-// entityShow serves a single goal or topic read. It always makes one page
-// request: the list endpoint does not carry claude_session_started, so the
-// frontmatter has to be parsed out of the page's raw content.
+// entityShow serves a single goal or topic read. It always makes one document
+// request: the list endpoint does not carry claude_session_started, so the read
+// takes the frontmatter vault-api already parsed from the page.
 type entityShow struct {
-	reader    PageReader
+	reader    DocumentReader
 	vaultName string
 	folder    string
+	kind      vaultapi.DocumentKind
 	// lookup resolves the id a route sends to the page's title. Routes address a
 	// goal or topic by its slug as often as by its title, and vault-cli's
 	// FindGoalByName resolved that by reading the directory; this read is
@@ -29,16 +30,21 @@ type entityShow struct {
 	lookup func(id string) (title string, ok bool)
 }
 
-// NewGoalShow returns the single-goal read, served from the vault-api page
-// endpoint. vaultName is the vault's identity at vault-api; goalsFolder is the
-// vault's goals directory (e.g. "Goals"). source may be nil, in which case an id
-// is taken to be the page title.
+// NewGoalShow returns the single-goal read, served from the vault-api goal
+// document endpoint. vaultName is the vault's identity at vault-api; goalsFolder
+// is the vault's goals directory (e.g. "Goals"). source may be nil, in which
+// case an id is taken to be the page title.
 func NewGoalShow(
-	reader PageReader,
+	reader DocumentReader,
 	source *vaultapi.Source,
 	vaultName, goalsFolder string,
 ) ops.EntityShowOperation {
-	show := &entityShow{reader: reader, vaultName: vaultName, folder: goalsFolder}
+	show := &entityShow{
+		reader:    reader,
+		vaultName: vaultName,
+		folder:    goalsFolder,
+		kind:      vaultapi.DocumentKindGoal,
+	}
 	if source != nil {
 		show.lookup = func(id string) (string, bool) {
 			for _, goal := range source.Goals(vaultName) {
@@ -54,13 +60,18 @@ func NewGoalShow(
 
 // NewTopicShow returns the single-topic read on the same terms as NewGoalShow.
 func NewTopicShow(
-	reader PageReader,
+	reader DocumentReader,
 	source *vaultapi.Source,
 	vaultName, topicsFolder string,
 ) ops.EntityShowOperation {
-	show := &entityShow{reader: reader, vaultName: vaultName, folder: topicsFolder}
+	show := &entityShow{
+		reader:    reader,
+		vaultName: vaultName,
+		folder:    topicsFolder,
+		kind:      vaultapi.DocumentKindTopic,
+	}
 	if source != nil {
-		show.lookup = func(id string) (string, bool) {
+		show.lookup = func(id string) (title string, ok bool) {
 			for _, topic := range source.Topics(vaultName) {
 				if topic.Title == id || vaultapi.Slugify(topic.Title) == id {
 					return topic.Title, true
@@ -89,18 +100,22 @@ func (s *entityShow) Execute(
 			title = resolved
 		}
 	}
-	page, err := s.reader.Page(ctx, s.vaultName, s.folder+"/"+title+".md")
+	doc, err := s.reader.Document(ctx, s.vaultName, s.kind, title)
 	if err != nil {
 		return ops.EntityShowResult{}, mapReadError(ctx, err)
 	}
-	fields := parseFrontmatter(page.Content)
+	fields := stringFields(doc.Frontmatter)
+	name := doc.Title
+	if name == "" {
+		name = title
+	}
 	return ops.EntityShowResult{
-		Name:       page.Name,
-		FilePath:   page.Path,
-		Vault:      page.Vault,
+		Name:       name,
+		FilePath:   s.folder + "/" + name + ".md",
+		Vault:      s.vaultName,
 		Fields:     fields,
 		FieldOrder: sortedKeys(fields),
-		Content:    page.Content,
+		Content:    doc.Body,
 	}, nil
 }
 

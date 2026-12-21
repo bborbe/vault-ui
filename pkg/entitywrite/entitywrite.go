@@ -95,12 +95,12 @@ func (o *goalSetOperation) Execute(
 	// single WriteGoal below persists all three keys together.
 	if key == "flag" {
 		if err := writeFlagProvenance(
-			ctx, &goal.FrontmatterMap,
+			ctx, goal,
 			value, actor, "goal", entityName, o.currentDateTime,
 		); err != nil {
 			return err
 		}
-		promoteStatusOnFlag(&goal.FrontmatterMap, value)
+		promoteStatusOnFlag(goal, value)
 	}
 
 	if err := goal.SetField(ctx, key, value); err != nil {
@@ -175,7 +175,7 @@ func (o *topicSetOperation) Execute(
 	// single WriteTopic below persists all three keys together.
 	if key == "flag" {
 		if err := writeFlagProvenance(
-			ctx, &topic.FrontmatterMap,
+			ctx, topic,
 			value, actor, "topic", entityName, o.currentDateTime,
 		); err != nil {
 			return err
@@ -299,7 +299,7 @@ func displacesSessionOwner(key, previous, value string) bool {
 // actor before any mutation; falsy deletes both keys; empty does nothing here.
 func writeFlagProvenance(
 	ctx context.Context,
-	frontmatter *domain.FrontmatterMap,
+	frontmatter fieldSetter,
 	value, actor, entityType, entityName string,
 	currentDateTime libtime.CurrentDateTime,
 ) error {
@@ -321,18 +321,25 @@ func writeFlagProvenance(
 	return nil
 }
 
+// fieldSetter is the frontmatter mutation surface a flag write needs; both
+// domain.Goal and domain.Topic satisfy it through their embedded frontmatter.
+type fieldSetter interface {
+	Set(key string, value any)
+	Delete(key string)
+}
+
 // promoteStatusOnFlag promotes a goal parked at next, backlog or the legacy todo
 // alias to in_progress when a truthy flag is written. The promotion is
 // one-directional and composes onto the same map as the flag and its provenance.
-func promoteStatusOnFlag(frontmatter *domain.FrontmatterMap, value string) {
+func promoteStatusOnFlag(goal *domain.Goal, value string) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "true", "yes":
 	default:
 		return
 	}
-	switch strings.ToLower(strings.TrimSpace(frontmatter.GetString("status"))) {
+	switch strings.ToLower(strings.TrimSpace(goal.GetString("status"))) {
 	case string(domain.TaskStatusNext), string(domain.TaskStatusBacklog), string(domain.TaskStatusTodo):
-		frontmatter.Set("status", string(domain.TaskStatusInProgress))
+		goal.Set("status", string(domain.TaskStatusInProgress))
 	}
 }
 

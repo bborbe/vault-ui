@@ -47,6 +47,12 @@ type cleanupLister interface {
 	ListGoals(ctx context.Context) ([]vaultapi.Goal, error)
 	ListTopics(ctx context.Context) ([]vaultapi.Topic, error)
 	Page(ctx context.Context, vaultName string, pagePath string) (*vaultapi.Page, error)
+	Document(
+		ctx context.Context,
+		vaultName string,
+		kind vaultapi.DocumentKind,
+		id string,
+	) (*vaultapi.EntityDocument, error)
 }
 
 // client is the vault-api reader the sweep lists tasks, goals and topics

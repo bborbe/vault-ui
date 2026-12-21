@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- refactor: **the board reads task, goal and topic frontmatter from vault-api's typed content endpoints instead of parsing it locally, so vault-api is the only frontmatter parser.** `pkg/vaultapi/document.go` adds `DocumentReader.Document`, reading `GET /api/v1/tasks/{id}`, `/api/v1/goals/{id}/content` and `/api/v1/topics/{id}/content`; `pkg/vaultapi/storage.go`, `pkg/vaultapiread/{read,entity,task}.go`, `pkg/vaultuiops/closure_gate.go` and `pkg/entitywrite/entitywrite.go` consume the returned frontmatter map and markdown body — `storage.ParseFrontmatterMap`, `parseFrontmatter`, `frontmatterBody` and the direct `domain.FrontmatterMap` access are gone, and the `e2e/harness.go` stub serves the three content routes. Change set: `pkg/vaultapi/document.go`, `pkg/vaultapi/client.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapiread/read.go`, `pkg/vaultapiread/entity.go`, `pkg/vaultapiread/task.go`, `pkg/vaultuiops/closure_gate.go`, `pkg/vaultuiops/goal_complete.go`, `pkg/vaultuiops/topic_complete.go`, `pkg/entitywrite/entitywrite.go`, `pkg/factory/factory.go`, `pkg/factory/mutations.go`, `pkg/factory/cleanup.go`, `e2e/harness.go`, `CHANGELOG.md`. Task: 4039ec06-a9ed-41c1-af04-eaaf4a2b309b
+
 ## v0.160.4
 
 - fix: **the board never offers an enabled Resume on a store-seen `pod` or absent-location session, and a card whose session state is missing or unrecognised fails closed.** `pkg/session/classify.go` refuses `quiet` for a store-seen row the store reports not live when its location is not `local`, whatever the transcript says — previously a `pod` row carrying any transcript mtime fell through to `quiet`; `frontend/src/components/Card.tsx` `SessionControl` enables Resume only on an explicit `quiet` state. Change set: `pkg/session/classify.go`, `pkg/session/classify_test.go`, `pkg/board/board_test.go`, `pkg/factory/sessionstate_test.go`, `frontend/src/components/Card.tsx`, `frontend/src/components/Card.test.tsx`, `docs/liveness-classification.md`, `CHANGELOG.md`. Task: bfc0b232-3569-441a-ad77-69d267e81c40

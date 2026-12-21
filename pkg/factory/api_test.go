@@ -129,6 +129,12 @@ func (c pageOnlyClient) Page(
 	return c.reader.Page(ctx, vault, pagePath)
 }
 
+func (c pageOnlyClient) Document(
+	ctx context.Context, vault string, kind vaultapi.DocumentKind, id string,
+) (*vaultapi.EntityDocument, error) {
+	return c.reader.Document(ctx, vault, kind, id)
+}
+
 // testDist is a minimal frontend tree. The served bytes are not what these
 // specs assert; the router only needs a readable FS.
 func testDist() fs.FS {

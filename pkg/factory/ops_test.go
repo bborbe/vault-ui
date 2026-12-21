@@ -135,6 +135,35 @@ func (r diskPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.P
 	}, nil
 }
 
+// Document serves the typed entity document read from the same fixture vault:
+// the file whose name (or slug) matches the id, split into its parsed
+// frontmatter and its content.
+func (r diskPageReader) Document(
+	ctx context.Context, _ string, _ vaultapi.DocumentKind, id string,
+) (*vaultapi.EntityDocument, error) {
+	matches, _ := filepath.Glob(filepath.Join(r.root, "*", "*.md"))
+	for _, match := range matches {
+		base := strings.TrimSuffix(filepath.Base(match), ".md")
+		if base != id && vaultapi.Slugify(base) != id {
+			continue
+		}
+		raw, err := os.ReadFile(match)
+		if err != nil {
+			return nil, vaultapi.NotFoundError{Message: err.Error()}
+		}
+		frontmatter, parseErr := storage.ParseFrontmatterMap(ctx, raw)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		return &vaultapi.EntityDocument{
+			Title:       base,
+			Frontmatter: frontmatter,
+			Body:        string(raw),
+		}, nil
+	}
+	return nil, vaultapi.NotFoundError{Message: "document not found: " + id}
+}
+
 // listOperation builds the vault-cli list operation over the fixture vault's
 // disk pages. The board serves this read through vault-api in production; here
 // the disk store is the same read, so the list semantics stay vault-cli's.

@@ -16,6 +16,7 @@ import (
 	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/domain"
 	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault-cli/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -263,6 +264,35 @@ func (r diskPageReader) Page(_ context.Context, _, pagePath string) (*vaultapi.P
 		Name:    strings.TrimSuffix(filepath.Base(resolved), ".md"),
 		Content: string(data),
 	}, nil
+}
+
+// Document serves the typed entity document read from the same test vault: the
+// file whose name (or slug) matches the id, split into its parsed frontmatter
+// and its content.
+func (r diskPageReader) Document(
+	ctx context.Context, _ string, _ vaultapi.DocumentKind, id string,
+) (*vaultapi.EntityDocument, error) {
+	matches, _ := filepath.Glob(filepath.Join(r.root, "*", "*.md"))
+	for _, match := range matches {
+		base := strings.TrimSuffix(filepath.Base(match), ".md")
+		if base != id && vaultapi.Slugify(base) != id {
+			continue
+		}
+		raw, err := os.ReadFile(match)
+		if err != nil {
+			return nil, vaultapi.NotFoundError{Message: err.Error()}
+		}
+		frontmatter, parseErr := storage.ParseFrontmatterMap(ctx, raw)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		return &vaultapi.EntityDocument{
+			Title:       base,
+			Frontmatter: frontmatter,
+			Body:        string(raw),
+		}, nil
+	}
+	return nil, vaultapi.NotFoundError{Message: "document not found: " + id}
 }
 
 // opsFactory builds a real vault-cli op set over a vault with a nil session

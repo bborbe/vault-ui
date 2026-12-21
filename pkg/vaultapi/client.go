@@ -131,6 +131,15 @@ type Client interface {
 	// renderer needs. vaultName is the vault-cli name; empty selects the
 	// service's primary vault.
 	Page(ctx context.Context, vaultName string, pagePath string) (*Page, error)
+	// Document reads one entity's typed content document — the frontmatter map
+	// vault-api already parsed and the markdown body — from the content endpoint
+	// its kind names.
+	Document(
+		ctx context.Context,
+		vaultName string,
+		kind DocumentKind,
+		id string,
+	) (*EntityDocument, error)
 	// Backlinks reads the pages that link to pagePath.
 	Backlinks(ctx context.Context, vaultName string, pagePath string) ([]Backlink, error)
 	// Folders reads GET /api/v1/folders: the vault's Themes/Objectives/Goals/

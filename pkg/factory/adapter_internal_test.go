@@ -117,6 +117,34 @@ func (r adapterPageReader) Page(_ context.Context, _, pagePath string) (*vaultap
 	}, nil
 }
 
+// Document serves the typed entity document read from the fixture vault's
+// files, splitting each page into its parsed frontmatter and its content.
+func (r adapterPageReader) Document(
+	ctx context.Context, _ string, _ vaultapi.DocumentKind, id string,
+) (*vaultapi.EntityDocument, error) {
+	matches, _ := filepath.Glob(filepath.Join(r.root, "*", "*.md"))
+	for _, match := range matches {
+		base := strings.TrimSuffix(filepath.Base(match), ".md")
+		if base != id && vaultapi.Slugify(base) != id {
+			continue
+		}
+		raw, err := os.ReadFile(match)
+		if err != nil {
+			return nil, vaultapi.NotFoundError{Message: err.Error()}
+		}
+		frontmatter, parseErr := storage.ParseFrontmatterMap(ctx, raw)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		return &vaultapi.EntityDocument{
+			Title:       base,
+			Frontmatter: frontmatter,
+			Body:        string(raw),
+		}, nil
+	}
+	return nil, vaultapi.NotFoundError{Message: "document not found: " + id}
+}
+
 const inboxTask = "---\nstatus: next\nphase: todo\npage_type: task\ntask_identifier: inbox\n---\n# Inbox\n"
 
 // TestApproveSendsApproverAndOwner pins the approve class: vault-api records the

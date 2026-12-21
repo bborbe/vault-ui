@@ -21,7 +21,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
-	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
@@ -80,7 +79,7 @@ func apiVaultName(vault vaultconfig.Vault) string {
 // vaultOpsFactory builds the op set for one resolved vault.
 func vaultOpsFactory(
 	vault vaultconfig.Vault,
-	reader vaultapiread.PageReader,
+	reader OpSetReader,
 	source *vaultapi.Source,
 	client wrapperapi.Client,
 ) vaultui.OpSet {
