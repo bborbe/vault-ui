@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.163.0
 
 - feat: **each board card now shows what its page wants to run (`running`, with `running_set` distinguishing an explicit false from an absent key) beside what its session is actually doing (`session_state`), plus a `⏳ pending` marker when the two disagree.** The task, goal and topic card payloads carry `running` and `running_set` always (no `omitempty`), read from the vault-api source rows; `frontend/src/components/Card.tsx` `SessionControl` renders `.wanted-state`, `.session-state` and `.pending-marker` before the existing control on every non-terminal card, and a terminal card keeps its `✓ Done` chip only. Start, Resume, Stop and every click handler are unchanged — the new elements are display only. The real-API e2e pins vault-api `v0.93.3` (`e2e/real_vaultapi.go`) — the first release whose TaskItem serves `running_set`, which the task poll's `fields=` projection now names (v0.81.1 refused the poll with 400 `unknown_field`). Change set: `pkg/vaultapi/client.go`, `pkg/vaultapi/client_internal_test.go`, `pkg/vaultapi/source.go`, `pkg/vaultapi/task_fields_internal_test.go`, `pkg/board/tasks.go`, `pkg/board/goals.go`, `pkg/board/topics.go`, `pkg/board/snapshot.go`, `pkg/board/running_state_test.go`, `pkg/board/parity_test.go`, `pkg/board/board_test.go`, `pkg/api/api.go`, `frontend/src/types.ts`, `frontend/src/components/Card.tsx`, `frontend/src/components/Card.test.tsx`, `frontend/src/styles.css`, `e2e/harness.go`, `e2e/harness_test.go`, `e2e/running_state_test.go`, `e2e/real_vaultapi.go`, `docs/frontend-card-render.md`, `README.md`, `CHANGELOG.md`. Task: 0127a05a-e776-46f6-b983-06067278df85
 
