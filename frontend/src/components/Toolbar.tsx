@@ -358,20 +358,24 @@ export default function Toolbar({
           <span className="quick-chip-dot">●</span> Live
         </button>
 
-        <button
-          type="button"
-          id="human-filter"
-          className={`quick-chip${humanSelected ? " active" : ""}`}
-          aria-pressed={humanSelected}
-          title={
-            humanSelected
-              ? "Clear the Human filter"
-              : "Show only what a human works — rows that declare no role are excluded"
-          }
-          onClick={toggleHuman}
-        >
-          👤 Human{humanCount > 0 && <span className="quick-chip-count">{humanCount}</span>}
-        </button>
+        {/* The role filter is a Tasks-view filter: goals and topics carry no
+            role on the board, so the chip is hidden where it cannot apply. */}
+        {state.view === "tasks" && (
+          <button
+            type="button"
+            id="human-filter"
+            className={`quick-chip${humanSelected ? " active" : ""}`}
+            aria-pressed={humanSelected}
+            title={
+              humanSelected
+                ? "Clear the Human filter"
+                : "Show only what a human works — rows that declare no role are excluded"
+            }
+            onClick={toggleHuman}
+          >
+            👤 Human{humanCount > 0 && <span className="quick-chip-count">{humanCount}</span>}
+          </button>
+        )}
 
         <Dropdown
           containerID="more-selector"

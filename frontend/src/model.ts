@@ -211,7 +211,10 @@ export function matchesStatus(statuses: string[], card: Card): boolean {
 // selected — the board never guesses an owner the page did not name, and the
 // chip says so in its tooltip. This is the one filter that separates the
 // operator's own work from the fleet's: `assignee` cannot, because a headless
-// worker keeps the operator's name on the task it holds.
+// worker keeps the operator's name on the task it holds. Only tasks carry a
+// `role` on the board (GoalResponse and TopicResponse have no such field, and
+// no goal or topic page declares one), so matchesBoardFilters applies this to
+// the Tasks view only; elsewhere an active role filter would hide every row.
 export function matchesRole(roles: string[], card: Card): boolean {
   if (roles.length === 0) return true;
   return roles.includes((card as { role?: string }).role || "");
@@ -221,6 +224,7 @@ export function matchesRole(roles: string[], card: Card): boolean {
 // assignable to it; the structural shape keeps this module free of a cycle
 // through state.ts.
 export interface BoardFilters {
+  view: View;
   vaults: string[];
   assignees: string[];
   statuses: string[];
@@ -234,7 +238,9 @@ export interface BoardFilters {
 // enters the store. Without the second use an event can insert or keep a row
 // the open view would never have fetched.
 export function matchesBoardFilters(card: Card, filters: BoardFilters): boolean {
-  if (!matchesRole(filters.roles, card)) return false;
+  // The role filter is a Tasks-view filter: goals and topics carry no role on
+  // the board, so applying it there would hide every row of that view.
+  if (filters.view === "tasks" && !matchesRole(filters.roles, card)) return false;
   if (!matchesAssignee(filters.assignees, card)) return false;
   const row = card as unknown as Record<string, unknown>;
   if (
