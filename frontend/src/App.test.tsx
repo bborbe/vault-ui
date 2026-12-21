@@ -76,29 +76,25 @@ describe("App", () => {
     });
   });
 
-  describe("session controls from the card menu", () => {
+  describe("session controls on the card", () => {
     let state = "live";
-    let failRunning = false;
-    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running: true, running_set: true, jump_pane: "7" }];
+    let running = false;
+    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7" }];
     let calls: string[];
 
     beforeEach(() => {
       calls = [];
       state = "live";
-      failRunning = false;
+      running = false;
       vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string, init?: RequestInit) => {
           const path = String(url);
           const method = init?.method ?? "GET";
           if (method !== "GET") calls.push(`${method} ${path.split("?")[0]} ${init?.body ?? ""}`.trim());
-          if (failRunning && path.includes("/running")) {
-            return Promise.resolve({ ok: false, status: 502, json: async () => ({ detail: "vault-api down" }) });
-          }
           let body: unknown = {};
-          if (path.includes("/running")) body = { running: false, running_set: true };
+          if (path.includes("/running")) body = JSON.parse(String(init?.body));
           else if (path.includes("/reconcile")) body = { result: "noop" };
-          else if (path.includes("/force-stop")) body = { result: "closed" };
           else if (path.startsWith("/api/tasks")) body = row();
           else if (path.startsWith("/api/vaults")) body = [{ name: "private-personal", source: true }];
           else if (path.startsWith("/api/assignees")) body = { named: [], has_unassigned: false };
@@ -107,66 +103,51 @@ describe("App", () => {
       );
     });
 
-    const openForceClose = async () => {
-      render(<App />);
-      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
-      expect(screen.getByText("Stop Session")).toBeInTheDocument();
-      const item = screen.getByText("Force Close Session…");
-      expect(item).toHaveClass("danger");
-      fireEvent.click(item);
-      return screen.findByRole("dialog", { name: "Force Close Session" });
-    };
-
-    it("does nothing until confirmed, and nothing on cancel", async () => {
-      await openForceClose();
-      expect(calls).toEqual([]);
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Force Close Session" })).toBeNull());
-      expect(calls).toEqual([]);
-    });
-
-    it("clears running, then force-stops, once confirmed", async () => {
-      await openForceClose();
-      fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
-      await waitFor(() => expect(calls).toHaveLength(2));
-      expect(calls[0]).toMatch(/^PATCH .*\/running .*false/);
-      expect(calls[1]).toMatch(/^POST .*\/force-stop/);
-    });
-
     it.each([
-      ["Jump to Terminal", /^POST .*\/jump/],
-      ["Take Over Session", /^POST .*\/take-over/],
-    ])("%s calls its own route", async (label, route) => {
-      render(<App />);
-      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
-      fireEvent.click(screen.getByText(label));
-      if (label === "Take Over Session") {
-        expect(calls).toEqual([]);
-        fireEvent.click(await screen.findByRole("button", { name: "End & Resume" }));
-      }
-      await waitFor(() => expect(calls).toHaveLength(1));
-      expect(calls[0]).toMatch(route);
-    });
-
-    it("still force-stops when the page write fails, and says the page may reopen it", async () => {
-      failRunning = true;
-      await openForceClose();
-      fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
-      await waitFor(() => expect(calls.at(-1)).toMatch(/^POST .*\/force-stop/));
-      expect(await screen.findByText(/may reopen it/)).toBeInTheDocument();
-    });
-
-    it.each([
-      ["live", "Stop Session", false],
-      ["quiet", "Resume Session", true],
-    ])("on a %s session, %s writes running %s and reconciles", async (session, label, running) => {
+      ["live", true, "Stop", false],
+      ["live", false, "Stop", false],
+      ["quiet", true, "Stop", false],
+      ["quiet", false, "Start", true],
+      ["indeterminate", false, "Start", true],
+    ])("on a %s session wanted %s, %s writes running %s and reconciles", async (session, wanted, label, next) => {
       state = session;
+      running = wanted;
       render(<App />);
-      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
-      fireEvent.click(screen.getByText(label));
+      fireEvent.click(await screen.findByRole("button", { name: label }));
       await waitFor(() => expect(calls).toHaveLength(2));
-      expect(calls[0]).toContain(`{"running":${running}}`);
+      expect(calls[0]).toMatch(/^PATCH .*\/running/);
+      expect(calls[0]).toContain(`{"running":${next}}`);
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
+    });
+
+    it("takes over from the Live status, only once confirmed", async () => {
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/Session is live/));
+      const confirm = await screen.findByRole("button", { name: "End & Resume" });
+      expect(calls).toEqual([]);
+      fireEvent.click(confirm);
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]).toMatch(/^POST .*\/take-over/);
+    });
+
+    it("shows and hides a card's metadata from its menu, without a request", async () => {
+      render(<App />);
+      const pick = async (label: string) => {
+        fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+        fireEvent.click(screen.getByText(label));
+      };
+      await pick("Show Metadata");
+      expect(document.querySelector(".metadata-extra")?.textContent).toContain("requested: stopped");
+      await pick("Hide Metadata");
+      expect(document.querySelector(".metadata-extra")).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
+    it("jumps to the pane", async () => {
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: /Jump to this session/ }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]).toMatch(/^POST .*\/jump/);
     });
   });
 

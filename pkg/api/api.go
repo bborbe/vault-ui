@@ -89,6 +89,10 @@ type TaskResponse struct {
 	// doc) and null unless the session is live and exactly one pane's title
 	// matches its registry name — the same rule the jump endpoint applies.
 	JumpPane *string `json:"jump_pane"`
+	// SessionType is the live session's real type, "headless" or "interactive".
+	// It is not Mode, which only says how the next Start should open the row. It
+	// is Go-only and null unless the session is live and the type is known.
+	SessionType *string `json:"session_type"`
 	// Jira is the task page's own `jira:` frontmatter value, carried verbatim —
 	// in the vaults it is as often a bare key as a full browse URL. It is Go-only
 	// (see the package doc) and always emitted, null when the page carries no
@@ -180,6 +184,9 @@ type GoalResponse struct {
 	// same terms as TaskResponse.JumpPane: Go-only, null when no pane resolves,
 	// so the card offers a jump only when one exists.
 	JumpPane *string `json:"jump_pane"`
+	// SessionType is the goal's live session type, on the same terms as
+	// TaskResponse.SessionType.
+	SessionType *string `json:"session_type"`
 	// Mode is the goal page's own `mode:` frontmatter value, carried verbatim
 	// and null when the page carries none, on the same terms as
 	// TaskResponse.Mode.
@@ -235,6 +242,9 @@ type TopicResponse struct {
 	// JumpPane is the WezTerm pane the topic's live session resolves to, on the
 	// same terms as TaskResponse.JumpPane: Go-only, null when no pane resolves.
 	JumpPane *string `json:"jump_pane"`
+	// SessionType is the topic's live session type, on the same terms as
+	// TaskResponse.SessionType.
+	SessionType *string `json:"session_type"`
 	// ClaudeSessionStarted is the durable launch marker a Start writes and the
 	// take-over clears, on the same terms as
 	// GoalResponse.ClaudeSessionStarted: always emitted, null when no launch is

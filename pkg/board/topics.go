@@ -177,6 +177,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 	}
 
 	b.attachTopicJumpPanes(ctx, responses)
+	b.attachTopicSessionTypes(ctx, responses)
 
 	if query.SessionLive {
 		live := make([]api.TopicResponse, 0, len(responses))
@@ -220,6 +221,23 @@ func (b *board) attachTopicJumpPanes(ctx context.Context, responses []api.TopicR
 		if paneID, ok := panes[topicSessionID(responses[i])]; ok {
 			value := paneID
 			responses[i].JumpPane = &value
+		}
+	}
+}
+
+// attachTopicSessionTypes stamps each live topic's session type, mirroring
+// attachSessionTypes on the task path.
+func (b *board) attachTopicSessionTypes(ctx context.Context, responses []api.TopicResponse) {
+	sessionIDs := make([]string, 0, len(responses))
+	for i := range responses {
+		if topicRowLive(responses[i]) {
+			sessionIDs = append(sessionIDs, topicSessionID(responses[i]))
+		}
+	}
+	types := b.resolveSessionTypes(ctx, sessionIDs)
+	for i := range responses {
+		if topicRowLive(responses[i]) {
+			responses[i].SessionType = strPtr(types[topicSessionID(responses[i])])
 		}
 	}
 }

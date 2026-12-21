@@ -145,6 +145,10 @@ type Deps struct {
 	// jump_pane, and the feature is inert. Production wires it in
 	// pkg/factory/api.go; leaving it nil there ships the feature silently dead.
 	Panes PanesResolver
+	// SessionTypes tells whether a live session is headless or interactive. A nil
+	// value means every card carries a null session_type (tests, or the feature
+	// off). Production wires it in pkg/factory/api.go.
+	SessionTypes session.Types
 	// Source supplies the vault-api task items the board derives jira, mode and
 	// Open Questions from — the fields its list rows do not carry. A nil value
 	// means those fields are empty (tests only).
@@ -226,6 +230,7 @@ type board struct {
 	sessions      SessionProbe
 	index         IndexRevisions
 	panes         PanesResolver
+	sessionTypes  session.Types
 	source        *vaultapi.Source
 	holds         openable.Lookup
 	flaggedStates flaggedstate.Lookup
@@ -245,6 +250,7 @@ func New(deps Deps) Board {
 		sessions:      deps.Sessions,
 		index:         deps.Index,
 		panes:         deps.Panes,
+		sessionTypes:  deps.SessionTypes,
 		source:        deps.Source,
 		holds:         deps.Holds,
 		flaggedStates: deps.FlaggedStates,

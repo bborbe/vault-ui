@@ -1,41 +1,29 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import Menu, { sessionItems } from "./Menu";
+import Menu from "./Menu";
 
-const items = (fields: Record<string, unknown>) =>
-  sessionItems({ id: "t", title: "t", status: "in_progress", ...fields } as never).map((item) => item.action);
+const labels = (kind: "task" | "goal" | "topic", fields: Record<string, unknown>) => {
+  const card = { id: "t", title: "t", status: "in_progress", ...fields } as never;
+  const anchor = document.createElement("button");
+  const { unmount } = render(<Menu state={{ kind, card, anchor }} onSelect={vi.fn()} onClose={vi.fn()} />);
+  const found = screen.getAllByRole("menuitem").map((item) => item.textContent);
+  unmount();
+  return found;
+};
 
-describe("sessionItems", () => {
-  it.each([
-    ["live", { session_state: "live", jump_pane: "1" }, ["take_over", "jump", "stop_session", "force_close"]],
-    ["live without a pane", { session_state: "live" }, ["take_over", "stop_session", "force_close"]],
-    ["quiet", { claude_session_id: "s", session_state: "quiet" }, ["start_session"]],
-    ["quiet, wanted", { claude_session_id: "s", session_state: "quiet", running: true }, ["start_session", "stop_session"]],
-    ["no session", {}, ["start_session"]],
-    ["unproven session", { claude_session_id: "s", session_state: "indeterminate" }, []],
-    ["missing transcript", { claude_session_id: "s", session_state: "transcript_missing" }, []],
-    ["launch in flight", { claude_session_started: "2026-12-21T10:00:00Z" }, ["take_over"]],
-    ["finished", { status: "completed", session_state: "quiet" }, []],
-    ["finished but live", { status: "completed", session_state: "live" }, ["stop_session", "force_close"]],
-  ])("offers the right controls: %s", (_name, fields, expected) => {
-    expect(items(fields)).toEqual(expected);
+describe("Menu entries", () => {
+  it.each(["live", "quiet", "none"])("holds the lifecycle entries and the metadata switch, whatever the session: %s", (session_state) => {
+    expect(labels("task", { session_state })).toEqual([
+      "Complete Task",
+      "Defer Task",
+      "Abort Task",
+      "Hold Task",
+      "Show Metadata",
+    ]);
+    expect(labels("task", { session_state, claude_session_id: "s" })[0]).toBe("Clear Session");
+    expect(labels("goal", { session_state, claude_session_id: "s" })[0]).toBe("Reset Session");
+    expect(labels("topic", { session_state, status: "hold" })).toContain("Resume Topic");
   });
-
-  it.each([
-    ["blocked", { blockers: ["API migration"] }],
-    ["needs input", { flag: true, flagged_state: { state: "waiting-on-operator", known: true } }],
-    ["broken", { flag: true, flagged_state: { state: "broken", known: true } }],
-  ])("is not narrowed by a status that outranks the session: %s", (_name, fields) => {
-    expect(items({ ...fields, session_state: "live" })).toContain("take_over");
-    expect(items({ ...fields, claude_session_id: "s", session_state: "quiet" })).toContain("start_session");
-    expect(items(fields)).toContain("start_session");
-  });
-});
-
-it("offers no second start while the board's own start is in flight", () => {
-  const card = { id: "t", title: "t", status: "in_progress" } as never;
-  expect(sessionItems(card, true)).toEqual([]);
-  expect(sessionItems({ ...(card as object), session_state: "quiet" } as never, true)).toEqual([]);
 });
 
 describe("Menu keyboard", () => {
@@ -50,7 +38,7 @@ describe("Menu keyboard", () => {
     fireEvent.keyDown(entries[0], { key: "ArrowDown" });
     expect(entries[1]).toHaveFocus();
     fireEvent.keyDown(entries[1], { key: "Enter" });
-    expect(onSelect).toHaveBeenCalledWith("stop_session");
+    expect(onSelect).toHaveBeenCalledWith("defer_task");
     await new Promise((resolve) => window.setTimeout(resolve, 5));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();

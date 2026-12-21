@@ -94,3 +94,43 @@ var _ = Describe("WrapperLiveIDs", func() {
 		Expect(ids).To(BeEmpty())
 	})
 })
+
+var _ = Describe("WrapperTypes", func() {
+	It("reads a session the wrapper runs as headless and any other as interactive", func() {
+		body := `[{"id":"worker","state":"generating","mode":"headless"},` +
+			`{"id":"reopened","state":"exited","mode":"headless"}]`
+		srv := livenessServer(http.StatusOK, body)
+		defer srv.Close()
+
+		types := session.NewWrapperTypes(wrapperapi.NewClient(srv.URL, nil)).
+			ResolveTypes(context.Background(), []string{"worker", "reopened", "tab"})
+
+		Expect(types).To(Equal(map[string]string{
+			"worker":   session.TypeHeadless,
+			"reopened": session.TypeInteractive,
+			"tab":      session.TypeInteractive,
+		}))
+	})
+
+	It("answers for no session when the wrapper cannot be read", func() {
+		srv := livenessServer(http.StatusBadGateway, "")
+		defer srv.Close()
+
+		types := session.NewWrapperTypes(wrapperapi.NewClient(srv.URL, nil)).
+			ResolveTypes(context.Background(), []string{"a"})
+
+		Expect(types).NotTo(BeNil())
+		Expect(types).To(BeEmpty())
+	})
+
+	It("asks nothing when no session is live", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			defer GinkgoRecover()
+			Fail("no request expected")
+		}))
+		defer srv.Close()
+
+		Expect(session.NewWrapperTypes(wrapperapi.NewClient(srv.URL, nil)).
+			ResolveTypes(context.Background(), nil)).To(BeEmpty())
+	})
+})

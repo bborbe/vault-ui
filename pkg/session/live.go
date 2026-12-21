@@ -96,3 +96,63 @@ func NewWrapperLiveNames(client wrapperapi.Client) func(ctx context.Context) (ma
 		return names, true
 	}
 }
+
+// Session types a live session is reported as.
+const (
+	// TypeHeadless is a session claude-wrapper runs itself, with no terminal.
+	TypeHeadless = "headless"
+	// TypeInteractive is a session that runs in a terminal, attached to a tab or
+	// detached from it.
+	TypeInteractive = "interactive"
+)
+
+// wrapperStateExited is the state of a session claude-wrapper ran and that ended.
+// Its id may be running again in a terminal, so it says nothing about the type.
+const wrapperStateExited = "exited"
+
+// Types tells a live session's real type. It is not the page's `mode`, which
+// only says how the next Start should open the row.
+type Types interface {
+	// ResolveTypes returns the type of each given live session id. The map is
+	// never nil; it is empty when the type cannot be told.
+	ResolveTypes(ctx context.Context, liveSessionIDs []string) map[string]string
+}
+
+// NewWrapperTypes returns a Types backed by claude-wrapper's session list, which
+// holds the sessions the wrapper runs itself: a live session in it is headless,
+// any other live session runs in a terminal.
+func NewWrapperTypes(client wrapperapi.Client) Types {
+	return &wrapperTypes{client: client}
+}
+
+type wrapperTypes struct {
+	client wrapperapi.Client
+}
+
+// ResolveTypes reads the session list once for the whole batch. A failed read
+// answers for no session, never "interactive".
+func (w *wrapperTypes) ResolveTypes(ctx context.Context, liveSessionIDs []string) map[string]string {
+	types := make(map[string]string, len(liveSessionIDs))
+	if len(liveSessionIDs) == 0 {
+		return types
+	}
+	sessions, err := w.client.Sessions(ctx)
+	if err != nil {
+		glog.V(4).Infof("[Session] Cannot read wrapper sessions: %v", err)
+		return types
+	}
+	headless := make(map[string]struct{}, len(sessions))
+	for _, wrapperSession := range sessions {
+		if wrapperSession.State != wrapperStateExited {
+			headless[wrapperSession.ID] = struct{}{}
+		}
+	}
+	for _, id := range liveSessionIDs {
+		if _, ok := headless[id]; ok {
+			types[id] = TypeHeadless
+			continue
+		}
+		types[id] = TypeInteractive
+	}
+	return types
+}

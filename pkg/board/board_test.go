@@ -361,16 +361,17 @@ func item(name string, mutate ...func(*ops.TaskListItem)) ops.TaskListItem {
 }
 
 type harness struct {
-	board    board.Board
-	list     *fakeList
-	show     *fakeShow
-	cache    fakeCache
-	signals  fakeSignals
-	sessions *fakeProbe
-	index    *fakeIndex
-	source   *vaultapi.Source
-	counter  *listCounter
-	launch   launchregistry.Registry
+	sessionTypes session.Types
+	board        board.Board
+	list         *fakeList
+	show         *fakeShow
+	cache        fakeCache
+	signals      fakeSignals
+	sessions     *fakeProbe
+	index        *fakeIndex
+	source       *vaultapi.Source
+	counter      *listCounter
+	launch       launchregistry.Registry
 	// vaults overrides the configured set build hands the board, so a test can
 	// exercise a vault whose display Name and VaultName differ.
 	vaults []board.Vault
@@ -446,6 +447,19 @@ func pageWithFrontmatter(
 // with its Open Questions pre-parsed off the body and its Content dropped, so a
 // test proves the board reads the questions from the entry, never the body.
 
+// fakeSessionTypes answers each asked live session's type from a fixed map.
+type fakeSessionTypes map[string]string
+
+func (f fakeSessionTypes) ResolveTypes(_ context.Context, ids []string) map[string]string {
+	types := map[string]string{}
+	for _, id := range ids {
+		if value, ok := f[id]; ok {
+			types[id] = value
+		}
+	}
+	return types
+}
+
 // build (re)constructs the board from the current fakes, so a test can mutate a
 // fake and rebuild.
 func (h *harness) build() {
@@ -466,6 +480,7 @@ func (h *harness) build() {
 		Launch:        h.launch,
 		Clock:         libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
 		Signals:       h.signals,
+		SessionTypes:  h.sessionTypes,
 		Sessions:      h.sessions,
 		Index:         indexDep,
 		Source:        h.source,
@@ -1150,6 +1165,8 @@ var _ = Describe("ListTasks snapshot", func() {
 		h := newHarness(item("Probed", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
 		}))
+		h.sessionTypes = fakeSessionTypes{"22222222-2222-2222-2222-222222222222": session.TypeInteractive}
+		h.build()
 
 		first, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
@@ -1172,6 +1189,9 @@ var _ = Describe("ListTasks snapshot", func() {
 			}
 			return *responses[0].SessionState
 		}).Should(Equal("live"))
+		refreshed, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(refreshed[0].SessionType).To(HaveValue(Equal(session.TypeInteractive)))
 
 		// The session-derived field moved, but the vault was NOT listed again.
 		// A session refresh re-derives only the session-dependent fields
@@ -1867,6 +1887,7 @@ var _ = Describe("ListTopics", func() {
 			"running_set",
 			"session_reason",
 			"session_state",
+			"session_type",
 			"status",
 			"title",
 			"upcoming",
@@ -2448,6 +2469,38 @@ var _ = Describe("live badge location", func() {
 		body, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(body.Identity)).To(ContainSubstring(`"location":null`))
+	})
+
+	It("carries the session type on live tasks, goals and topics only", func() {
+		live := item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID })
+		h := newHarness(live, item("Human"))
+		h.list.items["23 Goals"] = []ops.TaskListItem{live, item("Human")}
+		h.list.items["23 Topics"] = []ops.TaskListItem{live, item("Human")}
+		h.signals.registry = []heartbeat.Session{{ID: liveID}}
+		h.sessionTypes = fakeSessionTypes{liveID: session.TypeHeadless}
+		h.build()
+
+		got := map[string]*string{}
+		tasks, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		for _, response := range tasks {
+			got["task "+response.ID] = response.SessionType
+		}
+		goals, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		for _, response := range goals {
+			got["goal "+response.ID] = response.SessionType
+		}
+		topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		for _, response := range topics {
+			got["topic "+response.ID] = response.SessionType
+		}
+		Expect(got).To(HaveLen(6))
+		for _, kind := range []string{"task", "goal", "topic"} {
+			Expect(got[kind+" Live"]).To(HaveValue(Equal(session.TypeHeadless)), kind)
+			Expect(got[kind+" Human"]).To(BeNil(), kind)
+		}
 	})
 
 	It("precomputes the task location: a warm read pays no signal read", func() {
