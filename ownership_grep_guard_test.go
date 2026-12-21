@@ -19,7 +19,7 @@ import (
 )
 
 // This file is the CI guard for the goal's three ownership-grep patterns:
-// PW (`wezterm cli`), PS (`~/.claude/state`) and PF (frontmatter parsing). It
+// PW (`wezterm cli`), PS (state-root writes) and PF (frontmatter parsing). It
 // fails the build when a non-exempt file matches a pattern, so the zero in
 // [[The Ownership Grep Returns Zero Hits in Every Repo]] cannot be reopened by
 // a new non-owner match.
@@ -69,7 +69,7 @@ type ogBaseline struct {
 type ogGuard struct {
 	pattern    string
 	writeProbe bool
-	// ownedFolders are the ~/.claude/state folders this repo owns; vault-ui
+	// ownedFolders are the shared-state folders this repo owns; vault-ui
 	// owns none, so every resolved state write is a violation.
 	ownedFolders []string
 	exemptions   []ogExemption
@@ -276,7 +276,7 @@ var ogKeywords = map[string]bool{
 }
 
 // ogStateWriteFolders classifies the write primitives in one file the PS grep
-// named and resolves each to the ~/.claude/state folder it writes. A write
+// named and resolves each to the shared-state folder it writes. A write
 // whose target does not resolve to a state folder is not a write hit.
 func ogStateWriteFolders(dir, path, content string) []string {
 	ext := strings.ToLower(filepath.Ext(path))

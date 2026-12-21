@@ -70,7 +70,7 @@ vet: dist
 # file, so the guard's own run must carry -count=1.
 .PHONY: test-ownership-guard
 test-ownership-guard: dist
-	go test -count=1 -run TestSuite -ginkgo.focus "ownership grep guard" .
+	go test -count=1 -run TestSuite . -args -ginkgo.focus "ownership grep guard"
 
 .PHONY: test
 test: dist test-ownership-guard
