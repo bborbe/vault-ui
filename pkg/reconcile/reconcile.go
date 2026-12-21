@@ -56,7 +56,9 @@ type Response struct {
 	Action     string `json:"action"`
 	Result     string `json:"result"`
 	Detail     string `json:"detail"`
-	Forced     bool   `json:"forced,omitempty"`
+	// Forced reports that the wrapper closed the session with no guards (the
+	// request's one-shot now flag).
+	Forced bool `json:"forced,omitempty"`
 }
 
 type request struct {
