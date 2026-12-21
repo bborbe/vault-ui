@@ -146,6 +146,50 @@ export function urgencyTier(
   return 3;
 }
 
+// DateChip is one date written on a card. The tone picks its look: `over` and
+// `due` are deadlines that need attention now, `plan` is planned for today, and
+// `other` is any other date.
+export interface DateChip {
+  text: string;
+  tone: "over" | "due" | "plan" | "other";
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// shortDate renders a YYYY-MM-DD date as "Thu 24 Dec", with the year only when
+// it is not the current one.
+function shortDate(value: string, today: string): string {
+  const date = new Date(`${value}T00:00:00Z`);
+  const year = value.slice(0, 4) === today.slice(0, 4) ? "" : ` ${value.slice(0, 4)}`;
+  return `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}${year}`;
+}
+
+// dateChips writes a task's due and planned dates, the due date first. It reads
+// the dates by the same rules as urgencyTier, so the chip and the card's edge
+// always agree.
+export function dateChips(card: { due_date?: string; planned_date?: string }, now: Date): DateChip[] {
+  const today = now.toISOString().slice(0, 10);
+  const valid = (value?: string) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null);
+  const due = valid(card.due_date);
+  const planned = valid(card.planned_date);
+  const chips: DateChip[] = [];
+  if (due && due < today) {
+    const days = Math.round((Date.parse(today) - Date.parse(due)) / 86_400_000);
+    chips.push({ text: `Overdue ${days} day${days === 1 ? "" : "s"}`, tone: "over" });
+  } else if (due) {
+    chips.push(due === today ? { text: "Due today", tone: "due" } : { text: `Due ${shortDate(due, today)}`, tone: "other" });
+  }
+  if (planned) {
+    chips.push(
+      planned === today
+        ? { text: "Planned today", tone: "plan" }
+        : { text: `Planned ${shortDate(planned, today)}`, tone: "other" },
+    );
+  }
+  return chips;
+}
+
 // activityDateMs is the epoch of a card's activity_date, or -Infinity so a
 // missing date sinks under the descending "modified" order.
 function activityDateMs(card: Card): number {

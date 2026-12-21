@@ -129,6 +129,19 @@ describe("App", () => {
       expect(calls[0]).toMatch(/^POST .*\/take-over/);
     });
 
+    it("shows and hides a card's metadata from its menu, without a request", async () => {
+      render(<App />);
+      const pick = async (label: string) => {
+        fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+        fireEvent.click(screen.getByText(label));
+      };
+      await pick("Show Metadata");
+      expect(document.querySelector(".metadata-extra")?.textContent).toContain("requested: stopped");
+      await pick("Hide Metadata");
+      expect(document.querySelector(".metadata-extra")).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
     it("jumps to the pane", async () => {
       render(<App />);
       fireEvent.click(await screen.findByRole("button", { name: /Jump to this session/ }));

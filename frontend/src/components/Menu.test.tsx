@@ -12,8 +12,14 @@ const labels = (kind: "task" | "goal" | "topic", fields: Record<string, unknown>
 };
 
 describe("Menu entries", () => {
-  it.each(["live", "quiet", "none"])("holds only the lifecycle entries, whatever the session: %s", (session_state) => {
-    expect(labels("task", { session_state })).toEqual(["Complete Task", "Defer Task", "Abort Task", "Hold Task"]);
+  it.each(["live", "quiet", "none"])("holds the lifecycle entries and the metadata switch, whatever the session: %s", (session_state) => {
+    expect(labels("task", { session_state })).toEqual([
+      "Complete Task",
+      "Defer Task",
+      "Abort Task",
+      "Hold Task",
+      "Show Metadata",
+    ]);
     expect(labels("task", { session_state, claude_session_id: "s" })[0]).toBe("Clear Session");
     expect(labels("goal", { session_state, claude_session_id: "s" })[0]).toBe("Reset Session");
     expect(labels("topic", { session_state, status: "hold" })).toContain("Resume Topic");

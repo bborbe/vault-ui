@@ -4,6 +4,7 @@ import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
+  dateChips,
   formatActivityAge,
   formatDeferBadge,
   hasPriority,
@@ -38,6 +39,7 @@ type IconName =
   | "flag"
   | "user"
   | "clock"
+  | "calendar"
   | "tag"
   | "clipboard"
   | "arrow-up-right"
@@ -65,6 +67,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="10" />
       <polyline points="12 6 12 12 16 14" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
     </>
   ),
   tag: (
@@ -136,6 +144,7 @@ export default function Card({
   now,
   starting,
   activeAssignees,
+  showMetadata = false,
   onDragStart,
   onDragEnd,
 }: {
@@ -145,10 +154,11 @@ export default function Card({
   now: Date;
   starting: Set<string>;
   activeAssignees: string[];
+  /** Set from the card menu; reveals the metadata hidden by default. */
+  showMetadata?: boolean;
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
 }) {
-  const [showMetadata, setShowMetadata] = useState(false);
   const [statusPos, setStatusPos] = useState<PopoverPosition | null>(null);
   const statusOpen = statusPos !== null;
   const statusRef = useRef<HTMLButtonElement | null>(null);
@@ -207,7 +217,6 @@ export default function Card({
   const upcoming = Boolean((card as { upcoming?: boolean }).upcoming);
   const deferred = Boolean((card as { deferred?: boolean }).deferred);
   const deferDate = (card as { defer_date?: string }).defer_date || "";
-  const dueDate = (card as { due_date?: string }).due_date || "";
   const recentlyCompleted = Boolean((card as { recently_completed?: boolean }).recently_completed);
   const onHold = status === "hold";
   const obsidianUrl = (card as { obsidian_url?: string }).obsidian_url || "";
@@ -229,7 +238,7 @@ export default function Card({
   const classes = [
     "task-card",
     config.extraClass,
-    tier === 0 ? "urgency-overdue" : tier === 1 ? "urgency-today" : tier === 2 ? "urgency-scheduled" : "",
+    tier === 0 ? "urgency-overdue" : tier === 1 ? "urgency-today" : "",
     upcoming ? "upcoming" : "",
     deferred ? "deferred" : "",
     recentlyCompleted || (config.greyWhenTerminal && isTerminal(status)) ? "recently-completed" : "",
@@ -246,7 +255,7 @@ export default function Card({
   if (config.vaultDataset) dataAttrs["data-vault"] = (card as { vault: string }).vault;
 
   // Hidden-by-default metadata: low-value values render only when the operator
-  // opens "Show full metadata".
+  // picks Show Metadata in the card menu.
   const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
   // Live and Starting are the take-over control: a click ends the running turn
   // and resumes it, after a confirm. Every other status opens the details.
@@ -270,15 +279,11 @@ export default function Card({
   // The blocker line shows whatever the status is, so a live or waiting row
   // still names what blocks it.
   const showBlockers = blockers.length > 0 && !isTerminal(status);
-  // A finished card has no urgency left to report.
-  const urgent = !isTerminal(status) && !showBlockers && exceptionText === "";
-  const urgencyLine =
-    urgent && tier === 0
-      ? `Overdue${dueDate ? ` · due ${dueDate}` : ""}`
-      : urgent && tier === 1
-        ? "Due today"
-        : "";
-  const urgencyClass = tier === 0 ? "overdue" : tier === 1 ? "due" : "";
+  // A finished card has no date left to keep.
+  const dates =
+    kind === "task" && !isTerminal(status)
+      ? dateChips(card as { due_date?: string; planned_date?: string }, now)
+      : [];
   const popoverRows: [string, string][] = [
     ["Requested", wantedLabel],
     ["Observed", rawState === "none" ? "none" : rawState],
@@ -378,6 +383,12 @@ export default function Card({
             {detached && " · no tab"}
           </span>
         )}
+        {dates.map((date) => (
+          <span key={date.text} className={`date-chip date-chip-${date.tone}`}>
+            <Icon name="calendar" />
+            {date.text}
+          </span>
+        ))}
         {onHold && (
           <span className="hold-badge" title={config.holdTitle}>
             <Icon name="pause" />
@@ -449,15 +460,6 @@ export default function Card({
           </button>
         )}
         {marker}
-        <button
-          type="button"
-          className="metadata-toggle"
-          aria-expanded={showMetadata}
-          title={showMetadata ? "Hide full metadata" : "Show full metadata"}
-          onClick={() => setShowMetadata((v) => !v)}
-        >
-          {showMetadata ? "Hide metadata" : "Show metadata"}
-        </button>
         {showMetadata && (
           <span className="metadata-extra">
             <span className="metadata-item">flag: {flag ? "flagged" : "unflagged"}</span>
@@ -482,10 +484,7 @@ export default function Card({
         </div>
       )}
       {exceptionText !== "" && <div className="card-exception card-exception-mismatch">{exceptionText}</div>}
-      {urgencyLine !== "" && (
-        <div className={`card-exception card-exception-${urgencyClass}`}>{urgencyLine}</div>
-      )}
-      {hold && !showBlockers && exceptionText === "" && urgencyLine === "" && (
+      {hold && !showBlockers && exceptionText === "" && (
         <div className="card-exception card-exception-hold" title={holdDetail(hold)}>
           {hold.summary || hold.label || hold.reason}
           {holdPr && (

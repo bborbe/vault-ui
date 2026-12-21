@@ -1076,19 +1076,6 @@ a.obsidian-handoff:hover {
     100% { transform: rotate(360deg); }
 }
 
-/* Urgency left-border indicators */
-.task-card.urgency-overdue {
-    border-left: 4px solid #f87171; /* red-400 — overdue */
-}
-
-.task-card.urgency-today {
-    border-left: 4px solid #fbbf24; /* amber-400 — due today */
-}
-
-.task-card.urgency-scheduled {
-    border-left: 4px solid #60a5fa; /* blue-400 — planned/scheduled */
-}
-
 .task-card.upcoming {
     border-left: 4px solid #9ca3af; /* gray-400 — upcoming/deferred */
     opacity: 0.55;
@@ -1097,13 +1084,6 @@ a.obsidian-handoff:hover {
 .task-card.deferred {
     border-left: 4px solid #9ca3af; /* gray-400 — parked beyond the upcoming window */
     opacity: 0.55;
-}
-
-/* Flagged (picked for today) — amber ring + slightly lighter fill so it reads
-   as the day's focus even when the card also carries an urgency left-border. */
-.task-card.flagged {
-    border: 2px solid #fbbf24; /* amber-400 */
-    background: #424242;
 }
 
 .flag-btn {
@@ -2006,6 +1986,7 @@ a.obsidian-handoff:hover {
     --ui-amber: #f3b951;
     --ui-red: #f47777;
     --ui-violet: #b79cff;
+    --ui-pink: #ff8fdc;
 }
 
 .task-card {
@@ -2023,32 +2004,25 @@ a.obsidian-handoff:hover {
     background: var(--ui-surface-hover);
 }
 
-/* Urgency is a narrow left accent only; no full yellow outline on an ordinary
-   flagged card. */
-.task-card.urgency-overdue {
-    border-left: 3px solid var(--ui-red);
-}
-
-.task-card.urgency-today {
-    border-left: 3px solid var(--ui-amber);
-}
-
-.task-card.urgency-scheduled {
-    border-left: 3px solid var(--ui-border-strong);
-}
-
+/* The left edge means a deadline; a flag is the pink card, a colour nothing
+   else uses. The two combine: pink card, amber edge. */
 .task-card.flagged {
-    border: 1px solid var(--ui-border);
-    border-left: 3px solid var(--ui-amber);
-    background: var(--ui-surface);
+    background: #38243a;
+    border: 1px solid #8d4f86;
 }
 
+.task-card.flagged:hover {
+    background: #422a44;
+}
+
+.task-card.urgency-overdue,
 .task-card.flagged.urgency-overdue {
-    border-left-color: var(--ui-red);
+    border-left: 4px solid var(--ui-red);
 }
 
+.task-card.urgency-today,
 .task-card.flagged.urgency-today {
-    border-left-color: var(--ui-amber);
+    border-left: 4px solid var(--ui-amber);
 }
 
 /* A deferred card keeps a quiet edge over urgency and flag accents. */
@@ -2072,7 +2046,25 @@ a.obsidian-handoff:hover {
 .task-card.on-hold.urgency-overdue,
 .task-card.on-hold.urgency-today,
 .task-card.on-hold.flagged {
-    border-left: 3px solid var(--ui-violet);
+    border-left: 4px solid var(--ui-violet);
+}
+
+/* Paused work reads as paused even when flagged: no pink card, everything dimmed
+   but the HOLD badge and the flag. */
+.task-card.on-hold,
+.task-card.on-hold.flagged {
+    background: var(--ui-surface);
+    border-top-color: var(--ui-border);
+    border-right-color: var(--ui-border);
+    border-bottom-color: var(--ui-border);
+    opacity: 1;
+}
+
+.task-card.on-hold .card-title-region,
+.task-card.on-hold .card-exception,
+.task-card.on-hold .card-status-row,
+.task-card.on-hold .card-context > :not(.flag-btn, .hold-badge) {
+    opacity: 0.55;
 }
 
 .card-title-region {
@@ -2204,7 +2196,39 @@ a.obsidian-handoff:hover {
 }
 
 .card-context .role-badge.role-human {
-    color: var(--ui-amber);
+    color: var(--ui-text-2);
+}
+
+.date-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--ui-border-strong);
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    white-space: nowrap;
+    color: var(--ui-text-2);
+}
+
+.date-chip-over {
+    background: var(--ui-red);
+    border-color: var(--ui-red);
+    color: #1b1111;
+}
+
+.date-chip-due {
+    background: var(--ui-amber);
+    border-color: var(--ui-amber);
+    color: #1c1503;
+}
+
+.date-chip-plan {
+    background: #c3c8d0;
+    border-color: #c3c8d0;
+    color: #1b1e23;
 }
 
 .card-context .role-badge.role-agent {
@@ -2222,14 +2246,6 @@ a.obsidian-handoff:hover {
 }
 
 .card-exception-mismatch {
-    color: var(--ui-amber);
-}
-
-.card-exception-overdue {
-    color: var(--ui-red);
-}
-
-.card-exception-due {
     color: var(--ui-amber);
 }
 
@@ -2336,8 +2352,7 @@ a.obsidian-handoff:hover {
     gap: 6px;
 }
 
-.session-toggle,
-.metadata-toggle {
+.session-toggle {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -2363,16 +2378,8 @@ a.obsidian-handoff:hover {
     border-color: rgba(244, 119, 119, 0.6);
 }
 
-.session-toggle:hover,
-.metadata-toggle:hover {
+.session-toggle:hover {
     filter: brightness(1.15);
-}
-
-.metadata-toggle {
-    font-size: 11px;
-    padding: 1px 6px;
-    color: var(--ui-muted);
-    border-color: var(--ui-border);
 }
 
 .metadata-extra {
@@ -2396,7 +2403,7 @@ a.obsidian-handoff:hover {
 }
 
 .card-context .flag-btn.flagged {
-    color: var(--ui-amber);
+    color: var(--ui-pink);
     opacity: 1;
 }
 

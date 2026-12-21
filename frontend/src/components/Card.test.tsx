@@ -240,7 +240,7 @@ describe("Card anatomy and progressive disclosure", () => {
     expect(container.querySelector(".card-context .obsidian-handoff")).toBeNull();
   });
 
-  it("hides low-value metadata by default and reveals it with Show metadata", () => {
+  it("hides low-value metadata by default and reveals it when asked", () => {
     const { container } = renderCard(
       makeCard({ flag: false, assignee: "bborbe", running: false, running_set: true }),
     );
@@ -253,8 +253,11 @@ describe("Card anatomy and progressive disclosure", () => {
     // values (inactive stopped, unflagged) wait for the toggle.
     expect(container.querySelector(".assignee-badge")?.textContent).toContain("bborbe");
 
-    fireEvent.click(container.querySelector(".metadata-toggle") as HTMLElement);
-    const revealed = container.querySelector(".metadata-extra")?.textContent ?? "";
+    const open = renderCard(
+      makeCard({ flag: false, assignee: "bborbe", running: false, running_set: true }),
+      { showMetadata: true },
+    );
+    const revealed = open.container.querySelector(".metadata-extra")?.textContent ?? "";
     expect(revealed).toContain("stopped");
     expect(revealed).toContain("bborbe");
     expect(revealed).toContain("unflagged");
@@ -295,15 +298,37 @@ describe("Card anatomy and progressive disclosure", () => {
   });
 });
 
-describe("Card urgency line", () => {
-  const due = { due_date: "2026-12-21" };
+describe("Card dates, flag and hold", () => {
   const now = new Date("2026-12-21T12:00:00Z");
+  const show = (fields: Record<string, unknown>) =>
+    renderCard(makeCard({ flag: false, ...fields }), { now }).container;
 
-  it("shows Due today on an open card and nothing on a finished one", () => {
-    const open = renderCard(makeCard(due), { now });
-    expect(open.container.querySelector(".card-exception-due")?.textContent).toBe("Due today");
-    const done = renderCard(makeCard({ ...due, status: "completed" }), { now });
-    expect(done.container.querySelector(".card-exception")).toBeNull();
+  it.each([
+    ["planned", { planned_date: "2026-12-21" }, "Planned today", "date-chip-plan"],
+    ["due", { due_date: "2026-12-21" }, "Due today", "date-chip-due"],
+    ["overdue", { due_date: "2026-12-19" }, "Overdue 2 days", "date-chip-over"],
+    ["due later", { due_date: "2026-12-24" }, "Due Thu 24 Dec", "date-chip-other"],
+  ])("writes the date, with and without a flag: %s", (_name, fields, text, cls) => {
+    for (const flag of [false, true]) {
+      const card = show({ ...fields, flag });
+      const chip = card.querySelector(".date-chip");
+      expect(chip?.textContent).toBe(text);
+      expect(chip?.classList.contains(cls)).toBe(true);
+      expect(card.querySelector(".task-card")?.classList.contains("flagged")).toBe(flag);
+      expect(card.querySelector(".flag-btn")?.classList.contains("flagged")).toBe(flag);
+    }
+  });
+
+  it("marks hold with its badge, flagged or not", () => {
+    for (const flag of [false, true]) {
+      const card = show({ status: "hold", flag });
+      expect(card.querySelector(".on-hold .hold-badge")?.textContent).toBe("HOLD");
+      expect(card.querySelector(".flag-btn")?.classList.contains("flagged")).toBe(flag);
+    }
+  });
+
+  it("writes no date on a finished card", () => {
+    expect(show({ due_date: "2026-12-21", status: "completed" }).querySelector(".date-chip")).toBeNull();
   });
 });
 

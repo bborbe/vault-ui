@@ -38,11 +38,20 @@ every card: **title → context → exception → status**.
 | Region | Markup |
 | --- | --- |
 | Title | `.card-title-region`: the title link (`.task-title-link`, two lines at most), then the Obsidian hand-off (`.obsidian-handoff`) and the `⋯` menu (`.menu-btn`). The title links to the in-app page view when the Obsidian deep link resolves (`pageUrlFromObsidianUrl`), else to `obsidian://`. |
-| Context | `.card-context`: flag button, hold badge, assignee (or `+ Assign to me`), role, priority (P1 emphasised, the rest neutral), mode, defer date, Jira key, the topic detail button, the flagged-state marker and **Show metadata**. |
-| Exception | `.card-exception`, only when there is something to say: the blocker link (`Blocked by X →`) and the mismatch in words, and without either of them the first of the urgency line (`Overdue · due …`, `Due today`; never on a finished card), or the hold's summary, falling back to its label, with a link to its pull request. |
+| Context | `.card-context`: flag button, hold badge, assignee (or `+ Assign to me`), role, priority (P1 emphasised, the rest neutral), mode, defer date, Jira key, the topic detail button, and the flagged-state marker. |
+| Exception | `.card-exception`, only when there is something to say: the blocker link (`Blocked by X →`) and the mismatch in words, and without either of them the hold's summary, falling back to its label, with a link to its pull request. |
 | Status | `.card-status-row`, always last: the operational status, Jump and the Start / Stop button. |
 
-`not set`, `none`, an inactive `stopped` and the unflagged state stay hidden until **Show metadata**. The assignee always shows.
+`not set`, `none`, an inactive `stopped` and the unflagged state stay hidden until **Show Metadata** in the card menu. The assignee always shows.
+
+### Dates, flag and hold
+
+| State | Look |
+| --- | --- |
+| due or planned date | a chip with the date in words (`dateChips` in `model.ts`): `Overdue 2 days` red, `Due today` amber, `Planned today` light, any other date outlined. None on a finished card |
+| overdue / due today | also a red / amber left edge; the left edge means nothing else on an open, active card |
+| flag | a pink card and a pink flag, a colour nothing else uses |
+| hold | the HOLD badge and a violet edge, the rest dimmed; a flagged held card keeps its pink flag but not the pink card |
 
 ### Flagged state marker
 
@@ -129,14 +138,14 @@ against grey status text and a blue Start.
   follows its button on scroll.
 
 The `⋯` menu holds the lifecycle entries only (clear, complete, defer, abort,
-hold / resume).
+hold / resume) and **Show / Hide Metadata**.
 
 ## Colour
 
 Tokens live in `frontend/src/styles.css` (`--ui-*`). Surfaces are neutral; red is
 overdue, broken or the Stop button, amber is due today, a mismatch or attention, green is live or
-completed, violet is waiting or on hold, blue is selection and controls. Urgency
-is a narrow left accent; a completed, on-hold or deferred card keeps its own.
+completed, violet is waiting or on hold, blue is selection and controls. Pink is the flag. A deadline
+is a left accent; a completed, on-hold or deferred card keeps its own.
 Control glyphs are inline SVG from one set (`Icon` in `Card.tsx`). No card kind
 renders a `.status-badge`: the column is the phase.
 

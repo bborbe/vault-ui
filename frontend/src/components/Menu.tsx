@@ -8,6 +8,7 @@ export interface MenuState {
 }
 
 export type MenuAction =
+  | "toggle_metadata"
   | "clear_session"
   | "complete_task"
   | "defer_task"
@@ -74,10 +75,12 @@ function menuItems(kind: CardKind, card: CardModel): MenuItem[] {
 // stays on screen, and it closes on the first click outside.
 export default function Menu({
   state,
+  showsMetadata = false,
   onSelect,
   onClose,
 }: {
   state: MenuState;
+  showsMetadata?: boolean;
   onSelect: (action: MenuAction) => void;
   onClose: () => void;
 }) {
@@ -146,6 +149,11 @@ export default function Menu({
     };
   }, [onClose, state.anchor]);
 
+  const items: MenuItem[] = [
+    ...menuItems(state.kind, state.card),
+    { label: showsMetadata ? "Hide Metadata" : "Show Metadata", action: "toggle_metadata" },
+  ];
+
   return (
     <div
       ref={ref}
@@ -157,7 +165,7 @@ export default function Menu({
           : { position: "fixed", visibility: "hidden" }
       }
     >
-      {menuItems(state.kind, state.card).map((item) => (
+      {items.map((item) => (
         <div
           key={item.action}
           className={`task-menu-item${item.disabled ? " disabled" : ""}`}

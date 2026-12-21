@@ -139,6 +139,7 @@ export default function App() {
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [starting, setStarting] = useState<Set<string>>(new Set());
+  const [metadataOpen, setMetadataOpen] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(() => new Date());
   const [syncLog, setSyncLog] = useState<SyncEntry[]>([]);
   const [syncNow, setSyncNow] = useState(() => Date.now());
@@ -793,6 +794,15 @@ export default function App() {
     async (viewKind: CardKind, card: CardModel, action: MenuAction) => {
       setMenu(null);
       switch (action) {
+        case "toggle_metadata": {
+          const key = cardKey(viewKind, card);
+          setMetadataOpen((open) => {
+            const next = new Set(open);
+            if (!next.delete(key)) next.add(key);
+            return next;
+          });
+          return;
+        }
         case "clear_session": {
           try {
             await api.clearSession(routeFor(viewKind), writeID(card), vaultOf(card));
@@ -1025,6 +1035,7 @@ export default function App() {
             actions={actions}
             now={now}
             starting={starting}
+            metadataOpen={metadataOpen}
             activeAssignees={state.assignees}
             onDropPhase={(itemID, vault, phase) => void dropPhase(kind, itemID, vault, phase)}
           />
@@ -1034,6 +1045,7 @@ export default function App() {
       {menu && (
         <Menu
           state={menu}
+          showsMetadata={metadataOpen.has(cardKey(menu.kind, menu.card))}
           onClose={() => setMenu(null)}
           onSelect={(action) => void dispatchMenu(menu.kind, menu.card, action)}
         />

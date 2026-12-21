@@ -4,6 +4,7 @@ import {
   CARD_CONFIG,
   UNKNOWN_COLUMN,
   bucketCards,
+  dateChips,
   cardKey,
   columnFor,
   extractJira,
@@ -464,6 +465,25 @@ describe("isInboxPhase", () => {
   it("excludes a card past the inbox", () => {
     expect(isInboxPhase("planning", "next")).toBe(false);
     expect(isInboxPhase("execution", "in_progress")).toBe(false);
+  });
+});
+
+describe("dateChips", () => {
+  const now = new Date("2026-12-21T12:00:00Z");
+
+  it.each([
+    [{}, []],
+    [{ due_date: "2026-12-21" }, [["Due today", "due"]]],
+    [{ due_date: "2026-12-20" }, [["Overdue 1 day", "over"]]],
+    [{ due_date: "2026-11-30" }, [["Overdue 21 days", "over"]]],
+    [{ due_date: "2026-12-24" }, [["Due Thu 24 Dec", "other"]]],
+    [{ due_date: "2027-01-04" }, [["Due Mon 4 Jan 2027", "other"]]],
+    [{ planned_date: "2026-12-21" }, [["Planned today", "plan"]]],
+    [{ planned_date: "2026-11-26" }, [["Planned Thu 26 Nov", "other"]]],
+    [{ planned_date: "2026-12-21", due_date: "2026-12-21" }, [["Due today", "due"], ["Planned today", "plan"]]],
+    [{ due_date: "soon", planned_date: "" }, []],
+  ])("writes %j", (card, expected) => {
+    expect(dateChips(card, now).map((chip) => [chip.text, chip.tone])).toEqual(expected);
   });
 });
 

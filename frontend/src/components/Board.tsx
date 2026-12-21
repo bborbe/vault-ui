@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Card as CardModel, CardKind, SortKey } from "../model";
-import { PHASE_LABELS, UNKNOWN_COLUMN, bucketCards, columnsFor } from "../model";
+import { PHASE_LABELS, UNKNOWN_COLUMN, bucketCards, cardKey, columnsFor } from "../model";
 import Card, { type CardActions } from "./Card";
 
 // The board renders every row while the filter stays small enough to paint
@@ -22,6 +22,7 @@ export default function Board({
   actions,
   now,
   starting,
+  metadataOpen,
   activeAssignees,
   onDropPhase,
 }: {
@@ -31,6 +32,8 @@ export default function Board({
   actions: CardActions;
   now: Date;
   starting: Set<string>;
+  /** Card keys whose hidden metadata is shown. */
+  metadataOpen: Set<string>;
   activeAssignees: string[];
   onDropPhase: (itemID: string, vault: string, phase: string) => void;
 }) {
@@ -98,6 +101,7 @@ export default function Board({
                   actions={actions}
                   now={now}
                   starting={starting}
+                  showMetadata={metadataOpen.has(cardKey(kind, card))}
                   activeAssignees={activeAssignees}
                 />
               ))}
