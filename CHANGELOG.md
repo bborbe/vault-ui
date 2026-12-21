@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.160.5
 
 - fix: **the vault-ui launchd agent no longer publishes a quarantined `.signed` copy, so Gatekeeper's "Not Opened" dialog can no longer block the board after a cask install.** The cask-written agent script now removes `com.apple.quarantine` from its copy of the binary explicitly (macOS re-applies the attribute to any copy of a quarantined file, `cp -X` included), refuses to publish a copy that still carries it, verifies the signature with `codesign --verify --strict`, and uses a per-process temp name (`vault-ui.signed.tmp.$$`). Change set: `.goreleaser.yaml`, `docs/release-process.md`, `CHANGELOG.md`. Task: 2a64e7f4-bbc4-438f-bf2d-4c31f399593f
 
