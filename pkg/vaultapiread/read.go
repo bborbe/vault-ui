@@ -26,6 +26,8 @@ import (
 // DocumentReader is the one vault-api read this package needs: the typed
 // entity content endpoints, which carry the frontmatter map vault-api already
 // parsed and the markdown body. vaultapi.Client satisfies it.
+//
+//counterfeiter:generate -o ./mocks/document_reader.go --fake-name DocumentReader . DocumentReader
 type DocumentReader interface {
 	Document(
 		ctx context.Context,
@@ -46,9 +48,8 @@ func mapReadError(ctx context.Context, err error) error {
 }
 
 // stringFields renders the frontmatter map vault-api returned as the string map
-// the show consumers read. A string is returned unchanged; every other value —
-// including the time.Time an unquoted YAML datetime parses to — is rendered
-// with %v.
+// the show consumers read. A string is returned unchanged; every other value is
+// rendered with %v.
 func stringFields(frontmatter map[string]any) map[string]string {
 	fields := make(map[string]string, len(frontmatter))
 	for key, value := range frontmatter {
@@ -58,8 +59,7 @@ func stringFields(frontmatter map[string]any) map[string]string {
 }
 
 // stringify renders a frontmatter value as the string a caller reads. A string
-// is returned unchanged; every other value — including the time.Time an
-// unquoted YAML datetime parses to — is rendered with %v.
+// is returned unchanged; every other value is rendered with %v.
 func stringify(value any) string {
 	if text, ok := value.(string); ok {
 		return text

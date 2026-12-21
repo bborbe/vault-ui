@@ -33,9 +33,11 @@ type PageReader interface {
 // vault-api stays the single writer and the write lands through git-rest with a
 // change event.
 //
-// Reads go through vault-api's page endpoint too. The read a write operation
-// needs — find the page it is about to change, diff it — is a live page request,
-// so no non-test code reads a vault page from disk.
+// Reads go through vault-api's typed entity content endpoints too. The read a
+// write operation needs — find the entity it is about to change, diff it — is a
+// live document request that returns the frontmatter map vault-api already
+// parsed plus the markdown body, so no non-test code reads a vault page from
+// disk or parses frontmatter itself.
 
 // NewTaskStorage returns a storage.TaskStorage whose reads go through reader and
 // whose writes go through w. vaultPath is the vault the storage is configured

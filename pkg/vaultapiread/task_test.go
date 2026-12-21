@@ -14,28 +14,27 @@ import (
 	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
+	"github.com/bborbe/vault-ui/pkg/vaultapiread/mocks"
 )
 
-// fakeReader serves the entity documents a test declared and reports every
-// other id as a vault-api not-found, counting its calls so a test can prove a
-// cache hit made none.
-type fakeReader struct {
-	docs  map[string]*vaultapi.EntityDocument
-	calls int
-}
-
-func (f *fakeReader) Document(
-	_ context.Context, _ string, _ vaultapi.DocumentKind, id string,
-) (*vaultapi.EntityDocument, error) {
-	f.calls++
-	if doc, ok := f.docs[id]; ok {
-		return doc, nil
+// newDocReader returns a DocumentReader double serving the entity documents a
+// test declared and reporting every other id as a vault-api not-found. Its
+// DocumentCallCount lets a test prove a cache hit made no request.
+func newDocReader(docs map[string]*vaultapi.EntityDocument) *mocks.DocumentReader {
+	reader := &mocks.DocumentReader{}
+	reader.DocumentStub = func(
+		_ context.Context, _ string, _ vaultapi.DocumentKind, id string,
+	) (*vaultapi.EntityDocument, error) {
+		if doc, ok := docs[id]; ok {
+			return doc, nil
+		}
+		return nil, vaultapi.NotFoundError{Message: "not found"}
 	}
-	return nil, vaultapi.NotFoundError{Message: "not found"}
+	return reader
 }
 
 func TestShowTaskCarriesFiveFields(t *testing.T) {
-	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{
+	reader := newDocReader(map[string]*vaultapi.EntityDocument{
 		"Show Fixture Task": {
 			Title: "Show Fixture Task",
 			Frontmatter: map[string]any{
@@ -46,7 +45,7 @@ func TestShowTaskCarriesFiveFields(t *testing.T) {
 			},
 			Body: "# Show Fixture Task\n",
 		},
-	}}
+	})
 	show := vaultapiread.NewTaskShow(reader, nil, "private-personal", "Tasks")
 
 	detail, err := show.Execute(context.Background(), "/vault", "config-key", "Show Fixture Task")
@@ -89,28 +88,28 @@ func TestShowTaskCacheHitMakesNoPageRequest(t *testing.T) {
 		}},
 		nil, nil, []string{"v"},
 	)
-	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{}}
+	reader := newDocReader(map[string]*vaultapi.EntityDocument{})
 	show := vaultapiread.NewTaskShow(reader, source, "v", "Tasks")
 
 	warm, err := show.Execute(context.Background(), "/vault", "v", "Warm")
 	if err != nil {
 		t.Fatalf("cached read: unexpected error: %v", err)
 	}
-	t.Logf("cache hit page requests=%d", reader.calls)
+	t.Logf("cache hit page requests=%d", reader.DocumentCallCount())
 	if warm.Name != "Warm" || warm.Status != "next" || warm.Assignee != "alice" {
 		t.Fatalf("cached detail not carried: %+v", warm)
 	}
-	if reader.calls != 0 {
-		t.Fatalf("a cache hit must make no page request, got %d", reader.calls)
+	if reader.DocumentCallCount() != 0 {
+		t.Fatalf("a cache hit must make no page request, got %d", reader.DocumentCallCount())
 	}
 
 	_, err = show.Execute(context.Background(), "/vault", "v", "Cold")
-	t.Logf("cache miss page requests=%d", reader.calls)
+	t.Logf("cache miss page requests=%d", reader.DocumentCallCount())
 	if !stderrors.Is(err, pageerr.ErrNotFound) {
 		t.Fatalf("a cold row must report not found, got %v", err)
 	}
-	if reader.calls != 1 {
-		t.Fatalf("a cache miss must make exactly one page request, got %d", reader.calls)
+	if reader.DocumentCallCount() != 1 {
+		t.Fatalf("a cache miss must make exactly one page request, got %d", reader.DocumentCallCount())
 	}
 }
 
@@ -126,14 +125,14 @@ func TestShowTaskReportsNotFoundWithoutDiskFallback(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{}}
+	reader := newDocReader(map[string]*vaultapi.EntityDocument{})
 	show := vaultapiread.NewTaskShow(reader, nil, "v", "Tasks")
 
 	_, err := show.Execute(context.Background(), vaultDir, "v", "Row")
 	if !stderrors.Is(err, pageerr.ErrNotFound) {
 		t.Fatalf("want pageerr.ErrNotFound even though the file exists on disk, got %v", err)
 	}
-	if reader.calls != 1 {
-		t.Fatalf("want one page request, got %d", reader.calls)
+	if reader.DocumentCallCount() != 1 {
+		t.Fatalf("want one page request, got %d", reader.DocumentCallCount())
 	}
 }

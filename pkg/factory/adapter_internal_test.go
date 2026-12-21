@@ -139,7 +139,7 @@ func (r adapterPageReader) Document(
 		return &vaultapi.EntityDocument{
 			Title:       base,
 			Frontmatter: frontmatter,
-			Body:        string(raw),
+			Body:        testDocumentBody(raw),
 		}, nil
 	}
 	return nil, vaultapi.NotFoundError{Message: "document not found: " + id}
@@ -454,4 +454,18 @@ func NewTopicClearForTest(
 			adapterPageReader{vault.Path}, nil, w, vault.Path, vault.GetTopicsDir(), "test",
 		),
 	)
+}
+
+// testDocumentBody returns the markdown body after a page's frontmatter block,
+// matching the body-only document vault-api's content endpoints serve.
+func testDocumentBody(raw []byte) string {
+	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if !strings.HasPrefix(content, "---\n") {
+		return content
+	}
+	rest := strings.TrimPrefix(content, "---\n")
+	if end := strings.Index(rest, "\n---\n"); end >= 0 {
+		return rest[end+len("\n---\n"):]
+	}
+	return ""
 }

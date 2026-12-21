@@ -50,17 +50,19 @@ func CreateConfigLoader(configPath string) config.Loader {
 	return config.NewLoader(configPath)
 }
 
-// CreateOpSet builds the full vault-cli op set for a single vault. The
-// injectable dependencies are parameters so callers and tests can substitute
-// fakes for the session-spawning and publishing behaviour.
 // OpSetReader is the vault-api read surface an op set needs: the page read the
 // daily-note storage uses and the typed document reads the entity storages and
 // single-row shows use. vaultapi.Client satisfies it.
+//
+//counterfeiter:generate -o ./mocks/opset_reader.go --fake-name OpSetReader . OpSetReader
 type OpSetReader interface {
 	vaultapiread.DocumentReader
 	vaultapi.PageReader
 }
 
+// CreateOpSet builds the full vault-cli op set for a single vault. The
+// injectable dependencies are parameters so callers and tests can substitute
+// fakes for the session-spawning and publishing behaviour.
 func CreateOpSet(
 	vault *config.Vault,
 	vaultAPIName string,

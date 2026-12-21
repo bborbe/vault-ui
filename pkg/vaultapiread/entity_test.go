@@ -23,7 +23,7 @@ func entityFrontmatter() map[string]any {
 }
 
 func TestShowEntityCarriesFrontmatterFields(t *testing.T) {
-	reader := &fakeReader{docs: map[string]*vaultapi.EntityDocument{
+	reader := newDocReader(map[string]*vaultapi.EntityDocument{
 		"Show Fixture Goal": {
 			Title:       "Show Fixture Goal",
 			Frontmatter: entityFrontmatter(),
@@ -34,7 +34,7 @@ func TestShowEntityCarriesFrontmatterFields(t *testing.T) {
 			Frontmatter: entityFrontmatter(),
 			Body:        "# Show Fixture Topic\n",
 		},
-	}}
+	})
 	ctx := context.Background()
 
 	goal, err := vaultapiread.NewGoalShow(reader, nil, "private-personal", "Goals").
