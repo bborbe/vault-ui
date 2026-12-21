@@ -437,6 +437,7 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 		s.resumeIDs = append([]string{}, resumeIDs...)
 	}
 	prefetchIDs := s.prefetchIDsLocked()
+	evidenceIDs := s.evidencePrefetchIDsLocked()
 	// The window's start is stamped BEFORE the batch is fetched and published
 	// only AFTER it lands. Publishing refreshedAt first invalidated every cache
 	// entry while the batch was in flight, so each concurrent lookup fell
@@ -447,11 +448,11 @@ func (s *snapshot) RefreshOnce(ctx context.Context) error {
 	// Outside the lock: the batch is I/O, and the snapshot's own rule is that
 	// the mutex is never held across a probe.
 	values := s.prefetchValues(ctx, prefetchIDs)
-	evidenceValues := s.prefetchEvidence(ctx, prefetchIDs)
+	evidenceValues := s.prefetchEvidence(ctx, evidenceIDs)
 
 	s.mu.Lock()
 	s.publishPrefetchLocked(windowStart, prefetchIDs, values)
-	s.publishEvidenceLocked(windowStart, prefetchIDs, evidenceValues)
+	s.publishEvidenceLocked(windowStart, evidenceIDs, evidenceValues)
 	s.refreshedAt = windowStart.Ptr()
 	s.generation++
 	s.readsAtRefresh = s.reads
@@ -484,6 +485,42 @@ func (s *snapshot) prefetchIDsLocked() []string {
 		add(id)
 	}
 	for _, id := range s.seenSessionIDs {
+		add(id)
+	}
+	for _, rowIDs := range s.rowSessionIDs {
+		for _, id := range rowIDs {
+			add(id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// evidencePrefetchIDsLocked returns the ids the evidence prefetch asks about:
+// the registry and resume ids plus the board's own row ids, never the
+// store-seen ids. The wrapper answers resume evidence per id with a ledger
+// lookup and a transcript search, so a batch over every seen id takes seconds
+// and exceeds the wrapper client's request timeout; a timeout would also cache
+// a negative verdict for every id in the batch. The board's rows are what a
+// card renders, and any other id keeps the lazy SessionEvidence path.
+// The caller must hold the mutex.
+func (s *snapshot) evidencePrefetchIDsLocked() []string {
+	seen := make(map[string]struct{}, len(s.registryIDs)+len(s.resumeIDs))
+	ids := make([]string, 0, len(s.registryIDs)+len(s.resumeIDs))
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, id := range s.registryIDs {
+		add(id)
+	}
+	for _, id := range s.resumeIDs {
 		add(id)
 	}
 	for _, rowIDs := range s.rowSessionIDs {
@@ -546,11 +583,11 @@ func (s *snapshot) prefetchEvidence(
 	if s.params.EvidenceBatch == nil || len(ids) == 0 {
 		return nil
 	}
-	values := s.params.EvidenceBatch(ctx, ids)
-	if values == nil {
-		values = map[string]wrapperapi.ResumeEvidence{}
-	}
-	return values
+	// A failed batch (wrapper timeout or outage) answers nil and leaves the
+	// cache untouched: caching it would stamp a negative verdict on every id in
+	// the window, so the per-id lazy path could not recover when the wrapper is
+	// healthy again. Only a real answer — even an empty one — is cached.
+	return s.params.EvidenceBatch(ctx, ids)
 }
 
 // publishEvidenceLocked fills the window's evidence cache from one batched
