@@ -303,7 +303,7 @@ var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlo
 //     updated_at, completed_date, goals, flag, flag_set_by, flag_set_at,
 //     stopped, stop_date, blocked_by.
 //   - pkg/board/tasks.go taskPageFieldsFromSource: title, open_questions, jira,
-//     mode, role.
+//     mode, role, running, running_set.
 //   - pkg/board/tasks.go taskStatuses and pkg/board/topics.go sourceTaskNames:
 //     title, status.
 //   - pkg/vaultapi/source.go TaskVolatile and its pending overlay: title,
@@ -317,7 +317,7 @@ var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlo
 //
 // task_type, stage and cluster are excluded because no vault-ui code reads
 // them: pkg/vaultapi/client.go is the only place the names appear.
-const pollTaskFields = "id,title,path,status,phase,assignee,goals,flag,vault,updated_at,blocked_by,claude_session_id,due_date,planned_date,defer_date,completed_date,priority,jira,mode,role,open_questions,stopped,stop_date,flag_set_by,flag_set_at"
+const pollTaskFields = "id,title,path,status,phase,assignee,goals,flag,vault,updated_at,blocked_by,claude_session_id,due_date,planned_date,defer_date,completed_date,priority,jira,mode,role,open_questions,stopped,stop_date,flag_set_by,flag_set_at,running,running_set"
 
 func (s *Source) taskInPolledSet(t Task) bool {
 	if slices.Contains(polledOpenStatuses, t.Status) {

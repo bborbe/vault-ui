@@ -310,6 +310,7 @@ func publishStubRow(rel string, deleted bool) {
 func stubItemFor(dir, name string) stubItem {
 	front := stubFrontmatter(filepath.Join(stubRoot, dir, name))
 	title := strings.TrimSuffix(name, ".md")
+	_, runningSet := front["running"]
 	return stubItem{
 		ID:        title,
 		Title:     title,
@@ -324,6 +325,12 @@ func stubItemFor(dir, name string) stubItem {
 		// row only. The stub's list item must carry the same flag the real
 		// vault-api emits, or the marker specs could not fail.
 		Flag: front["flag"] == "true",
+		// Running mirrors the page's own `running:` frontmatter value and
+		// RunningSet reports whether the key is present at all, so the card's
+		// wanted-state and pending-marker specs see the same values vault-api
+		// serves.
+		Running:    front["running"] == "true",
+		RunningSet: runningSet,
 	}
 }
 
@@ -746,15 +753,15 @@ func mustStubJSON(v any) string {
 }
 
 // stubTaskItemFields is vault-api's full TaskItem JSON field list, matching
-// pkg/model.go in vault-api. The stub's reduced stubItem models only 10 fields,
-// so `fields=` validation must use this set to accept the 25-name poll
+// pkg/model.go in vault-api. The stub's reduced stubItem models only 12 fields,
+// so `fields=` validation must use this set to accept the 27-name poll
 // projection and the 4-name cleanup projection and reject a misspelled name.
 var stubTaskItemFields = []string{
 	"id", "title", "path", "status", "phase", "task_type", "stage", "assignee",
 	"goals", "cluster", "flag", "vault", "updated_at", "blocked_by",
 	"claude_session_id", "due_date", "planned_date", "defer_date",
 	"completed_date", "priority", "jira", "mode", "role", "open_questions",
-	"stopped", "stop_date", "flag_set_by", "flag_set_at",
+	"stopped", "stop_date", "flag_set_by", "flag_set_at", "running", "running_set",
 }
 
 var stubTaskItemFieldSet = func() map[string]bool {
@@ -787,6 +794,11 @@ type stubItem struct {
 	// wrapper verdict to a flagged row, so without it the flagged-state marker
 	// specs could not fail.
 	Flag bool `json:"flag,omitempty"`
+	// Running and RunningSet mirror the vault-api's `running` and `running_set`
+	// projections. No omitempty: both keys are always emitted, so the card can
+	// tell an explicit `running: false` from an absent key.
+	Running    bool `json:"running"`
+	RunningSet bool `json:"running_set"`
 }
 
 // stubList renders the pages in the fixture's dir as list items, narrowed to the
@@ -1060,15 +1072,17 @@ func seedFixture(ctx context.Context, root string) error {
 		}
 	}
 	files := map[string]string{
-		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"): taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
-		filepath.Join("25 Tasks", "Second Hold Fixture Task.md"): taskBody("Second Hold Fixture Task", "in_progress", "execution", ""),
-		filepath.Join("25 Tasks", "Refusal Fixture Task.md"):     taskBody("Refusal Fixture Task", "in_progress", "execution", ""),
-		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):  roleTaskBody("Human Role Fixture Task", "human"),
-		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):  roleTaskBody("Agent Role Fixture Task", "agent"),
-		filepath.Join("25 Tasks", "Held Fixture Task.md"):        taskBody("Held Fixture Task", "hold", "todo", ""),
-		filepath.Join("25 Tasks", "Aborted Fixture Task.md"):     taskBody("Aborted Fixture Task", "aborted", "todo", ""),
-		filepath.Join("25 Tasks", "Card Page Fixture.md"):        cardPageBody(),
-		filepath.Join("25 Tasks", "Link Target Fixture.md"):      linkTargetBody(),
+		filepath.Join("25 Tasks", "Sessionless Fixture Task.md"):    taskBody("Sessionless Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Running Wanted Fixture Task.md"): runningTaskBody("Running Wanted Fixture Task", true),
+		filepath.Join("25 Tasks", "Stopped Wanted Fixture Task.md"): runningTaskBody("Stopped Wanted Fixture Task", false),
+		filepath.Join("25 Tasks", "Second Hold Fixture Task.md"):    taskBody("Second Hold Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Refusal Fixture Task.md"):        taskBody("Refusal Fixture Task", "in_progress", "execution", ""),
+		filepath.Join("25 Tasks", "Human Role Fixture Task.md"):     roleTaskBody("Human Role Fixture Task", "human"),
+		filepath.Join("25 Tasks", "Agent Role Fixture Task.md"):     roleTaskBody("Agent Role Fixture Task", "agent"),
+		filepath.Join("25 Tasks", "Held Fixture Task.md"):           taskBody("Held Fixture Task", "hold", "todo", ""),
+		filepath.Join("25 Tasks", "Aborted Fixture Task.md"):        taskBody("Aborted Fixture Task", "aborted", "todo", ""),
+		filepath.Join("25 Tasks", "Card Page Fixture.md"):           cardPageBody(),
+		filepath.Join("25 Tasks", "Link Target Fixture.md"):         linkTargetBody(),
 		// Flagged-state fixtures: one page per wrapper state, five flagged and
 		// one unflagged. The unflagged page is classified by the stub too, which
 		// proves the card's flag gate rather than the wrapper's classification.
@@ -1209,6 +1223,27 @@ Tags: [[Task]]
 
 %s, written by the e2e fixture.
 `, status, phase, assigneeLine(assignee), title)
+}
+
+// runningTaskBody renders an in-progress execution task page carrying an
+// explicit `running:` frontmatter line, with no claude_session_id so its
+// session_state is none. The running-state specs read both the wanted state
+// and the pending marker from it.
+func runningTaskBody(title string, running bool) string {
+	return fmt.Sprintf(`---
+page_type: task
+status: in_progress
+phase: execution
+priority: 2
+running: %t
+created_date: "2026-11-13"
+---
+Tags: [[Task]]
+
+---
+
+%s, written by the e2e fixture.
+`, running, title)
 }
 
 // flaggedTaskBody renders an in-progress execution task page that carries a

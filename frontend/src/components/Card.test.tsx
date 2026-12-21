@@ -211,3 +211,110 @@ describe("Card session control", () => {
     expect(button?.title).toContain("pod");
   });
 });
+
+describe("Card wanted state and session state", () => {
+  const running = { running: true, running_set: true };
+
+  it("renders the wanted state, session state and no marker when running and live agree", () => {
+    const { container } = renderCard(makeCard({ ...running, session_state: "live" }));
+    const wanted = container.querySelector(".wanted-state");
+    expect(wanted?.getAttribute("data-wanted")).toBe("running");
+    expect(wanted?.textContent).toBe("running");
+    const state = container.querySelector(".session-state");
+    expect(state?.getAttribute("data-session-state")).toBe("live");
+    expect(state?.textContent).toBe("live");
+    expect(container.querySelector(".pending-marker")).toBeNull();
+  });
+
+  it("marks pending when running is true and the session is quiet", () => {
+    const { container } = renderCard(makeCard({ ...running, session_state: "quiet" }));
+    expect(container.querySelector(".pending-marker")).not.toBeNull();
+    expect(container.querySelector(".session-state")?.getAttribute("data-session-state")).toBe("quiet");
+  });
+
+  it("marks pending when running is true and no session_state is set", () => {
+    const { container } = renderCard(makeCard({ ...running }));
+    expect(container.querySelector(".pending-marker")).not.toBeNull();
+    expect(container.querySelector(".session-state")?.getAttribute("data-session-state")).toBe("none");
+  });
+
+  it("marks pending when running is true and the session is transcript_missing", () => {
+    const { container } = renderCard(
+      makeCard({ ...running, session_state: "transcript_missing" }),
+    );
+    expect(container.querySelector(".pending-marker")).not.toBeNull();
+    const state = container.querySelector(".session-state");
+    expect(state?.getAttribute("data-session-state")).toBe("transcript_missing");
+    expect(state?.textContent).toBe("transcript missing");
+  });
+
+  it("marks pending when running is true and the session is indeterminate", () => {
+    const { container } = renderCard(
+      makeCard({ ...running, session_state: "indeterminate" }),
+    );
+    expect(container.querySelector(".pending-marker")).not.toBeNull();
+  });
+
+  it("marks pending when running is false and a session is live", () => {
+    const { container } = renderCard(
+      makeCard({ running: false, running_set: true, session_state: "live" }),
+    );
+    const wanted = container.querySelector(".wanted-state");
+    expect(wanted?.getAttribute("data-wanted")).toBe("stopped");
+    expect(wanted?.textContent).toBe("stopped");
+    expect(container.querySelector(".pending-marker")?.getAttribute("title")).toBe(
+      "The page says this row should stop, but a session is live",
+    );
+  });
+
+  it("renders no marker when running is false and the session is quiet", () => {
+    const { container } = renderCard(
+      makeCard({ running: false, running_set: true, session_state: "quiet" }),
+    );
+    expect(container.querySelector(".pending-marker")).toBeNull();
+  });
+
+  it("renders no marker when running is false and no session_state is set", () => {
+    const { container } = renderCard(makeCard({ running: false, running_set: true }));
+    expect(container.querySelector(".pending-marker")).toBeNull();
+  });
+
+  it("renders not set and no marker when running_set is false", () => {
+    const { container } = renderCard(
+      makeCard({ running: false, running_set: false, session_state: "live" }),
+    );
+    const wanted = container.querySelector(".wanted-state");
+    expect(wanted?.getAttribute("data-wanted")).toBe("unset");
+    expect(wanted?.textContent).toBe("not set");
+    expect(container.querySelector(".pending-marker")).toBeNull();
+  });
+
+  it("marks pending on a launch-marker card whose page wants running", () => {
+    const { container } = renderCard(
+      makeCard({
+        ...running,
+        claude_session_started: "2026-12-21T10:00:00Z",
+      }),
+    );
+    expect(container.querySelector(".starting-badge")).not.toBeNull();
+    expect(container.querySelector(".pending-marker")).not.toBeNull();
+    expect(container.querySelector(".wanted-state")?.getAttribute("data-wanted")).toBe("running");
+  });
+
+  it("renders none of the three elements on a terminal card", () => {
+    const { container } = renderCard(
+      makeCard({ status: "completed", ...running, session_state: "live" }),
+    );
+    expect(container.querySelector(".done-chip")).not.toBeNull();
+    expect(container.querySelector(".wanted-state")).toBeNull();
+    expect(container.querySelector(".session-state")).toBeNull();
+    expect(container.querySelector(".pending-marker")).toBeNull();
+  });
+
+  it("treats an empty session_state as none", () => {
+    const { container } = renderCard(makeCard({ ...running, session_state: "" }));
+    const state = container.querySelector(".session-state");
+    expect(state?.getAttribute("data-session-state")).toBe("none");
+    expect(state?.textContent).toBe("none");
+  });
+});

@@ -29,8 +29,10 @@ import (
 // using the binary installed on the machine, so the suite cannot silently test
 // whatever cask happens to be installed. Override it with VAULT_API_VERSION
 // (the red run against v0.81.0 sets it) or point VAULT_API_BIN at a prebuilt
-// binary.
-const defaultVaultAPIVersion = "v0.81.1"
+// binary. v0.84.0 is the first release whose TaskItem serves `running_set`,
+// which the board's `fields=` projection now names; v0.81.1 refuses the poll
+// with 400 unknown_field.
+const defaultVaultAPIVersion = "v0.93.3"
 
 // realAPIGoalID and realAPITopicID are the same ids in both fixture vaults:
 // the scenario proves a write aimed at the second vault leaves the primary's

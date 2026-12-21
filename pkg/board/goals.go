@@ -216,8 +216,10 @@ func (b *board) goalPageFieldsByGoal(vault Vault) map[string]pageKeyFields {
 	}
 	for _, g := range b.source.Goals(vault.VaultName) {
 		byName[g.Title] = pageKeyFields{
-			mode: stringPtrOrNil(g.Mode),
-			jira: g.Jira,
+			mode:       stringPtrOrNil(g.Mode),
+			jira:       g.Jira,
+			running:    g.Running,
+			runningSet: g.RunningSet,
 		}
 	}
 	return byName
@@ -322,6 +324,8 @@ func (b *board) goalResponse(
 		Location:      location,
 		Mode:          fields.mode,
 		Jira:          fields.jira,
+		Running:       fields.running,
+		RunningSet:    fields.runningSet,
 	}
 }
 

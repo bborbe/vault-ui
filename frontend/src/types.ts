@@ -150,6 +150,18 @@ export interface TaskResponse {
    * verdict on the row.
    */
   flagged_state?: FlaggedStateResponse;
+  /**
+   * Running is the page's own `running:` frontmatter value — what the page
+   * says should run. Always emitted (no omitempty); false when the page
+   * carries no `running` key, so a reader checks RunningSet to tell an
+   * explicit `running: false` from an absent field.
+   */
+  running: boolean;
+  /**
+   * RunningSet reports whether the page carries a `running` key at all, on
+   * the same terms vault-api serves it. Always emitted.
+   */
+  running_set: boolean;
 }
 /**
  * GoalResponse is the wire shape of a goal card.
@@ -239,6 +251,18 @@ export interface GoalResponse {
    * TaskResponse.FlaggedState.
    */
   flagged_state?: FlaggedStateResponse;
+  /**
+   * Running is the page's own `running:` frontmatter value — what the page
+   * says should run. Always emitted (no omitempty); false when the page
+   * carries no `running` key, so a reader checks RunningSet to tell an
+   * explicit `running: false` from an absent field.
+   */
+  running: boolean;
+  /**
+   * RunningSet reports whether the page carries a `running` key at all, on
+   * the same terms vault-api serves it. Always emitted.
+   */
+  running_set: boolean;
 }
 /**
  * TopicResponse is the wire shape of a topic list entry.
@@ -372,6 +396,18 @@ export interface TopicResponse {
    * TaskResponse.FlaggedState.
    */
   flagged_state?: FlaggedStateResponse;
+  /**
+   * Running is the page's own `running:` frontmatter value — what the page
+   * says should run. Always emitted (no omitempty); false when the page
+   * carries no `running` key, so a reader checks RunningSet to tell an
+   * explicit `running: false` from an absent field.
+   */
+  running: boolean;
+  /**
+   * RunningSet reports whether the page carries a `running` key at all, on
+   * the same terms vault-api serves it. Always emitted.
+   */
+  running_set: boolean;
 }
 /**
  * HoldResponse is why claude-wrapper's flagged tick holds a row rather than

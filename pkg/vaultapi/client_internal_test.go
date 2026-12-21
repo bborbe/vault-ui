@@ -6,6 +6,7 @@ package vaultapi
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
@@ -101,6 +102,37 @@ var _ = Describe("Client assignee reads", func() {
 			Named:         []string{"alice", "bob"},
 			HasUnassigned: true,
 		}))
+	})
+})
+
+var _ = Describe("Client running fields", func() {
+	It("decodes running and running_set on task, goal and topic items", func() {
+		cases := []struct {
+			name       string
+			payload    string
+			wantRun    bool
+			wantRunSet bool
+		}{
+			{"running true", `{"running":true,"running_set":true}`, true, true},
+			{"running false explicit", `{"running":false,"running_set":true}`, false, true},
+			{"running absent", `{"running":false,"running_set":false}`, false, false},
+		}
+		for _, tc := range cases {
+			var task Task
+			Expect(json.Unmarshal([]byte(tc.payload), &task)).To(Succeed())
+			Expect(task.Running).To(Equal(tc.wantRun), "task %s", tc.name)
+			Expect(task.RunningSet).To(Equal(tc.wantRunSet), "task %s", tc.name)
+
+			var goal Goal
+			Expect(json.Unmarshal([]byte(tc.payload), &goal)).To(Succeed())
+			Expect(goal.Running).To(Equal(tc.wantRun), "goal %s", tc.name)
+			Expect(goal.RunningSet).To(Equal(tc.wantRunSet), "goal %s", tc.name)
+
+			var topic Topic
+			Expect(json.Unmarshal([]byte(tc.payload), &topic)).To(Succeed())
+			Expect(topic.Running).To(Equal(tc.wantRun), "topic %s", tc.name)
+			Expect(topic.RunningSet).To(Equal(tc.wantRunSet), "topic %s", tc.name)
+		}
 	})
 })
 

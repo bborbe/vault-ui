@@ -159,6 +159,8 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				)),
 				Jira:       pageFieldsByTopic[item.Name].jira,
 				Mode:       pageFieldsByTopic[item.Name].mode,
+				Running:    pageFieldsByTopic[item.Name].running,
+				RunningSet: pageFieldsByTopic[item.Name].runningSet,
 				Blockers:   blockers,
 				Blocked:    len(blockers) > 0,
 				Upcoming:   upcoming,
@@ -241,9 +243,11 @@ func topicSessionID(response api.TopicResponse) string {
 // Named pageKeyFields, not pageFields: tasks.go declares a local `pageFields`
 // variable, and a package-scope type of that name would shadow it.
 type pageKeyFields struct {
-	jira    *string
-	mode    *string
-	started *string
+	jira       *string
+	mode       *string
+	started    *string
+	running    bool
+	runningSet bool
 }
 
 // topicPageFieldsByTopic returns each topic's `jira:` and `mode:` values from the
@@ -258,8 +262,10 @@ func (b *board) topicPageFieldsByTopic(vault Vault) map[string]pageKeyFields {
 	}
 	for _, t := range b.source.Topics(vault.VaultName) {
 		byName[t.Title] = pageKeyFields{
-			mode: stringPtrOrNil(t.Mode),
-			jira: t.Jira,
+			mode:       stringPtrOrNil(t.Mode),
+			jira:       t.Jira,
+			running:    t.Running,
+			runningSet: t.RunningSet,
 		}
 	}
 	return byName

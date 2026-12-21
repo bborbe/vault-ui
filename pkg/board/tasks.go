@@ -61,6 +61,8 @@ type taskRow struct {
 	jira              *string
 	mode              *string
 	role              *string
+	running           bool
+	runningSet        bool
 	openQuestions     []domain.OpenQuestion
 }
 
@@ -142,6 +144,8 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.jira = row.jira
 			visibleTask.mode = row.mode
 			visibleTask.role = row.role
+			visibleTask.running = row.running
+			visibleTask.runningSet = row.runningSet
 			visibleTask.openQuestions = row.openQuestions
 			response := b.taskResponse(vault, visibleTask, row.activityDate)
 			response.HoldReason = b.holdFor(vault, holdKindTask, item.Name)
@@ -370,6 +374,8 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 			jira:          t.Jira,
 			mode:          t.Mode,
 			role:          t.Role,
+			running:       t.Running,
+			runningSet:    t.RunningSet,
 		}
 		rows = append(rows, b.deriveTaskRow(ctx, vault, item, fields, statuses, sig))
 	}
@@ -573,6 +579,8 @@ func (b *board) deriveTaskRow(
 		jira:          fields.jira,
 		mode:          fields.mode,
 		role:          fields.role,
+		running:       fields.running,
+		runningSet:    fields.runningSet,
 		openQuestions: fields.openQuestions,
 	}
 }
@@ -864,6 +872,8 @@ type taskPageFields struct {
 	jira          *string
 	mode          *string
 	role          *string
+	running       bool
+	runningSet    bool
 }
 
 // taskPageFields returns the per-task Open Questions and jira/mode values from
@@ -887,6 +897,8 @@ func (b *board) taskPageFieldsFromSource(vault Vault) map[string]taskPageFields 
 			jira:          t.Jira,
 			mode:          t.Mode,
 			role:          t.Role,
+			running:       t.Running,
+			runningSet:    t.RunningSet,
 		}
 	}
 	return byName
@@ -1118,6 +1130,8 @@ func (b *board) taskResponse(
 		Jira:                 row.jira,
 		Mode:                 row.mode,
 		Role:                 row.role,
+		Running:              row.running,
+		RunningSet:           row.runningSet,
 		OpenQuestions:        openQuestions,
 	}
 }

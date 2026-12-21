@@ -1303,6 +1303,39 @@ a.obsidian-handoff:hover {
     cursor: default;
 }
 
+/* Display-only session state summary beside the session control: what the
+   page wants (`running`), what the session is doing (`session_state`), and a
+   pending marker when the two disagree. */
+.wanted-state,
+.session-state,
+.pending-marker {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1rem;
+    letter-spacing: 0.02em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    max-width: fit-content;
+    white-space: nowrap;
+}
+
+.wanted-state {
+    color: #cbd5e1;             /* slate-300 */
+    background: #334155;        /* slate-700 */
+}
+
+.session-state {
+    color: #bae6fd;             /* sky-200 */
+    background: #075985;        /* sky-800 */
+}
+
+.pending-marker {
+    color: #fef3c7;             /* amber-100 */
+    background: #b45309;        /* amber-700 */
+}
+
 /* "blocked by X" badge — the dependency-graph affordance. Amber (distinct from
    the violet hold badge) so the two are never confused; clickable, and the
    click jumps to the blocker's card on the same board. */

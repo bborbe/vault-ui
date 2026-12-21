@@ -14,15 +14,15 @@ import (
 )
 
 var _ = Describe("pollTaskFields", func() {
-	It("names exactly the expected 25 fields, comma-joined with no spaces", func() {
+	It("names exactly the expected 27 fields, comma-joined with no spaces", func() {
 		expected := []string{
 			"id", "title", "path", "status", "phase", "assignee", "goals", "flag",
 			"vault", "updated_at", "blocked_by", "claude_session_id", "due_date",
 			"planned_date", "defer_date", "completed_date", "priority", "jira",
 			"mode", "role", "open_questions", "stopped", "stop_date",
-			"flag_set_by", "flag_set_at",
+			"flag_set_by", "flag_set_at", "running", "running_set",
 		}
-		Expect(expected).To(HaveLen(25))
+		Expect(expected).To(HaveLen(27))
 		Expect(strings.Contains(pollTaskFields, " ")).To(BeFalse())
 		fields := strings.Split(pollTaskFields, ",")
 		Expect(fields).To(ConsistOf(expected))
