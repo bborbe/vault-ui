@@ -14,6 +14,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/pageview"
+	"github.com/bborbe/vault-ui/pkg/reconcile"
 	"github.com/bborbe/vault-ui/pkg/stop"
 )
 
@@ -29,6 +30,7 @@ func CreateHTTPRouter(
 	hub *events.Hub,
 	pages pageview.Service,
 	stopper stop.Client,
+	reconciler reconcile.Client,
 ) http.Handler {
 	router := mux.NewRouter()
 	router.SkipClean(true)
@@ -99,6 +101,18 @@ func CreateHTTPRouter(
 		Handler(NewClearTopicSessionHandler(m))
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/session").
 		Handler(NewSetTaskSessionHandler(m))
+	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/running").
+		Handler(NewRunningHandler(m, "task"))
+	router.Methods(http.MethodPatch).Path("/api/goals/{goal_id}/running").
+		Handler(NewRunningHandler(m, "goal"))
+	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/running").
+		Handler(NewRunningHandler(m, "topic"))
+	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/reconcile").
+		Handler(NewReconcileHandler(reconciler, "task", "task_id"))
+	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/reconcile").
+		Handler(NewReconcileHandler(reconciler, "goal", "goal_id"))
+	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/reconcile").
+		Handler(NewReconcileHandler(reconciler, "topic", "topic_id"))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/stop").
 		Handler(NewStopHandler(stopper, "task", "task_id"))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/stop").

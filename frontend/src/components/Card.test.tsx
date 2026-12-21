@@ -4,7 +4,7 @@ import Card, { type CardActions } from "./Card";
 import type { TaskResponse } from "../types";
 
 const actions: CardActions = {
-  onRun: vi.fn(),
+  onToggleSession: vi.fn(),
   onJump: vi.fn(),
   onFlag: vi.fn(),
   onMenu: vi.fn(),
@@ -13,8 +13,6 @@ const actions: CardActions = {
   onDetail: vi.fn(),
   onBlocker: vi.fn(),
   onTakeOver: vi.fn(),
-  onStop: vi.fn(),
-  onForceStop: vi.fn(),
 };
 
 function makeCard(overrides: Record<string, unknown> = {}): TaskResponse {
@@ -148,44 +146,67 @@ describe("Card priority chip", () => {
 describe("Card session control", () => {
   const sessionID = "11111111-1111-1111-1111-111111111111";
 
-  it("enables Resume only on an explicit quiet classification", () => {
+  it("renders the toggle from running and never disables it on an indeterminate session", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "quiet" }),
+      makeCard({
+        claude_session_id: sessionID,
+        session_state: "indeterminate",
+        running: true,
+        running_set: true,
+      }),
     );
-    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    const button = container.querySelector(".session-toggle") as HTMLButtonElement | null;
     expect(button).not.toBeNull();
     expect(button?.disabled).toBe(false);
-    expect(button?.className).not.toContain("indeterminate");
+    expect(button?.getAttribute("aria-pressed")).toBe("true");
+    expect(button?.getAttribute("data-running")).toBe("running");
+    expect(button?.textContent).toContain("Stop");
   });
 
-  it("disables Resume on indeterminate", () => {
+  it("renders Start when the page says stopped and enables the toggle", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "indeterminate" }),
+      makeCard({ claude_session_id: sessionID, running: false, running_set: true }),
     );
-    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    const button = container.querySelector(".session-toggle") as HTMLButtonElement | null;
     expect(button).not.toBeNull();
-    expect(button?.disabled).toBe(true);
-    expect(button?.className).toContain("indeterminate");
+    expect(button?.disabled).toBe(false);
+    expect(button?.getAttribute("aria-pressed")).toBe("false");
+    expect(button?.getAttribute("data-running")).toBe("stopped");
+    expect(button?.textContent).toContain("Start");
   });
 
-  it("disables Resume when the session state is missing", () => {
+  it("renders Start when the page carries no running key", () => {
     const { container } = renderCard(makeCard({ claude_session_id: sessionID }));
-    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
+    const button = container.querySelector(".session-toggle") as HTMLButtonElement | null;
     expect(button).not.toBeNull();
-    expect(button?.disabled).toBe(true);
+    expect(button?.getAttribute("data-running")).toBe("unset");
+    expect(button?.textContent).toContain("Start");
   });
 
-  it("disables Resume on a state it does not recognise", () => {
+  it("renders the liveness badge separately from the toggle", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "something_new" }),
+      makeCard({ claude_session_id: sessionID, session_state: "quiet", running: true, running_set: true }),
     );
-    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
-    expect(button).not.toBeNull();
-    expect(button?.disabled).toBe(true);
-    expect(button?.className).toContain("indeterminate");
+    expect(container.querySelector(".session-toggle")).not.toBeNull();
+    expect(container.querySelector(".session-state")?.getAttribute("data-session-state")).toBe("quiet");
+    expect(container.querySelector(".live-badge")).toBeNull();
   });
 
-  it("renders the missing-transcript state instead of a disabled Resume on transcript_missing", () => {
+  it("renders the live badge and jump only for a live session with a pane", () => {
+    const { container } = renderCard(
+      makeCard({
+        claude_session_id: sessionID,
+        session_state: "live",
+        jump_pane: "pane-1",
+        running: true,
+        running_set: true,
+      }),
+    );
+    expect(container.querySelector(".live-badge")).not.toBeNull();
+    expect(container.querySelector(".jump-btn")).not.toBeNull();
+  });
+
+  it("states transcript missing in the liveness badge", () => {
     const { container } = renderCard(
       makeCard({
         claude_session_id: sessionID,
@@ -193,22 +214,26 @@ describe("Card session control", () => {
         session_reason: "transcript_missing",
       }),
     );
-    expect(container.querySelector(".transcript-missing")?.textContent).toContain("transcript missing");
-    expect(container.querySelector(".resume-btn")).toBeNull();
+    expect(container.querySelector(".session-state")?.textContent).toContain("transcript missing");
+    expect(container.querySelector(".session-state")?.getAttribute("data-session-state")).toBe(
+      "transcript_missing",
+    );
   });
 
-  it("shows the specific reason on a disabled Resume", () => {
-    const { container } = renderCard(
-      makeCard({
-        claude_session_id: sessionID,
-        session_state: "indeterminate",
-        session_reason: "pod",
-      }),
+  it("calls onToggleSession on click", () => {
+    const onToggleSession = vi.fn();
+    const { container } = render(
+      <Card
+        kind="task"
+        card={makeCard({ running: true, running_set: true })}
+        actions={{ ...actions, onToggleSession }}
+        now={new Date()}
+        starting={new Set()}
+        activeAssignees={[]}
+      />,
     );
-    const button = container.querySelector(".resume-btn") as HTMLButtonElement | null;
-    expect(button).not.toBeNull();
-    expect(button?.disabled).toBe(true);
-    expect(button?.title).toContain("pod");
+    (container.querySelector(".session-toggle") as HTMLButtonElement).click();
+    expect(onToggleSession).toHaveBeenCalledTimes(1);
   });
 });
 

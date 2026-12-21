@@ -171,6 +171,9 @@ type Service interface {
 	UpdateFlag(
 		ctx context.Context, vault, itemID string, req api.UpdateFlagRequest,
 	) (api.FlagUpdateResponse, error)
+	UpdateRunning(
+		ctx context.Context, vault, itemID string, req api.UpdateRunningRequest,
+	) (api.RunningUpdateResponse, error)
 	UpdateGoalStatus(
 		ctx context.Context, vault, goalID string, req api.UpdateStatusRequest,
 	) (api.StatusUpdateResponse, error)

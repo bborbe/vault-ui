@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
-import type { StopResponse } from "../api";
 import type { FlaggedStateResponse, HoldResponse } from "../types";
-import StopControl from "./StopControl";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
@@ -21,7 +19,7 @@ import {
 } from "../model";
 
 export interface CardActions {
-  onRun: (kind: CardKind, card: CardModel) => void;
+  onToggleSession: (kind: CardKind, card: CardModel) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -30,8 +28,6 @@ export interface CardActions {
   onDetail: (kind: CardKind, card: CardModel) => void;
   onBlocker: (kind: CardKind, name: string) => void;
   onTakeOver: (kind: CardKind, card: CardModel) => void;
-  onStop: (kind: CardKind, card: CardModel) => Promise<StopResponse>;
-  onForceStop: (kind: CardKind, card: CardModel) => Promise<StopResponse>;
 }
 
 // Card renders one board card. The class names are the e2e suite's contract —
@@ -296,8 +292,10 @@ export default function Card({
   );
 }
 
-// SessionControl is the one Start / Resume / Starting / Live control shared by
-// all three card kinds. A terminal card renders no control at all.
+// SessionControl is the one session control shared by all three card kinds: a
+// pure `running` toggle (always clickable), a separate liveness badge for the
+// actual session state, and the pending marker while wanted and actual disagree.
+// A terminal card renders no control at all.
 function SessionControl({
   kind,
   card,
@@ -313,13 +311,10 @@ function SessionControl({
 }) {
   const status = (card as { status?: string }).status;
   const id = (card as { id: string }).id;
-  const sessionID = (card as { claude_session_id?: string }).claude_session_id;
   const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
-  const sessionState = (card as { session_state?: string }).session_state;
-  const sessionReason = (card as { session_reason?: string }).session_reason;
+  const rawSessionState = (card as { session_state?: string }).session_state;
   const location = (card as { location?: string }).location;
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
-  const flag = Boolean((card as { flag?: boolean }).flag);
 
   if (isTerminal(status)) {
     return (
@@ -329,10 +324,8 @@ function SessionControl({
     );
   }
 
-  // Display-only summary of what the page wants (`running`) and what the
-  // session is actually doing (`session_state`), plus a pending marker when
-  // the two disagree. Rendered before the existing control on every
-  // non-terminal branch.
+  // The toggle is the page's wanted state (`running`); the session-state badge
+  // is the actual state. The pending marker shows while the two disagree.
   const running = (card as { running?: boolean }).running === true;
   const runningSet = (card as { running_set?: boolean }).running_set === true;
   const wantedState = !runningSet
@@ -340,7 +333,6 @@ function SessionControl({
     : running
       ? { key: "running", label: "running", title: "The page says this row should run" }
       : { key: "stopped", label: "stopped", title: "The page says this row should stop" };
-  const rawSessionState = (card as { session_state?: string }).session_state;
   const sessionStateKey =
     rawSessionState === undefined || rawSessionState === null || rawSessionState === ""
       ? "none"
@@ -353,8 +345,29 @@ function SessionControl({
       : runningSet && !running && rawSessionState === "live"
         ? "The page says this row should stop, but a session is live"
         : null;
-  const stateSummary = (
+
+  // Marker means "launch turn in flight": Starting wins even once the id lands,
+  // so a reload mid-launch stays "Starting…" instead of offering a take-over on
+  // a booting session.
+  const launchInFlight = Boolean(startedMarker) || starting.has(id);
+  const elapsed = launchInFlight ? startingElapsed(startedMarker, now) : "";
+
+  return (
     <>
+      <button
+        type="button"
+        className={`session-toggle${running ? " on" : ""}`}
+        aria-pressed={running}
+        data-running={wantedState.key}
+        title={
+          running
+            ? "Write running: false on the page and ask the fleet to close the session"
+            : "Write running: true on the page and ask the fleet to open a session"
+        }
+        onClick={() => actions.onToggleSession(kind, card)}
+      >
+        {running ? "⏹ Stop" : "▶ Start"}
+      </button>
       <span className="wanted-state" data-wanted={wantedState.key} title={wantedState.title}>
         {wantedState.label}
       </span>
@@ -366,17 +379,7 @@ function SessionControl({
           ⏳ pending
         </span>
       )}
-    </>
-  );
-
-  // Marker means "launch turn in flight": Starting wins even once the id lands,
-  // so a reload mid-launch stays "Starting…" instead of offering a take-over on
-  // a booting session.
-  if (startedMarker || starting.has(id)) {
-    const elapsed = startingElapsed(startedMarker, now);
-    return (
-      <>
-        {stateSummary}
+      {launchInFlight ? (
         <span
           className="starting-badge"
           role="button"
@@ -386,92 +389,30 @@ function SessionControl({
         >
           ⏳ Starting...{elapsed}
         </span>
-      </>
-    );
-  }
-
-  if (sessionState === "live") {
-    return (
-      <>
-        {stateSummary}
-        <span
-          className="live-badge"
-          role="button"
-          tabIndex={0}
-          title="Session is live — click to take over and resume (ends the running turn; in-flight work is lost)"
-          onClick={() => actions.onTakeOver(kind, card)}
-        >
-          {location ? `● Live·${location}` : "● Live"}
-        </span>
-        {jumpPane && (
+      ) : rawSessionState === "live" ? (
+        <>
           <span
-            className="jump-btn"
+            className="live-badge"
             role="button"
             tabIndex={0}
-            title="Jump to this session's terminal pane"
-            onClick={() => actions.onJump(kind, card)}
+            title="Session is live — click to take over and resume (ends the running turn; in-flight work is lost)"
+            onClick={() => actions.onTakeOver(kind, card)}
           >
-            ↗
+            {location ? `● Live·${location}` : "● Live"}
           </span>
-        )}
-        <StopControl
-          stopKey={`${card.vault}|${kind}|${card.title}`}
-          stopped={(card as { stopped?: boolean }).stopped === true}
-          flagged={flag}
-          onStop={() => actions.onStop(kind, card)}
-          onForceStop={() => actions.onForceStop(kind, card)}
-        />
-      </>
-    );
-  }
-
-  if (sessionID && sessionState === "transcript_missing") {
-    // The wrapper proved the recorded session local and stopped with no
-    // transcript: a resume cannot succeed, so the card states that instead of
-    // rendering a disabled Resume.
-    return (
-      <>
-        {stateSummary}
-        <span
-          className="transcript-missing"
-          title="No transcript exists for the recorded session — a resume cannot succeed"
-        >
-          transcript missing
-        </span>
-      </>
-    );
-  }
-
-  if (sessionID) {
-    // Resume is offered only on an explicit `quiet` classification. A missing,
-    // unrecognised or `indeterminate` state cannot prove the session dead, so
-    // the control fails closed rather than enabling a second resume.
-    const resumable = sessionState === "quiet";
-    const disabledTitle = sessionReason
-      ? `Not resumable: ${sessionReason} — resume disabled`
-      : "Session state unknown — may be open elsewhere; resume disabled";
-    return (
-      <>
-        {stateSummary}
-        <button
-          type="button"
-          className={`resume-btn${resumable ? "" : " indeterminate"}`}
-          disabled={!resumable}
-          title={resumable ? undefined : disabledTitle}
-          onClick={() => actions.onRun(kind, card)}
-        >
-          ▶ Resume
-        </button>
-      </>
-    );
-  }
-
-  return (
-    <>
-      {stateSummary}
-      <button type="button" className="start-btn" onClick={() => actions.onRun(kind, card)}>
-        ▶ Start
-      </button>
+          {jumpPane && (
+            <span
+              className="jump-btn"
+              role="button"
+              tabIndex={0}
+              title="Jump to this session's terminal pane"
+              onClick={() => actions.onJump(kind, card)}
+            >
+              ↗
+            </span>
+          )}
+        </>
+      ) : null}
     </>
   );
 }

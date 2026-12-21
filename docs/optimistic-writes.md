@@ -7,6 +7,7 @@ Eleven frontmatter-writing routes answer before the vault file is touched:
 - `PATCH /api/topics/{id}/phase`
 - `PATCH /api/tasks/{id}/status`
 - `PATCH /api/tasks/{id}/flag`
+- `PATCH /api/{tasks,goals,topics}/{id}/running`
 - `PATCH /api/tasks/{id}/assign-to-me`
 - `PATCH /api/tasks/{id}/session`
 - `DELETE /api/tasks/{id}/session`

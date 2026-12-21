@@ -77,24 +77,34 @@ This is the one case where a parked row is not visible at the bottom of its colu
 
 ## The session control
 
-One control serves all three kinds, in this order:
+One control serves all three kinds: a pure `running` toggle, a separate liveness
+badge for the actual session state, and the pending marker while wanted and
+actual disagree.
 
 1. A **terminal** card (`completed` / `aborted`) renders the `✓ Done` chip and
-   nothing else. The gate sits first, so a closed row offers no session control
-   even when it still carries a `claude_session_id` — Live means an active
-   session, not a recorded id.
-2. A launch marker (`claude_session_started`) or a per-tab optimistic start
-   renders `⏳ Starting…`; clicking it takes over the in-flight launch.
-3. `session_state === 'live'` renders the `.live-badge` (take-over affordance);
-   the `.jump-btn` renders only when `jump_pane` is set, so a headless session
-   offers no jump that would fail.
-4. A recorded session renders `▶ Resume` (disabled while `indeterminate`).
-5. Otherwise `▶ Start`.
+   nothing else.
+2. The **toggle** (`.session-toggle`) is the page's wanted state (`running`):
+   `⏹ Stop` with `aria-pressed="true"` when `running === true`, `▶ Start` with
+   `aria-pressed="false"` when `running` is false or the key is absent
+   (`data-running` is `running`, `stopped` or `unset`). It is **always
+   enabled** — a session that cannot be proven dead never disables it. A click
+   writes only the page's `running` field (`PATCH /api/{kind}/{id}/running`,
+   202) and then calls the reconcile nudge
+   (`POST /api/{kind}/{id}/reconcile`), which claude-wrapper serves as
+   `POST /api/1.0/reconcile`. vault-ui opens and closes nothing itself.
+3. The **liveness badge** is the actual state, separate from the toggle:
+   `.live-badge` for a live session (take-over affordance, plus `.jump-btn`
+   when `jump_pane` is set), `.starting-badge` while a launch marker or an
+   in-flight toggle reconcile runs, and otherwise `.session-state` with
+   `data-session-state` set to the card's `session_state` verbatim
+   (`live`, `quiet`, `indeterminate`, `transcript missing` or `none`).
+4. The **wanted state** (`.wanted-state`, `data-wanted`) and the **pending
+   marker** (`.pending-marker`, `⏳ pending`) show what the page says and whether
+   it already agrees with the actual state.
 
 ### Wanted state, session state and the pending marker
 
-Every non-terminal card renders three display-only elements before the control
-above, in this order:
+Every non-terminal card renders:
 
 - **Wanted state** — `.wanted-state` with `data-wanted` and a label:
   `data-wanted="running"` / `running` when `running === true`;
@@ -116,9 +126,8 @@ above, in this order:
   stop, but a session is live". It is absent when the page and the session
   agree, and absent when `running_set` is false.
 
-A terminal card keeps the `✓ Done` chip only — no wanted state, no session
-state, no pending marker. These elements are display only: the Start, Resume,
-Stop and take-over controls and their handlers are unchanged.
+A terminal card keeps the `✓ Done` chip only — no toggle, no wanted state, no
+session state, no pending marker.
 
 ## Layout
 
@@ -133,32 +142,27 @@ React escapes every interpolated value, so the old `escapeHtml` / `escapeJsAttr`
 pair is gone with the string-built markup. A page-derived value never reaches a
 raw HTML sink: the component has no `dangerouslySetInnerHTML`.
 
-## Stop control
+## Session toggle and reconcile
 
-`StopControl` (`frontend/src/components/StopControl.tsx`) is the one Stop button
-shared by task, goal and topic cards; it renders while the card's session is
-live and calls `POST /api/{kind}/{id}/stop`, which the wrapper serves as
-`POST /api/1.0/stop`. The endpoint clears the page's `running` field and closes
-the session; it never touches the flag. A stopped flagged row therefore has
-`running` set again by the next tick and is reopened — the Stop button's tooltip
-says so ("Stop reopens this flagged row on the next tick") — while an unflagged
-row stays closed and keeps the plain "Stop this session and close it" tooltip.
-The warning is a tooltip only: the card renders no separate line beside the
-button.
+The card's session button is the `.session-toggle` above. `StopControl`
+(`frontend/src/components/StopControl.tsx`) and the stop routes remain for other
+callers (`POST /api/{kind}/{id}/stop` → the wrapper's `POST /api/1.0/stop`), but
+the card no longer renders it.
+
+A toggle click makes exactly two calls: `PATCH /api/{kind}/{id}/running` with
+`{"running": true|false}` (a queued frontmatter write, 202, applied optimistically
+to the card), then `POST /api/{kind}/{id}/reconcile`, which vault-ui proxies to
+claude-wrapper's `POST /api/1.0/reconcile`. The wrapper compares the page's
+wanted state with the row's actual session state: `running: true` and no live
+session opens or resumes one, `running: false` and a live session closes it
+through the close guards, and a refusal comes back verbatim as
+`refused:<token>` (the toast names it). The 2-minute flagged tick runs the same
+decision, so the nudge is only latency.
 
 The `⏹ stopped` chip is driven by the card's `stopped` field, which the board
 reads from the page through vault-cli's `isStopped`: an explicit `running: false`
 (a new Stop) or the legacy `stopped`/`stop_date` pair. An absent `running` is not
 stopped, so a page that predates the cutover renders unchanged.
-
-Start writes `running: true` **before** the headless work-on turn blocks, not
-after it. The field has to be on disk before the request can die with the turn:
-the tick reads it to reopen a session that died mid-turn, and a tail write after
-the turn never ran when the client's connection dropped, leaving the row
-unmarked and un-runnable. Every error path after that write — a failed launch
-marker, a failed work-on turn, a missing session id — clears `running` again, so
-a failed Start leaves no field behind and the card is not reopened for a session
-that never started. The field is written exactly once, at the start.
 
 ## Test coverage
 

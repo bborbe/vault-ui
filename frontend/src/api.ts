@@ -221,6 +221,45 @@ export function updateFlag(
   });
 }
 
+// RunningUpdateResponse is the 202 body of the running route: the page's wanted
+// state as the queued write will put it.
+export interface RunningUpdateResponse {
+  status: string;
+  task_id: string;
+  running: boolean;
+  running_set: boolean;
+}
+
+export function updateRunning(
+  kind: "tasks" | "goals" | "topics",
+  id: string,
+  vault: string,
+  running: boolean,
+) {
+  return sendJSON<RunningUpdateResponse>("PATCH", sessionURL(kind, id, "running", vault), {
+    running,
+  });
+}
+
+// ReconcileResponse is claude-wrapper's answer to the session-toggle nudge,
+// proxied by the vault-ui reconcile routes. result is `opened`, `closed`,
+// `noop` or `refused:<token>`.
+export interface ReconcileResponse {
+  vault: string;
+  kind: string;
+  name: string;
+  running: boolean;
+  running_set: boolean;
+  session_id: string;
+  action: string;
+  result: string;
+  detail?: string;
+}
+
+export function reconcileSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
+  return sendJSON<ReconcileResponse>("POST", sessionURL(kind, id, "reconcile", vault));
+}
+
 export function updateStatus(
   kind: "tasks" | "goals" | "topics",
   id: string,

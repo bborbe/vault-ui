@@ -5,7 +5,7 @@ import type { CardActions } from "./Card";
 import type { TaskResponse } from "../types";
 
 const actions: CardActions = {
-  onRun: vi.fn(),
+  onToggleSession: vi.fn(),
   onJump: vi.fn(),
   onFlag: vi.fn(),
   onMenu: vi.fn(),
@@ -14,8 +14,6 @@ const actions: CardActions = {
   onDetail: vi.fn(),
   onBlocker: vi.fn(),
   onTakeOver: vi.fn(),
-  onStop: vi.fn(),
-  onForceStop: vi.fn(),
 };
 
 // makeCards builds `n` task cards that all land in the Todo column, so a single

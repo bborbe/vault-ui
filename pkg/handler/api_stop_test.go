@@ -31,7 +31,7 @@ var _ = Describe("stop routes", func() {
 			&fakeBoard{}, &fakeMutations{},
 			fstest.MapFS{"index.html": {Data: []byte("<html></html>")}},
 			events.NewHub(), newStubPageService(),
-			stop.NewClient(baseURL, nil),
+			stop.NewClient(baseURL, nil), nil,
 		)
 	}
 	post := func(router http.Handler, target string) *httptest.ResponseRecorder {
