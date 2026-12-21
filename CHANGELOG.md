@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.161.0
 
 - feat: **a card whose recorded session is proven local and stopped with no transcript renders `transcript missing` instead of a disabled Resume, and every non-live card names its specific `session_reason`.** `pkg/wrapperapi` `ActivityEvidence` posts `include_resume_evidence` to claude-wrapper's batched activity route; `pkg/activity` `NewWrapperEvidenceProbe` and `pkg/sessionsnapshot` carry the typed evidence (transcript found/missing/ambiguous/unknown, local_process, origin) into `pkg/session.ClassifySession`, which adds the `transcript_missing` state and a `Reason` (pod, location_unknown, process_unknown, transcript_ambiguous, transcript_search_failed, transcript_not_found, transcript_missing, store_unreachable, malformed_id, evidence_unrecognised). `pkg/board` and `pkg/api` carry `session_reason` on task, goal and topic responses; the card disables Resume with the reason as its title and fails closed on an unrecognised state.
 
