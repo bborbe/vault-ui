@@ -206,6 +206,13 @@ func classifyFromEvidence(
 		return SessionStateIndeterminate, ReasonEvidenceUnrecognised
 	}
 
+	if params.LiveIDsUnknown {
+		// The attention store could not be read: "not live" cannot be concluded
+		// from a partial view, so evidence must not turn the card into quiet or
+		// transcript_missing while the store is unreachable.
+		return SessionStateIndeterminate, ReasonStoreUnreachable
+	}
+
 	switch evidence.Origin {
 	case OriginLocal:
 	case OriginPod:

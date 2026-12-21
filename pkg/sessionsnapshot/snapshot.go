@@ -566,6 +566,19 @@ func (s *snapshot) publishEvidenceLocked(
 	if values == nil {
 		return
 	}
+	// Prune entries from earlier windows that are not part of this refresh, so
+	// the cache tracks the board's current ids instead of growing forever.
+	current := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		current[id] = struct{}{}
+	}
+	for id, entry := range s.evidence {
+		if entry.probedAt.Before(at) {
+			if _, ok := current[id]; !ok {
+				delete(s.evidence, id)
+			}
+		}
+	}
 	for _, id := range ids {
 		entry := evidenceEntry{probedAt: at}
 		if raw, ok := values[id]; ok {

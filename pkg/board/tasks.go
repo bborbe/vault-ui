@@ -16,6 +16,8 @@ import (
 	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/golang/glog"
 
+	"github.com/google/uuid"
+
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/session"
@@ -519,10 +521,11 @@ func (b *board) deriveTaskRow(
 	// (~250 there) can render a session badge, so only they need the probe.
 	var probe activity.TranscriptMtimeGetter = b.transcriptProbe()
 	if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
-		// No probe can answer anything here: a finished row's session is over, and
-		// an unbound row has no session to ask about. Answering nil without the
-		// call also keeps the build allocation-free for these rows — the speed
-		// guard builds 105,000 of them.
+		// No probe can answer anything here: a finished row's session is over, an
+		// unbound row has no session to ask about, and a malformed id is never
+		// sent to the wrapper. Answering nil without the call also keeps the
+		// build allocation-free for these rows — the speed guard builds 105,000
+		// of them.
 		probe = noTranscriptProbe
 	} else {
 		// The method value, not the memo: TranscriptMtimeGetter is a func type, so
@@ -532,7 +535,7 @@ func (b *board) deriveTaskRow(
 		probe = sig.transcripts.TranscriptMtime
 	}
 	var evidence *session.Evidence
-	if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+	if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
 		if ev, ok := sig.transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
 			evidence = &ev
 		}
@@ -550,6 +553,9 @@ func (b *board) deriveTaskRow(
 		TranscriptMtime:     probe,
 		Evidence:            evidence,
 	})
+	if uuid.Validate(item.ClaudeSessionID) != nil && state == session.SessionStateIndeterminate {
+		reason = session.ReasonMalformedID
+	}
 	return taskSnapshotRow{
 		item:          item,
 		vault:         vault,
@@ -706,7 +712,7 @@ func (b *board) refreshTaskRows(
 			probe = noTranscriptProbe
 		}
 		var evidence *session.Evidence
-		if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+		if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
 			if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
 				evidence = &ev
 			}
@@ -727,6 +733,9 @@ func (b *board) refreshTaskRows(
 				Evidence:            evidence,
 			},
 		)
+		if uuid.Validate(item.ClaudeSessionID) != nil && state == session.SessionStateIndeterminate {
+			reason = session.ReasonMalformedID
+		}
 		refreshed[i].sessionState = sessionStatePtr(state)
 		refreshed[i].sessionReason = sessionReasonPtr(reason)
 		refreshed[i].location = liveLocationPtr(

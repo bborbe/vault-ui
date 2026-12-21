@@ -261,7 +261,7 @@ func (b *board) goalResponse(
 	}
 
 	var evidence *session.Evidence
-	if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+	if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
 		if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
 			evidence = &ev
 		}

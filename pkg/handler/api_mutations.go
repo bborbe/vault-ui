@@ -65,14 +65,19 @@ type runSessionRequest struct {
 	ExpectedSessionID string `json:"expected_session_id"`
 }
 
+// maxRunBodyBytes bounds the optional run body: the only field is one session
+// id, so a 64 KiB ceiling leaves ample headroom and stops an unbounded read.
+const maxRunBodyBytes = 64 << 10
+
 // optionalRunBody decodes the optional run body. An empty body is the zero
-// request; a malformed body is a 422 like every other route.
+// request; a malformed body or trailing data is a 422 like every other route.
 func optionalRunBody(resp http.ResponseWriter, req *http.Request) (runSessionRequest, bool) {
 	var body runSessionRequest
 	if req.Body == nil {
 		return body, true
 	}
-	err := json.NewDecoder(req.Body).Decode(&body)
+	decoder := json.NewDecoder(io.LimitReader(req.Body, maxRunBodyBytes))
+	err := decoder.Decode(&body)
 	if err != nil && !stderrors.Is(err, io.EOF) {
 		writeValidation(resp, []validationItem{{
 			Type: "json_invalid",
@@ -80,6 +85,17 @@ func optionalRunBody(resp http.ResponseWriter, req *http.Request) (runSessionReq
 			Msg:  "JSON decode error",
 		}})
 		return body, false
+	}
+	if err == nil {
+		var trailing any
+		if trailingErr := decoder.Decode(&trailing); !stderrors.Is(trailingErr, io.EOF) {
+			writeValidation(resp, []validationItem{{
+				Type: "json_invalid",
+				Loc:  []string{"body"},
+				Msg:  "JSON decode error",
+			}})
+			return body, false
+		}
 	}
 	return body, true
 }

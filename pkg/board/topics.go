@@ -14,6 +14,8 @@ import (
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
+	"github.com/google/uuid"
+
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/session"
@@ -122,7 +124,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			}
 			params.TranscriptMtime = probe
 			params.Evidence = nil
-			if !finishedStatuses[item.Status] && item.ClaudeSessionID != "" {
+			if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
 				if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
 					params.Evidence = &ev
 				}

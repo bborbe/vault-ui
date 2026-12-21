@@ -643,9 +643,14 @@ export default function App() {
       try {
         const data = await api.startNewSession(routeFor(viewKind), writeID(card), vault, expected);
         markStarting(id, false);
+        // The new session is live: replace the stale transcript_missing state
+        // and its reason in the same optimistic update so the card stops
+        // rendering the old state before the next board read.
         optimistic(viewKind, card, {
           claude_session_id: data.session_id,
           claude_session_started: null,
+          session_state: "live",
+          session_reason: undefined,
         });
         setSession(data);
       } catch (err) {
