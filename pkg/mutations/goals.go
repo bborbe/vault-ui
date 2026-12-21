@@ -19,15 +19,7 @@ import (
 func goalNotFound(goalID string) string { return "Goal not found: " + goalID }
 
 // RunGoal starts a Claude session for a goal, mirroring run_goal.
-// RunGoal launches or resumes the goal's Claude session, serialized with every
-// other session-binding mutation on the goal's per-card lock.
 func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.SessionResponse, error) {
-	release := s.startNew.lock("goal|" + vault + "|" + goalID)
-	defer release()
-	return s.runGoal(ctx, vault, goalID)
-}
-
-func (s *service) runGoal(ctx context.Context, vault, goalID string) (api.SessionResponse, error) {
 	if guard := requireSafeID(goalID, "goal_id"); guard != nil {
 		return api.SessionResponse{}, guard
 	}
@@ -315,17 +307,7 @@ func (s *service) AssignGoalToMe(
 
 // ClearGoalSession queues a clear of a goal's claude_session_id (Reset
 // Session). The route answers 202 before the vault is written.
-// ClearGoalSession queues a clear of the goal's session binding, serialized on
-// the same per-card lock as Start new.
 func (s *service) ClearGoalSession(
-	ctx context.Context, vault, goalID string,
-) (api.SessionClearResponse, error) {
-	release := s.startNew.lock("goal|" + vault + "|" + goalID)
-	defer release()
-	return s.clearGoalSession(ctx, vault, goalID)
-}
-
-func (s *service) clearGoalSession(
 	ctx context.Context, vault, goalID string,
 ) (api.SessionClearResponse, error) {
 	if guard := requireSafeID(goalID, "goal_id"); guard != nil {

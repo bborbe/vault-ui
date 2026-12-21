@@ -5,7 +5,6 @@ import type { TaskResponse } from "../types";
 
 const actions: CardActions = {
   onRun: vi.fn(),
-  onStartNew: vi.fn(),
   onJump: vi.fn(),
   onFlag: vi.fn(),
   onMenu: vi.fn(),
@@ -186,7 +185,7 @@ describe("Card session control", () => {
     expect(button?.className).toContain("indeterminate");
   });
 
-  it("renders the missing-transcript control with Start new on transcript_missing", () => {
+  it("renders the missing-transcript state instead of a disabled Resume on transcript_missing", () => {
     const { container } = renderCard(
       makeCard({
         claude_session_id: sessionID,
@@ -195,10 +194,6 @@ describe("Card session control", () => {
       }),
     );
     expect(container.querySelector(".transcript-missing")?.textContent).toContain("transcript missing");
-    const button = container.querySelector(".transcript-missing .start-btn") as HTMLButtonElement | null;
-    expect(button).not.toBeNull();
-    expect(button?.textContent).toContain("Start new");
-    expect(button?.disabled).toBe(false);
     expect(container.querySelector(".resume-btn")).toBeNull();
   });
 

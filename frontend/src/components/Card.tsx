@@ -22,7 +22,6 @@ import {
 
 export interface CardActions {
   onRun: (kind: CardKind, card: CardModel) => void;
-  onStartNew: (kind: CardKind, card: CardModel) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -384,22 +383,14 @@ function SessionControl({
 
   if (sessionID && sessionState === "transcript_missing") {
     // The wrapper proved the recorded session local and stopped with no
-    // transcript: a resume cannot succeed, so the card states that and offers
-    // a fresh start. The old id stays on the page until the operator starts.
+    // transcript: a resume cannot succeed, so the card states that instead of
+    // rendering a disabled Resume.
     return (
       <span
         className="transcript-missing"
-        title="No transcript exists for the recorded session — a resume cannot succeed; start a new session to replace it"
+        title="No transcript exists for the recorded session — a resume cannot succeed"
       >
         transcript missing
-        <button
-          type="button"
-          className="start-btn"
-          title="Start a new session and replace the recorded session id"
-          onClick={() => actions.onStartNew(kind, card)}
-        >
-          ▶ Start new
-        </button>
       </span>
     );
   }

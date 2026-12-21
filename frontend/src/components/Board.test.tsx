@@ -16,7 +16,6 @@ const actions: CardActions = {
   onTakeOver: vi.fn(),
   onStop: vi.fn(),
   onForceStop: vi.fn(),
-  onStartNew: vi.fn(),
 };
 
 // makeCards builds `n` task cards that all land in the Todo column, so a single

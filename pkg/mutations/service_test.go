@@ -291,7 +291,6 @@ func opsFactory(
 		return vaultui.OpSet{
 			TaskStorage:   taskStore,
 			GoalStorage:   goalStore,
-			TopicStorage:  topicStore,
 			Show:          vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
@@ -343,7 +342,6 @@ func opsFactoryWithSessionAdapter(
 		return vaultui.OpSet{
 			TaskStorage:  taskStore,
 			GoalStorage:  goalStore,
-			TopicStorage: topicStore,
 			Show:         vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:     fieldwrite.NewSet(taskStore, clock),
 			ClearField:   fieldwrite.NewClear(taskStore),
@@ -1162,60 +1160,6 @@ var _ = Describe("Mutation service", func() {
 		It("400s a dash-prefixed id", func() {
 			_, err := h.service.RunGoal(ctx, "personal", "-x")
 			Expect(httpStatus(err)).To(Equal(400))
-		})
-	})
-
-	Describe("StartNewGoal", func() {
-		It("400s a dash-prefixed id", func() {
-			_, err := h.service.StartNewGoal(ctx, "personal", "-x", uuidOne)
-			Expect(httpStatus(err)).To(Equal(400))
-		})
-
-		It("400s a missing expected session id", func() {
-			_, err := h.service.StartNewGoal(ctx, "personal", goalTwoID, "")
-			Expect(httpStatus(err)).To(Equal(400))
-		})
-
-		It("404s an unknown goal", func() {
-			_, err := h.service.StartNewGoal(ctx, "personal", "Missing", uuidOne)
-			Expect(httpStatus(err)).To(Equal(404))
-		})
-
-		It("409s when the recorded binding is not the expected one", func() {
-			_, err := h.service.StartNewGoal(ctx, "personal", goalTwoID, uuidTwo)
-			Expect(httpStatus(err)).To(Equal(409))
-			// The binding is left untouched.
-			h.drain()
-			Expect(h.readGoal(goalTwoID)).To(ContainSubstring(uuidOne))
-		})
-	})
-
-	Describe("StartNewTask", func() {
-		It("400s a dash-prefixed id", func() {
-			_, err := h.service.StartNewTask(ctx, "personal", "-x", uuidOne)
-			Expect(httpStatus(err)).To(Equal(400))
-		})
-
-		It("400s a missing expected session id", func() {
-			_, err := h.service.StartNewTask(ctx, "personal", taskTwoID, "")
-			Expect(httpStatus(err)).To(Equal(400))
-		})
-
-		It("409s when the recorded binding is not the expected one", func() {
-			_, err := h.service.StartNewTask(ctx, "personal", taskTwoID, uuidTwo)
-			Expect(httpStatus(err)).To(Equal(409))
-		})
-	})
-
-	Describe("StartNewTopic", func() {
-		It("400s a dash-prefixed id", func() {
-			_, err := h.service.StartNewTopic(ctx, "personal", "-x", uuidOne)
-			Expect(httpStatus(err)).To(Equal(400))
-		})
-
-		It("409s when the recorded binding is not the expected one", func() {
-			_, err := h.service.StartNewTopic(ctx, "personal", topicTwoID, uuidTwo)
-			Expect(httpStatus(err)).To(Equal(409))
 		})
 	})
 

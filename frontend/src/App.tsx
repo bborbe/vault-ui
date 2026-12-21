@@ -627,52 +627,6 @@ export default function App() {
     [addToast, markStarting, optimistic],
   );
 
-  // startNewCard replaces a card's recorded session binding (proven transcript
-  // missing) with a fresh session. The expected id guards against replacing a
-  // binding that changed since the card was rendered (409 → toast + reload).
-  const startNewCard = useCallback(
-    async (viewKind: CardKind, card: CardModel) => {
-      const id = (card as { id: string }).id;
-      const vault = vaultOf(card);
-      const expected = (card as { claude_session_id?: string }).claude_session_id ?? "";
-      if (id.startsWith("-")) {
-        addToast("Invalid id", true);
-        return;
-      }
-      markStarting(id, true);
-      try {
-        const data = await api.startNewSession(routeFor(viewKind), writeID(card), vault, expected);
-        markStarting(id, false);
-        // The pending overlay carries only frontmatter fields the server will
-        // confirm (the new session id). The derived session_state/session_reason
-        // are cleared locally instead: a guessed value in the overlay would be
-        // re-applied over the server's truth on every load until it expires.
-        optimistic(viewKind, card, {
-          claude_session_id: data.session_id,
-          claude_session_started: null,
-        });
-        setLoaded((current) =>
-          current && kindOfView(current.view) === viewKind
-            ? {
-                ...current,
-                cards: current.cards.map((candidate) =>
-                  cardKey(viewKind, candidate) === cardKey(viewKind, card)
-                    ? { ...candidate, session_state: undefined, session_reason: undefined }
-                    : candidate,
-                ),
-              }
-            : current,
-        );
-        setSession(data);
-      } catch (err) {
-        markStarting(id, false);
-        addToast(api.errorText(err), true);
-        void loadRef.current();
-      }
-    },
-    [addToast, markStarting, optimistic],
-  );
-
   const takeOver = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const id = (card as { id: string }).id;
@@ -1029,7 +983,6 @@ export default function App() {
   const actions: CardActions = useMemo(
     () => ({
       onRun: (viewKind, card) => void runCard(viewKind, card),
-      onStartNew: (viewKind, card) => void startNewCard(viewKind, card),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
@@ -1041,7 +994,7 @@ export default function App() {
       onStop: (viewKind, card) => stop(viewKind, card),
       onForceStop: (viewKind, card) => forceStop(viewKind, card),
     }),
-    [assign, filterByAssignee, forceStop, jump, navigateToBlocker, openTopic, runCard, startNewCard, stop, takeOver, toggleFlag],
+    [assign, filterByAssignee, forceStop, jump, navigateToBlocker, openTopic, runCard, stop, takeOver, toggleFlag],
   );
 
   const noSource =
