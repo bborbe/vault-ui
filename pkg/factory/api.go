@@ -33,6 +33,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/pageview"
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/queue"
+	"github.com/bborbe/vault-ui/pkg/reconcile"
 	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
@@ -241,6 +242,7 @@ func CreateAPIHandler(
 	return handler.CreateHTTPRouter(
 		service, mutationsService, CreateStaticFS(dist), hub, pages,
 		stop.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
+		reconcile.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
 	)
 }
 

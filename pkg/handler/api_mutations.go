@@ -450,6 +450,29 @@ func NewFlagHandler(m mutations.Service, kind string) http.Handler {
 	})
 }
 
+// NewRunningHandler returns the PATCH /api/{tasks,goals,topics}/{id}/running
+// handler: the page's wanted state, "a session should be alive on this page".
+// The write is queued, so the handler answers 202 with the requested value.
+func NewRunningHandler(m mutations.Service, kind string) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		vault, ok := requireVault(resp, req)
+		if !ok {
+			return
+		}
+		var body api.UpdateRunningRequest
+		if !decodeBody(resp, req, &body) {
+			return
+		}
+		body.Kind = kind
+		result, err := m.UpdateRunning(req.Context(), vault, pathVar(req, kind+"_id"), body)
+		if err != nil {
+			writeMutationError(resp, err)
+			return
+		}
+		writeJSON(resp, http.StatusAccepted, result)
+	})
+}
+
 // NewTaskStatusHandler returns the PATCH /api/tasks/{task_id}/status handler.
 // The write is queued, so the handler answers 202 with the requested status.
 func NewTaskStatusHandler(m mutations.Service) http.Handler {

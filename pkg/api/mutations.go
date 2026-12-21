@@ -17,6 +17,16 @@ type UpdateFlagRequest struct {
 	Flag *bool  `json:"flag"`
 }
 
+// UpdateRunningRequest is the body of PATCH /api/{tasks,goals,topics}/{id}/running:
+// the page's wanted state — "a session should be alive on this page". Kind names
+// the entity family the route addresses; the handler fills it from the route, and
+// an empty Kind means "task". Running defaults to true when the body omits it, so
+// a nil Running means "true".
+type UpdateRunningRequest struct {
+	Kind    string `json:"kind"`
+	Running *bool  `json:"running"`
+}
+
 // UpdatePhaseRequest is the body of PATCH /api/tasks/{id}/phase. Answers is a
 // Go-only field carrying the operator's answers to the task's Open Questions
 // section; it is recorded only by the todo → planning move, which is the
@@ -95,6 +105,15 @@ type FlagUpdateResponse struct {
 	Status string `json:"status"`
 	TaskID string `json:"task_id"`
 	Flag   bool   `json:"flag"`
+}
+
+// RunningUpdateResponse is the success payload of the running route. RunningSet
+// is always true: the write puts the `running` key on the page.
+type RunningUpdateResponse struct {
+	Status     string `json:"status"`
+	TaskID     string `json:"task_id"`
+	Running    bool   `json:"running"`
+	RunningSet bool   `json:"running_set"`
 }
 
 // GoalCommandResponse is the success payload of POST /api/goals/{id}/execute-command.
