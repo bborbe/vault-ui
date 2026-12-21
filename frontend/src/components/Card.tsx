@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
@@ -135,9 +135,11 @@ export default function Card({
   onDragEnd?: () => void;
 }) {
   const [showMetadata, setShowMetadata] = useState(false);
-  const [statusPos, setStatusPos] = useState<{ top: number; left: number } | null>(null);
+  const [statusPos, setStatusPos] = useState<PopoverPosition | null>(null);
   const statusOpen = statusPos !== null;
   const statusRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const popoverId = useId();
 
   // The popover is portaled to document.body, so it closes on an outside press
   // or Escape (otherwise it lingers over a dialog opened from the card), and on
@@ -147,10 +149,12 @@ export default function Card({
     if (!statusOpen) return;
     const close = () => setStatusPos(null);
     const follow = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && popoverRef.current?.contains(target)) return;
       const button = statusRef.current;
       if (!button) return close();
       const rect = button.getBoundingClientRect();
-      const scroller = event.target instanceof Element ? event.target.getBoundingClientRect() : null;
+      const scroller = target instanceof Element ? target.getBoundingClientRect() : null;
       const top = scroller ? scroller.top : 0;
       const bottom = scroller ? scroller.bottom : window.innerHeight;
       if (rect.bottom < top || rect.top > bottom) return close();
@@ -160,8 +164,8 @@ export default function Card({
       if (event.key === "Escape") close();
     };
     const onPress = (event: MouseEvent) => {
-      const target = event.target as Element | null;
-      if (target && target.closest(".operational-popover, .operational-status")) return;
+      const target = event.target as Node;
+      if (popoverRef.current?.contains(target) || statusRef.current?.contains(target)) return;
       close();
     };
     window.addEventListener("scroll", follow, true);
@@ -240,6 +244,7 @@ export default function Card({
   // flag); the *flag indicator* (`.flagged` + the flag badge) is what stays
   // hidden on an unflagged card.
   const showFlagButton = true;
+  const holdPr = safeHttpUrl(hold?.pr_url);
   const exceptionText = op.exception ?? "";
   const exceptionClass =
     op.exceptionTone === "mismatch" ? "mismatch" : op.exceptionTone === "blocked" ? "blocked" : "";
@@ -257,7 +262,7 @@ export default function Card({
     ["Observed", rawState === "none" ? "none" : rawState],
     ["Last activity", activityDate || "—"],
     ["Mode", mode || "—"],
-    ["Wait reason", hold?.summary || hold?.label || hold?.reason || "—"],
+    ["Wait reason", hold ? holdDetail(hold) : "—"],
     ["Transcript", sessionID ? (rawState === "transcript_missing" ? "missing" : "present") : "none"],
   ];
 
@@ -446,8 +451,18 @@ export default function Card({
       {exceptionText === "" && urgencyLine !== "" && (
         <div className={`card-exception card-exception-${urgencyClass}`}>{urgencyLine}</div>
       )}
-      {hold && exceptionText === "" && urgencyLine === "" && hold.summary && (
-        <div className="card-exception card-exception-hold">{hold.summary}</div>
+      {hold && exceptionText === "" && urgencyLine === "" && (
+        <div className="card-exception card-exception-hold" title={holdDetail(hold)}>
+          {hold.summary || hold.label || hold.reason}
+          {holdPr && (
+            <>
+              {" "}
+              <a href={holdPr} target="_blank" rel="noreferrer">
+                PR
+              </a>
+            </>
+          )}
+        </div>
       )}
 
       <div className="card-status-row">
@@ -458,6 +473,8 @@ export default function Card({
           data-status-key={op.key}
           data-tone={op.tone}
           aria-expanded={statusOpen}
+          aria-controls={statusOpen ? popoverId : undefined}
+          aria-describedby={statusOpen ? popoverId : undefined}
           title="Session details"
           ref={statusRef}
           onClick={(event) => {
@@ -473,10 +490,12 @@ export default function Card({
         {statusPos &&
           createPortal(
             <div
+              ref={popoverRef}
+              id={popoverId}
               className="operational-popover"
-              role="dialog"
+              role="group"
               aria-label="Session details"
-              style={{ top: statusPos.top, left: statusPos.left }}
+              style={statusPos}
             >
               {popoverRows.map(([label, value]) => (
                 <div className="operational-popover-row" key={label}>
@@ -505,34 +524,31 @@ export default function Card({
               {resumable ? "Resume" : running ? "Stop" : "Start"}
             </button>
           )}
-          {(op.action === "take-over" || op.action === "manage") && (
+          {op.action === "take-over" && (
+            <button type="button" className="take-over-btn" onClick={() => actions.onTakeOver(kind, card)}>
+              Take over
+            </button>
+          )}
+          {op.action === "manage" && (
             <>
-              <button type="button" className="take-over-btn" onClick={() => actions.onTakeOver(kind, card)}>
-                {op.action === "manage" ? "Manage" : "Take over"}
+              <button
+                type="button"
+                className="status-action-btn"
+                onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
+              >
+                Manage
               </button>
-              {op.action === "manage" && (
-                <button
-                  type="button"
-                  className={`session-toggle${running ? " on" : ""}`}
-                  aria-pressed={running}
-                  data-running={wantedKey}
-                  title="Write running: false on the page and ask the fleet to close the session"
-                  onClick={() => actions.onStopSession(kind, card)}
-                >
-                  <Icon name="stop" />
-                  Stop
-                </button>
-              )}
-              {jumpPane && (
-                <button
-                  type="button"
-                  className="jump-btn"
-                  title="Jump to this session's terminal pane"
-                  onClick={() => actions.onJump(kind, card)}
-                >
-                  <Icon name="arrow-up-right" />
-                </button>
-              )}
+              <button
+                type="button"
+                className={`session-toggle${running ? " on" : ""}`}
+                aria-pressed={running}
+                data-running={wantedKey}
+                title="Write running: false on the page and ask the fleet to close the session"
+                onClick={() => actions.onStopSession(kind, card)}
+              >
+                <Icon name="stop" />
+                Stop
+              </button>
             </>
           )}
           {(op.action === "review" || op.action === "inspect") && (
@@ -544,35 +560,76 @@ export default function Card({
               {op.action === "review" ? "Review" : "Inspect"}
             </button>
           )}
+          {op.key !== "done" && rawState === "live" && jumpPane && (
+            <button
+              type="button"
+              className="jump-btn"
+              title="Jump to this session's terminal pane"
+              aria-label="Jump to this session's terminal pane"
+              onClick={() => actions.onJump(kind, card)}
+            >
+              <Icon name="arrow-up-right" />
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-// POPOVER_HEIGHT is the diagnostic popover's expected height, used to place it
-// below the status button or flip it above when the viewport has no room. A
-// taller popover (a long wait reason) scrolls inside its max-height.
-const POPOVER_HEIGHT = 168;
+// PopoverPosition anchors the popover by its top or its bottom edge, so its
+// height never has to be guessed; maxHeight is the room on that side.
+interface PopoverPosition {
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+}
 
-// popoverPosition places the diagnostic popover in viewport coordinates next
-// to the status button's rect, keeping it inside the viewport.
-function popoverPosition(rect: DOMRect): { top: number; left: number } {
-  const below = rect.bottom + 6;
-  const above = rect.top - POPOVER_HEIGHT - 6;
-  const top =
-    below + POPOVER_HEIGHT <= window.innerHeight
-      ? below
-      : above >= 8
-        ? above
-        : Math.max(8, window.innerHeight - POPOVER_HEIGHT - 8);
-  return { top, left: Math.max(8, Math.min(rect.left, window.innerWidth - 260)) };
+const POPOVER_WIDTH = 320;
+const POPOVER_ROOM = 170;
+
+// popoverPosition places the diagnostic popover below the status button, or
+// above it when only that side has room for the six rows.
+function popoverPosition(rect: DOMRect): PopoverPosition {
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - POPOVER_WIDTH - 8));
+  const below = window.innerHeight - rect.bottom - 14;
+  const above = rect.top - 14;
+  return below >= POPOVER_ROOM || below >= above
+    ? { left, top: rect.bottom + 6, maxHeight: below }
+    : { left, bottom: window.innerHeight - rect.top + 6, maxHeight: above };
+}
+
+// holdDetail is everything the wrapper said about a wait, for the tooltip and
+// the popover's Wait reason row.
+function holdDetail(hold: HoldResponse): string {
+  return [
+    hold.label || hold.reason,
+    hold.summary,
+    hold.since && `since ${hold.since}`,
+    hold.until && `until ${hold.until}`,
+    hold.card_id && `card ${hold.card_id}`,
+    hold.blockers?.length ? `blocked by ${hold.blockers.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// safeHttpUrl returns value only when it parses as an http(s) URL.
+function safeHttpUrl(value?: string): string {
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "";
+  } catch {
+    return "";
+  }
 }
 
 // visibleHold resolves the wrapper hold reason that actually renders. The
 // suppression rules are unchanged: a non-flagged or terminal card has no hold,
 // a `not-absent` hold is redundant while the session is live, and a `blocked`
-// hold is suppressed when the card's own `.card-blocked` row already names the
+// hold is suppressed when the card's own exception row already names the
 // blockers.
 function visibleHold(card: CardModel, flag: boolean, status?: string): HoldResponse | null {
   const hold = (card as { hold_reason?: HoldResponse }).hold_reason;

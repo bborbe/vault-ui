@@ -338,6 +338,14 @@ export function ForceCloseModal({
   title: string;
   onResolve: (confirmed: boolean) => void;
 }) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onResolve(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onResolve]);
+
   return (
     <div
       id="force-close-modal"

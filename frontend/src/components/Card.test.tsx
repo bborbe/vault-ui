@@ -172,7 +172,8 @@ describe("Card operational status", () => {
       "Stop requested · session still live",
     );
     expect(container.querySelector("[data-operational-status]")?.getAttribute("data-status-key")).toBe("live");
-    expect(container.querySelector(".take-over-btn")?.textContent).toBe("Manage");
+    expect(container.querySelector(".status-action-btn")?.textContent).toBe("Manage");
+    expect(container.querySelector(".take-over-btn")).toBeNull();
   });
 
   it("renders Starting with no primary action while a launch is in flight", () => {
@@ -374,6 +375,42 @@ describe("Card priority chip", () => {
   });
 });
 
+describe("Card jump on a live session", () => {
+  it.each([
+    ["blocked", { blockers: ["API migration"] }],
+    ["needs-input", { flagged_state: { state: "waiting-on-operator", known: true } }],
+    ["broken", { flagged_state: { state: "broken", known: true } }],
+    ["live", { running: false, running_set: true }],
+  ])("keeps Jump whatever outranks the live status: %s", (key, overrides) => {
+    const { container } = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "live", jump_pane: "pane-1", ...overrides }),
+    );
+    expect(container.querySelector("[data-operational-status]")?.getAttribute("data-status-key")).toBe(key);
+    expect(container.querySelector(".jump-btn")).not.toBeNull();
+  });
+});
+
+describe("Card hold row", () => {
+  it("falls back to the label and links the pull request", () => {
+    const { container } = renderCard(
+      makeCard({
+        hold_reason: { reason: "pr", label: "waits on a PR", pr_url: "https://github.com/o/r/pull/1", until: "2026-12-22" },
+      }),
+    );
+    const row = container.querySelector(".card-exception-hold");
+    expect(row?.textContent).toContain("waits on a PR");
+    expect(row?.getAttribute("title")).toContain("until 2026-12-22");
+    expect(row?.querySelector("a")?.getAttribute("href")).toBe("https://github.com/o/r/pull/1");
+  });
+
+  it("renders no link for a non-http pull request url", () => {
+    const { container } = renderCard(
+      makeCard({ hold_reason: { reason: "pr", label: "waits", pr_url: "javascript:alert(1)" } }),
+    );
+    expect(container.querySelector(".card-exception-hold a")).toBeNull();
+  });
+});
+
 describe("Card session safety controls", () => {
   it("calls onStopSession from the manage-state Stop, never onToggleSession", () => {
     const onStopSession = vi.fn();
@@ -537,6 +574,62 @@ describe("Card icon family and controls", () => {
       expect(emoji.test(context), context).toBe(false);
     }
     expect(ready.container.querySelector(".role-badge")?.textContent).toBe("human");
+  });
+});
+
+describe("Card diagnostic popover placement", () => {
+  const rect = (top: number, bottom: number) =>
+    ({ top, bottom, left: 40, right: 140, width: 100, height: bottom - top, x: 40, y: top }) as DOMRect;
+  const open = () => {
+    const { container } = renderCard(makeCard());
+    const status = container.querySelector("[data-operational-status]") as HTMLElement;
+    const measure = vi.spyOn(status, "getBoundingClientRect");
+    return { status, measure };
+  };
+  const popover = () => document.querySelector(".operational-popover") as HTMLElement | null;
+
+  it("opens below, and above when only that side has room", () => {
+    const { status, measure } = open();
+    measure.mockReturnValue(rect(100, 120));
+    fireEvent.click(status);
+    expect(popover()?.style.top).toBe("126px");
+    fireEvent.click(status);
+    measure.mockReturnValue(rect(window.innerHeight - 40, window.innerHeight - 20));
+    fireEvent.click(status);
+    expect(popover()?.style.top).toBe("");
+    expect(popover()?.style.bottom).toBe("46px");
+  });
+
+  it("follows its button on scroll and closes once the button is out of view", () => {
+    const { status, measure } = open();
+    measure.mockReturnValue(rect(100, 120));
+    fireEvent.click(status);
+    measure.mockReturnValue(rect(60, 80));
+    fireEvent.scroll(window);
+    expect(popover()?.style.top).toBe("86px");
+    measure.mockReturnValue(rect(-60, -40));
+    fireEvent.scroll(window);
+    expect(popover()).toBeNull();
+  });
+
+  it("stays open while its own content is scrolled", () => {
+    const { status, measure } = open();
+    measure.mockReturnValue(rect(100, 120));
+    fireEvent.click(status);
+    const box = popover() as HTMLElement;
+    vi.spyOn(box, "getBoundingClientRect").mockReturnValue(rect(126, 300));
+    fireEvent.scroll(box);
+    expect(popover()).not.toBeNull();
+  });
+
+  it("closes when another card's status is pressed", () => {
+    const first = open();
+    const second = open();
+    fireEvent.click(first.status);
+    fireEvent.mouseDown(second.status);
+    fireEvent.click(second.status);
+    expect(document.querySelectorAll(".operational-popover")).toHaveLength(1);
+    expect(first.status.getAttribute("aria-expanded")).toBe("false");
   });
 });
 

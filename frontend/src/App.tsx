@@ -637,22 +637,31 @@ export default function App() {
   );
 
   // forceClose kills the session without the fleet's guards, after a confirm.
-  // `running: false` is written first: a page still asking for a run would have
-  // its session reopened by the next tick.
+  // `running: false` is written first, because a page still asking for a run has
+  // its session reopened by the next tick. A failed write must not keep a
+  // runaway session alive, so the kill is sent either way and the toast says so.
   const forceClose = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const confirmed = await ask<boolean>({ type: "force_close", title: cardTitle(card) });
       if (!confirmed) return;
       const route = routeFor(viewKind);
+      let writeError = "";
       try {
         const written = await api.updateRunning(route, writeID(card), vaultOf(card), false);
         optimistic(viewKind, card, { running: written.running, running_set: true });
+      } catch (err) {
+        writeError = api.errorText(err);
+      }
+      try {
         const result = await api.forceStopSession(route, writeID(card), vaultOf(card));
         const token = refusalToken(result.result);
-        addToast(
-          token === null ? "Session closed" : `Not closed: ${result.detail || refusalLabel(token)}`,
-          token !== null,
-        );
+        if (token !== null) {
+          addToast(`Not closed: ${result.detail || refusalLabel(token)}`, true);
+        } else if (writeError !== "") {
+          addToast(`Session closed, but the page still asks for a run and may reopen it: ${writeError}`, true);
+        } else {
+          addToast("Session closed");
+        }
       } catch (err) {
         addToast(api.errorText(err), true);
       } finally {
@@ -841,6 +850,15 @@ export default function App() {
     async (viewKind: CardKind, card: CardModel, action: MenuAction) => {
       setMenu(null);
       switch (action) {
+        case "start_session":
+          await startSession(viewKind, card);
+          return;
+        case "take_over":
+          await takeOver(viewKind, card);
+          return;
+        case "jump":
+          await jump(viewKind, card);
+          return;
         case "stop_session":
           await stopSession(viewKind, card);
           return;
@@ -927,7 +945,18 @@ export default function App() {
           return;
       }
     },
-    [addToast, ask, optimistic, patchStatus, runTaskCommand],
+    [
+      addToast,
+      ask,
+      forceClose,
+      jump,
+      optimistic,
+      patchStatus,
+      runTaskCommand,
+      startSession,
+      stopSession,
+      takeOver,
+    ],
   );
 
   // A drop writes a phase. Dropping a todo item into Planning is the
@@ -1090,6 +1119,7 @@ export default function App() {
       {menu && (
         <Menu
           state={menu}
+          launching={starting.has((menu.card as { id: string }).id)}
           onClose={() => setMenu(null)}
           onSelect={(action) => void dispatchMenu(menu.kind, menu.card, action)}
         />

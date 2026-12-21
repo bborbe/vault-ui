@@ -76,22 +76,30 @@ describe("App", () => {
     });
   });
 
-  describe("force close from the card menu", () => {
-    const live = [{ ...tasks[0], claude_session_id: "s-1", session_state: "live", running: true, running_set: true }];
+  describe("session controls from the card menu", () => {
+    let state = "live";
+    let failRunning = false;
+    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running: true, running_set: true, jump_pane: "7" }];
     let calls: string[];
 
     beforeEach(() => {
       calls = [];
+      state = "live";
+      failRunning = false;
       vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string, init?: RequestInit) => {
           const path = String(url);
           const method = init?.method ?? "GET";
           if (method !== "GET") calls.push(`${method} ${path.split("?")[0]} ${init?.body ?? ""}`.trim());
+          if (failRunning && path.includes("/running")) {
+            return Promise.resolve({ ok: false, status: 502, json: async () => ({ detail: "vault-api down" }) });
+          }
           let body: unknown = {};
           if (path.includes("/running")) body = { running: false, running_set: true };
+          else if (path.includes("/reconcile")) body = { result: "noop" };
           else if (path.includes("/force-stop")) body = { result: "closed" };
-          else if (path.startsWith("/api/tasks")) body = live;
+          else if (path.startsWith("/api/tasks")) body = row();
           else if (path.startsWith("/api/vaults")) body = [{ name: "private-personal", source: true }];
           else if (path.startsWith("/api/assignees")) body = { named: [], has_unassigned: false };
           return Promise.resolve({ ok: true, status: 200, json: async () => body });
@@ -123,6 +131,42 @@ describe("App", () => {
       await waitFor(() => expect(calls).toHaveLength(2));
       expect(calls[0]).toMatch(/^PATCH .*\/running .*false/);
       expect(calls[1]).toMatch(/^POST .*\/force-stop/);
+    });
+
+    it.each([
+      ["Jump to Terminal", /^POST .*\/jump/],
+      ["Take Over Session", /^POST .*\/take-over/],
+    ])("%s calls its own route", async (label, route) => {
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+      fireEvent.click(screen.getByText(label));
+      if (label === "Take Over Session") {
+        expect(calls).toEqual([]);
+        fireEvent.click(await screen.findByRole("button", { name: "End & Resume" }));
+      }
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]).toMatch(route);
+    });
+
+    it("still force-stops when the page write fails, and says the page may reopen it", async () => {
+      failRunning = true;
+      await openForceClose();
+      fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      await waitFor(() => expect(calls.at(-1)).toMatch(/^POST .*\/force-stop/));
+      expect(await screen.findByText(/may reopen it/)).toBeInTheDocument();
+    });
+
+    it.each([
+      ["live", "Stop Session", false],
+      ["quiet", "Resume Session", true],
+    ])("on a %s session, %s writes running %s and reconciles", async (session, label, running) => {
+      state = session;
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+      fireEvent.click(screen.getByText(label));
+      await waitFor(() => expect(calls).toHaveLength(2));
+      expect(calls[0]).toContain(`{"running":${running}}`);
+      expect(calls[1]).toMatch(/^POST .*\/reconcile/);
     });
   });
 

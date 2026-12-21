@@ -561,53 +561,6 @@ h1 {
     cursor: grabbing;
 }
 
-.card-content {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-}
-
-/* The footer itself wraps. Without this, a wide action (e.g. the
-   "Starting... 0:00" badge) claims its intrinsic width first and squeezes
-   .card-footer-left into a narrow column, which then shreds its badges across
-   four rows (flag / jira / assignee+priority / activity-age) while the action
-   sits vertically centred against all of them. With wrapping, the action drops
-   to its own right-aligned row and the badges get the full card width. Cards
-   that already fit on one line are unchanged - wrap only engages on overflow. */
-.card-footer {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.375rem 0.5rem;
-    padding-top: 0;
-}
-
-.card-footer-left {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem 0.5rem;
-    flex-wrap: wrap;
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-/* The "blocked by" badge row — its own line between the title and the footer, so
-   a long blocker name gets the full card width instead of competing with the
-   action button. In .card-footer-left it did: .card-footer is flex + nowrap and
-   .card-footer-left had no min-width:0, so a long name pinned the row at its
-   max-content width and pushed ▶ Start past the card edge, clipped. */
-.card-blocked {
-    display: flex;
-    padding-top: 0.25rem;
-}
-
-/* The defer date on a parked card — its own full-width row, like .card-blocked. */
-.card-deferred {
-    display: flex;
-    padding-top: 0.25rem;
-}
-
 .deferred-badge {
     display: inline-flex;
     align-items: center;
@@ -620,16 +573,6 @@ h1 {
     border-radius: 999px;
     max-width: fit-content;
     white-space: nowrap;
-}
-
-/* Jira key on its own line above the badge row. It is by far the widest badge
-   (~84px for "BRO-21953"), so leaving it in .card-footer-left was what pushed
-   the action onto a second row on every Jira-backed card. On its own line the
-   remaining badges + action fit one row, the same shape a non-Jira card has. */
-.card-jira {
-    display: flex;
-    padding-top: 0.125rem;
-    padding-bottom: 0.125rem;
 }
 
 .cards.drag-over {
@@ -757,12 +700,6 @@ h1 {
     text-decoration: underline;
 }
 
-/* Last word of the title + the arrow, kept on one line so the arrow can never
-   be orphaned onto a line of its own. */
-.title-tail {
-    white-space: nowrap;
-}
-
 .obsidian-icon {
     font-size: 0.875rem;
     color: #9ca3af;
@@ -814,22 +751,6 @@ a.obsidian-handoff:hover {
     gap: 0.25rem;
 }
 
-.card-actions {
-    display: flex;
-    gap: 0.375rem;
-    align-items: center;
-    flex: 0 1 auto;
-    /* A live card carries badge, jump, stop chip and Close; wrap them inside the
-       card instead of running past its right edge. */
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 0.25rem;
-    max-width: 100%;
-    min-width: 0;
-    /* Keeps the action right-aligned on its own row once .card-footer wraps. */
-    margin-left: auto;
-}
-
 .start-btn {
     background: #d4e157;
     border: none;
@@ -870,43 +791,6 @@ a.obsidian-handoff:hover {
     background: #03a9f4;
 }
 
-/* Live session (transcript < ~5 min) — replaces the Resume button: the launch
-   path refuses a second resume, so the card shows a green badge instead.
-   The badge is itself the take-over affordance (discreet, no separate button):
-   click opens the confirm dialog that ends the running turn (SIGTERM via the
-   ps --resume match) so Resume works again. Pointer cursor + hover shade
-   signal the click; in-flight work is lost on confirm (stated in the dialog). */
-.live-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 0.75rem;
-    font-weight: 600;
-    line-height: 1rem;
-    letter-spacing: 0.03em;
-    color: #bbf7d0;             /* green-200 */
-    background: #15803d;        /* green-700 */
-    padding: 1px 7px;
-    border-radius: 999px;
-    max-width: fit-content;
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-.live-badge:hover {
-    background: #16a34a;        /* green-600 */
-    outline: 1px solid #bbf7d0; /* green-200 */
-}
-
-.live-badge:active {
-    background: #15803d;        /* green-700 */
-}
-
-.live-badge:focus-visible {
-    outline: 2px solid #bbf7d0; /* green-200 */
-    outline-offset: 1px;
-}
-
 /* Jump control — a sibling of the live badge on a live task card. The pane is
    resolved when the control is clicked, not when the card is drawn, so the
    control is offered on live session state alone. The badge states a fact and
@@ -935,36 +819,6 @@ a.obsidian-handoff:hover {
 
 .jump-btn:focus-visible {
     outline: 2px solid #bbf7d0; /* green-200 */
-    outline-offset: 1px;
-}
-
-/* Starting card (launch turn in flight) — the badge itself is the take-over
-   affordance, mirroring the live badge. Blue, not green: the turn is in flight
-   but the card is not a resumable session yet. */
-.starting-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 0.75rem;
-    font-weight: 600;
-    line-height: 1rem;
-    letter-spacing: 0.03em;
-    color: #bfdbfe;             /* blue-200 */
-    background: #1d4ed8;        /* blue-700 */
-    padding: 1px 7px;
-    border-radius: 999px;
-    max-width: fit-content;
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-.starting-badge:hover {
-    background: #2563eb;        /* blue-600 */
-    outline: 1px solid #bfdbfe; /* blue-200 */
-}
-
-.starting-badge:focus-visible {
-    outline: 2px solid #bfdbfe; /* blue-200 */
     outline-offset: 1px;
 }
 
@@ -1195,6 +1049,22 @@ a.obsidian-handoff:hover {
     padding: 0.4rem 1rem;
 }
 
+.task-menu-item:focus-visible {
+    background: #3a3a3a;
+    outline: 2px solid var(--ui-blue);
+    outline-offset: -2px;
+}
+
+.card-status-actions .jump-btn:hover {
+    background: var(--ui-surface-hover);
+    border-color: var(--ui-blue);
+    color: var(--ui-text);
+}
+
+.card-exception-hold a {
+    color: var(--ui-blue);
+}
+
 .task-menu-item.danger {
     color: #f47777;
 }
@@ -1294,59 +1164,6 @@ a.obsidian-handoff:hover {
     white-space: nowrap;
 }
 
-/* "done" chip — a finished card with no session to resume. Muted green, so it
-   reads as delivered rather than actionable; the session button never renders
-   Start on a terminal card (isTerminalStatus in app.js). */
-.done-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 0.7rem;
-    font-weight: 600;
-    line-height: 1rem;
-    letter-spacing: 0.03em;
-    color: #dcfce7;             /* green-100 */
-    background: #15803d;        /* green-700 */
-    padding: 1px 7px;
-    border-radius: 999px;
-    max-width: fit-content;
-    white-space: nowrap;
-    cursor: default;
-}
-
-/* Display-only session state summary beside the session control: what the
-   page wants (`running`), what the session is doing (`session_state`), and a
-   pending marker when the two disagree. */
-.wanted-state,
-.session-state,
-.pending-marker {
-    display: inline-flex;
-    align-items: center;
-    font-size: 0.7rem;
-    font-weight: 600;
-    line-height: 1rem;
-    letter-spacing: 0.02em;
-    padding: 1px 6px;
-    border-radius: 999px;
-    max-width: fit-content;
-    white-space: nowrap;
-}
-
-.wanted-state {
-    color: #cbd5e1;             /* slate-300 */
-    background: #334155;        /* slate-700 */
-}
-
-.session-state {
-    color: #bae6fd;             /* sky-200 */
-    background: #075985;        /* sky-800 */
-}
-
-.pending-marker {
-    color: #fef3c7;             /* amber-100 */
-    background: #b45309;        /* amber-700 */
-}
-
 /* "blocked by X" badge — the dependency-graph affordance. Amber (distinct from
    the violet hold badge) so the two are never confused; clickable, and the
    click jumps to the blocker's card on the same board. */
@@ -1362,7 +1179,7 @@ a.obsidian-handoff:hover {
     background: #b45309;        /* amber-700 */
     padding: 1px 7px;
     border-radius: 999px;
-    /* Sits in .card-blocked, its own full-width row. `nowrap` + ellipsis keeps
+    /* Sits in the exception row, full width. `nowrap` + ellipsis keeps
        the pill on one line and truncates rather than overflowing the card when
        the label names several blockers; the full text stays in the title. */
     max-width: 100%;
@@ -1403,7 +1220,7 @@ a.obsidian-handoff:hover {
 }
 
 /* The execution-mode pill. `mode:` is free-form on disk, so an unrecognised
-   value can be arbitrarily long; without a max-width it pins .card-footer-left
+   value can be arbitrarily long; without a max-width it pins the context row
    at its max-content width and pushes the action button past the card edge
    (observed 2026-09-11 on a 298px card, recorded in createCard). Narrower than
    .blocked-badge's 100% because this pill shares the footer row with the
@@ -1456,17 +1273,6 @@ a.obsidian-handoff:hover {
 .role-manager {
     color: #ddd6fe;             /* violet-200 */
     background: #4c1d95;        /* violet-900 */
-}
-
-/* Time since anything last happened on the card. Deliberately plain text, not a
-   chip — it is ambient context, and should lose against the badges beside it. */
-.activity-age {
-    display: inline-flex;
-    align-items: center;
-    font-size: 0.7rem;
-    line-height: 1rem;
-    color: #64748b;             /* slate-500 */
-    white-space: nowrap;
 }
 
 /* View toggle (Tasks / Goals) */
@@ -1763,16 +1569,6 @@ a.obsidian-handoff:hover {
     color: #7aa2f7;
 }
 
-/* claude-wrapper's hold reason — why the flagged tick did not open this card.
-   Its own full-width row on a card (like .card-blocked); one line with an
-   ellipsis, the full detail in the title. Slate rather than amber so it never
-   reads as the blocked badge. */
-.card-hold-reason {
-    display: flex;
-    padding-top: 0.25rem;
-    min-width: 0;
-}
-
 .hold-reason {
     display: inline-flex;
     align-items: center;
@@ -1844,12 +1640,6 @@ a.obsidian-handoff:hover {
 .flagged-state-unknown {
     color: #cbd5e1;             /* slate-300 */
     background: #334155;        /* slate-700 */
-}
-
-.card-flagged-state {
-    display: flex;
-    padding-top: 0.25rem;
-    min-width: 0;
 }
 
 /* The page variant is a callout, not a badge. It composes with .hold-reason,
@@ -2270,6 +2060,14 @@ a.obsidian-handoff:hover {
     border-left-color: var(--ui-amber);
 }
 
+/* A deferred card keeps a quiet edge over urgency and flag accents. */
+.task-card.upcoming,
+.task-card.upcoming.flagged,
+.task-card.deferred,
+.task-card.deferred.flagged {
+    border-left: 3px solid var(--ui-border-strong);
+}
+
 /* Completed and on-hold accents win over urgency and flag accents: a finished
    or paused card keeps its own left edge whatever its due date says. */
 .task-card.recently-completed,
@@ -2482,8 +2280,10 @@ a.obsidian-handoff:hover {
 .operational-popover {
     position: fixed;
     z-index: 900;
+    box-sizing: border-box;
+    width: max-content;
     min-width: 240px;
-    max-height: calc(100vh - 16px);
+    max-width: 320px;
     overflow-y: auto;
     background: var(--ui-surface);
     border: 1px solid var(--ui-border-strong);
@@ -2506,6 +2306,9 @@ a.obsidian-handoff:hover {
 
 .operational-popover-value {
     color: var(--ui-text);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: right;
 }
 
 .card-status-actions {
@@ -2628,7 +2431,9 @@ a.obsidian-handoff:hover {
     text-overflow: ellipsis;
 }
 
-.card-exception .blocked-badge:hover {
+.card-exception .blocked-badge.clickable:hover {
+    background: transparent;
+    opacity: 1;
     color: var(--ui-blue);
 }
 
