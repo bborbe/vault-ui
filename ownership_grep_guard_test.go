@@ -84,28 +84,6 @@ var ogGuards = []ogGuard{
 	},
 	{
 		pattern: ogPatternPF,
-		baseline: []ogBaseline{
-			{
-				path:       "pkg/entitywrite/entitywrite.go",
-				owner:      "Remove vault-ui's Remaining Frontmatter Access",
-				removeWhen: "remove when the vault-ui frontmatter conversion merges",
-			},
-			{
-				path:       "pkg/vaultapi/storage.go",
-				owner:      "Remove vault-ui's Remaining Frontmatter Access",
-				removeWhen: "remove when the vault-ui frontmatter conversion merges",
-			},
-			{
-				path:       "pkg/vaultapiread/read.go",
-				owner:      "Remove vault-ui's Remaining Frontmatter Access",
-				removeWhen: "remove when the vault-ui frontmatter conversion merges",
-			},
-			{
-				path:       "pkg/vaultuiops/closure_gate.go",
-				owner:      "Remove vault-ui's Remaining Frontmatter Access",
-				removeWhen: "remove when the vault-ui frontmatter conversion merges",
-			},
-		},
 	},
 }
 
@@ -594,38 +572,13 @@ var _ = ginkgo.Describe("ownership grep guard", func() {
 		gomega.Expect(violations).To(gomega.BeEmpty(), ogFormatViolations(violations))
 	})
 
-	ginkgo.It("sees the recorded hits, so the clean pass is not vacuous", func() {
+	ginkgo.It("sees the canonical zeros, so the clean pass is not vacuous", func() {
 		root := ogRepoRoot()
 		pfHits, err := ogGrep(root, ogPatternPF)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		baselineHits := 0
-		for _, hit := range pfHits {
-			if hit.path == "pkg/entitywrite/entitywrite.go" ||
-				hit.path == "pkg/vaultapi/storage.go" ||
-				hit.path == "pkg/vaultapiread/read.go" ||
-				hit.path == "pkg/vaultuiops/closure_gate.go" {
-				baselineHits++
-			}
-		}
-		gomega.Expect(baselineHits).NotTo(gomega.BeZero())
-	})
-
-	ginkgo.It("passes a PF hit on a baseline path", func() {
-		root := ogNewGitFixture()
-		ogWrite(root, "pkg/entitywrite/entitywrite.go",
-			"package pkg\n\nvar x = domain.FrontmatterMap{}\n")
-		ogTrackAll(root)
-		violations, err := ogScanRepo(root, ogGuards[2])
+		gomega.Expect(pfHits).To(gomega.BeEmpty())
+		psHits, err := ogGrep(root, ogPatternPS)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(violations).To(gomega.BeEmpty(), ogFormatViolations(violations))
-	})
-
-	ginkgo.It("names an owning task and removal trigger on every baseline entry", func() {
-		for _, guard := range ogGuards {
-			for _, entry := range guard.baseline {
-				gomega.Expect(entry.owner).NotTo(gomega.BeEmpty())
-				gomega.Expect(entry.removeWhen).NotTo(gomega.BeEmpty())
-			}
-		}
+		gomega.Expect(psHits).To(gomega.BeEmpty())
 	})
 })
