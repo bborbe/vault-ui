@@ -1065,15 +1065,6 @@ a.obsidian-handoff:hover {
     color: var(--ui-blue);
 }
 
-.task-menu-item.danger {
-    color: #f47777;
-}
-
-.modal-buttons .danger-btn {
-    background: #b91c1c;
-    color: #fff;
-}
-
 .task-menu-item.disabled {
     opacity: 0.5;
     cursor: not-allowed;
@@ -2319,8 +2310,6 @@ a.obsidian-handoff:hover {
 }
 
 .session-toggle,
-.take-over-btn,
-.status-action-btn,
 .metadata-toggle {
     display: inline-flex;
     align-items: center;
@@ -2341,21 +2330,7 @@ a.obsidian-handoff:hover {
     border-color: rgba(120, 172, 255, 0.55);
 }
 
-.take-over-btn {
-    color: var(--ui-blue);
-    border-color: rgba(120, 172, 255, 0.55);
-}
-
-.status-action-btn.primary {
-    background: var(--ui-blue);
-    border-color: var(--ui-blue);
-    color: #10141a;
-    font-weight: 600;
-}
-
 .session-toggle:hover,
-.take-over-btn:hover,
-.status-action-btn:hover,
 .metadata-toggle:hover {
     filter: brightness(1.15);
 }

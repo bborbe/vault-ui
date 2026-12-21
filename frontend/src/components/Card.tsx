@@ -19,8 +19,6 @@ import {
 
 export interface CardActions {
   onToggleSession: (kind: CardKind, card: CardModel) => void;
-  onStartSession: (kind: CardKind, card: CardModel) => void;
-  onStopSession: (kind: CardKind, card: CardModel) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -110,7 +108,7 @@ function Icon({ name }: { name: IconName }) {
 // Card renders one board card in a fixed region order — title → context →
 // exception → status — so the operator's eyes find the same information in the
 // same place on every card. The session state is ONE derived operational
-// status (model.operationalStatus) with ONE primary action; raw state lives in
+// status (model.operationalStatus) beside one Start / Stop button; raw state lives in
 // the diagnostic popover. The class names the e2e suite relies on
 // (`.task-card`, `.goal-card`, `.topic-card`, `.task-title-link`, `.menu-btn`,
 // `.session-toggle`, `.jump-btn`, `.flag-btn`, `.role-badge`, `.priority-chip`)
@@ -234,9 +232,9 @@ export default function Card({
   // Hidden-by-default metadata: low-value values render only when the operator
   // opens "Show full metadata".
   const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
-  // A quiet session is the one resumable state, whatever the page asks for; its
-  // Stop lives in the card menu.
-  const resumable = rawState === "quiet";
+  // Live and Starting are the take-over control: a click ends the running turn
+  // and resumes it, after a confirm. Every other status opens the details.
+  const takesOver = op.key === "live" || op.key === "starting";
   const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
   const showAssignee = assignee !== "";
   const showMode = mode !== "" && (mode !== "headless" || showMetadata);
@@ -246,10 +244,11 @@ export default function Card({
   const showFlagButton = true;
   const holdPr = safeHttpUrl(hold?.pr_url);
   const exceptionText = op.exception ?? "";
-  const exceptionClass =
-    op.exceptionTone === "mismatch" ? "mismatch" : op.exceptionTone === "blocked" ? "blocked" : "";
+  // The blocker line shows whatever the status is, so a live or waiting row
+  // still names what blocks it.
+  const showBlockers = blockers.length > 0 && !isTerminal(status);
   // A finished card has no urgency left to report.
-  const urgent = !isTerminal(status) && exceptionText === "";
+  const urgent = !isTerminal(status) && !showBlockers && exceptionText === "";
   const urgencyLine =
     urgent && tier === 0
       ? `Overdue${dueDate ? ` · due ${dueDate}` : ""}`
@@ -433,25 +432,22 @@ export default function Card({
         )}
       </div>
 
-      {exceptionText !== "" && (
-        <div className={`card-exception card-exception-${exceptionClass}`}>
-          {op.exceptionTone === "blocked" && blockers.length > 0 ? (
-            <span
-              className="blocked-badge clickable"
-              title={`blocked by ${blockers.join(", ")}`}
-              onClick={() => actions.onBlocker(kind, blockers[0])}
-            >
-              {`Blocked by ${blockers.join(", ")}`} →
-            </span>
-          ) : (
-            exceptionText
-          )}
+      {showBlockers && (
+        <div className="card-exception card-exception-blocked">
+          <span
+            className="blocked-badge clickable"
+            title={`blocked by ${blockers.join(", ")}`}
+            onClick={() => actions.onBlocker(kind, blockers[0])}
+          >
+            {`Blocked by ${blockers.join(", ")}`} →
+          </span>
         </div>
       )}
-      {exceptionText === "" && urgencyLine !== "" && (
+      {exceptionText !== "" && <div className="card-exception card-exception-mismatch">{exceptionText}</div>}
+      {urgencyLine !== "" && (
         <div className={`card-exception card-exception-${urgencyClass}`}>{urgencyLine}</div>
       )}
-      {hold && exceptionText === "" && urgencyLine === "" && (
+      {hold && !showBlockers && exceptionText === "" && urgencyLine === "" && (
         <div className="card-exception card-exception-hold" title={holdDetail(hold)}>
           {hold.summary || hold.label || hold.reason}
           {holdPr && (
@@ -472,12 +468,23 @@ export default function Card({
           data-operational-status
           data-status-key={op.key}
           data-tone={op.tone}
-          aria-expanded={statusOpen}
+          aria-expanded={takesOver ? undefined : statusOpen}
           aria-controls={statusOpen ? popoverId : undefined}
           aria-describedby={statusOpen ? popoverId : undefined}
-          title="Session details"
+          title={
+            op.key === "live"
+              ? "Session is live — click to take over and resume (ends the running turn; in-flight work is lost)"
+              : op.key === "starting"
+                ? "Launch turn in flight — click to take over and resume (ends the running launch turn; in-flight work is lost)"
+                : "Session details"
+          }
           ref={statusRef}
           onClick={(event) => {
+            if (takesOver) {
+              setStatusPos(null);
+              actions.onTakeOver(kind, card);
+              return;
+            }
             if (statusOpen) {
               setStatusPos(null);
               return;
@@ -507,60 +514,24 @@ export default function Card({
             document.body,
           )}
         <div className="card-status-actions">
-          {op.action === "toggle" && (
+          {op.key !== "done" && (
             <button
               type="button"
-              className={`session-toggle${running && !resumable ? " on" : ""}`}
-              aria-pressed={resumable ? undefined : running}
+              className={`session-toggle${running ? " on" : ""}`}
+              aria-pressed={running}
               data-running={wantedKey}
               title={
-                running && !resumable
+                running
                   ? "Write running: false on the page and ask the fleet to close the session"
                   : "Write running: true on the page and ask the fleet to open a session"
               }
-              onClick={() => (resumable ? actions.onStartSession(kind, card) : actions.onToggleSession(kind, card))}
+              onClick={() => actions.onToggleSession(kind, card)}
             >
-              <Icon name={running && !resumable ? "stop" : "play"} />
-              {resumable ? "Resume" : running ? "Stop" : "Start"}
+              <Icon name={running ? "stop" : "play"} />
+              {running ? "Stop" : "Start"}
             </button>
           )}
-          {op.action === "take-over" && (
-            <button type="button" className="take-over-btn" onClick={() => actions.onTakeOver(kind, card)}>
-              Take over
-            </button>
-          )}
-          {op.action === "manage" && (
-            <>
-              <button
-                type="button"
-                className="status-action-btn"
-                onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
-              >
-                Manage
-              </button>
-              <button
-                type="button"
-                className={`session-toggle${running ? " on" : ""}`}
-                aria-pressed={running}
-                data-running={wantedKey}
-                title="Write running: false on the page and ask the fleet to close the session"
-                onClick={() => actions.onStopSession(kind, card)}
-              >
-                <Icon name="stop" />
-                Stop
-              </button>
-            </>
-          )}
-          {(op.action === "review" || op.action === "inspect") && (
-            <button
-              type="button"
-              className={`status-action-btn${op.action === "review" ? " primary" : ""}`}
-              onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
-            >
-              {op.action === "review" ? "Review" : "Inspect"}
-            </button>
-          )}
-          {op.key !== "done" && rawState === "live" && jumpPane && (
+          {op.key === "live" && jumpPane && (
             <button
               type="button"
               className="jump-btn"

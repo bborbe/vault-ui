@@ -6,8 +6,6 @@ import type { TaskResponse } from "../types";
 
 const actions: CardActions = {
   onToggleSession: vi.fn(),
-  onStartSession: vi.fn(),
-  onStopSession: vi.fn(),
   onJump: vi.fn(),
   onFlag: vi.fn(),
   onMenu: vi.fn(),

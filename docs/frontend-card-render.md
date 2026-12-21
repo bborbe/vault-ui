@@ -81,42 +81,39 @@ This is the one case where a parked row is not visible at the bottom of its colu
 element carries `data-operational-status`, `data-status-key` and `data-tone`.
 Precedence, first match wins:
 
-| Key | When | Action on the card |
-| --- | --- | --- |
-| `done` | `completed` / `aborted` | none |
-| `starting` | launch marker, or a start sent from this board | none |
-| `broken` | flagged verdict `broken` | Inspect (opens the menu) |
-| `needs-input` | flagged verdict `waiting-on-operator` | Review (opens the menu) |
-| `blocked` | open blockers | none |
-| `live` | live session | Take over; when the page says stop: Manage (opens the menu) and Stop |
-| `waiting` | hold on a flagged card, or flagged verdict `waiting` | Resume when `quiet`, else Stop when the page wants a run, else none |
-| `transcript-missing` | `transcript_missing` | none |
-| `idle` | `quiet`, or a run is wanted and there is no session | Resume when `quiet`, else Stop |
-| `unknown` | any other session state, or an id with no state | Inspect (opens the menu) |
-| `ready` | no session | Start |
+| Key | When |
+| --- | --- |
+| `done` | `completed` / `aborted` |
+| `starting` | launch marker, or a start sent from this board |
+| `live` | live session |
+| `broken` | flagged verdict `broken` |
+| `needs-input` | flagged verdict `waiting-on-operator` |
+| `blocked` | open blockers |
+| `waiting` | hold on a flagged card, or flagged verdict `waiting` |
+| `transcript-missing` | `transcript_missing` |
+| `idle` | `quiet`, or a run is wanted and there is no session |
+| `unknown` | any other session state, or an id with no state |
+| `ready` | no session |
 
-A page and session that disagree add a mismatch line: `Should be running · not
-live` or `Stop requested · session still live`. Jump shows on every open, live
-card with a pane, whatever its status.
+The status describes; it never decides which controls a card has. A page and
+session that disagree add a mismatch line: `Should be running · not live` or
+`Stop requested · session still live`. The blocker line shows on every open
+blocked card, and the flagged marker stays in the context row, so a live row
+still says why it waits.
 
-Clicking the status opens the diagnostic popover: Requested, Observed, Last
-activity, Mode, Wait reason, Transcript. It is rendered into `document.body`, so
-the scrolling column cannot clip it, and follows its button on scroll.
+### Session controls
 
-### Session controls in the menu
+- **Start / Stop** — one button on every open card, from the page's `running`
+  alone: Stop when it is `true`, else Start. Always enabled.
+- **Take over** — a click on the `live` or `starting` status, confirmed first.
+- **Jump** — the arrow beside the button, on a live card with a pane.
+- **Details** — a click on any other status opens the diagnostic popover:
+  Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
+  rendered into `document.body`, so the scrolling column cannot clip it, and
+  follows its button on scroll.
 
-A status that outranks the session must not hide its controls, so the `⋯` menu
-carries them for every open card (`sessionItems` in `Menu.tsx`):
-
-- **Take Over Session** — live session, or a launch in flight.
-- **Jump to Terminal** — live session with a pane.
-- **Resume Session** — `quiet` only: the one state proven safe to resume.
-- **Start Session** — no session at all. Neither shows while a start is in flight.
-- **Stop Session** — live session, or a page that wants a run.
-- **Force Close Session…** — live session; destructive style, confirmed first.
-  Writes `running: false`, then calls `force-stop` even if that write failed.
-
-A session in any other state offers no Resume; **Clear Session** is the way out.
+The `⋯` menu holds the lifecycle entries only (clear, complete, defer, abort,
+hold / resume).
 
 ## Colour
 
@@ -138,7 +135,7 @@ raw HTML sink: the component has no `dangerouslySetInnerHTML`.
 The card's session button is `.session-toggle`. `StopControl.tsx` is no longer
 rendered; the board uses only its refusal labels.
 
-Start, Resume and Stop each make exactly two calls: `PATCH /api/{kind}/{id}/running` with
+Start and Stop each make exactly two calls: `PATCH /api/{kind}/{id}/running` with
 `{"running": true|false}` (a queued frontmatter write, 202, applied optimistically
 to the card), then `POST /api/{kind}/{id}/reconcile`, which vault-ui proxies to
 claude-wrapper's `POST /api/1.0/reconcile`. The wrapper compares the page's

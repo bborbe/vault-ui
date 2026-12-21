@@ -472,7 +472,7 @@ describe("operationalStatus", () => {
   const card = (overrides: Record<string, unknown>) => ({ id: "t", title: "t", ...overrides }) as never;
 
   it("derives Ready for a card with no session", () => {
-    expect(operationalStatus(card({}), now)).toMatchObject({ key: "ready", label: "Ready", action: "toggle" });
+    expect(operationalStatus(card({}), now)).toMatchObject({ key: "ready", label: "Ready" });
   });
 
   it("derives Inactive with Resume for an explicit quiet session", () => {
@@ -482,17 +482,15 @@ describe("operationalStatus", () => {
     );
     expect(s.key).toBe("idle");
     expect(s.label).toContain("Inactive");
-    expect(s.action).toBe("toggle");
   });
 
-  it("derives Live with take-over and the age", () => {
+  it("derives Live and the age", () => {
     const s = operationalStatus(
       card({ claude_session_id: "s", session_state: "live", activity_date: "2026-12-21T11:59:00Z" }),
       now,
     );
     expect(s.key).toBe("live");
     expect(s.tone).toBe("live");
-    expect(s.action).toBe("take-over");
     expect(s.label).toContain("Live");
   });
 
@@ -508,7 +506,6 @@ describe("operationalStatus", () => {
     );
     expect(s.key).toBe("waiting");
     expect(s.label).toContain("Waiting for event");
-    expect(s.action).toBe("toggle");
   });
 
   it("ignores a hold reason on an unflagged card, matching the hold row", () => {
@@ -528,32 +525,27 @@ describe("operationalStatus", () => {
   it("derives Needs your input for waiting-on-operator", () => {
     const s = operationalStatus(card({ flagged_state: { state: "waiting-on-operator", known: true } }), now);
     expect(s.key).toBe("needs-input");
-    expect(s.action).toBe("review");
   });
 
   it("derives Broken for a broken verdict", () => {
     const s = operationalStatus(card({ flagged_state: { state: "broken", known: true } }), now);
     expect(s.key).toBe("broken");
-    expect(s.action).toBe("inspect");
   });
 
   it("derives Blocked for open blockers", () => {
     const s = operationalStatus(card({ blockers: ["API migration"] }), now);
     expect(s.key).toBe("blocked");
-    expect(s.exception).toContain("Blocked by API migration");
-    expect(s.action).toBe("none");
+    expect(s.exception).toBeUndefined();
   });
 
-  it("derives Transcript missing with no action", () => {
+  it("derives Transcript missing", () => {
     const s = operationalStatus(card({ claude_session_id: "s", session_state: "transcript_missing" }), now);
     expect(s.key).toBe("transcript-missing");
-    expect(s.action).toBe("none");
   });
 
   it("derives Session unknown for an unrecognised non-quiet state", () => {
     const s = operationalStatus(card({ claude_session_id: "s", session_state: "indeterminate" }), now);
     expect(s.key).toBe("unknown");
-    expect(s.action).toBe("inspect");
   });
 
   it("marks the requested-run mismatch in words", () => {
@@ -563,11 +555,10 @@ describe("operationalStatus", () => {
     expect(s.key).toBe("idle");
   });
 
-  it("marks the stop-requested mismatch with Manage", () => {
+  it("marks the stop-requested mismatch in words", () => {
     const s = operationalStatus(card({ running: false, running_set: true, session_state: "live" }), now);
     expect(s.mismatch).toBe(true);
     expect(s.exception).toBe("Stop requested · session still live");
-    expect(s.action).toBe("manage");
   });
 
   it("derives Starting while a launch is in flight and Done on terminal cards", () => {
@@ -587,6 +578,14 @@ describe("operationalStatus", () => {
         now,
       ).key,
     ).toBe("starting");
+    // Live outranks every flagged verdict and open blockers.
+    for (const fields of [
+      { flagged_state: { state: "broken", known: true } },
+      { flagged_state: { state: "waiting-on-operator", known: true } },
+      { blockers: ["API migration"] },
+    ]) {
+      expect(operationalStatus(card({ session_state: "live", ...fields }), now).key).toBe("live");
+    }
     // Broken outranks Blocked.
     expect(
       operationalStatus(
@@ -615,7 +614,6 @@ describe("operationalStatus", () => {
     );
     expect(mismatched.key).toBe("idle");
     expect(mismatched.exception).toBe("Should be running · not live");
-    expect(mismatched.action).toBe("toggle");
   });
 
   it("keeps the requested-run mismatch base states per observed state", () => {
@@ -638,7 +636,6 @@ describe("operationalStatus", () => {
       now,
     );
     expect(missing.key).toBe("transcript-missing");
-    expect(missing.action).toBe("none");
     expect(missing.exception).toBe("Should be running · not live");
 
     const unknown = operationalStatus(
@@ -646,11 +643,10 @@ describe("operationalStatus", () => {
       now,
     );
     expect(unknown.key).toBe("unknown");
-    expect(unknown.action).toBe("inspect");
     expect(unknown.exception).toBe("Should be running · not live");
   });
 
-  it("treats a running page with a live session as Live with take-over and no mismatch", () => {
+  it("treats a running page with a live session as Live with no mismatch", () => {
     const s = operationalStatus(
       card({ running: true, running_set: true, session_state: "live" }),
       now,
@@ -658,27 +654,16 @@ describe("operationalStatus", () => {
     expect(s.key).toBe("live");
     expect(s.mismatch).toBe(false);
     expect(s.exception).toBeUndefined();
-    expect(s.action).toBe("take-over");
   });
 
   it("ignores running when the page carries no running key", () => {
     const s = operationalStatus(card({ running: false, session_state: "live" }), now);
     expect(s.key).toBe("live");
     expect(s.mismatch).toBe(false);
-    expect(s.action).toBe("take-over");
-  });
-
-  it("offers Resume only on an explicit quiet session, never on other inactive states", () => {
-    for (const state of ["indeterminate", "transcript_missing", "none", ""]) {
-      const s = operationalStatus(card({ claude_session_id: "s", session_state: state }), now);
-      expect(s.action, state).not.toBe("toggle");
-    }
-    expect(operationalStatus(card({ claude_session_id: "s", session_state: "quiet" }), now).action).toBe("toggle");
   });
 
   it("derives Session unknown when only a session id is present", () => {
     const s = operationalStatus(card({ claude_session_id: "s" }), now);
     expect(s.key).toBe("unknown");
-    expect(s.action).toBe("inspect");
   });
 });
