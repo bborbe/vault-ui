@@ -48,6 +48,8 @@ type taskSnapshotRow struct {
 	jira          *string
 	mode          *string
 	role          *string
+	running       bool
+	runningSet    bool
 	activityDate  *libtime.DateTime
 	openQuestions []domain.OpenQuestion
 }

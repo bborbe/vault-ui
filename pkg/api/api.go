@@ -122,6 +122,14 @@ type TaskResponse struct {
 	// hold: the hold is why the tick did not open the row, this is the wrapper's
 	// verdict on the row.
 	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run. Always emitted (no omitempty); false when the page
+	// carries no `running` key, so a reader checks RunningSet to tell an
+	// explicit `running: false` from an absent field.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all, on
+	// the same terms vault-api serves it. Always emitted.
+	RunningSet bool `json:"running_set"`
 }
 
 // GoalResponse is the wire shape of a goal card.
@@ -188,6 +196,14 @@ type GoalResponse struct {
 	// FlaggedState is the wrapper's verdict for the goal, on the same terms as
 	// TaskResponse.FlaggedState.
 	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run. Always emitted (no omitempty); false when the page
+	// carries no `running` key, so a reader checks RunningSet to tell an
+	// explicit `running: false` from an absent field.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all, on
+	// the same terms vault-api serves it. Always emitted.
+	RunningSet bool `json:"running_set"`
 }
 
 // TopicResponse is the wire shape of a topic list entry.
@@ -278,6 +294,14 @@ type TopicResponse struct {
 	// FlaggedState is the wrapper's verdict for the topic, on the same terms as
 	// TaskResponse.FlaggedState.
 	FlaggedState *FlaggedStateResponse `json:"flagged_state"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run. Always emitted (no omitempty); false when the page
+	// carries no `running` key, so a reader checks RunningSet to tell an
+	// explicit `running: false` from an absent field.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all, on
+	// the same terms vault-api serves it. Always emitted.
+	RunningSet bool `json:"running_set"`
 }
 
 // HoldResponse is why claude-wrapper's flagged tick holds a row rather than

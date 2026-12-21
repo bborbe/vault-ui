@@ -75,6 +75,8 @@ var _ = Describe("task-list payload parity", func() {
 			"recently_completed",
 			"recurring",
 			"role",
+			"running",
+			"running_set",
 			"session_reason",
 			"session_state",
 			"status",

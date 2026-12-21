@@ -106,6 +106,12 @@ carries none. The card uses it for its Jira badge, so a task carrying
 `jira: BRO-22339` under a title naming a different ticket badges its own. It is
 always present.
 
+Each task also carries `running`: the task page's own `running:` frontmatter
+value — what the page says should run — always present (no `omitempty`), and
+`false` when the page carries no `running` key. `running_set` reports whether
+the page carries a `running` key at all, so a reader can tell an explicit
+`running: false` from an absent field. Both are always present.
+
 ### `GET /api/goals`
 
 Lists goals from one or more vaults.
@@ -124,6 +130,12 @@ its state cannot be proven, `quiet` when it is provably not running, and `null`
 when the page records
 neither. It uses the same four outcomes and signal order as the task paragraph
 above.
+
+Each goal also carries `running`: the goal page's own `running:` frontmatter
+value — what the page says should run — always present (no `omitempty`), and
+`false` when the page carries no `running` key. `running_set` reports whether
+the page carries a `running` key at all, so a reader can tell an explicit
+`running: false` from an absent field. Both are always present.
 
 ### `PATCH /api/tasks/{id}/phase`
 
@@ -183,6 +195,12 @@ page records in `claude_session_id` is provably running, `indeterminate` when
 the id is set but its state cannot be proven, `quiet` when it is provably not
 running, and `null` when the page records no `claude_session_id`. It uses the
 same four outcomes and signal order as the task paragraph above.
+
+Each topic also carries `running`: the topic page's own `running:` frontmatter
+value — what the page says should run — always present (no `omitempty`), and
+`false` when the page carries no `running` key. `running_set` reports whether
+the page carries a `running` key at all, so a reader can tell an explicit
+`running: false` from an absent field. Both are always present.
 
 ```json
 [

@@ -91,6 +91,35 @@ One control serves all three kinds, in this order:
 4. A recorded session renders `▶ Resume` (disabled while `indeterminate`).
 5. Otherwise `▶ Start`.
 
+### Wanted state, session state and the pending marker
+
+Every non-terminal card renders three display-only elements before the control
+above, in this order:
+
+- **Wanted state** — `.wanted-state` with `data-wanted` and a label:
+  `data-wanted="running"` / `running` when `running === true`;
+  `data-wanted="stopped"` / `stopped` when `running === false` and
+  `running_set === true`; `data-wanted="unset"` / `not set` when `running_set`
+  is not true. The `title` names what the page says ("The page says this row
+  should run", "The page says this row should stop", "The page carries no
+  running key").
+- **Actual session state** — `.session-state` with `data-session-state` set to
+  the card's `session_state` verbatim, or `none` when it is null, absent or the
+  empty string `""`. The label is `live`, `quiet`, `indeterminate`,
+  `transcript missing` (for `transcript_missing`), or `none`; an unrecognised
+  non-empty state renders its raw value as both attribute and label.
+- **Pending marker** — `.pending-marker` (`⏳ pending`), rendered exactly when
+  `running_set === true` and either (`running === true` and
+  `session_state !== "live"`) or (`running === false` and
+  `session_state === "live"`). The `title` names the direction: "The page says
+  this row should run, but no session is live" / "The page says this row should
+  stop, but a session is live". It is absent when the page and the session
+  agree, and absent when `running_set` is false.
+
+A terminal card keeps the `✓ Done` chip only — no wanted state, no session
+state, no pending marker. These elements are display only: the Start, Resume,
+Stop and take-over controls and their handlers are unchanged.
+
 ## Layout
 
 `.card-content > h3.task-title`, then the badge rows, then

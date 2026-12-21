@@ -1863,6 +1863,8 @@ var _ = Describe("ListTopics", func() {
 			"obsidian_url",
 			"phase",
 			"priority",
+			"running",
+			"running_set",
 			"session_reason",
 			"session_state",
 			"status",

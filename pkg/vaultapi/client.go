@@ -264,6 +264,12 @@ type Task struct {
 	StopDate  *string `json:"stop_date"`
 	FlagSetBy string  `json:"flag_set_by"`
 	FlagSetAt *string `json:"flag_set_at"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run — served by vault-api.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all,
+	// served by vault-api, so an explicit false is told apart from an absent key.
+	RunningSet bool `json:"running_set"`
 }
 
 // Goal is one vault-api goal item.
@@ -301,6 +307,12 @@ type Goal struct {
 	Stopped   bool    `json:"stopped"`
 	StopDate  *string `json:"stop_date"`
 	FlagSetAt *string `json:"flag_set_at"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run — served by vault-api.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all,
+	// served by vault-api, so an explicit false is told apart from an absent key.
+	RunningSet bool `json:"running_set"`
 }
 
 // Topic is one vault-api topic item.
@@ -329,6 +341,12 @@ type Topic struct {
 	// No topic page declares one today, so it reads nil everywhere — the field
 	// is carried anyway, because the card's slot is wired to it.
 	Jira *string `json:"jira"`
+	// Running is the page's own `running:` frontmatter value — what the page
+	// says should run — served by vault-api.
+	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all,
+	// served by vault-api, so an explicit false is told apart from an absent key.
+	RunningSet bool `json:"running_set"`
 }
 
 // OpenQuestion is one item of a task's Open Questions section.
