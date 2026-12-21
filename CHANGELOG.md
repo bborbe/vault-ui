@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.161.1
 
 - fix: **the board now receives claude-wrapper's resume evidence, so a dead local session with no transcript reads `transcript_missing` and one with a transcript reads `quiet`.** `pkg/sessionsnapshot` prefetches evidence only for the registry, resume and board row ids instead of every store-seen id — the 853-id batch took ~9 s and exceeded the wrapper client's 5 s timeout — and a failed evidence batch (nil answer) no longer caches a negative verdict for every id in the window, leaving the per-id lazy lookup to recover.
 
