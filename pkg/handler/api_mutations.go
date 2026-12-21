@@ -5,6 +5,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -59,26 +60,33 @@ func decodeBody(resp http.ResponseWriter, req *http.Request, dst any) bool {
 }
 
 // runSessionRequest is the optional body of the run route. An absent or empty
-// body is a plain Run; a non-empty expected_session_id selects Start new, which
+// body is a plain Run; a present expected_session_id selects Start new, which
 // replaces the recorded binding only when it still equals that id.
 type runSessionRequest struct {
 	ExpectedSessionID string `json:"expected_session_id"`
 }
 
+// runSessionPayload is the raw wire shape: a pointer so an explicit empty
+// expected_session_id stays distinguishable from an absent key.
+type runSessionPayload struct {
+	ExpectedSessionID *string `json:"expected_session_id"`
+}
+
 // maxRunBodyBytes bounds the optional run body: the only field is one session
-// id, so a 64 KiB ceiling leaves ample headroom and stops an unbounded read.
+// id, so a 64 KiB ceiling leaves ample headroom and an oversized body is
+// rejected rather than truncated.
 const maxRunBodyBytes = 64 << 10
 
-// optionalRunBody decodes the optional run body. An empty body is the zero
-// request; a malformed body or trailing data is a 422 like every other route.
+// optionalRunBody decodes the optional run body. An absent or empty body is the
+// zero request; an oversized body, malformed JSON, trailing data, or an
+// explicit empty expected_session_id is a 422.
 func optionalRunBody(resp http.ResponseWriter, req *http.Request) (runSessionRequest, bool) {
 	var body runSessionRequest
 	if req.Body == nil {
 		return body, true
 	}
-	decoder := json.NewDecoder(io.LimitReader(req.Body, maxRunBodyBytes))
-	err := decoder.Decode(&body)
-	if err != nil && !stderrors.Is(err, io.EOF) {
+	raw, readErr := io.ReadAll(io.LimitReader(req.Body, maxRunBodyBytes+1))
+	if readErr != nil || len(raw) > maxRunBodyBytes {
 		writeValidation(resp, []validationItem{{
 			Type: "json_invalid",
 			Loc:  []string{"body"},
@@ -86,16 +94,38 @@ func optionalRunBody(resp http.ResponseWriter, req *http.Request) (runSessionReq
 		}})
 		return body, false
 	}
-	if err == nil {
-		var trailing any
-		if trailingErr := decoder.Decode(&trailing); !stderrors.Is(trailingErr, io.EOF) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return body, true
+	}
+	var payload runSessionPayload
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if err := decoder.Decode(&payload); err != nil {
+		writeValidation(resp, []validationItem{{
+			Type: "json_invalid",
+			Loc:  []string{"body"},
+			Msg:  "JSON decode error",
+		}})
+		return body, false
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !stderrors.Is(err, io.EOF) {
+		writeValidation(resp, []validationItem{{
+			Type: "json_invalid",
+			Loc:  []string{"body"},
+			Msg:  "JSON decode error",
+		}})
+		return body, false
+	}
+	if payload.ExpectedSessionID != nil {
+		if strings.TrimSpace(*payload.ExpectedSessionID) == "" {
 			writeValidation(resp, []validationItem{{
-				Type: "json_invalid",
-				Loc:  []string{"body"},
-				Msg:  "JSON decode error",
+				Type: "value_error",
+				Loc:  []string{"body", "expected_session_id"},
+				Msg:  "expected_session_id must be a non-empty string",
 			}})
 			return body, false
 		}
+		body.ExpectedSessionID = *payload.ExpectedSessionID
 	}
 	return body, true
 }
