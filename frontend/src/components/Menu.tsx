@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Card as CardModel, CardKind } from "../model";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { isTerminal, type Card as CardModel, type CardKind } from "../model";
 
 export interface MenuState {
   kind: CardKind;
@@ -8,6 +8,11 @@ export interface MenuState {
 }
 
 export type MenuAction =
+  | "start_session"
+  | "take_over"
+  | "jump"
+  | "stop_session"
+  | "force_close"
   | "clear_session"
   | "complete_task"
   | "defer_task"
@@ -29,6 +34,42 @@ interface MenuItem {
   label: string;
   action: MenuAction;
   disabled?: boolean;
+  /** Renders in the destructive style. */
+  danger?: boolean;
+}
+
+// sessionItems are the session controls behind the card's one primary action, so
+// a status that outranks the session (Needs input, Blocked, Broken, Starting)
+// never hides them. Take over ends a live session or a launch in flight; Resume
+// needs an explicit quiet session and Start a card with no session at all; Force
+// Close applies to a live session only and is confirmed before it runs.
+// launching is the board's own start in flight, before the page carries a marker;
+// a second start must not be sent meanwhile.
+export function sessionItems(card: CardModel, launching = false): MenuItem[] {
+  const fields = card as {
+    status?: string;
+    running?: boolean;
+    session_state?: string;
+    claude_session_id?: string;
+    claude_session_started?: string;
+    jump_pane?: string;
+  };
+  const terminal = isTerminal(fields.status);
+  const live = fields.session_state === "live";
+  const starting = Boolean(fields.claude_session_started);
+  const noSession = !fields.claude_session_id && (fields.session_state || "none") === "none";
+  const items: MenuItem[] = [];
+  if (!terminal && (live || starting)) items.push({ label: "Take Over Session", action: "take_over" });
+  if (!terminal && live && fields.jump_pane) items.push({ label: "Jump to Terminal", action: "jump" });
+  if (!terminal && !starting && !launching && fields.session_state === "quiet") {
+    items.push({ label: "Resume Session", action: "start_session" });
+  }
+  if (!terminal && !starting && !launching && noSession) items.push({ label: "Start Session", action: "start_session" });
+  if (live || (!terminal && fields.running === true)) {
+    items.push({ label: "Stop Session", action: "stop_session" });
+  }
+  if (live) items.push({ label: "Force Close Session…", action: "force_close", danger: true });
+  return items;
 }
 
 // menuItems is the per-kind lifecycle menu. Task, goal and topic share the
@@ -74,10 +115,12 @@ function menuItems(kind: CardKind, card: CardModel): MenuItem[] {
 // stays on screen, and it closes on the first click outside.
 export default function Menu({
   state,
+  launching = false,
   onSelect,
   onClose,
 }: {
   state: MenuState;
+  launching?: boolean;
   onSelect: (action: MenuAction) => void;
   onClose: () => void;
 }) {
@@ -102,6 +145,25 @@ export default function Menu({
     setPosition({ top, left });
   }, [state.anchor]);
 
+  // Focus the first item once the menu is placed, so it works from the keyboard.
+  const placed = position !== null;
+  useEffect(() => {
+    if (placed) ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+  }, [placed]);
+
+  const onItemKey = (event: ReactKeyboardEvent<HTMLElement>, select: () => void) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      select();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    items[(items.indexOf(event.currentTarget) + step + items.length) % items.length]?.focus();
+  };
+
   useEffect(() => {
     // Capture phase: the trigger's own click must not immediately close the
     // menu it just opened.
@@ -112,7 +174,9 @@ export default function Menu({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      onClose();
+      state.anchor.focus();
     };
     const timer = window.setTimeout(() => {
       document.addEventListener("click", onClick, true);
@@ -123,7 +187,7 @@ export default function Menu({
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, state.anchor]);
 
   return (
     <div
@@ -136,11 +200,15 @@ export default function Menu({
           : { position: "fixed", visibility: "hidden" }
       }
     >
-      {menuItems(state.kind, state.card).map((item) => (
+      {[...sessionItems(state.card, launching), ...menuItems(state.kind, state.card)].map((item) => (
         <div
           key={item.action}
-          className={`task-menu-item${item.disabled ? " disabled" : ""}`}
+          className={`task-menu-item${item.disabled ? " disabled" : ""}${item.danger ? " danger" : ""}`}
+          role="menuitem"
+          tabIndex={-1}
+          aria-disabled={item.disabled || undefined}
           onClick={item.disabled ? undefined : () => onSelect(item.action)}
+          onKeyDown={(event) => onItemKey(event, () => !item.disabled && onSelect(item.action))}
         >
           {item.label}
         </div>

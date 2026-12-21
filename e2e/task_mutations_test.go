@@ -126,9 +126,9 @@ var _ = Describe("Scenario 002: the session toggle and jumping to a task session
 		Expect(page.Locator(".session-toggle").First().Click()).To(Succeed())
 		Eventually(func() int { return rec.len() }, "10s", "200ms").Should(BeNumerically(">=", 1))
 
-		// A stubbed 200 reports success but starts nothing, so a live badge
+		// A stubbed 200 reports success but starts nothing, so a live status
 		// here is a shown-versus-actual defect, not a slow start.
-		Expect(countOf(page, ".live-badge")).To(Equal(0),
+		Expect(countOf(page, "[data-status-key=\"live\"]")).To(Equal(0),
 			"a stubbed reconcile must not render a live session")
 		checkStubs()
 	})

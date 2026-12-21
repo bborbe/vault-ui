@@ -1,25 +1,26 @@
-import type { ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
-  formatActivityAge,
   formatDeferBadge,
   hasPriority,
   isTerminal,
   jiraBadge,
   modeLabel,
   modeTitle,
+  operationalStatus,
   pageUrlFromObsidianUrl,
   roleLabel,
   roleTitle,
-  startingElapsed,
-  titleParts,
   urgencyTier,
 } from "../model";
 
 export interface CardActions {
   onToggleSession: (kind: CardKind, card: CardModel) => void;
+  onStartSession: (kind: CardKind, card: CardModel) => void;
+  onStopSession: (kind: CardKind, card: CardModel) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
@@ -30,10 +31,90 @@ export interface CardActions {
   onTakeOver: (kind: CardKind, card: CardModel) => void;
 }
 
-// Card renders one board card. The class names are the e2e suite's contract —
-// `.task-card`, `.goal-card`, `.topic-card`, `.task-title-link`, `.menu-btn`,
-// `.start-btn`, `.jump-btn`, `.live-badge` — so they are not styling choices
-// and must not be renamed without re-targeting the Go specs.
+// IconName names one glyph of the card's single icon family.
+type IconName =
+  | "play"
+  | "stop"
+  | "pause"
+  | "flag"
+  | "user"
+  | "clock"
+  | "tag"
+  | "clipboard"
+  | "arrow-up-right";
+
+// ICON_PATHS are the Lucide-style 24x24 outlines the Icon component draws.
+const ICON_PATHS: Record<IconName, ReactNode> = {
+  play: <polygon points="6 3 20 12 6 21 6 3" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="1" />,
+  pause: (
+    <>
+      <rect x="6" y="4" width="4" height="16" rx="1" />
+      <rect x="14" y="4" width="4" height="16" rx="1" />
+    </>
+  ),
+  flag: <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />,
+  user: (
+    <>
+      <circle cx="12" cy="7" r="4" />
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" />
+      <circle cx="7.5" cy="7.5" r=".5" fill="currentColor" />
+    </>
+  ),
+  clipboard: (
+    <>
+      <rect x="8" y="2" width="8" height="4" rx="1" />
+      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    </>
+  ),
+  "arrow-up-right": (
+    <>
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </>
+  ),
+};
+
+// Icon renders one 14px outline glyph from the card's single icon family.
+function Icon({ name }: { name: IconName }) {
+  return (
+    <svg
+      className="ui-icon"
+      viewBox="0 0 24 24"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {ICON_PATHS[name]}
+    </svg>
+  );
+}
+
+// Card renders one board card in a fixed region order — title → context →
+// exception → status — so the operator's eyes find the same information in the
+// same place on every card. The session state is ONE derived operational
+// status (model.operationalStatus) with ONE primary action; raw state lives in
+// the diagnostic popover. The class names the e2e suite relies on
+// (`.task-card`, `.goal-card`, `.topic-card`, `.task-title-link`, `.menu-btn`,
+// `.session-toggle`, `.jump-btn`, `.flag-btn`, `.role-badge`, `.priority-chip`)
+// are a contract and must not be renamed without re-targeting the Go specs.
 export default function Card({
   kind,
   card,
@@ -53,7 +134,54 @@ export default function Card({
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
 }) {
+  const [showMetadata, setShowMetadata] = useState(false);
+  const [statusPos, setStatusPos] = useState<PopoverPosition | null>(null);
+  const statusOpen = statusPos !== null;
+  const statusRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const popoverId = useId();
+
+  // The popover is portaled to document.body, so it closes on an outside press
+  // or Escape (otherwise it lingers over a dialog opened from the card), and on
+  // scroll or resize it follows its status button — closing once the button
+  // leaves the visible area of the scrolled container.
+  useEffect(() => {
+    if (!statusOpen) return;
+    const close = () => setStatusPos(null);
+    const follow = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && popoverRef.current?.contains(target)) return;
+      const button = statusRef.current;
+      if (!button) return close();
+      const rect = button.getBoundingClientRect();
+      const scroller = target instanceof Element ? target.getBoundingClientRect() : null;
+      const top = scroller ? scroller.top : 0;
+      const bottom = scroller ? scroller.bottom : window.innerHeight;
+      if (rect.bottom < top || rect.top > bottom) return close();
+      setStatusPos(popoverPosition(rect));
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    const onPress = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (popoverRef.current?.contains(target) || statusRef.current?.contains(target)) return;
+      close();
+    };
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onPress);
+    return () => {
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPress);
+    };
+  }, [statusOpen]);
+
   const config = CARD_CONFIG[kind];
+  const id = (card as { id: string }).id;
   const status = (card as { status?: string }).status;
   const flag = Boolean((card as { flag?: boolean }).flag);
   const assignee = (card as { assignee?: string }).assignee || "";
@@ -65,23 +193,24 @@ export default function Card({
   const upcoming = Boolean((card as { upcoming?: boolean }).upcoming);
   const deferred = Boolean((card as { deferred?: boolean }).deferred);
   const deferDate = (card as { defer_date?: string }).defer_date || "";
+  const dueDate = (card as { due_date?: string }).due_date || "";
   const recentlyCompleted = Boolean((card as { recently_completed?: boolean }).recently_completed);
   const onHold = status === "hold";
   const obsidianUrl = (card as { obsidian_url?: string }).obsidian_url || "";
-  // The marker is a pure function of the wrapper's own verdict: `known` is
-  // passed through from the payload, never re-derived from the card.
   const flaggedState = (card as { flagged_state?: FlaggedStateResponse }).flagged_state;
   const hold = visibleHold(card, flag, status);
   const markerInfo = flaggedStateMarker(flag, status, flaggedState);
   const marker = markerInfo ? <FlaggedStateMarker marker={markerInfo} /> : null;
+  const running = (card as { running?: boolean }).running === true;
+  const runningSet = (card as { running_set?: boolean }).running_set === true;
+  const rawState = (card as { session_state?: string }).session_state || "none";
+  const sessionID = (card as { claude_session_id?: string }).claude_session_id;
+  const jumpPane = (card as { jump_pane?: string }).jump_pane;
 
-  const jira = jiraBadge(
-    (card as { title: string }).title,
-    (card as { jira?: string }).jira,
-  );
+  const jira = jiraBadge((card as { title: string }).title, (card as { jira?: string }).jira);
   const pageUrl = pageUrlFromObsidianUrl(obsidianUrl);
-  const { head, tail } = titleParts(jira.title);
 
+  const op = operationalStatus(card, now, starting.has(id));
   const tier = kind === "task" ? urgencyTier(card as { due_date?: string; planned_date?: string }, now) : null;
   const classes = [
     "task-card",
@@ -96,16 +225,46 @@ export default function Card({
     .filter(Boolean)
     .join(" ");
 
-  // The data attribute carries the item's own id, not the vault-qualified
-  // board key: the blocker resolver compares it against a page name, and the
-  // old page set the same plain value.
   const dataAttrs: Record<string, string> = {
-    [`data-${config.idDataset.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`]: (card as { id: string }).id,
+    [`data-${config.idDataset.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`]: id,
   };
   if (config.kindDataset !== null) dataAttrs["data-kind"] = config.kindDataset;
   if (config.vaultDataset) dataAttrs["data-vault"] = (card as { vault: string }).vault;
 
-  const activityAge = formatActivityAge(activityDate, now);
+  // Hidden-by-default metadata: low-value values render only when the operator
+  // opens "Show full metadata".
+  const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
+  // A quiet session is the one resumable state, whatever the page asks for; its
+  // Stop lives in the card menu.
+  const resumable = rawState === "quiet";
+  const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
+  const showAssignee = assignee !== "";
+  const showMode = mode !== "" && (mode !== "headless" || showMetadata);
+  // The flag button is a control (present on every card so the operator can
+  // flag); the *flag indicator* (`.flagged` + the flag badge) is what stays
+  // hidden on an unflagged card.
+  const showFlagButton = true;
+  const holdPr = safeHttpUrl(hold?.pr_url);
+  const exceptionText = op.exception ?? "";
+  const exceptionClass =
+    op.exceptionTone === "mismatch" ? "mismatch" : op.exceptionTone === "blocked" ? "blocked" : "";
+  // A finished card has no urgency left to report.
+  const urgent = !isTerminal(status) && exceptionText === "";
+  const urgencyLine =
+    urgent && tier === 0
+      ? `Overdue${dueDate ? ` · due ${dueDate}` : ""}`
+      : urgent && tier === 1
+        ? "Due today"
+        : "";
+  const urgencyClass = tier === 0 ? "overdue" : tier === 1 ? "due" : "";
+  const popoverRows: [string, string][] = [
+    ["Requested", wantedLabel],
+    ["Observed", rawState === "none" ? "none" : rawState],
+    ["Last activity", activityDate || "—"],
+    ["Mode", mode || "—"],
+    ["Wait reason", hold ? holdDetail(hold) : "—"],
+    ["Transcript", sessionID ? (rawState === "transcript_missing" ? "missing" : "present") : "none"],
+  ];
 
   return (
     <div
@@ -116,14 +275,10 @@ export default function Card({
         config.draggable
           ? (event) => {
               event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData("text/plain", (card as { id: string }).id);
-              // The vault rides along on a second entry because a topic's id is
-              // its filename and is not unique across vaults: the drop has to
-              // resolve the card the operator actually grabbed, not the first
-              // one carrying the same id.
+              event.dataTransfer.setData("text/plain", id);
               event.dataTransfer.setData("text/vault", (card as { vault?: string }).vault ?? "");
               event.currentTarget.classList.add("dragging");
-              onDragStart?.((card as { id: string }).id);
+              onDragStart?.(id);
             }
           : undefined
       }
@@ -136,30 +291,17 @@ export default function Card({
           : undefined
       }
     >
-      {config.menu && (
-        <button
-          type="button"
-          className="menu-btn"
-          aria-label="Card menu"
-          onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
-        >
-          ⋮
-        </button>
-      )}
-
-      <div className="card-content">
+      <div className="card-title-region">
         <h3 className="task-title">
           <a
             href={pageUrl || obsidianUrl}
             className={`task-title-link${config.titleLinkExtraClass ? ` ${config.titleLinkExtraClass}` : ""}`}
             title={pageUrl ? "Open page" : "Open in Obsidian"}
           >
-            {head}
-            <span className="title-tail">
-              {tail}
-              {!pageUrl && <span className="obsidian-icon">↗</span>}
-            </span>
+            {jira.title}
           </a>
+        </h3>
+        <div className="card-title-actions">
           {pageUrl && (
             <a
               href={obsidianUrl}
@@ -167,260 +309,327 @@ export default function Card({
               title="Open in Obsidian"
               aria-label="Open in Obsidian"
             >
-              ↗
+              <Icon name="arrow-up-right" />
             </a>
           )}
-        </h3>
+          {config.menu && (
+            <button
+              type="button"
+              className="menu-btn"
+              aria-label="Card menu"
+              onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
+            >
+              ⋯
+            </button>
+          )}
+        </div>
       </div>
 
-      {blockers.length > 0 && (
-        <div className="card-blocked">
-          <span
-            className="blocked-badge clickable"
-            title={`blocked by ${blockers.join(", ")}`}
-            onClick={() => actions.onBlocker(kind, blockers[0])}
-          >
-            {`blocked by ${blockers.join(", ")}`}
-          </span>
-        </div>
-      )}
-
-      {hold ? (
-        <HoldReasonRow hold={hold} marker={marker} />
-      ) : marker ? (
-        <div className="card-flagged-state">{marker}</div>
-      ) : null}
-
-      {/* The server owns the "future" flag: `upcoming` (a defer inside the
-          Upcoming window) and `deferred` (beyond it) both mean defer_date > now,
-          so the badge shows its date in either state; neither flag means the
-          defer is past or absent. */}
-      {(upcoming || deferred) && deferDate && (
-        <div className="card-deferred">
-          <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
-            ⏰ {formatDeferBadge(deferDate, now)}
-          </span>
-        </div>
-      )}
-
-      {jira.issueKey && jira.issueUrl && (
-        <div className="card-jira">
-          <a href={jira.issueUrl} className="jira-badge" target="_blank" rel="noreferrer" title="Open in Jira">
-            <span className="jira-icon">🔖</span>
-            <span>{jira.issueKey}</span>
-          </a>
-        </div>
-      )}
-
-      <div className="card-footer">
-        <div className="card-footer-left">
+      <div className="card-context">
+        {showFlagButton && (
           <button
             type="button"
             className={`flag-btn${flag ? " flagged" : ""}`}
             onClick={() => actions.onFlag(kind, card)}
             title={flag ? "Unflag — not picked for today" : "Flag — picked for today"}
           >
-            {flag ? "🚩" : "⚑"}
+            <Icon name="flag" />
           </button>
-          {onHold && (
-            <span className="hold-badge" title={config.holdTitle}>
-              ⏸ HOLD
+        )}
+        {onHold && (
+          <span className="hold-badge" title={config.holdTitle}>
+            <Icon name="pause" />
+            HOLD
+          </span>
+        )}
+        {showAssignee ? (
+          config.assigneeClickable ? (
+            <span
+              className={`assignee-badge clickable${activeAssignees.includes(assignee) ? " active" : ""}`}
+              onClick={() => actions.onAssigneeFilter(assignee)}
+              title={activeAssignees.includes(assignee) ? "Clear filter" : `Filter by ${assignee}`}
+            >
+              <span className="assignee-icon">
+                <Icon name="user" />
+              </span>
+              <span>{assignee}</span>
             </span>
-          )}
-          {assignee ? (
-            config.assigneeClickable ? (
-              <span
-                className={`assignee-badge clickable${activeAssignees.includes(assignee) ? " active" : ""}`}
-                onClick={() => actions.onAssigneeFilter(assignee)}
-                title={activeAssignees.includes(assignee) ? "Clear filter" : `Filter by ${assignee}`}
-              >
-                <span className="assignee-icon">👤</span>
-                <span>{assignee}</span>
-              </span>
-            ) : (
-              <span className="assignee-badge">
-                <span className="assignee-icon">👤</span>
-                <span>{assignee}</span>
-              </span>
-            )
           ) : (
-            <a
-              className="assign-to-me-link"
-              onClick={() => actions.onAssign(kind, card)}
-              title={`Assign this ${kind} to me`}
+            <span className="assignee-badge">
+              <span className="assignee-icon">
+                <Icon name="user" />
+              </span>
+              <span>{assignee}</span>
+            </span>
+          )
+        ) : assignee === "" ? (
+          <a
+            className="assign-to-me-link"
+            onClick={() => actions.onAssign(kind, card)}
+            title={`Assign this ${kind} to me`}
+          >
+            + Assign to me
+          </a>
+        ) : null}
+        {role && (
+          <span className={`role-badge role-${role}`} title={roleTitle(role)}>
+            {roleLabel(role)}
+          </span>
+        )}
+        {hasPriority(priority) && (
+          <span className={`priority-chip${String(priority) === "1" ? " priority-p1" : ""}`} title={`Priority ${String(priority)}`}>
+            P{String(priority)}
+          </span>
+        )}
+        {showMode && (
+          <span className="mode-badge" title={modeTitle(mode)}>
+            {modeLabel(mode)}
+          </span>
+        )}
+        {(upcoming || deferred) && deferDate && (
+          <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
+            <Icon name="clock" />
+            {formatDeferBadge(deferDate, now)}
+          </span>
+        )}
+        {jira.issueKey && jira.issueUrl && (
+          <a href={jira.issueUrl} className="jira-badge" target="_blank" rel="noreferrer" title="Open in Jira">
+            <span className="jira-icon">
+              <Icon name="tag" />
+            </span>
+            <span>{jira.issueKey}</span>
+          </a>
+        )}
+        {config.detail && (
+          <button
+            type="button"
+            className="topic-detail-btn"
+            title="Show tracked work"
+            aria-label="Show tracked work"
+            onClick={() => actions.onDetail(kind, card)}
+          >
+            <Icon name="clipboard" />
+          </button>
+        )}
+        {marker}
+        <button
+          type="button"
+          className="metadata-toggle"
+          aria-expanded={showMetadata}
+          title={showMetadata ? "Hide full metadata" : "Show full metadata"}
+          onClick={() => setShowMetadata((v) => !v)}
+        >
+          {showMetadata ? "Hide metadata" : "Show metadata"}
+        </button>
+        {showMetadata && (
+          <span className="metadata-extra">
+            <span className="metadata-item">flag: {flag ? "flagged" : "unflagged"}</span>
+            <span className="metadata-item">requested: {wantedLabel}</span>
+            <span className="metadata-item">session: {rawState}</span>
+            <span className="metadata-item">mode: {mode || "—"}</span>
+            <span className="metadata-item">assignee: {assignee || "unassigned"}</span>
+            {activityDate && <span className="metadata-item">last activity: {activityDate}</span>}
+          </span>
+        )}
+      </div>
+
+      {exceptionText !== "" && (
+        <div className={`card-exception card-exception-${exceptionClass}`}>
+          {op.exceptionTone === "blocked" && blockers.length > 0 ? (
+            <span
+              className="blocked-badge clickable"
+              title={`blocked by ${blockers.join(", ")}`}
+              onClick={() => actions.onBlocker(kind, blockers[0])}
             >
-              + Assign to me
-            </a>
-          )}
-          {role && (
-            <span className={`role-badge role-${role}`} title={roleTitle(role)}>
-              {roleLabel(role)}
+              {`Blocked by ${blockers.join(", ")}`} →
             </span>
-          )}
-          {hasPriority(priority) && (
-            <span className="priority-chip" title={`Priority ${String(priority)}`}>
-              P{String(priority)}
-            </span>
-          )}
-          {mode && (
-            <span className="mode-badge" title={modeTitle(mode)}>
-              {modeLabel(mode)}
-            </span>
-          )}
-          {config.detail && (
-            <button
-              type="button"
-              className="topic-detail-btn"
-              title="Show tracked work"
-              aria-label="Show tracked work"
-              onClick={() => actions.onDetail(kind, card)}
-            >
-              📋
-            </button>
+          ) : (
+            exceptionText
           )}
         </div>
-        <div className="card-actions">
-          {activityAge && (
-            <span className="activity-age" title={`Last activity: ${activityDate}`}>
-              {activityAge}
-            </span>
+      )}
+      {exceptionText === "" && urgencyLine !== "" && (
+        <div className={`card-exception card-exception-${urgencyClass}`}>{urgencyLine}</div>
+      )}
+      {hold && exceptionText === "" && urgencyLine === "" && (
+        <div className="card-exception card-exception-hold" title={holdDetail(hold)}>
+          {hold.summary || hold.label || hold.reason}
+          {holdPr && (
+            <>
+              {" "}
+              <a href={holdPr} target="_blank" rel="noreferrer">
+                PR
+              </a>
+            </>
           )}
-          <SessionControl kind={kind} card={card} now={now} starting={starting} actions={actions} />
+        </div>
+      )}
+
+      <div className="card-status-row">
+        <button
+          type="button"
+          className={`operational-status tone-${op.tone}`}
+          data-operational-status
+          data-status-key={op.key}
+          data-tone={op.tone}
+          aria-expanded={statusOpen}
+          aria-controls={statusOpen ? popoverId : undefined}
+          aria-describedby={statusOpen ? popoverId : undefined}
+          title="Session details"
+          ref={statusRef}
+          onClick={(event) => {
+            if (statusOpen) {
+              setStatusPos(null);
+              return;
+            }
+            setStatusPos(popoverPosition(event.currentTarget.getBoundingClientRect()));
+          }}
+        >
+          {op.label}
+        </button>
+        {statusPos &&
+          createPortal(
+            <div
+              ref={popoverRef}
+              id={popoverId}
+              className="operational-popover"
+              role="group"
+              aria-label="Session details"
+              style={statusPos}
+            >
+              {popoverRows.map(([label, value]) => (
+                <div className="operational-popover-row" key={label}>
+                  <span className="operational-popover-label">{label}</span>
+                  <span className="operational-popover-value">{value}</span>
+                </div>
+              ))}
+            </div>,
+            document.body,
+          )}
+        <div className="card-status-actions">
+          {op.action === "toggle" && (
+            <button
+              type="button"
+              className={`session-toggle${running && !resumable ? " on" : ""}`}
+              aria-pressed={resumable ? undefined : running}
+              data-running={wantedKey}
+              title={
+                running && !resumable
+                  ? "Write running: false on the page and ask the fleet to close the session"
+                  : "Write running: true on the page and ask the fleet to open a session"
+              }
+              onClick={() => (resumable ? actions.onStartSession(kind, card) : actions.onToggleSession(kind, card))}
+            >
+              <Icon name={running && !resumable ? "stop" : "play"} />
+              {resumable ? "Resume" : running ? "Stop" : "Start"}
+            </button>
+          )}
+          {op.action === "take-over" && (
+            <button type="button" className="take-over-btn" onClick={() => actions.onTakeOver(kind, card)}>
+              Take over
+            </button>
+          )}
+          {op.action === "manage" && (
+            <>
+              <button
+                type="button"
+                className="status-action-btn"
+                onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
+              >
+                Manage
+              </button>
+              <button
+                type="button"
+                className={`session-toggle${running ? " on" : ""}`}
+                aria-pressed={running}
+                data-running={wantedKey}
+                title="Write running: false on the page and ask the fleet to close the session"
+                onClick={() => actions.onStopSession(kind, card)}
+              >
+                <Icon name="stop" />
+                Stop
+              </button>
+            </>
+          )}
+          {(op.action === "review" || op.action === "inspect") && (
+            <button
+              type="button"
+              className={`status-action-btn${op.action === "review" ? " primary" : ""}`}
+              onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
+            >
+              {op.action === "review" ? "Review" : "Inspect"}
+            </button>
+          )}
+          {op.key !== "done" && rawState === "live" && jumpPane && (
+            <button
+              type="button"
+              className="jump-btn"
+              title="Jump to this session's terminal pane"
+              aria-label="Jump to this session's terminal pane"
+              onClick={() => actions.onJump(kind, card)}
+            >
+              <Icon name="arrow-up-right" />
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-// SessionControl is the one session control shared by all three card kinds: a
-// pure `running` toggle (always clickable), a separate liveness badge for the
-// actual session state, and the pending marker while wanted and actual disagree.
-// A terminal card renders no control at all.
-function SessionControl({
-  kind,
-  card,
-  now,
-  starting,
-  actions,
-}: {
-  kind: CardKind;
-  card: CardModel;
-  now: Date;
-  starting: Set<string>;
-  actions: CardActions;
-}) {
-  const status = (card as { status?: string }).status;
-  const id = (card as { id: string }).id;
-  const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
-  const rawSessionState = (card as { session_state?: string }).session_state;
-  const location = (card as { location?: string }).location;
-  const jumpPane = (card as { jump_pane?: string }).jump_pane;
+// PopoverPosition anchors the popover by its top or its bottom edge, so its
+// height never has to be guessed; maxHeight is the room on that side.
+interface PopoverPosition {
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+}
 
-  if (isTerminal(status)) {
-    return (
-      <span className="done-chip" title="Finished — no session control on a closed card">
-        ✓ Done
-      </span>
-    );
+const POPOVER_WIDTH = 320;
+const POPOVER_ROOM = 170;
+
+// popoverPosition places the diagnostic popover below the status button, or
+// above it when only that side has room for the six rows.
+function popoverPosition(rect: DOMRect): PopoverPosition {
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - POPOVER_WIDTH - 8));
+  const below = window.innerHeight - rect.bottom - 14;
+  const above = rect.top - 14;
+  return below >= POPOVER_ROOM || below >= above
+    ? { left, top: rect.bottom + 6, maxHeight: below }
+    : { left, bottom: window.innerHeight - rect.top + 6, maxHeight: above };
+}
+
+// holdDetail is everything the wrapper said about a wait, for the tooltip and
+// the popover's Wait reason row.
+function holdDetail(hold: HoldResponse): string {
+  return [
+    hold.label || hold.reason,
+    hold.summary,
+    hold.since && `since ${hold.since}`,
+    hold.until && `until ${hold.until}`,
+    hold.card_id && `card ${hold.card_id}`,
+    hold.blockers?.length ? `blocked by ${hold.blockers.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// safeHttpUrl returns value only when it parses as an http(s) URL.
+function safeHttpUrl(value?: string): string {
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "";
+  } catch {
+    return "";
   }
-
-  // The toggle is the page's wanted state (`running`); the session-state badge
-  // is the actual state. The pending marker shows while the two disagree.
-  const running = (card as { running?: boolean }).running === true;
-  const runningSet = (card as { running_set?: boolean }).running_set === true;
-  const wantedState = !runningSet
-    ? { key: "unset", label: "not set", title: "The page carries no running key" }
-    : running
-      ? { key: "running", label: "running", title: "The page says this row should run" }
-      : { key: "stopped", label: "stopped", title: "The page says this row should stop" };
-  const sessionStateKey =
-    rawSessionState === undefined || rawSessionState === null || rawSessionState === ""
-      ? "none"
-      : rawSessionState;
-  const sessionStateLabel =
-    sessionStateKey === "transcript_missing" ? "transcript missing" : sessionStateKey;
-  const pendingTitle =
-    runningSet && running && rawSessionState !== "live"
-      ? "The page says this row should run, but no session is live"
-      : runningSet && !running && rawSessionState === "live"
-        ? "The page says this row should stop, but a session is live"
-        : null;
-
-  // Marker means "launch turn in flight": Starting wins even once the id lands,
-  // so a reload mid-launch stays "Starting…" instead of offering a take-over on
-  // a booting session.
-  const launchInFlight = Boolean(startedMarker) || starting.has(id);
-  const elapsed = launchInFlight ? startingElapsed(startedMarker, now) : "";
-
-  return (
-    <>
-      <button
-        type="button"
-        className={`session-toggle${running ? " on" : ""}`}
-        aria-pressed={running}
-        data-running={wantedState.key}
-        title={
-          running
-            ? "Write running: false on the page and ask the fleet to close the session"
-            : "Write running: true on the page and ask the fleet to open a session"
-        }
-        onClick={() => actions.onToggleSession(kind, card)}
-      >
-        {running ? "⏹ Stop" : "▶ Start"}
-      </button>
-      <span className="wanted-state" data-wanted={wantedState.key} title={wantedState.title}>
-        {wantedState.label}
-      </span>
-      <span className="session-state" data-session-state={sessionStateKey}>
-        {sessionStateLabel}
-      </span>
-      {pendingTitle && (
-        <span className="pending-marker" title={pendingTitle}>
-          ⏳ pending
-        </span>
-      )}
-      {launchInFlight ? (
-        <span
-          className="starting-badge"
-          role="button"
-          tabIndex={0}
-          title={`Launch turn in flight${elapsed ? ` (${elapsed.trim()})` : ""} — click to take over and resume (ends the running launch turn; in-flight work is lost).`}
-          onClick={() => actions.onTakeOver(kind, card)}
-        >
-          ⏳ Starting...{elapsed}
-        </span>
-      ) : rawSessionState === "live" ? (
-        <>
-          <span
-            className="live-badge"
-            role="button"
-            tabIndex={0}
-            title="Session is live — click to take over and resume (ends the running turn; in-flight work is lost)"
-            onClick={() => actions.onTakeOver(kind, card)}
-          >
-            {location ? `● Live·${location}` : "● Live"}
-          </span>
-          {jumpPane && (
-            <span
-              className="jump-btn"
-              role="button"
-              tabIndex={0}
-              title="Jump to this session's terminal pane"
-              onClick={() => actions.onJump(kind, card)}
-            >
-              ↗
-            </span>
-          )}
-        </>
-      ) : null}
-    </>
-  );
 }
 
 // visibleHold resolves the wrapper hold reason that actually renders. The
 // suppression rules are unchanged: a non-flagged or terminal card has no hold,
 // a `not-absent` hold is redundant while the session is live, and a `blocked`
-// hold is suppressed when the card's own `.card-blocked` row already names the
+// hold is suppressed when the card's own exception row already names the
 // blockers.
 function visibleHold(card: CardModel, flag: boolean, status?: string): HoldResponse | null {
   const hold = (card as { hold_reason?: HoldResponse }).hold_reason;
@@ -428,21 +637,15 @@ function visibleHold(card: CardModel, flag: boolean, status?: string): HoldRespo
   if (hold.reason === "not-absent" && (card as { session_state?: string }).session_state === "live") {
     return null;
   }
-  // Suppression reads the card's own blockers, not the wrapper's: the card
-  // already renders a `.card-blocked` row naming them, so repeating them here
-  // would say it twice. The legacy page suppressed off `item.blockers` too.
   const cardBlockers = (card as { blockers?: string[] }).blockers ?? [];
   if (hold.reason === "blocked" && cardBlockers.length > 0) return null;
   return hold;
 }
 
-// FLAGGED_STATE_MARKERS maps the wrapper's verdict to the marker's glyph and
-// label. The key is the class suffix; "unknown" is both the `known:false`
-// fallback and the defensive bucket for a state the store never emits.
 const FLAGGED_STATE_MARKERS: Record<string, { glyph: string; label: string }> = {
   broken: { glyph: "✖", label: "broken" },
   waiting: { glyph: "◷", label: "waiting" },
-  "waiting-on-operator": { glyph: "✋", label: "waiting on you" },
+  "waiting-on-operator": { glyph: "◆", label: "waiting on you" },
   unknown: { glyph: "?", label: "state unknown" },
 };
 
@@ -452,10 +655,6 @@ interface FlaggedMarker {
   label: string;
 }
 
-// flaggedStateMarker picks the marker from the wrapper's payload alone. The
-// first matching no-marker case wins, then `known:false` reads as unknown, then
-// the classified states. No card field (status, session_state, defer_date,
-// blockers, hold reason) can change the answer.
 function flaggedStateMarker(
   flag: boolean,
   status: string | undefined,
@@ -492,50 +691,5 @@ function FlaggedStateMarker({ marker }: { marker: FlaggedMarker }) {
   );
 }
 
-// HoldReasonRow renders why claude-wrapper's flagged tick holds a card rather
-// than opening it. The marker, when present, sits inside the same chip so the
-// card keeps one row.
-function HoldReasonRow({ hold, marker }: { hold: HoldResponse; marker: ReactNode }) {
-  const blockers = hold.blockers ?? [];
-  const code = String(hold.reason || "").replace(/[^a-z0-9-]/g, "");
-  const lines: string[] = [];
-  if (hold.summary) lines.push(hold.summary);
-  if (hold.until) lines.push(`until ${hold.until}`);
-  if (hold.since) lines.push(`since ${hold.since}`);
-  if (hold.card_id) lines.push(`card ${hold.card_id}`);
-  if (hold.pr_url) lines.push(hold.pr_url);
-  if (blockers.length) lines.push(`blocked by ${blockers.join(", ")}`);
-  lines.push(`held by claude-wrapper: ${hold.reason || "unknown"}`);
-
-  return (
-    <div className="card-hold-reason">
-      <span className={`hold-reason hold-reason-${code}`} title={lines.join("\n")}>
-        <span className="hold-reason-label">{hold.label || "held"}</span>
-        {hold.summary && <span className="hold-reason-summary"> {hold.summary}</span>}
-        {safeHttpUrl(hold.pr_url) && (
-          <a
-            className="hold-reason-pr"
-            href={safeHttpUrl(hold.pr_url)}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {" "}PR
-          </a>
-        )}
-        {marker}
-      </span>
-    </div>
-  );
-}
-
-function safeHttpUrl(value?: string): string {
-  if (!value) return "";
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
-  } catch {
-    return "";
-  }
-  return "";
-}
+// Keep ReactNode import used for older callers that referenced it.
+export type CardNode = ReactNode;

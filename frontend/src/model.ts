@@ -267,9 +267,9 @@ export function matchesBoardFilters(card: Card, filters: BoardFilters): boolean 
 // free-form on disk, so the three known values get a friendly label and any
 // other value renders verbatim rather than being swallowed.
 export function roleLabel(role: string): string {
-  if (role === "human") return "👤 human";
-  if (role === "agent") return "🤖 agent";
-  if (role === "manager") return "🧭 manager";
+  if (role === "human") return "human";
+  if (role === "agent") return "agent";
+  if (role === "manager") return "manager";
   return role;
 }
 
@@ -507,8 +507,8 @@ export function startingElapsed(marker: string | null | undefined, now: Date): s
 // so the two known modes get a friendly label and any other value renders
 // verbatim.
 export function modeLabel(mode: string): string {
-  if (mode === "headless") return "⚙ headless";
-  if (mode === "interactive") return "🖥 interactive";
+  if (mode === "headless") return "headless";
+  if (mode === "interactive") return "interactive";
   return mode;
 }
 
@@ -592,3 +592,126 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
     holdTitle: "On hold — paused, not actively worked",
   },
 };
+
+// OperationalStatus is the ONE derived, human-readable status a card renders in
+// place of the raw session badge cluster (wanted state + session state +
+// pending marker + live/starting badge + activity age). Precedence: Starting
+// (launch in flight) › Broken › Needs input › Blocked › mismatch › Live ›
+// Waiting › Idle › Ready. `action` names the single primary control.
+export type OperationalTone = "live" | "wait" | "needs" | "bad" | "idle" | "done";
+export type OperationalAction = "toggle" | "take-over" | "manage" | "review" | "inspect" | "none";
+
+export interface OperationalStatus {
+  key: string;
+  label: string;
+  tone: OperationalTone;
+  action: OperationalAction;
+  /** Exception line rendered above the status row (mismatch or blocker). */
+  exception?: string;
+  exceptionTone?: "mismatch" | "blocked";
+  mismatch: boolean;
+}
+
+// operationalStatus derives the one status a card shows. `starting` is the
+// App's launch-in-flight set (a Start clicked this session before the page
+// carries claude_session_started).
+export function operationalStatus(card: Card, now: Date, starting = false): OperationalStatus {
+  const status = (card as { status?: string }).status;
+  if (isTerminal(status)) {
+    return { key: "done", label: "✓ Done", tone: "done", action: "none", mismatch: false };
+  }
+  const running = (card as { running?: boolean }).running === true;
+  const runningSet = (card as { running_set?: boolean }).running_set === true;
+  const raw = (card as { session_state?: string }).session_state || "none";
+  const sessionID = (card as { claude_session_id?: string }).claude_session_id;
+  const activityDate = (card as { activity_date?: string }).activity_date;
+  const age = formatActivityAge(activityDate, now);
+  const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
+  const flag = (card as { flag?: boolean }).flag === true;
+  // A hold reason only renders on a flagged card (the same gating the hold
+  // summary row applies), so an unflagged row's stale hold never turns the
+  // derived status into Waiting.
+  const hold = flag ? (card as { hold_reason?: { reason?: string } }).hold_reason : undefined;
+  const flagged = (card as { flagged_state?: { state?: string; known?: boolean } }).flagged_state;
+  const blockers = ((card as { blockers?: string[] }).blockers ?? []) as string[];
+
+  if (starting || startedMarker) {
+    const elapsed = startingElapsed(startedMarker, now);
+    return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", action: "none", mismatch: false };
+  }
+  if (flagged && flagged.known !== false && flagged.state === "broken") {
+    return { key: "broken", label: "Broken · session failed", tone: "bad", action: "inspect", mismatch: false };
+  }
+  if (flagged && flagged.known !== false && flagged.state === "waiting-on-operator") {
+    return { key: "needs-input", label: "◆ Needs your input", tone: "needs", action: "review", mismatch: false };
+  }
+  if (blockers.length > 0) {
+    return {
+      key: "blocked",
+      label: "Blocked",
+      tone: "idle",
+      action: "none",
+      exception: `Blocked by ${blockers.join(", ")}`,
+      exceptionTone: "blocked",
+      mismatch: false,
+    };
+  }
+
+  const live = raw === "live";
+  const quiet = raw === "quiet";
+  const transcriptMissing = raw === "transcript_missing";
+  const waiting = Boolean(hold) || (flagged && flagged.known !== false && flagged.state === "waiting");
+  const unknownState = raw !== "none" && !live && !quiet && !transcriptMissing;
+  const idleLabel = `◐ Inactive${age ? ` · last active ${age} ago` : ""}`;
+  const waitingLabel = `◷ Waiting for event${age ? ` · ${age}` : ""}`;
+  const liveLabel = `● Live${age ? ` · active ${age} ago` : ""}`;
+
+  // Mismatch: the page requests a run, but no session is live.
+  if (runningSet && running && !live) {
+    let base: OperationalStatus;
+    if (waiting) {
+      base = { key: "waiting", label: waitingLabel, tone: "wait", action: "toggle", mismatch: true };
+    } else if (transcriptMissing) {
+      base = { key: "transcript-missing", label: "Transcript missing", tone: "bad", action: "none", mismatch: true };
+    } else if (unknownState) {
+      base = { key: "unknown", label: "Session unknown", tone: "idle", action: "inspect", mismatch: true };
+    } else {
+      base = { key: "idle", label: idleLabel, tone: "idle", action: "toggle", mismatch: true };
+    }
+    return { ...base, exception: "Should be running · not live", exceptionTone: "mismatch" };
+  }
+  // Mismatch: the page requests a stop, but a session is live.
+  if (runningSet && !running && live) {
+    return {
+      key: "live",
+      label: liveLabel,
+      tone: "live",
+      action: "manage",
+      exception: "Stop requested · session still live",
+      exceptionTone: "mismatch",
+      mismatch: true,
+    };
+  }
+  if (live) {
+    return { key: "live", label: liveLabel, tone: "live", action: "take-over", mismatch: false };
+  }
+  if (waiting) {
+    return {
+      key: "waiting",
+      label: waitingLabel,
+      tone: "wait",
+      action: quiet ? "toggle" : "none",
+      mismatch: false,
+    };
+  }
+  if (transcriptMissing) {
+    return { key: "transcript-missing", label: "Transcript missing", tone: "bad", action: "none", mismatch: false };
+  }
+  if (quiet) {
+    return { key: "idle", label: idleLabel, tone: "idle", action: "toggle", mismatch: false };
+  }
+  if (unknownState || sessionID) {
+    return { key: "unknown", label: "Session unknown", tone: "idle", action: "inspect", mismatch: false };
+  }
+  return { key: "ready", label: "Ready", tone: "idle", action: "toggle", mismatch: false };
+}
