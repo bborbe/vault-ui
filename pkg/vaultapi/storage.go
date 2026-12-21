@@ -20,7 +20,7 @@ import (
 )
 
 // PageReader is the one vault-api read the daily-note storage needs. Client
-// satisfies it, and so does vaultapiread.PageReader structurally.
+// satisfies it.
 type PageReader interface {
 	Page(ctx context.Context, vaultName string, pagePath string) (*Page, error)
 }
