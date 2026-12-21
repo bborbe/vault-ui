@@ -80,6 +80,42 @@ func NewWrapperBatchProbe(client wrapperapi.Client) BatchGetter {
 	}
 }
 
+// EvidenceBatchGetter answers many sessions' resume evidence in one call.
+//
+// The map is keyed by session id and carries only the ids the wrapper answered
+// with a resume object; an absent id is "no evidence". The seam carries no
+// error because a wrapper outage must degrade to "no evidence" rather than
+// break the board.
+type EvidenceBatchGetter func(
+	ctx context.Context,
+	sessionIDs []string,
+) map[string]wrapperapi.ResumeEvidence
+
+// NewWrapperEvidenceProbe returns an EvidenceBatchGetter backed by the
+// wrapper's batched activity route with the resume-evidence opt-in. Any
+// wrapper failure yields no evidence for that batch: the classifier then keeps
+// its probe-only rules instead of reading an outage as a verdict.
+func NewWrapperEvidenceProbe(client wrapperapi.Client) EvidenceBatchGetter {
+	return func(
+		ctx context.Context,
+		sessionIDs []string,
+	) map[string]wrapperapi.ResumeEvidence {
+		if len(sessionIDs) == 0 {
+			return nil
+		}
+		answer, err := client.ActivityEvidence(ctx, sessionIDs)
+		if err != nil {
+			glog.Warningf(
+				"[Activity] Cannot read resume evidence for %d sessions: %v",
+				len(sessionIDs),
+				err,
+			)
+			return nil
+		}
+		return answer
+	}
+}
+
 // MapGetter serves a prefetched batch as a TranscriptMtimeGetter, so a caller
 // that fetched many sessions in one request answers each lookup from memory
 // instead of issuing one request per session.

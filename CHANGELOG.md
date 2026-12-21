@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **a card whose recorded session is proven local and stopped with no transcript renders `transcript missing` instead of a disabled Resume, and every non-live card names its specific `session_reason`.** `pkg/wrapperapi` `ActivityEvidence` posts `include_resume_evidence` to claude-wrapper's batched activity route; `pkg/activity` `NewWrapperEvidenceProbe` and `pkg/sessionsnapshot` carry the typed evidence (transcript found/missing/ambiguous/unknown, local_process, origin) into `pkg/session.ClassifySession`, which adds the `transcript_missing` state and a `Reason` (pod, location_unknown, process_unknown, transcript_ambiguous, transcript_search_failed, transcript_not_found, transcript_missing, store_unreachable, malformed_id, evidence_unrecognised). `pkg/board` and `pkg/api` carry `session_reason` on task, goal and topic responses; the card disables Resume with the reason as its title and fails closed on an unrecognised state.
+
 ## v0.160.5
 
 - fix: **the vault-ui launchd agent no longer publishes a quarantined `.signed` copy, so Gatekeeper's "Not Opened" dialog can no longer block the board after a cask install.** The cask-written agent script now removes `com.apple.quarantine` from its copy of the binary explicitly (macOS re-applies the attribute to any copy of a quarantined file, `cp -X` included), refuses to publish a copy that still carries it, verifies the signature with `codesign --verify --strict`, and uses a per-process temp name (`vault-ui.signed.tmp.$$`). Change set: `.goreleaser.yaml`, `docs/release-process.md`, `CHANGELOG.md`. Task: 2a64e7f4-bbc4-438f-bf2d-4c31f399593f

@@ -42,6 +42,7 @@ type taskSnapshotRow struct {
 	blocked       bool
 	started       *string
 	sessionState  *string
+	sessionReason *string
 	location      *string
 	jumpPane      *string
 	jira          *string
