@@ -11,33 +11,48 @@ import libtime "github.com/bborbe/time"
 // means "no evidence" (an older wrapper, or a failed read): the classifier then
 // keeps its probe-only rules.
 type Evidence struct {
-	// TranscriptStatus is the wrapper's complete transcript search result:
-	// found | missing | ambiguous | unknown.
-	TranscriptStatus string
+	// TranscriptStatus is the wrapper's complete transcript search result.
+	TranscriptStatus TranscriptStatus
 	// TranscriptMtime is the transcript's modification time when found.
 	TranscriptMtime *libtime.DateTime
 	// LocalProcess is whether a live process or an in-flight resume holds the
-	// session: live | starting | absent | unknown.
-	LocalProcess string
-	// Origin is where the session ran: local | pod | unknown.
-	Origin string
+	// session.
+	LocalProcess LocalProcessState
+	// Origin is where the session ran.
+	Origin Origin
 }
 
-// Evidence vocabulary values, matching claude-wrapper's activity route.
+// TranscriptStatus is the wrapper's complete transcript search verdict.
+type TranscriptStatus string
+
+// Transcript status values, matching claude-wrapper's activity route.
 const (
-	TranscriptStatusFound     = "found"
-	TranscriptStatusMissing   = "missing"
-	TranscriptStatusAmbiguous = "ambiguous"
-	TranscriptStatusUnknown   = "unknown"
+	TranscriptStatusFound     TranscriptStatus = "found"
+	TranscriptStatusMissing   TranscriptStatus = "missing"
+	TranscriptStatusAmbiguous TranscriptStatus = "ambiguous"
+	TranscriptStatusUnknown   TranscriptStatus = "unknown"
+)
 
-	LocalProcessLive     = "live"
-	LocalProcessStarting = "starting"
-	LocalProcessAbsent   = "absent"
-	LocalProcessUnknown  = "unknown"
+// LocalProcessState is whether a live process or an in-flight resume holds the
+// session on the wrapper's host.
+type LocalProcessState string
 
-	OriginLocal   = "local"
-	OriginPod     = "pod"
-	OriginUnknown = "unknown"
+// Local process values, matching claude-wrapper's activity route.
+const (
+	LocalProcessLive     LocalProcessState = "live"
+	LocalProcessStarting LocalProcessState = "starting"
+	LocalProcessAbsent   LocalProcessState = "absent"
+	LocalProcessUnknown  LocalProcessState = "unknown"
+)
+
+// Origin is where the session ran.
+type Origin string
+
+// Origin values, matching claude-wrapper's activity route.
+const (
+	OriginLocal   Origin = "local"
+	OriginPod     Origin = "pod"
+	OriginUnknown Origin = "unknown"
 )
 
 // Reason is the specific reason behind a non-live classification, carried to

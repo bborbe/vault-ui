@@ -84,9 +84,9 @@ var _ = Describe("SessionEvidence", func() {
 
 		evidence, ok := snapshot.SessionEvidence(ctx, "dead-local")
 		Expect(ok).To(BeTrue())
-		Expect(evidence.TranscriptStatus).To(Equal("found"))
-		Expect(evidence.LocalProcess).To(Equal("absent"))
-		Expect(evidence.Origin).To(Equal("local"))
+		Expect(evidence.TranscriptStatus).To(Equal(session.TranscriptStatusFound))
+		Expect(evidence.LocalProcess).To(Equal(session.LocalProcessAbsent))
+		Expect(evidence.Origin).To(Equal(session.OriginLocal))
 		Expect(batch.callCount()).To(Equal(1))
 
 		_, ok = snapshot.SessionEvidence(ctx, "unknown-id")
@@ -106,12 +106,12 @@ var _ = Describe("SessionEvidence", func() {
 
 		evidence, ok := snapshot.SessionEvidence(ctx, "lazy-id")
 		Expect(ok).To(BeTrue())
-		Expect(evidence.TranscriptStatus).To(Equal("missing"))
+		Expect(evidence.TranscriptStatus).To(Equal(session.TranscriptStatusMissing))
 		callsAfterFirst := batch.callCount()
 
 		evidence, ok = snapshot.SessionEvidence(ctx, "lazy-id")
 		Expect(ok).To(BeTrue())
-		Expect(evidence.TranscriptStatus).To(Equal("missing"))
+		Expect(evidence.TranscriptStatus).To(Equal(session.TranscriptStatusMissing))
 		Expect(batch.callCount()).To(Equal(callsAfterFirst))
 
 		_, ok = snapshot.SessionEvidence(ctx, "no-evidence-id")

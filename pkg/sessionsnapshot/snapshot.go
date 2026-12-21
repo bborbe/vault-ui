@@ -410,9 +410,9 @@ func (s *snapshot) SessionEvidence(
 // classifier's form, parsing the transcript mtime when present.
 func evidenceFromWrapper(raw wrapperapi.ResumeEvidence) session.Evidence {
 	evidence := session.Evidence{
-		TranscriptStatus: raw.Transcript.Status,
-		LocalProcess:     raw.LocalProcess,
-		Origin:           raw.Origin,
+		TranscriptStatus: session.TranscriptStatus(raw.Transcript.Status),
+		LocalProcess:     session.LocalProcessState(raw.LocalProcess),
+		Origin:           session.Origin(raw.Origin),
 	}
 	if raw.Transcript.Mtime != nil {
 		if parsed, err := time.Parse(time.RFC3339, *raw.Transcript.Mtime); err == nil {

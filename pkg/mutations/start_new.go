@@ -120,6 +120,11 @@ func (s *service) restoreGoalBinding(
 ) {
 	current, found, err := s.findGoal(ctx, resolved, goalID)
 	if err == nil && found && current.ClaudeSessionID != "" {
+		// A fresh session was persisted before the failure: keep it, and point
+		// the pending overlay at it instead of the cleared empty id.
+		s.recordPending(resolved, vaultapi.KindGoal, goalID, vaultapi.PendingFields{
+			ClaudeSessionID: strPtr(current.ClaudeSessionID),
+		})
 		return
 	}
 	if setErr := set.GoalSet.Execute(
@@ -193,6 +198,11 @@ func (s *service) restoreTaskBinding(
 ) {
 	current, showErr := set.Show.Execute(ctx, resolved.Path, resolved.Name, taskID)
 	if showErr == nil && current.ClaudeSessionID != "" {
+		// A fresh session was persisted before the failure: keep it, and point
+		// the pending overlay at it instead of the cleared empty id.
+		s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
+			ClaudeSessionID: strPtr(current.ClaudeSessionID),
+		})
 		return
 	}
 	if setErr := set.SetField.Execute(
@@ -269,6 +279,11 @@ func (s *service) restoreTopicBinding(
 ) {
 	current, found, err := s.findTopic(ctx, resolved, topicID)
 	if err == nil && found && current.ClaudeSessionID != "" {
+		// A fresh session was persisted before the failure: keep it, and point
+		// the pending overlay at it instead of the cleared empty id.
+		s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
+			ClaudeSessionID: strPtr(current.ClaudeSessionID),
+		})
 		return
 	}
 	if setErr := set.TopicSet.Execute(

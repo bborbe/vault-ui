@@ -150,7 +150,7 @@ func ClassifySession(ctx context.Context, params ClassifyParams) (SessionState, 
 		// Refused before the probe on purpose: the recency branch is already
 		// disabled for a store-seen row, so without this guard a pod row carrying
 		// any mtime fell through to quiet.
-		if params.SeenLocations[params.SessionID] == OriginPod {
+		if params.SeenLocations[params.SessionID] == string(OriginPod) {
 			return SessionStateIndeterminate, ReasonPod
 		}
 		return SessionStateIndeterminate, ReasonLocationUnknown
