@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.162.0
 
 - refactor: **the board reads task, goal and topic frontmatter from vault-api's typed content endpoints instead of parsing it locally, so vault-api is the only frontmatter parser.** `pkg/vaultapi/document.go` adds `DocumentReader.Document`, reading `GET /api/v1/tasks/{id}`, `/api/v1/goals/{id}/content` and `/api/v1/topics/{id}/content`; `pkg/vaultapi/storage.go`, `pkg/vaultapiread/{read,entity,task}.go`, `pkg/vaultuiops/closure_gate.go` and `pkg/entitywrite/entitywrite.go` consume the returned frontmatter map and markdown body — `storage.ParseFrontmatterMap`, `parseFrontmatter`, `frontmatterBody` and the direct `domain.FrontmatterMap` access are gone, and the `e2e/harness.go` stub serves the three content routes. Change set: `pkg/vaultapi/document.go`, `pkg/vaultapi/client.go`, `pkg/vaultapi/storage.go`, `pkg/vaultapiread/read.go`, `pkg/vaultapiread/entity.go`, `pkg/vaultapiread/task.go`, `pkg/vaultuiops/closure_gate.go`, `pkg/vaultuiops/goal_complete.go`, `pkg/vaultuiops/topic_complete.go`, `pkg/entitywrite/entitywrite.go`, `pkg/factory/factory.go`, `pkg/factory/mutations.go`, `pkg/factory/cleanup.go`, `e2e/harness.go`, `CHANGELOG.md`. Task: 4039ec06-a9ed-41c1-af04-eaaf4a2b309b
 
