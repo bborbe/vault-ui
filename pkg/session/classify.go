@@ -206,13 +206,6 @@ func classifyFromEvidence(
 		return SessionStateIndeterminate, ReasonEvidenceUnrecognised
 	}
 
-	if params.LiveIDsUnknown {
-		// The attention store could not be read: "not live" cannot be concluded
-		// from a partial view, so evidence must not turn the card into quiet or
-		// transcript_missing while the store is unreachable.
-		return SessionStateIndeterminate, ReasonStoreUnreachable
-	}
-
 	switch evidence.Origin {
 	case OriginLocal:
 	case OriginPod:
@@ -229,6 +222,11 @@ func classifyFromEvidence(
 	case TranscriptStatusUnknown:
 		return SessionStateIndeterminate, ReasonTranscriptSearchFailed
 	case TranscriptStatusMissing:
+		if params.LiveIDsUnknown {
+			// The store could not be read: "not live" cannot be concluded from a
+			// partial view, so missing evidence must not read transcript_missing.
+			return SessionStateIndeterminate, ReasonStoreUnreachable
+		}
 		return SessionStateTranscriptMissing, ReasonTranscriptMissing
 	case TranscriptStatusFound:
 		mtime := evidence.TranscriptMtime
@@ -240,7 +238,11 @@ func classifyFromEvidence(
 		}
 		now := params.Now.UTC()
 		if now.Sub(*mtime).Duration() <= params.LiveWindow {
+			// A fresh transcript is proof of life whatever the store said.
 			return SessionStateLive, ReasonNone
+		}
+		if params.LiveIDsUnknown {
+			return SessionStateIndeterminate, ReasonStoreUnreachable
 		}
 		return SessionStateQuiet, ReasonNone
 	default:

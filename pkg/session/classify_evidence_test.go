@@ -105,6 +105,43 @@ var _ = Describe("ClassifySession with wrapper evidence and reasons", func() {
 		Expect(reason).To(Equal(session.ReasonLocationUnknown))
 	})
 
+	It("keeps a fresh found transcript live when the live-id source is unknown", func() {
+		fresh := libtime.DateTime(baseTime.Add(-30 * time.Second)).UTC()
+		state, reason := classify(session.ClassifyParams{
+			LiveIDsUnknown: true,
+			Evidence: &session.Evidence{
+				LocalProcess: "absent", Origin: "local",
+				TranscriptStatus: "found", TranscriptMtime: &fresh,
+			},
+		})
+		Expect(state).To(Equal(session.SessionStateLive))
+		Expect(reason).To(Equal(session.ReasonNone))
+	})
+
+	It("reads a stale found transcript indeterminate with store_unreachable when the live-id source is unknown", func() {
+		stale := libtime.DateTime(baseTime.Add(-3 * time.Hour)).UTC()
+		state, reason := classify(session.ClassifyParams{
+			LiveIDsUnknown: true,
+			Evidence: &session.Evidence{
+				LocalProcess: "absent", Origin: "local",
+				TranscriptStatus: "found", TranscriptMtime: &stale,
+			},
+		})
+		Expect(state).To(Equal(session.SessionStateIndeterminate))
+		Expect(reason).To(Equal(session.ReasonStoreUnreachable))
+	})
+
+	It("does not read transcript_missing while the live-id source is unknown", func() {
+		state, reason := classify(session.ClassifyParams{
+			LiveIDsUnknown: true,
+			Evidence: &session.Evidence{
+				LocalProcess: "absent", Origin: "local", TranscriptStatus: "missing",
+			},
+		})
+		Expect(state).To(Equal(session.SessionStateIndeterminate))
+		Expect(reason).To(Equal(session.ReasonStoreUnreachable))
+	})
+
 	It("names transcript_not_found when no evidence and no probe answer", func() {
 		state, reason := classify(session.ClassifyParams{})
 		Expect(state).To(Equal(session.SessionStateIndeterminate))
