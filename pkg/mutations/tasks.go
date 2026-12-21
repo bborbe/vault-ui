@@ -69,7 +69,15 @@ func (s *service) taskLauncherScript(
 }
 
 // RunTask starts a Claude session for a task, mirroring run_task.
+// RunTask launches or resumes the task's Claude session, serialized with every
+// other session-binding mutation on the task's per-card lock.
 func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.SessionResponse, error) {
+	release := s.startNew.lock("task|" + vault + "|" + taskID)
+	defer release()
+	return s.runTask(ctx, vault, taskID)
+}
+
+func (s *service) runTask(ctx context.Context, vault, taskID string) (api.SessionResponse, error) {
 	cfg, err := s.deps.Config.Load(ctx)
 	if err != nil {
 		return api.SessionResponse{}, err
@@ -851,7 +859,17 @@ func (s *service) UpdateTaskStatus(
 
 // ClearTaskSession queues a clear of a task's claude_session_id and started
 // marker. The route answers 202 before the vault is written.
+// ClearTaskSession queues a clear of the task's session binding, serialized on
+// the same per-card lock as Start new.
 func (s *service) ClearTaskSession(
+	ctx context.Context, vault, taskID string,
+) (api.SessionClearResponse, error) {
+	release := s.startNew.lock("task|" + vault + "|" + taskID)
+	defer release()
+	return s.clearTaskSession(ctx, vault, taskID)
+}
+
+func (s *service) clearTaskSession(
 	ctx context.Context, vault, taskID string,
 ) (api.SessionClearResponse, error) {
 	resolved, ok, err := s.vaultByName(ctx, vault)
@@ -893,7 +911,17 @@ func (s *service) ClearTaskSession(
 // SetTaskSession queues a write of a task's claude_session_id, resolving
 // display names to UUIDs eagerly and refusing to overwrite a different valid
 // UUID. The route answers 202 before the vault is written.
+// SetTaskSession queues a write of the task's session binding, serialized on
+// the same per-card lock as Start new.
 func (s *service) SetTaskSession(
+	ctx context.Context, vault, taskID string, req api.UpdateSessionRequest,
+) (api.SessionSetResponse, error) {
+	release := s.startNew.lock("task|" + vault + "|" + taskID)
+	defer release()
+	return s.setTaskSession(ctx, vault, taskID, req)
+}
+
+func (s *service) setTaskSession(
 	ctx context.Context, vault, taskID string, req api.UpdateSessionRequest,
 ) (api.SessionSetResponse, error) {
 	resolved, ok, err := s.vaultByName(ctx, vault)

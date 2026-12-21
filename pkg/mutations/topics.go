@@ -20,7 +20,15 @@ import (
 func topicNotFound(topicID string) string { return "Topic not found: " + topicID }
 
 // RunTopic starts a Claude session for a topic, mirroring RunGoal.
+// RunTopic launches or resumes the topic's Claude session, serialized with
+// every other session-binding mutation on the topic's per-card lock.
 func (s *service) RunTopic(ctx context.Context, vault, topicID string) (api.SessionResponse, error) {
+	release := s.startNew.lock("topic|" + vault + "|" + topicID)
+	defer release()
+	return s.runTopic(ctx, vault, topicID)
+}
+
+func (s *service) runTopic(ctx context.Context, vault, topicID string) (api.SessionResponse, error) {
 	if guard := requireSafeID(topicID, "topic_id"); guard != nil {
 		return api.SessionResponse{}, guard
 	}
@@ -324,7 +332,17 @@ func (s *service) AssignTopicToMe(
 // ClearTopicSession queues a clear of a topic's claude_session_id (Reset
 // Session), mirroring ClearGoalSession. The route answers 202 before the vault
 // is written.
+// ClearTopicSession queues a clear of the topic's session binding, serialized
+// on the same per-card lock as Start new.
 func (s *service) ClearTopicSession(
+	ctx context.Context, vault, topicID string,
+) (api.SessionClearResponse, error) {
+	release := s.startNew.lock("topic|" + vault + "|" + topicID)
+	defer release()
+	return s.clearTopicSession(ctx, vault, topicID)
+}
+
+func (s *service) clearTopicSession(
 	ctx context.Context, vault, topicID string,
 ) (api.SessionClearResponse, error) {
 	if guard := requireSafeID(topicID, "topic_id"); guard != nil {

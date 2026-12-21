@@ -146,7 +146,7 @@ func (s *service) StartNewGoal(
 	s.recordPending(resolved, vaultapi.KindGoal, goalID, vaultapi.PendingFields{
 		ClaudeSessionID: strPtr(""),
 	})
-	response, runErr := s.RunGoal(ctx, vault, goalID)
+	response, runErr := s.runGoal(ctx, vault, goalID)
 	if runErr != nil {
 		s.restoreGoalBinding(context.WithoutCancel(ctx), resolved, goalID, old, set)
 		return api.SessionResponse{}, runErr
@@ -227,7 +227,7 @@ func (s *service) StartNewTask(
 	s.recordPending(resolved, vaultapi.KindTask, taskID, vaultapi.PendingFields{
 		ClaudeSessionID: strPtr(""),
 	})
-	response, runErr := s.RunTask(ctx, vault, taskID)
+	response, runErr := s.runTask(ctx, vault, taskID)
 	if runErr != nil {
 		s.restoreTaskBinding(context.WithoutCancel(ctx), resolved, taskID, old, set)
 		return api.SessionResponse{}, runErr
@@ -289,6 +289,11 @@ func (s *service) StartNewTopic(
 	if !ok {
 		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
 	}
+	if resolved.TopicsFolder == "" {
+		// A vault with no topics folder has no topics: resolving against an
+		// empty directory name would read a vault-root page that shares the name.
+		return api.SessionResponse{}, newHTTPError(404, topicNotFound(topicID))
+	}
 	set := s.opsForVault(resolved)
 	old, found, readErr := s.currentBinding(ctx, "topic", resolved, set, topicID)
 	if readErr != nil || !found {
@@ -308,7 +313,7 @@ func (s *service) StartNewTopic(
 	s.recordPending(resolved, vaultapi.KindTopic, topicID, vaultapi.PendingFields{
 		ClaudeSessionID: strPtr(""),
 	})
-	response, runErr := s.RunTopic(ctx, vault, topicID)
+	response, runErr := s.runTopic(ctx, vault, topicID)
 	if runErr != nil {
 		s.restoreTopicBinding(context.WithoutCancel(ctx), resolved, topicID, old, set)
 		return api.SessionResponse{}, runErr
