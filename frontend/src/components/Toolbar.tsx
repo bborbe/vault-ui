@@ -4,6 +4,7 @@ import type { VaultResponse } from "../types";
 import { ALL_STATUSES, type SortKey, type View } from "../model";
 import type { BoardState } from "../state";
 import { clampUpcoming } from "../state";
+import Icon from "./Icon";
 
 const VIEWS: { view: View; label: string }[] = [
   { view: "tasks", label: "Tasks" },
@@ -78,7 +79,9 @@ function Dropdown({
     <div className={containerClass} id={containerID} ref={ref}>
       <button type="button" className={toggleClass} id={toggleID} onClick={() => setOpen((value) => !value)}>
         <span id={labelID}>{label}</span>
-        <span className={arrowClass}>▾</span>
+        <span className={arrowClass}>
+          <Icon name="chevron-down" />
+        </span>
       </button>
       <div className={`${containerClass}-dropdown${open ? "" : " hidden"}`} id={dropdownID}>
         {children}
@@ -373,7 +376,9 @@ export default function Toolbar({
             }
             onClick={toggleHuman}
           >
-            👤 Human{humanCount > 0 && <span className="quick-chip-count">{humanCount}</span>}
+            <Icon name="user" />
+            Human
+            {humanCount > 0 && <span className="quick-chip-count">{humanCount}</span>}
           </button>
         )}
 
@@ -434,7 +439,8 @@ export default function Toolbar({
         </span>
 
         <button type="button" id="refresh-btn" onClick={onRefresh}>
-          ↻ Refresh
+          <Icon name="refresh" />
+          Refresh
         </button>
       </div>
     </header>

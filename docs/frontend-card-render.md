@@ -148,7 +148,7 @@ Tokens live in `frontend/src/styles.css` (`--ui-*`). Surfaces are neutral; red i
 overdue, broken or the Stop button, orange is due today, amber is the flag, a mismatch or attention, green is live or
 completed, violet is waiting or on hold, blue is selection and controls. A yellow border around the
 whole card is the flag. A deadline is a left accent; a completed, on-hold or deferred card keeps its own.
-Control glyphs are inline SVG from one set (`Icon` in `Card.tsx`). No card kind
+Control glyphs are inline SVG from one set (`Icon.tsx`), shared by the cards and the header, whose filters and buttons use the same tokens and shape. No card kind
 renders a `.status-badge`: the column is the phase.
 
 ## Escaping
