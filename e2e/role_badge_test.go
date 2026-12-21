@@ -7,6 +7,9 @@
 package e2e
 
 import (
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -118,5 +121,24 @@ var _ = Describe("Scenario: the role badge and the Human quick filter", func() {
 			Should(BeNumerically(">", 0), "a stale role=human must not blank the Topics view")
 		Expect(countOf(topics, "#human-filter")).To(Equal(0),
 			"the role filter is a Tasks-view filter and must not be offered on Topics")
+	})
+
+	It("applies a live goal row_changed while role=human is active", func(ctx SpecContext) {
+		// The SSE row_changed handler gates rows through matchesBoardFilters
+		// too. With role=human in the URL a goal created mid-run must still
+		// reach the open Goals board.
+		page := newPage("/?view=goals&role=human")
+		defer func() { _ = page.Close() }()
+
+		Eventually(func() int { return countOf(page, ".goal-card") }, "15s", "500ms").
+			Should(BeNumerically(">", 0))
+
+		body := pageBody("goal", "Arrived Goal Fixture", "")
+		Expect(os.WriteFile(filepath.Join(vaultPath, "24 Goals", "Arrived Goal Fixture.md"),
+			[]byte(body), 0o600)).To(Succeed())
+
+		Eventually(func() int { return countOf(page, ".goal-card:has-text('Arrived Goal Fixture')") },
+			"30s", "1s").Should(Equal(1),
+			"the live row_changed for a goal must not be dropped by an active role=human filter")
 	})
 })
