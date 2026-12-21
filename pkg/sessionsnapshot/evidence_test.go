@@ -36,12 +36,17 @@ type evidenceBatch struct {
 	mu    sync.Mutex
 	calls [][]string
 	rows  map[string]wrapperapi.ResumeEvidence
+	// failFirst answers nil on the first call, modelling a wrapper timeout.
+	failFirst bool
 }
 
 func (b *evidenceBatch) Get(_ context.Context, ids []string) map[string]wrapperapi.ResumeEvidence {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, append([]string{}, ids...))
+	if b.failFirst && len(b.calls) == 1 {
+		return nil
+	}
 	out := map[string]wrapperapi.ResumeEvidence{}
 	for _, id := range ids {
 		if row, ok := b.rows[id]; ok {
@@ -49,6 +54,15 @@ func (b *evidenceBatch) Get(_ context.Context, ids []string) map[string]wrappera
 		}
 	}
 	return out
+}
+
+func (b *evidenceBatch) lastCall() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.calls) == 0 {
+		return nil
+	}
+	return b.calls[len(b.calls)-1]
 }
 
 func (b *evidenceBatch) callCount() int {
@@ -78,7 +92,8 @@ var _ = Describe("SessionEvidence", func() {
 				Origin:       "local",
 			},
 		}}
-		snapshot := newEvidenceSnapshot(batch, []string{"dead-local"})
+		snapshot := newEvidenceSnapshot(batch, []string{"seen-only-id"})
+		snapshot.SetRowSessionIDs(ctx, "goals:v", []string{"dead-local"})
 		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 		Expect(batch.callCount()).To(Equal(1))
 
@@ -89,8 +104,34 @@ var _ = Describe("SessionEvidence", func() {
 		Expect(evidence.Origin).To(Equal(session.OriginLocal))
 		Expect(batch.callCount()).To(Equal(1))
 
+		// The store-seen id is not part of the evidence prefetch: the batch
+		// would carry every seen id and time out on the wrapper.
+		Expect(batch.lastCall()).NotTo(ContainElement("seen-only-id"))
+
 		_, ok = snapshot.SessionEvidence(ctx, "unknown-id")
 		Expect(ok).To(BeFalse())
+	})
+
+	It("does not cache a failed prefetch batch as negative evidence", func() {
+		batch := &evidenceBatch{
+			rows: map[string]wrapperapi.ResumeEvidence{
+				"dead-local": {
+					Transcript:   wrapperapi.TranscriptEvidence{Status: "missing"},
+					LocalProcess: "absent",
+					Origin:       "local",
+				},
+			},
+			failFirst: true,
+		}
+		snapshot := newEvidenceSnapshot(batch, nil)
+		snapshot.SetRowSessionIDs(ctx, "goals:v", []string{"dead-local"})
+		Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
+		Expect(batch.callCount()).To(Equal(1))
+
+		evidence, ok := snapshot.SessionEvidence(ctx, "dead-local")
+		Expect(ok).To(BeTrue())
+		Expect(evidence.TranscriptStatus).To(Equal(session.TranscriptStatusMissing))
+		Expect(batch.callCount()).To(Equal(2))
 	})
 
 	It("probes lazily for an id the prefetch did not cover and caches the negative verdict", func() {

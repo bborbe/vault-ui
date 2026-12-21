@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the board now receives claude-wrapper's resume evidence, so a dead local session with no transcript reads `transcript_missing` and one with a transcript reads `quiet`.** `pkg/sessionsnapshot` prefetches evidence only for the registry, resume and board row ids instead of every store-seen id — the 853-id batch took ~9 s and exceeded the wrapper client's 5 s timeout — and a failed evidence batch (nil answer) no longer caches a negative verdict for every id in the window, leaving the per-id lazy lookup to recover.
+
 ## v0.161.0
 
 - feat: **a card whose recorded session is proven local and stopped with no transcript renders `transcript missing` instead of a disabled Resume, and every non-live card names its specific `session_reason`.** `pkg/wrapperapi` `ActivityEvidence` posts `include_resume_evidence` to claude-wrapper's batched activity route; `pkg/activity` `NewWrapperEvidenceProbe` and `pkg/sessionsnapshot` carry the typed evidence (transcript found/missing/ambiguous/unknown, local_process, origin) into `pkg/session.ClassifySession`, which adds the `transcript_missing` state and a `Reason` (pod, location_unknown, process_unknown, transcript_ambiguous, transcript_search_failed, transcript_not_found, transcript_missing, store_unreachable, malformed_id, evidence_unrecognised). `pkg/board` and `pkg/api` carry `session_reason` on task, goal and topic responses; the card disables Resume with the reason as its title and fails closed on an unrecognised state.
