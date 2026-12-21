@@ -13,6 +13,7 @@ import {
   itemKey,
   matchesAssignee,
   matchesBoardFilters,
+  operationalStatus,
   pageUrlFromObsidianUrl,
   priorityValue,
   sortCards,
@@ -463,5 +464,95 @@ describe("isInboxPhase", () => {
   it("excludes a card past the inbox", () => {
     expect(isInboxPhase("planning", "next")).toBe(false);
     expect(isInboxPhase("execution", "in_progress")).toBe(false);
+  });
+});
+
+describe("operationalStatus", () => {
+  const now = new Date("2026-12-21T12:00:00Z");
+  const card = (overrides: Record<string, unknown>) => ({ id: "t", title: "t", ...overrides }) as never;
+
+  it("derives Ready for a card with no session", () => {
+    expect(operationalStatus(card({}), now)).toMatchObject({ key: "ready", label: "Ready", action: "toggle" });
+  });
+
+  it("derives Inactive with Resume for an explicit quiet session", () => {
+    const s = operationalStatus(
+      card({ claude_session_id: "s", session_state: "quiet", activity_date: "2026-12-21T11:51:00Z" }),
+      now,
+    );
+    expect(s.key).toBe("idle");
+    expect(s.label).toContain("Inactive");
+    expect(s.action).toBe("toggle");
+  });
+
+  it("derives Live with take-over and the age", () => {
+    const s = operationalStatus(
+      card({ claude_session_id: "s", session_state: "live", activity_date: "2026-12-21T11:59:00Z" }),
+      now,
+    );
+    expect(s.key).toBe("live");
+    expect(s.tone).toBe("live");
+    expect(s.action).toBe("take-over");
+    expect(s.label).toContain("Live");
+  });
+
+  it("derives Waiting for event from a hold reason", () => {
+    const s = operationalStatus(
+      card({ claude_session_id: "s", session_state: "quiet", hold_reason: { reason: "parked", summary: "x" } }),
+      now,
+    );
+    expect(s.key).toBe("waiting");
+    expect(s.label).toContain("Waiting for event");
+    expect(s.action).toBe("toggle");
+  });
+
+  it("derives Needs your input for waiting-on-operator", () => {
+    const s = operationalStatus(card({ flagged_state: { state: "waiting-on-operator", known: true } }), now);
+    expect(s.key).toBe("needs-input");
+    expect(s.action).toBe("review");
+  });
+
+  it("derives Broken for a broken verdict", () => {
+    const s = operationalStatus(card({ flagged_state: { state: "broken", known: true } }), now);
+    expect(s.key).toBe("broken");
+    expect(s.action).toBe("inspect");
+  });
+
+  it("derives Blocked for open blockers", () => {
+    const s = operationalStatus(card({ blockers: ["API migration"] }), now);
+    expect(s.key).toBe("blocked");
+    expect(s.exception).toContain("Blocked by API migration");
+    expect(s.action).toBe("none");
+  });
+
+  it("derives Transcript missing with no action", () => {
+    const s = operationalStatus(card({ claude_session_id: "s", session_state: "transcript_missing" }), now);
+    expect(s.key).toBe("transcript-missing");
+    expect(s.action).toBe("none");
+  });
+
+  it("derives Session unknown for an unrecognised non-quiet state", () => {
+    const s = operationalStatus(card({ claude_session_id: "s", session_state: "indeterminate" }), now);
+    expect(s.key).toBe("unknown");
+    expect(s.action).toBe("inspect");
+  });
+
+  it("marks the requested-run mismatch in words", () => {
+    const s = operationalStatus(card({ running: true, running_set: true, session_state: "none" }), now);
+    expect(s.mismatch).toBe(true);
+    expect(s.exception).toBe("Should be running · not live");
+    expect(s.key).toBe("idle");
+  });
+
+  it("marks the stop-requested mismatch with Manage", () => {
+    const s = operationalStatus(card({ running: false, running_set: true, session_state: "live" }), now);
+    expect(s.mismatch).toBe(true);
+    expect(s.exception).toBe("Stop requested · session still live");
+    expect(s.action).toBe("manage");
+  });
+
+  it("derives Starting while a launch is in flight and Done on terminal cards", () => {
+    expect(operationalStatus(card({ claude_session_started: "2026-12-21T11:59:00Z" }), now).key).toBe("starting");
+    expect(operationalStatus(card({ status: "completed", session_state: "live" }), now).key).toBe("done");
   });
 });

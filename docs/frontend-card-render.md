@@ -189,3 +189,14 @@ stopped, so a page that predates the cutover renders unchanged.
    rendered part.
 5. Load the board and confirm every card kind that carries the affordance
    renders it.
+
+## Card redesign (P0, 2026-12-21)
+
+The card renders four regions in a fixed order — **title → context → exception → status** — so the operator's eyes find the same information in the same place on every card.
+
+- **Title region**: title link (2-line clamp) plus the `⋯` menu and the Obsidian `↗` handoff beside it (no standalone arrow line).
+- **Context row**: flag control, hold badge, assignee, role, priority (P1 emphasised, P2–P4 neutral), mode, deferred/Jira badges, flagged-state marker, and a **Show metadata** toggle. Low-value metadata — `not set`, `none`, default `headless`, inactive `stopped`, the current operator as assignee, an unflagged indicator — is hidden by default and revealed by the toggle.
+- **Exception row**: the mismatch text (`Should be running · not live`, `Stop requested · session still live`), the blocker link (`Blocked by X →`), the urgency line (`Overdue · due …`, `Due today`), or the hold summary.
+- **Status row**: ONE derived operational status from `operationalStatus()` in `frontend/src/model.ts` (element `[data-operational-status]`, `data-status-key`, `data-tone`) and ONE primary action (Start / Resume / Take over / Manage / Review / Inspect). Precedence: Broken › Needs input › Blocked › mismatch › Live › Waiting › Idle › Ready. Clicking the status opens the six-row diagnostic popover (Requested / Observed / Last activity / Mode / Wait reason / Transcript).
+
+The raw `wanted-state` / `session-state` / `pending-marker` / `live-badge` / `starting-badge` / `activity-age` spans are gone; the wanted/observed values live in the popover. Resume is still offered only on an explicit `quiet` classification, and the session toggle keeps writing `running` + reconcile. Colour tokens live in `frontend/src/styles.css` (`--ui-*`): neutral surfaces, red overdue/broken, amber due-today/mismatch/attention, green live/completed, violet waiting/hold, blue selection/controls.

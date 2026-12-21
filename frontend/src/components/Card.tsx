@@ -1,20 +1,18 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { FlaggedStateResponse, HoldResponse } from "../types";
 import type { Card as CardModel, CardKind } from "../model";
 import {
   CARD_CONFIG,
-  formatActivityAge,
   formatDeferBadge,
   hasPriority,
   isTerminal,
   jiraBadge,
   modeLabel,
   modeTitle,
+  operationalStatus,
   pageUrlFromObsidianUrl,
   roleLabel,
   roleTitle,
-  startingElapsed,
-  titleParts,
   urgencyTier,
 } from "../model";
 
@@ -30,10 +28,14 @@ export interface CardActions {
   onTakeOver: (kind: CardKind, card: CardModel) => void;
 }
 
-// Card renders one board card. The class names are the e2e suite's contract —
-// `.task-card`, `.goal-card`, `.topic-card`, `.task-title-link`, `.menu-btn`,
-// `.start-btn`, `.jump-btn`, `.live-badge` — so they are not styling choices
-// and must not be renamed without re-targeting the Go specs.
+// Card renders one board card in a fixed region order — title → context →
+// exception → status — so the operator's eyes find the same information in the
+// same place on every card. The session state is ONE derived operational
+// status (model.operationalStatus) with ONE primary action; raw state lives in
+// the diagnostic popover. The class names the e2e suite relies on
+// (`.task-card`, `.goal-card`, `.topic-card`, `.task-title-link`, `.menu-btn`,
+// `.session-toggle`, `.jump-btn`, `.flag-btn`, `.role-badge`, `.priority-chip`)
+// are a contract and must not be renamed without re-targeting the Go specs.
 export default function Card({
   kind,
   card,
@@ -41,6 +43,7 @@ export default function Card({
   now,
   starting,
   activeAssignees,
+  currentUser = "",
   onDragStart,
   onDragEnd,
 }: {
@@ -50,10 +53,15 @@ export default function Card({
   now: Date;
   starting: Set<string>;
   activeAssignees: string[];
+  currentUser?: string;
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
 }) {
+  const [showMetadata, setShowMetadata] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+
   const config = CARD_CONFIG[kind];
+  const id = (card as { id: string }).id;
   const status = (card as { status?: string }).status;
   const flag = Boolean((card as { flag?: boolean }).flag);
   const assignee = (card as { assignee?: string }).assignee || "";
@@ -65,23 +73,24 @@ export default function Card({
   const upcoming = Boolean((card as { upcoming?: boolean }).upcoming);
   const deferred = Boolean((card as { deferred?: boolean }).deferred);
   const deferDate = (card as { defer_date?: string }).defer_date || "";
+  const dueDate = (card as { due_date?: string }).due_date || "";
   const recentlyCompleted = Boolean((card as { recently_completed?: boolean }).recently_completed);
   const onHold = status === "hold";
   const obsidianUrl = (card as { obsidian_url?: string }).obsidian_url || "";
-  // The marker is a pure function of the wrapper's own verdict: `known` is
-  // passed through from the payload, never re-derived from the card.
   const flaggedState = (card as { flagged_state?: FlaggedStateResponse }).flagged_state;
   const hold = visibleHold(card, flag, status);
   const markerInfo = flaggedStateMarker(flag, status, flaggedState);
   const marker = markerInfo ? <FlaggedStateMarker marker={markerInfo} /> : null;
+  const running = (card as { running?: boolean }).running === true;
+  const runningSet = (card as { running_set?: boolean }).running_set === true;
+  const rawState = (card as { session_state?: string }).session_state || "none";
+  const sessionID = (card as { claude_session_id?: string }).claude_session_id;
+  const jumpPane = (card as { jump_pane?: string }).jump_pane;
 
-  const jira = jiraBadge(
-    (card as { title: string }).title,
-    (card as { jira?: string }).jira,
-  );
+  const jira = jiraBadge((card as { title: string }).title, (card as { jira?: string }).jira);
   const pageUrl = pageUrlFromObsidianUrl(obsidianUrl);
-  const { head, tail } = titleParts(jira.title);
 
+  const op = operationalStatus(card, now, starting.has(id));
   const tier = kind === "task" ? urgencyTier(card as { due_date?: string; planned_date?: string }, now) : null;
   const classes = [
     "task-card",
@@ -96,16 +105,40 @@ export default function Card({
     .filter(Boolean)
     .join(" ");
 
-  // The data attribute carries the item's own id, not the vault-qualified
-  // board key: the blocker resolver compares it against a page name, and the
-  // old page set the same plain value.
   const dataAttrs: Record<string, string> = {
-    [`data-${config.idDataset.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`]: (card as { id: string }).id,
+    [`data-${config.idDataset.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`]: id,
   };
   if (config.kindDataset !== null) dataAttrs["data-kind"] = config.kindDataset;
   if (config.vaultDataset) dataAttrs["data-vault"] = (card as { vault: string }).vault;
 
-  const activityAge = formatActivityAge(activityDate, now);
+  // Hidden-by-default metadata (SC5): only rendered when the operator opens
+  // "Show full metadata".
+  const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
+  const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
+  const showAssignee = assignee !== "" && (assignee !== currentUser || showMetadata);
+  const showMode = mode !== "" && (mode !== "headless" || showMetadata);
+  // The flag button is a control (present on every card so the operator can
+  // flag); the *flag indicator* (`.flagged` + the flag badge) is what stays
+  // hidden on an unflagged card.
+  const showFlagButton = true;
+  const exceptionText = op.exception ?? "";
+  const exceptionClass =
+    op.exceptionTone === "mismatch" ? "mismatch" : op.exceptionTone === "blocked" ? "blocked" : "";
+  const urgencyLine =
+    exceptionText === "" && tier === 0
+      ? `Overdue${dueDate ? ` · due ${dueDate}` : ""}`
+      : exceptionText === "" && tier === 1
+        ? "Due today"
+        : "";
+  const urgencyClass = tier === 0 ? "overdue" : tier === 1 ? "due" : "";
+  const popoverRows: [string, string][] = [
+    ["Requested", wantedLabel],
+    ["Observed", rawState === "none" ? "none" : rawState],
+    ["Last activity", activityDate || "—"],
+    ["Mode", mode || "—"],
+    ["Wait reason", hold?.summary || hold?.label || hold?.reason || "—"],
+    ["Transcript", sessionID ? (rawState === "transcript_missing" ? "missing" : "present") : "none"],
+  ];
 
   return (
     <div
@@ -116,14 +149,10 @@ export default function Card({
         config.draggable
           ? (event) => {
               event.dataTransfer.effectAllowed = "move";
-              event.dataTransfer.setData("text/plain", (card as { id: string }).id);
-              // The vault rides along on a second entry because a topic's id is
-              // its filename and is not unique across vaults: the drop has to
-              // resolve the card the operator actually grabbed, not the first
-              // one carrying the same id.
+              event.dataTransfer.setData("text/plain", id);
               event.dataTransfer.setData("text/vault", (card as { vault?: string }).vault ?? "");
               event.currentTarget.classList.add("dragging");
-              onDragStart?.((card as { id: string }).id);
+              onDragStart?.(id);
             }
           : undefined
       }
@@ -136,30 +165,17 @@ export default function Card({
           : undefined
       }
     >
-      {config.menu && (
-        <button
-          type="button"
-          className="menu-btn"
-          aria-label="Card menu"
-          onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
-        >
-          ⋮
-        </button>
-      )}
-
-      <div className="card-content">
+      <div className="card-title-region">
         <h3 className="task-title">
           <a
             href={pageUrl || obsidianUrl}
             className={`task-title-link${config.titleLinkExtraClass ? ` ${config.titleLinkExtraClass}` : ""}`}
             title={pageUrl ? "Open page" : "Open in Obsidian"}
           >
-            {head}
-            <span className="title-tail">
-              {tail}
-              {!pageUrl && <span className="obsidian-icon">↗</span>}
-            </span>
+            {jira.title}
           </a>
+        </h3>
+        <div className="card-title-actions">
           {pageUrl && (
             <a
               href={obsidianUrl}
@@ -170,50 +186,21 @@ export default function Card({
               ↗
             </a>
           )}
-        </h3>
+          {config.menu && (
+            <button
+              type="button"
+              className="menu-btn"
+              aria-label="Card menu"
+              onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
+            >
+              ⋮
+            </button>
+          )}
+        </div>
       </div>
 
-      {blockers.length > 0 && (
-        <div className="card-blocked">
-          <span
-            className="blocked-badge clickable"
-            title={`blocked by ${blockers.join(", ")}`}
-            onClick={() => actions.onBlocker(kind, blockers[0])}
-          >
-            {`blocked by ${blockers.join(", ")}`}
-          </span>
-        </div>
-      )}
-
-      {hold ? (
-        <HoldReasonRow hold={hold} marker={marker} />
-      ) : marker ? (
-        <div className="card-flagged-state">{marker}</div>
-      ) : null}
-
-      {/* The server owns the "future" flag: `upcoming` (a defer inside the
-          Upcoming window) and `deferred` (beyond it) both mean defer_date > now,
-          so the badge shows its date in either state; neither flag means the
-          defer is past or absent. */}
-      {(upcoming || deferred) && deferDate && (
-        <div className="card-deferred">
-          <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
-            ⏰ {formatDeferBadge(deferDate, now)}
-          </span>
-        </div>
-      )}
-
-      {jira.issueKey && jira.issueUrl && (
-        <div className="card-jira">
-          <a href={jira.issueUrl} className="jira-badge" target="_blank" rel="noreferrer" title="Open in Jira">
-            <span className="jira-icon">🔖</span>
-            <span>{jira.issueKey}</span>
-          </a>
-        </div>
-      )}
-
-      <div className="card-footer">
-        <div className="card-footer-left">
+      <div className="card-context">
+        {showFlagButton && (
           <button
             type="button"
             className={`flag-btn${flag ? " flagged" : ""}`}
@@ -222,198 +209,199 @@ export default function Card({
           >
             {flag ? "🚩" : "⚑"}
           </button>
-          {onHold && (
-            <span className="hold-badge" title={config.holdTitle}>
-              ⏸ HOLD
-            </span>
-          )}
-          {assignee ? (
-            config.assigneeClickable ? (
-              <span
-                className={`assignee-badge clickable${activeAssignees.includes(assignee) ? " active" : ""}`}
-                onClick={() => actions.onAssigneeFilter(assignee)}
-                title={activeAssignees.includes(assignee) ? "Clear filter" : `Filter by ${assignee}`}
-              >
-                <span className="assignee-icon">👤</span>
-                <span>{assignee}</span>
-              </span>
-            ) : (
-              <span className="assignee-badge">
-                <span className="assignee-icon">👤</span>
-                <span>{assignee}</span>
-              </span>
-            )
-          ) : (
-            <a
-              className="assign-to-me-link"
-              onClick={() => actions.onAssign(kind, card)}
-              title={`Assign this ${kind} to me`}
+        )}
+        {onHold && (
+          <span className="hold-badge" title={config.holdTitle}>
+            ⏸ HOLD
+          </span>
+        )}
+        {showAssignee ? (
+          config.assigneeClickable ? (
+            <span
+              className={`assignee-badge clickable${activeAssignees.includes(assignee) ? " active" : ""}`}
+              onClick={() => actions.onAssigneeFilter(assignee)}
+              title={activeAssignees.includes(assignee) ? "Clear filter" : `Filter by ${assignee}`}
             >
-              + Assign to me
-            </a>
-          )}
-          {role && (
-            <span className={`role-badge role-${role}`} title={roleTitle(role)}>
-              {roleLabel(role)}
+              <span className="assignee-icon">👤</span>
+              <span>{assignee}</span>
             </span>
-          )}
-          {hasPriority(priority) && (
-            <span className="priority-chip" title={`Priority ${String(priority)}`}>
-              P{String(priority)}
+          ) : (
+            <span className="assignee-badge">
+              <span className="assignee-icon">👤</span>
+              <span>{assignee}</span>
             </span>
-          )}
-          {mode && (
-            <span className="mode-badge" title={modeTitle(mode)}>
-              {modeLabel(mode)}
+          )
+        ) : assignee === "" ? (
+          <a
+            className="assign-to-me-link"
+            onClick={() => actions.onAssign(kind, card)}
+            title={`Assign this ${kind} to me`}
+          >
+            + Assign to me
+          </a>
+        ) : null}
+        {role && (
+          <span className={`role-badge role-${role}`} title={roleTitle(role)}>
+            {roleLabel(role)}
+          </span>
+        )}
+        {hasPriority(priority) && (
+          <span className={`priority-chip${String(priority) === "1" ? " priority-p1" : ""}`} title={`Priority ${String(priority)}`}>
+            P{String(priority)}
+          </span>
+        )}
+        {showMode && (
+          <span className="mode-badge" title={modeTitle(mode)}>
+            {modeLabel(mode)}
+          </span>
+        )}
+        {(upcoming || deferred) && deferDate && (
+          <span className="deferred-badge" title={`Deferred until ${deferDate}`}>
+            ⏰ {formatDeferBadge(deferDate, now)}
+          </span>
+        )}
+        {jira.issueKey && jira.issueUrl && (
+          <a href={jira.issueUrl} className="jira-badge" target="_blank" rel="noreferrer" title="Open in Jira">
+            <span className="jira-icon">🔖</span>
+            <span>{jira.issueKey}</span>
+          </a>
+        )}
+        {config.detail && (
+          <button
+            type="button"
+            className="topic-detail-btn"
+            title="Show tracked work"
+            aria-label="Show tracked work"
+            onClick={() => actions.onDetail(kind, card)}
+          >
+            📋
+          </button>
+        )}
+        {marker}
+        <button
+          type="button"
+          className="metadata-toggle"
+          aria-expanded={showMetadata}
+          title={showMetadata ? "Hide full metadata" : "Show full metadata"}
+          onClick={() => setShowMetadata((v) => !v)}
+        >
+          {showMetadata ? "Hide metadata" : "Show metadata"}
+        </button>
+        {showMetadata && (
+          <span className="metadata-extra">
+            <span className="metadata-item">flag: {flag ? "flagged" : "unflagged"}</span>
+            <span className="metadata-item">requested: {wantedLabel}</span>
+            <span className="metadata-item">session: {rawState}</span>
+            <span className="metadata-item">mode: {mode || "—"}</span>
+            <span className="metadata-item">assignee: {assignee || "unassigned"}</span>
+            {activityDate && <span className="metadata-item">last activity: {activityDate}</span>}
+          </span>
+        )}
+      </div>
+
+      {exceptionText !== "" && (
+        <div className={`card-exception card-exception-${exceptionClass}`}>
+          {op.exceptionTone === "blocked" && blockers.length > 0 ? (
+            <span
+              className="blocked-badge clickable"
+              title={`blocked by ${blockers.join(", ")}`}
+              onClick={() => actions.onBlocker(kind, blockers[0])}
+            >
+              {`Blocked by ${blockers.join(", ")}`} →
             </span>
+          ) : (
+            exceptionText
           )}
-          {config.detail && (
+        </div>
+      )}
+      {exceptionText === "" && urgencyLine !== "" && (
+        <div className={`card-exception card-exception-${urgencyClass}`}>{urgencyLine}</div>
+      )}
+      {hold && exceptionText === "" && urgencyLine === "" && hold.summary && (
+        <div className="card-exception card-exception-hold">{hold.summary}</div>
+      )}
+
+      <div className="card-status-row">
+        <button
+          type="button"
+          className={`operational-status tone-${op.tone}`}
+          data-operational-status
+          data-status-key={op.key}
+          data-tone={op.tone}
+          aria-expanded={statusOpen}
+          title="Session details"
+          onClick={() => setStatusOpen((v) => !v)}
+        >
+          {op.label}
+        </button>
+        {statusOpen && (
+          <div className="operational-popover" role="dialog" aria-label="Session details">
+            {popoverRows.map(([label, value]) => (
+              <div className="operational-popover-row" key={label}>
+                <span className="operational-popover-label">{label}</span>
+                <span className="operational-popover-value">{value}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="card-status-actions">
+          {op.action === "toggle" && (
             <button
               type="button"
-              className="topic-detail-btn"
-              title="Show tracked work"
-              aria-label="Show tracked work"
-              onClick={() => actions.onDetail(kind, card)}
+              className={`session-toggle${running ? " on" : ""}`}
+              aria-pressed={running}
+              data-running={wantedKey}
+              title={
+                running
+                  ? "Write running: false on the page and ask the fleet to close the session"
+                  : "Write running: true on the page and ask the fleet to open a session"
+              }
+              onClick={() => actions.onToggleSession(kind, card)}
             >
-              📋
+              {running ? "⏹ Stop" : sessionID ? "▶ Resume" : "▶ Start"}
+            </button>
+          )}
+          {(op.action === "take-over" || op.action === "manage") && (
+            <>
+              <button type="button" className="take-over-btn" onClick={() => actions.onTakeOver(kind, card)}>
+                {op.action === "manage" ? "Manage" : "Take over"}
+              </button>
+              {op.action === "manage" && (
+                <button
+                  type="button"
+                  className={`session-toggle${running ? " on" : ""}`}
+                  aria-pressed={running}
+                  data-running={wantedKey}
+                  title="Write running: false on the page and ask the fleet to close the session"
+                  onClick={() => actions.onToggleSession(kind, card)}
+                >
+                  ⏹ Stop
+                </button>
+              )}
+              {jumpPane && (
+                <button
+                  type="button"
+                  className="jump-btn"
+                  title="Jump to this session's terminal pane"
+                  onClick={() => actions.onJump(kind, card)}
+                >
+                  ↗
+                </button>
+              )}
+            </>
+          )}
+          {(op.action === "review" || op.action === "inspect") && (
+            <button
+              type="button"
+              className={`status-action-btn${op.action === "review" ? " primary" : ""}`}
+              onClick={(event) => actions.onMenu(kind, card, event.currentTarget)}
+            >
+              {op.action === "review" ? "Review" : "Inspect"}
             </button>
           )}
         </div>
-        <div className="card-actions">
-          {activityAge && (
-            <span className="activity-age" title={`Last activity: ${activityDate}`}>
-              {activityAge}
-            </span>
-          )}
-          <SessionControl kind={kind} card={card} now={now} starting={starting} actions={actions} />
-        </div>
       </div>
     </div>
-  );
-}
-
-// SessionControl is the one session control shared by all three card kinds: a
-// pure `running` toggle (always clickable), a separate liveness badge for the
-// actual session state, and the pending marker while wanted and actual disagree.
-// A terminal card renders no control at all.
-function SessionControl({
-  kind,
-  card,
-  now,
-  starting,
-  actions,
-}: {
-  kind: CardKind;
-  card: CardModel;
-  now: Date;
-  starting: Set<string>;
-  actions: CardActions;
-}) {
-  const status = (card as { status?: string }).status;
-  const id = (card as { id: string }).id;
-  const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
-  const rawSessionState = (card as { session_state?: string }).session_state;
-  const location = (card as { location?: string }).location;
-  const jumpPane = (card as { jump_pane?: string }).jump_pane;
-
-  if (isTerminal(status)) {
-    return (
-      <span className="done-chip" title="Finished — no session control on a closed card">
-        ✓ Done
-      </span>
-    );
-  }
-
-  // The toggle is the page's wanted state (`running`); the session-state badge
-  // is the actual state. The pending marker shows while the two disagree.
-  const running = (card as { running?: boolean }).running === true;
-  const runningSet = (card as { running_set?: boolean }).running_set === true;
-  const wantedState = !runningSet
-    ? { key: "unset", label: "not set", title: "The page carries no running key" }
-    : running
-      ? { key: "running", label: "running", title: "The page says this row should run" }
-      : { key: "stopped", label: "stopped", title: "The page says this row should stop" };
-  const sessionStateKey =
-    rawSessionState === undefined || rawSessionState === null || rawSessionState === ""
-      ? "none"
-      : rawSessionState;
-  const sessionStateLabel =
-    sessionStateKey === "transcript_missing" ? "transcript missing" : sessionStateKey;
-  const pendingTitle =
-    runningSet && running && rawSessionState !== "live"
-      ? "The page says this row should run, but no session is live"
-      : runningSet && !running && rawSessionState === "live"
-        ? "The page says this row should stop, but a session is live"
-        : null;
-
-  // Marker means "launch turn in flight": Starting wins even once the id lands,
-  // so a reload mid-launch stays "Starting…" instead of offering a take-over on
-  // a booting session.
-  const launchInFlight = Boolean(startedMarker) || starting.has(id);
-  const elapsed = launchInFlight ? startingElapsed(startedMarker, now) : "";
-
-  return (
-    <>
-      <button
-        type="button"
-        className={`session-toggle${running ? " on" : ""}`}
-        aria-pressed={running}
-        data-running={wantedState.key}
-        title={
-          running
-            ? "Write running: false on the page and ask the fleet to close the session"
-            : "Write running: true on the page and ask the fleet to open a session"
-        }
-        onClick={() => actions.onToggleSession(kind, card)}
-      >
-        {running ? "⏹ Stop" : "▶ Start"}
-      </button>
-      <span className="wanted-state" data-wanted={wantedState.key} title={wantedState.title}>
-        {wantedState.label}
-      </span>
-      <span className="session-state" data-session-state={sessionStateKey}>
-        {sessionStateLabel}
-      </span>
-      {pendingTitle && (
-        <span className="pending-marker" title={pendingTitle}>
-          ⏳ pending
-        </span>
-      )}
-      {launchInFlight ? (
-        <span
-          className="starting-badge"
-          role="button"
-          tabIndex={0}
-          title={`Launch turn in flight${elapsed ? ` (${elapsed.trim()})` : ""} — click to take over and resume (ends the running launch turn; in-flight work is lost).`}
-          onClick={() => actions.onTakeOver(kind, card)}
-        >
-          ⏳ Starting...{elapsed}
-        </span>
-      ) : rawSessionState === "live" ? (
-        <>
-          <span
-            className="live-badge"
-            role="button"
-            tabIndex={0}
-            title="Session is live — click to take over and resume (ends the running turn; in-flight work is lost)"
-            onClick={() => actions.onTakeOver(kind, card)}
-          >
-            {location ? `● Live·${location}` : "● Live"}
-          </span>
-          {jumpPane && (
-            <span
-              className="jump-btn"
-              role="button"
-              tabIndex={0}
-              title="Jump to this session's terminal pane"
-              onClick={() => actions.onJump(kind, card)}
-            >
-              ↗
-            </span>
-          )}
-        </>
-      ) : null}
-    </>
   );
 }
 
@@ -428,17 +416,11 @@ function visibleHold(card: CardModel, flag: boolean, status?: string): HoldRespo
   if (hold.reason === "not-absent" && (card as { session_state?: string }).session_state === "live") {
     return null;
   }
-  // Suppression reads the card's own blockers, not the wrapper's: the card
-  // already renders a `.card-blocked` row naming them, so repeating them here
-  // would say it twice. The legacy page suppressed off `item.blockers` too.
   const cardBlockers = (card as { blockers?: string[] }).blockers ?? [];
   if (hold.reason === "blocked" && cardBlockers.length > 0) return null;
   return hold;
 }
 
-// FLAGGED_STATE_MARKERS maps the wrapper's verdict to the marker's glyph and
-// label. The key is the class suffix; "unknown" is both the `known:false`
-// fallback and the defensive bucket for a state the store never emits.
 const FLAGGED_STATE_MARKERS: Record<string, { glyph: string; label: string }> = {
   broken: { glyph: "✖", label: "broken" },
   waiting: { glyph: "◷", label: "waiting" },
@@ -452,10 +434,6 @@ interface FlaggedMarker {
   label: string;
 }
 
-// flaggedStateMarker picks the marker from the wrapper's payload alone. The
-// first matching no-marker case wins, then `known:false` reads as unknown, then
-// the classified states. No card field (status, session_state, defer_date,
-// blockers, hold reason) can change the answer.
 function flaggedStateMarker(
   flag: boolean,
   status: string | undefined,
@@ -492,50 +470,5 @@ function FlaggedStateMarker({ marker }: { marker: FlaggedMarker }) {
   );
 }
 
-// HoldReasonRow renders why claude-wrapper's flagged tick holds a card rather
-// than opening it. The marker, when present, sits inside the same chip so the
-// card keeps one row.
-function HoldReasonRow({ hold, marker }: { hold: HoldResponse; marker: ReactNode }) {
-  const blockers = hold.blockers ?? [];
-  const code = String(hold.reason || "").replace(/[^a-z0-9-]/g, "");
-  const lines: string[] = [];
-  if (hold.summary) lines.push(hold.summary);
-  if (hold.until) lines.push(`until ${hold.until}`);
-  if (hold.since) lines.push(`since ${hold.since}`);
-  if (hold.card_id) lines.push(`card ${hold.card_id}`);
-  if (hold.pr_url) lines.push(hold.pr_url);
-  if (blockers.length) lines.push(`blocked by ${blockers.join(", ")}`);
-  lines.push(`held by claude-wrapper: ${hold.reason || "unknown"}`);
-
-  return (
-    <div className="card-hold-reason">
-      <span className={`hold-reason hold-reason-${code}`} title={lines.join("\n")}>
-        <span className="hold-reason-label">{hold.label || "held"}</span>
-        {hold.summary && <span className="hold-reason-summary"> {hold.summary}</span>}
-        {safeHttpUrl(hold.pr_url) && (
-          <a
-            className="hold-reason-pr"
-            href={safeHttpUrl(hold.pr_url)}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {" "}PR
-          </a>
-        )}
-        {marker}
-      </span>
-    </div>
-  );
-}
-
-function safeHttpUrl(value?: string): string {
-  if (!value) return "";
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
-  } catch {
-    return "";
-  }
-  return "";
-}
+// Keep ReactNode import used for older callers that referenced it.
+export type CardNode = ReactNode;

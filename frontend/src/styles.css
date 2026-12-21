@@ -2194,3 +2194,359 @@ a.obsidian-handoff:hover {
     white-space: normal;
     overflow-wrap: anywhere;
 }
+
+/* ---------------------------------------------------------------------------
+   Card redesign (P0): neutral surfaces, one derived operational status per
+   card, semantic colour reserved for exceptions. See
+   docs/frontend-card-render.md and the approved mockup in the task page.
+   --------------------------------------------------------------------------- */
+:root {
+    --ui-surface: #25282d;
+    --ui-surface-hover: #2d3036;
+    --ui-border: #363a42;
+    --ui-border-strong: #5a606b;
+    --ui-text: #e6e8eb;
+    --ui-text-2: #a2a9b4;
+    --ui-muted: #8f97a3;
+    --ui-blue: #78acff;
+    --ui-green: #51d19a;
+    --ui-amber: #f3b951;
+    --ui-red: #f47777;
+    --ui-violet: #b79cff;
+}
+
+.task-card {
+    background: var(--ui-surface);
+    border: 1px solid var(--ui-border);
+    border-radius: 6px;
+    padding: 10px;
+    color: var(--ui-text);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.task-card:hover {
+    background: var(--ui-surface-hover);
+}
+
+/* Urgency is a narrow left accent only; no full yellow outline on an ordinary
+   flagged card. */
+.task-card.urgency-overdue {
+    border-left: 3px solid var(--ui-red);
+}
+
+.task-card.urgency-today {
+    border-left: 3px solid var(--ui-amber);
+}
+
+.task-card.urgency-scheduled {
+    border-left: 3px solid var(--ui-border-strong);
+}
+
+.task-card.flagged {
+    border: 1px solid var(--ui-border);
+    border-left: 3px solid var(--ui-amber);
+    background: var(--ui-surface);
+}
+
+.task-card.flagged.urgency-overdue {
+    border-left-color: var(--ui-red);
+}
+
+.task-card.flagged.urgency-today {
+    border-left-color: var(--ui-amber);
+}
+
+.card-title-region {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.task-title {
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 19px;
+    margin: 0;
+    min-width: 0;
+}
+
+.task-title-link {
+    color: var(--ui-text);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.card-title-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.card-title-actions .menu-btn,
+.card-title-actions .obsidian-handoff {
+    color: var(--ui-muted);
+    opacity: 0.7;
+}
+
+.card-title-actions .menu-btn:hover,
+.card-title-actions .obsidian-handoff:hover {
+    opacity: 1;
+    color: var(--ui-text);
+}
+
+.card-context {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ui-text-2);
+    min-width: 0;
+}
+
+.card-context .assignee-badge {
+    background: transparent;
+    color: var(--ui-text-2);
+    padding: 0;
+}
+
+.card-context .assignee-badge.clickable.active {
+    background: transparent;
+    color: var(--ui-blue);
+    font-weight: 600;
+}
+
+.card-context .priority-chip {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: var(--ui-text-2);
+    font-weight: 500;
+}
+
+.card-context .priority-chip.priority-p1 {
+    color: var(--ui-blue);
+    border: 1px solid rgba(120, 172, 255, 0.4);
+    background: rgba(120, 172, 255, 0.12);
+    border-radius: 4px;
+    padding: 0 5px;
+    font-weight: 600;
+}
+
+.card-context .mode-badge,
+.card-context .role-badge {
+    background: transparent;
+    border: 1px solid var(--ui-border);
+    color: var(--ui-text-2);
+}
+
+.card-context .role-badge.role-human {
+    color: var(--ui-amber);
+}
+
+.card-context .role-badge.role-agent {
+    color: var(--ui-green);
+}
+
+.card-context .role-badge.role-manager {
+    color: var(--ui-violet);
+}
+
+.card-exception {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--ui-text-2);
+}
+
+.card-exception-mismatch {
+    color: var(--ui-amber);
+}
+
+.card-exception-overdue {
+    color: var(--ui-red);
+}
+
+.card-exception-due {
+    color: var(--ui-amber);
+}
+
+.card-exception-blocked {
+    color: var(--ui-text-2);
+}
+
+.card-exception-hold {
+    color: var(--ui-violet);
+}
+
+.card-status-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    margin-top: 2px;
+}
+
+.operational-status {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    color: var(--ui-text-2);
+    text-align: left;
+}
+
+.operational-status.tone-live {
+    color: var(--ui-green);
+}
+
+.operational-status.tone-wait {
+    color: var(--ui-violet);
+}
+
+.operational-status.tone-needs {
+    color: var(--ui-amber);
+}
+
+.operational-status.tone-bad {
+    color: var(--ui-red);
+}
+
+.operational-status.tone-idle {
+    color: var(--ui-text-2);
+}
+
+.operational-status.tone-done {
+    color: var(--ui-green);
+}
+
+.operational-popover {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    z-index: 20;
+    min-width: 240px;
+    background: var(--ui-surface);
+    border: 1px solid var(--ui-border-strong);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.operational-popover-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 0;
+}
+
+.operational-popover-label {
+    color: var(--ui-muted);
+}
+
+.operational-popover-value {
+    color: var(--ui-text);
+}
+
+.card-status-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.session-toggle,
+.take-over-btn,
+.status-action-btn,
+.metadata-toggle {
+    background: transparent;
+    border: 1px solid var(--ui-border-strong);
+    border-radius: 5px;
+    color: var(--ui-text);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 3px 9px;
+    cursor: pointer;
+    line-height: 16px;
+}
+
+.session-toggle {
+    color: var(--ui-blue);
+    border-color: rgba(120, 172, 255, 0.55);
+}
+
+.take-over-btn {
+    color: var(--ui-blue);
+    border-color: rgba(120, 172, 255, 0.55);
+}
+
+.status-action-btn.primary {
+    background: var(--ui-blue);
+    border-color: var(--ui-blue);
+    color: #10141a;
+    font-weight: 600;
+}
+
+.session-toggle:hover,
+.take-over-btn:hover,
+.status-action-btn:hover,
+.metadata-toggle:hover {
+    filter: brightness(1.15);
+}
+
+.metadata-toggle {
+    font-size: 11px;
+    padding: 1px 6px;
+    color: var(--ui-muted);
+    border-color: var(--ui-border);
+}
+
+.metadata-extra {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+    font-size: 11px;
+    color: var(--ui-muted);
+}
+
+.metadata-item {
+    border: 1px solid var(--ui-border);
+    border-radius: 4px;
+    padding: 0 4px;
+}
+
+.card-context .flag-btn {
+    opacity: 0.55;
+}
+
+.card-context .flag-btn.flagged {
+    opacity: 1;
+}
+
+.card-context .jump-btn {
+    background: transparent;
+    border: 1px solid var(--ui-border-strong);
+    color: var(--ui-text-2);
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 12px;
+}
+
+.done-chip {
+    background: transparent;
+    color: var(--ui-green);
+    border: 0;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 500;
+}

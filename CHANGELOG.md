@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **each board card now shows one derived operational status with one primary action, one fixed region layout and a restrained semantic palette instead of the scattered session badge cluster.** `frontend/src/model.ts` adds `operationalStatus(card, now, starting)` (precedence Broken › Needs input › Blocked › mismatch › Live › Waiting › Idle › Ready; mismatch written in words, Resume only on explicit `quiet`); `frontend/src/components/Card.tsx` renders the fixed title → context → exception → status regions, a click-open six-row diagnostic popover (Requested / Observed / Last activity / Mode / Wait reason / Transcript), progressive-disclosure metadata behind a Show metadata toggle, neutral P2–P4 with P1 emphasised, urgency as a narrow left accent (no yellow outline), Lucide-style inline icons and dark-theme buttons (no native white Start/Stop, no cyan Resume, no emoji in controls); `frontend/src/styles.css` adds the semantic tokens. Change set: `frontend/src/model.ts`, `frontend/src/model.test.ts`, `frontend/src/components/Card.tsx`, `frontend/src/components/Card.test.tsx`, `frontend/src/styles.css`, `e2e/running_state_test.go`, `CHANGELOG.md`. Task: af2b69bb-347d-4417-9b19-bc078dd220a6
+
 ## v0.163.2
 
 - test: **ownership grep CI guard for PW, PS and PF.** `ownership_grep_guard_test.go` fails `make precommit` / CI when a non-exempt tracked file matches the canonical `wezterm cli` (PW) pattern, writes to the shared state root (PS write-primitive probe) or matches the frontmatter (PF) pattern; `Makefile` adds a `test-ownership-guard` target with `-count=1` and `.github/workflows/ci.yml` runs the Go test step with `-count=1` because the guard shells out to `git grep`, which Go's test cache cannot see. Change set: `ownership_grep_guard_test.go`, `Makefile`, `.github/workflows/ci.yml`, `CHANGELOG.md`. Task: a2615f02-52fa-42ab-bd72-802ca0d7d02a
