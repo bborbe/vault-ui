@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/golang/glog"
+	"github.com/gorilla/mux"
 
 	"github.com/bborbe/vault-ui/pkg/pageview"
 )
@@ -41,5 +42,34 @@ func NewOpenHandler(pages pageview.Service) http.Handler {
 			return
 		}
 		http.Redirect(resp, req, pageview.PageURL(vault, file), http.StatusFound)
+	})
+}
+
+// NewPageHandler returns the GET /v/{vault}/page/{path} handler. It claims
+// every method so a non-GET request is answered 405 here instead of falling
+// through to the static catch-all, which matches every verb.
+func NewPageHandler(pages pageview.Service) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet {
+			writeDetail(resp, http.StatusMethodNotAllowed, "Method Not Allowed")
+			return
+		}
+		vars := mux.Vars(req)
+		vault := vars["vault"]
+		pagePath := vars["path"]
+		doc, err := pages.Render(req.Context(), vault, pagePath)
+		if err != nil {
+			var nf pageview.NotFoundError
+			if stderrors.As(err, &nf) {
+				writeNotFound(resp)
+				return
+			}
+			glog.Errorf("render page %s/%s: %v", vault, pagePath, err)
+			writeDetail(resp, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		resp.Header().Set("Content-Type", "text/html; charset=utf-8")
+		resp.WriteHeader(http.StatusOK)
+		_, _ = resp.Write([]byte(doc))
 	})
 }

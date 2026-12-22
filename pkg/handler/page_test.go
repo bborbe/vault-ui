@@ -17,6 +17,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	markdown "github.com/bborbe/vault-markdown"
+
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/board"
 	"github.com/bborbe/vault-ui/pkg/events"
@@ -136,6 +138,8 @@ func newPageTestRouter(t *testing.T, vaultDir string) http.Handler {
 	pages := pageview.NewService(pageTestVaults{dir: vaultDir}, pageTestSource{dir: vaultDir})
 	staticFS := fstest.MapFS{
 		"index.html": {Data: []byte("<html>index</html>")},
+		"app.js":     {Data: []byte("console.log('app')")},
+		"style.css":  {Data: []byte("body{}")},
 	}
 	return handler.CreateHTTPRouter(
 		&fakeBoard{}, &fakeMutations{}, staticFS, events.NewHub(), pages, nil, nil,
@@ -150,7 +154,7 @@ func doPageRequest(
 	return recorder
 }
 
-func TestPageRouteServesSPAShell(t *testing.T) {
+func TestPageRouteRendersDocument(t *testing.T) {
 	vaultDir := newPageFixture(t)
 	router := newPageTestRouter(t, vaultDir)
 
@@ -163,8 +167,85 @@ func TestPageRouteServesSPAShell(t *testing.T) {
 	if contentType := recorder.Header().Get("Content-Type"); contentType != "text/html; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", contentType)
 	}
-	if body := recorder.Body.String(); body != "<html>index</html>" {
-		t.Fatalf("page route body = %q, want the SPA shell", body)
+	body := recorder.Body.String()
+	for _, want := range []string{
+		"<!doctype html>",
+		"<table>",
+		"Important Title",
+		"/style.css",
+		`<main class="page-view">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page body does not contain %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "| --- |") {
+		t.Fatalf("page body contains raw markdown table:\n%s", body)
+	}
+
+	ctx := context.Background()
+	page, err := pageTestSource{dir: vaultDir}.Page(ctx, "", "Alpha.md")
+	if err != nil {
+		t.Fatalf("read fixture page: %v", err)
+	}
+	expected, err := markdown.New(
+		markdown.WithResolver(markdown.ResolverFunc(func(target string) (string, bool) {
+			if target == "Alpha" {
+				return pageview.PageURL(pageTestVault, "Alpha.md"), true
+			}
+			rel, ok := page.Links[target]
+			if !ok {
+				return "", false
+			}
+			return pageview.PageURL(pageTestVault, rel), true
+		})),
+		markdown.WithPages(markdown.PagesFunc(func(name string) (string, bool) {
+			if name == "Alpha" {
+				return page.Content, true
+			}
+			embedded, ok := page.Embeds[name]
+			return embedded, ok
+		})),
+	).Render(ctx, alphaSource)
+	if err != nil {
+		t.Fatalf("render expected body: %v", err)
+	}
+	if !strings.Contains(body, expected) {
+		t.Fatalf("page body does not contain renderer output verbatim:\n%s", body)
+	}
+
+	beta := doPageRequest(
+		router, http.MethodGet, "/v/private-personal/page/Beta.md",
+	)
+	if beta.Code != http.StatusOK {
+		t.Fatalf("beta status = %d, want 200", beta.Code)
+	}
+	if beta.Body.String() == body {
+		t.Fatalf("alpha and beta documents are identical")
+	}
+}
+
+func TestPageRouteMissingPageIsNotFound(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	recorder := doPageRequest(
+		router, http.MethodGet, "/v/private-personal/page/Missing.md",
+	)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", recorder.Code)
+	}
+}
+
+func TestPageRouteUnknownVaultIsNotFound(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	recorder := doPageRequest(
+		router, http.MethodGet, "/v/nonexistent/page/Alpha.md",
+	)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", recorder.Code)
 	}
 }
 

@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [040-page-view]
+summary: Served the rendered page document at GET /v/{vault}/page/{path} via NewPageHandler, kept the /open compatibility redirect, updated route tests, README and CHANGELOG.
+execution_id: 808cbd84-508a-53d8-b2fc-d579925e120c-exec-187-spec-040-page-route-and-open-redirect
+dark-factory-version: dev
 created: "2026-12-22T16:00:23Z"
 queued: "2026-12-22T16:16:38Z"
+started: "2026-12-22T16:38:16Z"
+completed: "2026-12-22T16:43:10Z"
 branch: test/spec-040-order-v2run1g
 task: b22141ce-cd1e-511d-b16b-84ded05102db
 ---
