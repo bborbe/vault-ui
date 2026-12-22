@@ -66,7 +66,7 @@ var _ = Describe("Scenario 002: the session toggle and jumping to a task session
 			"a card with no running key offers Start on the toggle")
 
 		Expect(toggle.Click()).To(Succeed())
-		Eventually(func() int { return rec.len() }, "10s", "200ms").Should(BeNumerically(">=", 2))
+		Eventually(rec.joined, "10s", "200ms").Should(ContainSubstring("reconcile:POST"))
 		Expect(rec.joined()).To(ContainSubstring("running:PATCH"))
 		Expect(rec.joined()).To(ContainSubstring("reconcile:POST"))
 		Expect(rec.joined()).NotTo(ContainSubstring("run:"),

@@ -1,10 +1,16 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
 package mutations
 
 import (
 	"context"
 
+	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 
+	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
@@ -79,7 +85,10 @@ func (s *service) cardSessionID(ctx context.Context, vault, kind, id string) (st
 	default:
 		task, err := s.opsForVault(resolved).Show.Execute(ctx, resolved.Path, resolved.Name, id)
 		if err != nil {
-			return "", newHTTPError(404, taskNotFound(id))
+			if errors.Is(err, pageerr.ErrNotFound) {
+				return "", newHTTPError(404, taskNotFound(id))
+			}
+			return "", newHTTPErrorFrom(err)
 		}
 		// vault-cli falls back to a substring match. Closing a tab must not follow it
 		// to another task than the card shows.

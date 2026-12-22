@@ -52,6 +52,7 @@ var _ = Describe("Scenario: detach and reattach a session's terminal tab", func(
 					row["jump_pane"] = "7"
 				}
 			}
+			// RouteFulfillOptions.Body is `any`: bytes here and a string below both compile.
 			Expect(route.Fulfill(playwright.RouteFulfillOptions{Response: response, Body: mustJSON(rows)})).
 				To(Succeed())
 		})).To(Succeed())

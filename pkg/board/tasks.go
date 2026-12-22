@@ -157,12 +157,12 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.runningSet = row.runningSet
 			visibleTask.openQuestions = row.openQuestions
 			response := b.taskResponse(vault, visibleTask, row.activityDate)
-			response.SessionState, response.SessionType, response.JumpPane,
-				response.SessionStateStale = b.sessionStateFields(
-				vault, holdKindTask, item.Name,
-			)
-			rowState, _ := b.cachedRowState(vault, holdKindTask, item.Name)
+			rowState := b.cachedRowStateFields(vault, holdKindTask, item.Name)
+			response.SessionState = rowState.sessionState
+			response.SessionType = rowState.sessionType
+			response.JumpPane = rowState.jumpPane
 			response.Detachable = rowState.detachable
+			response.SessionStateStale = rowState.sessionStateStale
 			response.HoldReason = b.holdFor(vault, holdKindTask, item.Name)
 			if response.Flag {
 				response.FlaggedState = b.flaggedStateFor(
