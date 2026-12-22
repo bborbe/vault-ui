@@ -473,6 +473,29 @@ func NewRunningHandler(m mutations.Service, kind string) http.Handler {
 	})
 }
 
+// NewModeHandler returns the PATCH /api/{tasks,goals,topics}/{id}/mode handler:
+// the page's wanted mode, "headless" or "interactive". The write is queued, so
+// the handler answers 202 with the requested mode.
+func NewModeHandler(m mutations.Service, kind string) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		vault, ok := requireVault(resp, req)
+		if !ok {
+			return
+		}
+		var body api.UpdateModeRequest
+		if !decodeBody(resp, req, &body) {
+			return
+		}
+		body.Kind = kind
+		result, err := m.UpdateMode(req.Context(), vault, pathVar(req, kind+"_id"), body)
+		if err != nil {
+			writeMutationError(resp, err)
+			return
+		}
+		writeJSON(resp, http.StatusAccepted, result)
+	})
+}
+
 // NewTaskStatusHandler returns the PATCH /api/tasks/{task_id}/status handler.
 // The write is queued, so the handler answers 202 with the requested status.
 func NewTaskStatusHandler(m mutations.Service) http.Handler {
