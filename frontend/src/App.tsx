@@ -20,7 +20,7 @@ import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
 import { addWaiting, fail, LINGER_MS, prune, settle, type SyncEntry } from "./syncLog";
 import { caughtUp, expirePending } from "./pendingWrites";
-import { waitForRunningFalse } from "./forceCloseWait";
+import { waitForMode, waitForRunning, waitForRunningFalse } from "./pageWriteWait";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
 import { cardKey, cardTitle, isInboxPhase, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
 import type { BoardState } from "./state";
@@ -582,9 +582,9 @@ export default function App() {
   const vaultOf = (card: CardModel) => (card as { vault: string }).vault;
 
   // toggleSession is the card's session toggle: it writes only the page's
-  // `running` field (the wanted state, through vault-api) and then nudges
-  // claude-wrapper's reconcile endpoint. The fleet decides whether to open,
-  // close or leave the row alone.
+  // `running` field (the wanted state, through vault-api), waits for the write
+  // to land on the page, and then nudges claude-wrapper's reconcile endpoint.
+  // The fleet decides whether to open, close or leave the row alone.
   const toggleSession = useCallback(
     async (viewKind: CardKind, card: CardModel, next: boolean) => {
       const id = (card as { id: string }).id;
@@ -603,6 +603,11 @@ export default function App() {
       // Only a start shows the launch-in-flight status; a stop keeps the
       // card's own state instead of reading Starting… while it closes.
       if (next) markStarting(id, true);
+      const status = (card as { status?: string }).status;
+      await waitForRunning(
+        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+        next,
+      );
       try {
         const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card));
         const refused = reconciled.result.startsWith("refused:");
@@ -671,9 +676,9 @@ export default function App() {
 
 
   // setMode is the card's mode control: it writes only the page's `mode` field
-  // (the wanted mode, through vault-api) and then nudges claude-wrapper's
-  // reconcile endpoint. The fleet switches a live session to the wanted mode;
-  // the board decides nothing.
+  // (the wanted mode, through vault-api), waits for the write to land on the
+  // page, and then nudges claude-wrapper's reconcile endpoint. The fleet
+  // switches a live session to the wanted mode; the board decides nothing.
   const setMode = useCallback(
     async (viewKind: CardKind, card: CardModel, next: "headless" | "interactive") => {
       const id = (card as { id: string }).id;
@@ -689,6 +694,11 @@ export default function App() {
         addToast(api.errorText(err), true);
         return;
       }
+      const status = (card as { status?: string }).status;
+      await waitForMode(
+        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+        next,
+      );
       try {
         const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card));
         const refused = reconciled.result.startsWith("refused:");
