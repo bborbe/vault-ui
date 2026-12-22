@@ -57,8 +57,10 @@ export const flagLanded: PageWriteMatcher = (row) =>
 export const unflagStopLanded: PageWriteMatcher = (row) =>
   row.flag_set_by === "" && runningIs(false)(row);
 
-// waitForPageWrite reads the page back until it shows the wanted value, or the
-// bound passes. Each read is aborted at the deadline so a stalled request
+// waitForPageWrite reads the page back until it shows the wanted value with no
+// write to the row still queued, or the bound passes. The queue matters when two
+// clicks follow each other: the page from before both can already show what the
+// second one wants. Each read is aborted at the deadline so a stalled request
 // cannot hold the click past the bound. It resolves true when the write was
 // seen landing and false when the bound expired first; a failed or timed-out
 // read is not a landed write and keeps polling until the bound.
@@ -83,7 +85,7 @@ export async function waitForPageWrite(
     const timer = window.setTimeout(() => controller.abort(), remaining);
     try {
       const row = await readWithinAbort(read, controller.signal);
-      if (row && landed(row)) return !options.signal?.aborted;
+      if (row && !row.write_pending && landed(row)) return !options.signal?.aborted;
     } catch {
       // A failed or timed-out read proves nothing about the write; keep
       // polling until the bound.

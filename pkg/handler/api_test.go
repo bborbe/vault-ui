@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"testing/fstest"
 
+	"github.com/gorilla/mux"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -337,6 +338,21 @@ var _ = Describe("API router", func() {
 			doGet(router, "/api/topics/TopicOne/running?vault=personal")
 			Expect(fake.gotRunningKind).To(Equal("topic"))
 			Expect(fake.gotRunningID).To(Equal("TopicOne"))
+		})
+
+		It("says when a write to the row has not been applied yet", func() {
+			var got []string
+			pending := handler.NewRunningReadHandler(fake, &fakeMutations{
+				writePending: func(vault, kind, itemID string) bool {
+					got = []string{vault, kind, itemID}
+					return true
+				},
+			}, "goal")
+			withID := mux.NewRouter()
+			withID.Path("/api/goals/{goal_id}/running").Handler(pending)
+			recorder := doGet(withID, "/api/goals/GoalOne/running?vault=personal")
+			Expect(recorder.Body.String()).To(ContainSubstring(`"write_pending":true`))
+			Expect(got).To(Equal([]string{"personal", "goal", "GoalOne"}))
 		})
 
 		It("requires vault with 422", func() {

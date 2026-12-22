@@ -181,8 +181,10 @@ who set it: `operator` and `legacy` are the operator, any other value or `""` is
 not. `wantedRunning()` in `model.ts` is the one place that decides whether a row
 should have a session: operator-flagged, or `running: true` on the page. A
 `completed` or `aborted` row never should. The button, the Requested value and
-the mismatch line all use it. On a row that is on hold or deferred the flag alone
-raises no mismatch line, because hold and defer beat the flag.
+the mismatch line all use it. An operator-flagged row that is on hold or deferred
+raises no `Should be running` line, also with the `running: true` the flag brought,
+because hold and defer beat the flag. Without the operator's flag, `running: true`
+on such a row still raises it.
 
 | Click | Page write | Then |
 | --- | --- | --- |
@@ -197,8 +199,14 @@ Close. The read-back checks `flag_set_by`, not `flag`: the board overlays a
 queued `flag` on its lists before the page shows it, and never overlays the
 provenance. These clicks nudge only for a write that landed. A refused write puts
 the card back and shows the reason, a write not seen within 60 s says so, and a
-newer flag click on the card replaces the wait of the older one; in each case the
-fleet's 2-minute tick acts on whatever the page then says.
+newer Flag, Start / Stop or Force Close click on the card replaces the wait of the
+older one; in each case the fleet's 2-minute tick acts on whatever the page then
+says.
+
+The running route also answers `write_pending: true` while a board write to the
+row is still queued, and no read-back counts such a page as landed. Otherwise
+Unflag and stop clicked right after Flag would take the page from before both
+writes for its own result, and nudge too early.
 
 A queued write keeps the flag and running values an earlier unsettled write set
 on the same card, so a read between the two never shows the page's old state.

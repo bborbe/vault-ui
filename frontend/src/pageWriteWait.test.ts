@@ -227,6 +227,22 @@ describe("flag writes", () => {
     expect(unflagStopLanded(page("", false, false))).toBe(false);
   });
 
+  it("does not take the page from before the write for the written page", async () => {
+    const clock = fakeClock();
+    const pages: RunningRead[] = [
+      { ...page("", false), write_pending: true },
+      { ...page("operator", true), write_pending: true },
+      page("", false),
+    ];
+    let reads = 0;
+    const landed = await waitForPageWrite(async () => pages[Math.min(reads++, 2)], unflagStopLanded, {
+      now: clock.now,
+      sleep: clock.sleep,
+    });
+    expect(landed).toBe(true);
+    expect(reads).toBe(3);
+  });
+
   it("ends a wait whose write was refused, even while a read hangs", async () => {
     const abort = new AbortController();
     const waiting = waitForPageWrite(() => new Promise(() => undefined), flagLanded, {

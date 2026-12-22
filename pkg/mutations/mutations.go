@@ -22,6 +22,7 @@ package mutations
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
@@ -160,6 +161,9 @@ type Service interface {
 	UpdateRunning(
 		ctx context.Context, vault, itemID string, req api.UpdateRunningRequest,
 	) (api.RunningUpdateResponse, error)
+	// WritePending reports whether a queued write to the item has not been
+	// applied yet. The id is the one the write route carried.
+	WritePending(vault, kind, itemID string) bool
 	UpdateMode(
 		ctx context.Context, vault, itemID string, req api.UpdateModeRequest,
 	) (api.ModeUpdateResponse, error)
@@ -191,11 +195,37 @@ type Service interface {
 
 type service struct {
 	deps Deps
+
+	mu sync.Mutex
+	// unapplied counts each item's queued writes that neither landed nor failed.
+	unapplied map[itemKey]int
+}
+
+// itemKey names one item the way the write routes address it.
+type itemKey struct {
+	vault, kind, id string
 }
 
 // New returns a Service backed by the given dependencies.
 func New(deps Deps) Service {
-	return &service{deps: deps}
+	return &service{deps: deps, unapplied: map[itemKey]int{}}
+}
+
+// WritePending implements Service.
+func (s *service) WritePending(vault, kind, itemID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unapplied[itemKey{vault, kind, itemID}] > 0
+}
+
+// countUnapplied moves an item's count of unapplied writes by delta.
+func (s *service) countUnapplied(key itemKey, delta int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unapplied[key] += delta
+	if s.unapplied[key] <= 0 {
+		delete(s.unapplied, key)
+	}
 }
 
 // enqueueWrite queues one frontmatter write on the vault's FIFO. write runs
@@ -229,6 +259,8 @@ func (s *service) enqueueWrite(
 			return r.Ready, nil
 		}
 	}
+	key := itemKey{vault.Name, itemKind, itemID}
+	s.countUnapplied(key, 1)
 	if err := s.deps.Queue.Enqueue(ctx, queue.Write{
 		Vault:     vault.Name,
 		ItemID:    itemID,
@@ -240,15 +272,19 @@ func (s *service) enqueueWrite(
 					ctx, err, "apply %s write %s in vault %s", itemKind, itemID, vault.Name,
 				)
 			}
+			// Deferred: the queue swallows a side-effect's panic without calling Failed.
+			defer s.countUnapplied(key, -1)
 			onSuccess(ctx)
 			return nil
 		},
 		Failed: func(ctx context.Context, err error) {
+			s.countUnapplied(key, -1)
 			s.deps.Publisher.PublishWriteFailed(
 				ctx, vault.Name, itemKind, itemID, failureReason(err),
 			)
 		},
 	}); err != nil {
+		s.countUnapplied(key, -1)
 		return errors.Wrapf(ctx, err, "enqueue %s write %s in vault %s", itemKind, itemID, vault.Name)
 	}
 	return nil

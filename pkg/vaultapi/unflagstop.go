@@ -11,6 +11,8 @@ import (
 	"github.com/bborbe/vault-cli/pkg/storage"
 )
 
+//counterfeiter:generate -o ./mocks/unflag_stop_operation.go --fake-name UnflagStopOperation . UnflagStopOperation
+
 // UnflagStopOperation clears a page's flag and writes `running: false` in one
 // vault-api request.
 type UnflagStopOperation interface {

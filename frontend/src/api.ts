@@ -259,6 +259,8 @@ export interface RunningRead {
   mode?: string;
   /** Who set the page's flag, "" when unflagged: the read-back of a flag write. */
   flag_set_by?: string;
+  /** A board write to the row is still queued: the page may predate it. */
+  write_pending?: boolean;
 }
 
 // fetchRunning reads one row's page state directly from the running route, so

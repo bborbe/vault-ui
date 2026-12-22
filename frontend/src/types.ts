@@ -549,6 +549,12 @@ export interface RunningReadResponse {
    * board waits for it to see a flag write land.
    */
   flag_set_by: string;
+  /**
+   * WritePending is true while a board write to this row is queued or being
+   * applied: the values above may still be the ones from before it. Emitted
+   * only when true.
+   */
+  write_pending?: boolean;
 }
 /**
  * PageResponse is the wire shape of one vault page's rendered body, served to

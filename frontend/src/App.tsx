@@ -122,10 +122,16 @@ function reconcileToast(result: api.ReconcileResponse): string {
   }
 }
 
-// flagWaitKey names a card by its file: a row frame replaces the card's id with
-// vault-api's own, so the id at the click may not be the id at the refusal.
-function flagWaitKey(kind: CardKind, vault: string, id: string): string {
-  return [kind, vault, id].join("\u0000");
+// fileKey names a card by its file, for everything held per card between a write
+// and its outcome: a row frame replaces the card's id with vault-api's own and a
+// reload puts the file name back, so the id at the click may not be the id at the
+// echo or the refusal.
+function fileKey(kind: CardKind, vault: string, name: string): string {
+  return [kind, vault, name].join("\u0000");
+}
+
+function cardFileKey(kind: CardKind, card: CardModel): string {
+  return fileKey(kind, (card as { vault: string }).vault, writeID(card));
 }
 
 export default function App() {
@@ -185,9 +191,9 @@ export default function App() {
   // Captured before any effect rewrites the address bar, so the persisted
   // vault selection is still restored on a bare load.
   const initialSearch = useRef(window.location.search);
-  // The read-back each card's latest flag write is waiting on, by flagWaitKey.
-  // A refusal or a newer flag write on the card aborts it, so its nudge is not
-  // sent for a write that never lands.
+  // The read-back each card's latest flag write is waiting on, by fileKey.
+  // A refusal or a newer flag or running write on the card aborts it, so it
+  // neither nudges nor reports for a write that never shows.
   const flagWaits = useRef(new Map<string, AbortController>());
   useEffect(() => {
     const waits = flagWaits.current;
@@ -270,7 +276,7 @@ export default function App() {
   // that has not landed is dropped so it cannot stick forever.
   const mergePending = useCallback((viewKind: CardKind, list: CardModel[]) => {
     const merged = list.map((card) => ({ ...card }));
-    const findCard = (key: string) => merged.find((candidate) => cardKey(viewKind, candidate) === key);
+    const findCard = (key: string) => merged.find((candidate) => cardFileKey(viewKind, candidate) === key);
     expired.current.forEach((entry, key) => {
       const card = findCard(key);
       if (card && caughtUp(card, entry.fields)) {
@@ -451,19 +457,13 @@ export default function App() {
           (candidate) =>
             cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id,
         );
-        const key = named ? cardKey(failure.item_kind, named) : itemKey(failure.item_kind, failure.vault, failure.task_id);
+        const key = named
+          ? cardFileKey(failure.item_kind, named)
+          : fileKey(failure.item_kind, failure.vault, failure.task_id);
         // A refusal for a write whose overlay already expired is that write's
         // answer, not one racing ahead of a 202 — never park it in `refused`.
         if (!pending.current.delete(key) && !expired.current.delete(key)) refused.current.set(key, Date.now());
-        flagWaits.current
-          .get(
-            flagWaitKey(
-              failure.item_kind,
-              named ? (named as { vault: string }).vault : failure.vault,
-              named ? writeID(named) : failure.task_id,
-            ),
-          )
-          ?.abort();
+        flagWaits.current.get(key)?.abort();
         const failedTitle = named ? cardTitle(named) : failure.task_id;
         setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
         addToast(`Write failed: ${failure.reason}`, true);
@@ -494,7 +494,7 @@ export default function App() {
         }
 
         if (row) {
-          const changedKey = cardKey(change.kind, row);
+          const changedKey = cardFileKey(change.kind, row);
           // A frame that disagrees with an unsettled write is that write's own
           // echo arriving late or out of order (the 202 is applied before the
           // file is written, so two quick toggles can be answered out of
@@ -535,7 +535,7 @@ export default function App() {
               ? {
                   ...current,
                   cards: current.cards.map((candidate) =>
-                    cardKey(change.kind, candidate) === changedKey ? updated : candidate,
+                    cardFileKey(change.kind, candidate) === changedKey ? updated : candidate,
                   ),
                 }
               : current,
@@ -571,7 +571,7 @@ export default function App() {
   // optimistic renders a queued write at once and holds it as a pending
   // overlay until a read or frame agrees with it.
   const optimistic = useCallback((viewKind: CardKind, card: CardModel, fields: Record<string, unknown>) => {
-    const key = cardKey(viewKind, card);
+    const key = cardFileKey(viewKind, card);
     const refusedAt = refused.current.get(key);
     refused.current.delete(key);
     // The write this 202 queued was already refused: render nothing, the card
@@ -600,7 +600,7 @@ export default function App() {
         ? {
             ...current,
             cards: current.cards.map((candidate) =>
-              cardKey(viewKind, candidate) === key ? { ...candidate, ...fields } : candidate,
+              cardFileKey(viewKind, candidate) === key ? { ...candidate, ...fields } : candidate,
             ),
           }
         : current,
@@ -647,6 +647,7 @@ export default function App() {
       try {
         const result = await api.updateRunning(route, writeID(card), vaultOf(card), next);
         optimistic(viewKind, card, { running: result.running, running_set: true });
+        flagWaits.current.get(cardFileKey(viewKind, card))?.abort();
       } catch (err) {
         addToast(api.errorText(err), true);
         return;
@@ -691,6 +692,7 @@ export default function App() {
       try {
         const written = await api.updateRunning(route, writeID(card), vaultOf(card), false);
         optimistic(viewKind, card, { running: written.running, running_set: true });
+        flagWaits.current.get(cardFileKey(viewKind, card))?.abort();
       } catch (err) {
         writeError = api.errorText(err);
       }
@@ -788,7 +790,7 @@ export default function App() {
       launching = false,
     ) => {
       const route = routeFor(viewKind);
-      const key = flagWaitKey(viewKind, vaultOf(card), writeID(card));
+      const key = cardFileKey(viewKind, card);
       flagWaits.current.get(key)?.abort();
       const wait = new AbortController();
       flagWaits.current.set(key, wait);

@@ -543,6 +543,20 @@ describe("operationalStatus", () => {
     }
   });
 
+  it("raises no mismatch on a parked row whose running came with the operator's flag", () => {
+    const flagged = { flag: true, flag_set_by: "operator", running: true, running_set: true };
+    for (const parked of [{ status: "hold" }, { deferred: true }, { upcoming: true }]) {
+      expect(operationalStatus(card({ ...flagged, ...parked }), now)).toMatchObject({ key: "ready", mismatch: false });
+      expect(operationalStatus(card({ ...flagged, ...parked }), now).exception).toBeUndefined();
+      expect(operationalStatus(card({ ...flagged, ...parked, session_state: "live" }), now).mismatch).toBe(false);
+      for (const other of [{ flag: false, flag_set_by: "" }, { flag_set_by: "agent" }]) {
+        expect(operationalStatus(card({ ...flagged, ...parked, ...other }), now).exception).toBe(
+          "Should be running · not live",
+        );
+      }
+    }
+  });
+
   it("reports no stop request on a live operator-flagged row", () => {
     const live = { session_state: "live", flag: true, running: false, running_set: true };
     expect(operationalStatus(card({ ...live, flag_set_by: "operator" }), now).mismatch).toBe(false);

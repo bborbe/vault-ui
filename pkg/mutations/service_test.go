@@ -564,6 +564,65 @@ var _ = Describe("Mutation service", func() {
 		})
 	})
 
+	Describe("WritePending", func() {
+		It("holds until the item's last queued write was applied and the source re-read", func() {
+			q := &mocks.WriteQueue{}
+			service := h.withQueue(q)
+			off := false
+			for _, req := range []api.UpdateFlagRequest{{}, {Flag: &off, Running: &off}} {
+				_, err := service.UpdateFlag(ctx, "personal", taskOneID, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			Expect(service.WritePending("personal", "goal", taskOneID)).To(BeFalse())
+			Expect(service.WritePending("personal", "task", taskTwoID)).To(BeFalse())
+
+			_, first := q.EnqueueArgsForCall(0)
+			Expect(first.Apply(ctx)).To(Succeed())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			_, second := q.EnqueueArgsForCall(1)
+			h.publisher.PublishTaskUpdatedStub = func(context.Context, string, string) {
+				Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			}
+			Expect(second.Apply(ctx)).To(Succeed())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
+		})
+
+		It("survives a retry and ends with the refusal", func() {
+			q := &mocks.WriteQueue{}
+			service := h.withQueue(q)
+			_, err := service.UpdateFlag(ctx, "personal", taskOneID, api.UpdateFlagRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			h.writer.FailWith(vaultapi.WriteError{Code: 502, Body: "down"})
+			_, write := q.EnqueueArgsForCall(0)
+			applyErr := write.Apply(ctx)
+			Expect(applyErr).To(HaveOccurred())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			write.Failed(ctx, applyErr)
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
+		})
+
+		It("is over when a side-effect panics, which the queue survives without Failed", func() {
+			q := &mocks.WriteQueue{}
+			service := h.withQueue(q)
+			_, err := service.UpdateFlag(ctx, "personal", taskOneID, api.UpdateFlagRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			h.publisher.PublishTaskUpdatedStub = func(context.Context, string, string) { panic("boom") }
+			_, write := q.EnqueueArgsForCall(0)
+			Expect(func() { _ = write.Apply(ctx) }).To(PanicWith("boom"))
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
+		})
+
+		It("is over when the queue does not take the write", func() {
+			q := &mocks.WriteQueue{}
+			q.EnqueueReturns(errors.New("closed"))
+			service := h.withQueue(q)
+			_, err := service.UpdateFlag(ctx, "personal", taskOneID, api.UpdateFlagRequest{})
+			Expect(err).To(HaveOccurred())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
+		})
+	})
+
 	Describe("refreshing the read source after a write", func() {
 		It("refreshes before publishing for a task, goal and topic flag write", func() {
 			var order []string

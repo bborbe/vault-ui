@@ -394,6 +394,10 @@ type RunningReadResponse struct {
 	// FlagSetBy is the page's `flag_set_by`, empty without a recorded writer. The
 	// board waits for it to see a flag write land.
 	FlagSetBy string `json:"flag_set_by"`
+	// WritePending is true while a board write to this row is queued or being
+	// applied: the values above may still be the ones from before it. Emitted
+	// only when true.
+	WritePending bool `json:"write_pending,omitempty"`
 }
 
 // PageResponse is the wire shape of one vault page's rendered body, served to

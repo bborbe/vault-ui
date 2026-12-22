@@ -696,8 +696,10 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   if (isTerminal(status)) {
     return { key: "done", label: "✓ Done", tone: "done", mismatch: false };
   }
-  // Hold and a future defer date beat the flag, so a parked row that only the
-  // flag asks for is not a mismatch.
+  // Hold and a future defer date beat the operator's flag, and vault-api writes
+  // `running: true` with every such flag, so on a parked row neither says that
+  // a missing session is a mismatch.
+  const flagParked = isParked(card) && operatorFlagged(card);
   const running = isParked(card) ? (card as { running?: boolean }).running === true : wantedRunning(card);
   const runningSet = (card as { running_set?: boolean }).running_set === true;
   const raw = (card as { session_state?: string }).session_state || "no session";
@@ -750,7 +752,7 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
     stale ? { ...s, exception: "Session state stale" } : s;
 
   // Mismatch: the page requests a run, but no session is live.
-  if (running) {
+  if (running && !flagParked) {
     let base: OperationalStatus;
     if (waiting) {
       base = { key: "waiting", label: waitingLabel, tone: "wait", mismatch: true };

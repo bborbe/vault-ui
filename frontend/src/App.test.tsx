@@ -1219,20 +1219,19 @@ describe("the operator's flag", () => {
   }
 
   // page is what the vault file holds; a write lands on it only when the test
-  // calls land(), so a test can look at the board in between.
+  // calls land(), oldest first, so a test can look at the board in between.
   let page: Record<string, unknown>;
-  let queued: Record<string, unknown> | null;
+  let queued: Record<string, unknown>[];
   let calls: string[];
   let refuse: boolean;
   const land = () => {
-    page = { ...page, ...queued };
-    queued = null;
+    page = { ...page, ...queued.shift() };
   };
 
   beforeEach(() => {
     window.localStorage.clear();
     page = { flag: false, flag_set_by: "", running: false, running_set: true, session_state: "no session" };
-    queued = null;
+    queued = [];
     calls = [];
     refuse = false;
     FakeEventSource.current = null;
@@ -1249,13 +1248,15 @@ describe("the operator's flag", () => {
           if (refuse) return answer({ detail: "vault-api down" }, 502);
           const body = JSON.parse(String(init.body)) as { flag?: boolean; running?: boolean };
           if (path.endsWith("/flag")) {
-            queued = body.flag
-              ? { flag: true, flag_set_by: "operator", running: true, running_set: true }
-              : { flag: false, flag_set_by: "", ...("running" in body ? { running: body.running } : {}) };
-          } else queued = { running: body.running, running_set: true };
+            queued.push(
+              body.flag
+                ? { flag: true, flag_set_by: "operator", running: true, running_set: true }
+                : { flag: false, flag_set_by: "", ...("running" in body ? { running: body.running } : {}) },
+            );
+          } else queued.push({ running: body.running, running_set: true });
           return answer({ status: "success", task_id: "x", ...body, running_set: true }, 202);
         }
-        if (path.endsWith("/running")) return answer(page);
+        if (path.endsWith("/running")) return answer({ ...page, write_pending: queued.length > 0 });
         if (/^\/api\/(tasks|goals|topics)$/.test(path)) return answer([{ ...tasks[0], ...page }]);
         if (path === "/api/vaults") return answer([{ name: "private-personal", source: true }]);
         if (path === "/api/assignees") return answer({ named: [], has_unassigned: false });
@@ -1369,6 +1370,104 @@ describe("the operator's flag", () => {
       item: { status: "in_progress", phase: "execution", flag: false, flag_set_by: "", running: false, running_set: true },
     });
     expect(toggle()).toHaveTextContent(/^Stop$/);
+  });
+
+  // frame is vault-api's report of the page as it is now, under its own id.
+  const frame = () =>
+    FakeEventSource.current!.emit("row_changed", {
+      seq: 2,
+      vault: "private-personal",
+      kind: "task",
+      id: "9b1c7a52-uuid",
+      path: "25 Tasks/Migrate.md",
+      deleted: false,
+      item: { status: "in_progress", phase: "execution", ...page, id: "9b1c7a52-uuid" },
+    });
+
+  it("shows the last of flag, unflag, flag although a frame renamed the row in between", async () => {
+    await open("tasks");
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    fireEvent.click(await screen.findByTitle(/^Unflag/));
+    await screen.findByTitle(/^Flag/);
+    land();
+    frame();
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    await waitFor(() => expect(toggle()).toHaveTextContent("Unflag and stop"));
+    land();
+    land();
+    // The nudge is followed by a reload, which names the row by its file again.
+    await waitFor(() => expect(nudges()).toHaveLength(1));
+    await settle();
+    expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
+    expect(toggle()).toHaveTextContent("Unflag and stop");
+  });
+
+  it("drops the overlay of a refused write although a frame renamed the row", async () => {
+    await open("tasks");
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    await screen.findByTitle(/^Unflag/);
+    frame();
+    FakeEventSource.current!.emit("write_failed", {
+      type: "write_failed",
+      task_id: "Migrate",
+      item_kind: "task",
+      vault: "private-personal",
+      reason: "guard refused",
+    });
+    await screen.findByText(/guard refused/);
+    await settle();
+    expect(screen.getByTitle(/^Flag/)).toBeInTheDocument();
+  });
+
+  it("nudges a stop only after its own write, not on the page from before the flag", async () => {
+    await open("tasks");
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    fireEvent.click(await screen.findByRole("button", { name: "Unflag and stop" }));
+    await waitFor(() => expect(queued).toHaveLength(2));
+    await settle(500);
+    expect(nudges()).toEqual([]);
+    land();
+    await settle(500);
+    expect(nudges()).toEqual([]);
+    land();
+    await waitFor(() => expect(nudges()).toHaveLength(1));
+  });
+
+  it.each(["Start", "Force Close"])("%s replaces the wait of an earlier flag click", async (next) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const flagged = next === "Start";
+      page = { ...page, session_state: flagged ? "no session" : "live" };
+      if (flagged) page = { ...page, flag: true, flag_set_by: "operator", running: true };
+      await open("tasks");
+      if (flagged) {
+        fireEvent.click(screen.getByRole("button", { name: "Unflag and stop" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+      } else {
+        fireEvent.click(screen.getByTitle(/^Flag/));
+        await screen.findByTitle(/^Unflag/);
+        fireEvent.click(screen.getByRole("button", { name: "Card menu" }));
+        fireEvent.click(screen.getByText("Force Close Session…"));
+        fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      }
+      await waitFor(() => expect(queued).toHaveLength(2));
+      land();
+      land();
+      await waitFor(() => expect(nudges()).toHaveLength(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(59000);
+      });
+      // An error toast shows for 4 s, so look around the 60 s bound.
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(screen.queryByText(/did not land in time/)).toBeNull();
+      }
+      expect(nudges()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("force-stops an operator-flagged card without clearing its flag", async () => {
