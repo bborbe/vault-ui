@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the sync badge no longer sticks on `waiting` when a write's `row_changed` arrives after the overlay's 30 s TTL.** `frontend/src/App.tsx` dropped the `expired` entry on that frame without settling its badge row, and the 60 s linger settles only from that entry, so the row stayed until a page reload. An agreeing late frame now ends the row with the entry; a disagreeing one keeps the entry so the linger ends it. Tests: `frontend/src/App.test.tsx`. Docs: `docs/optimistic-writes.md`.
+
 ## v0.168.0
 
 - test: **the session-toggle e2e stub lands the stubbed running PATCH on the fixture page on disk**, rewriting the page's frontmatter `running:` value atomically and restoring the original bytes after each spec, so the click's page-write read-back sees the write and the reconcile nudge fires. Change set: `e2e/task_mutations_test.go`, `CHANGELOG.md`.
