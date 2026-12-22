@@ -1274,6 +1274,13 @@ Tags: [[Task]]
 `, flagLine, title)
 }
 
+// operatorFlaggedTaskBody renders the page vault-api leaves after the operator's
+// flag write: the flag, its provenance and `running: true` land together.
+func operatorFlaggedTaskBody(title string) string {
+	return strings.Replace(flaggedTaskBody(title, true),
+		"flag: true\n", "flag: true\nflag_set_by: operator\nrunning: true\n", 1)
+}
+
 // roleTaskBody renders a task page that declares an owner role, so the role
 // badge and the Human chip have a real page value to read. The absence case is
 // the sessionless fixture, which declares no role at all.
