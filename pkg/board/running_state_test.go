@@ -119,3 +119,40 @@ var _ = Describe("running state payload", func() {
 		checkKeys("topic", topics)
 	})
 })
+
+// The card tells the operator's flag from an agent's by the page's own
+// flag_set_by, for all three kinds and through the real list mapping.
+var _ = Describe("flag provenance payload", func() {
+	It("serves flag_set_by for a task, a goal and a topic", func() {
+		for _, setBy := range []string{"operator", "legacy", "agent", ""} {
+			h := newHarness()
+			h.source = vaultapi.NewSourceFromData(
+				[]vaultapi.Task{{
+					Title: "Row", Vault: vault.VaultName, Status: "in_progress", Flag: true, FlagSetBy: setBy,
+				}},
+				[]vaultapi.Goal{{
+					Title: "Row", Vault: vault.VaultName, Status: "in_progress", Flag: true, FlagSetBy: setBy,
+				}},
+				[]vaultapi.Topic{{
+					Title: "Row", Vault: vault.VaultName, Status: "in_progress", Flag: true, FlagSetBy: setBy,
+				}},
+				nil,
+			)
+			h.realOps = true
+			h.build()
+
+			tasks, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tasks).To(HaveLen(1))
+			Expect(tasks[0].FlagSetBy).To(Equal(setBy))
+			goals, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(goals).To(HaveLen(1))
+			Expect(goals[0].FlagSetBy).To(Equal(setBy))
+			topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{UpcomingHours: 8})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(topics).To(HaveLen(1))
+			Expect(topics[0].FlagSetBy).To(Equal(setBy))
+		}
+	})
+})

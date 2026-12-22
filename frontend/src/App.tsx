@@ -20,9 +20,17 @@ import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
 import { addWaiting, fail, LINGER_MS, prune, settle, type SyncEntry } from "./syncLog";
 import { caughtUp, expirePending } from "./pendingWrites";
-import { waitForMode, waitForRunning, waitForRunningFalse } from "./pageWriteWait";
+import {
+  flagLanded,
+  type PageWriteMatcher,
+  unflagStopLanded,
+  waitForMode,
+  waitForPageWrite,
+  waitForRunning,
+  waitForRunningFalse,
+} from "./pageWriteWait";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, isInboxPhase, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
+import { cardKey, cardTitle, isInboxPhase, isParked, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -61,6 +69,12 @@ const REFUSAL_RACE_MS = 5000;
 // sync badge: the session-launch overlays are local bookkeeping, not writes the
 // server confirms field-for-field.
 const WRITE_FIELDS = new Set(["flag", "assignee", "status", "phase"]);
+
+// The fields that say whether a row should run. Flag and Start/Stop write
+// overlapping sets of them, so a new write keeps the ones an earlier, still
+// unsettled write set: otherwise a read between the two would show the page's
+// old `running` or flag again.
+const WANTED_FIELDS = new Set(["flag", "flag_set_by", "running", "running_set"]);
 
 const VIEW_KIND: Record<BoardState["view"], CardKind> = {
   tasks: "task",
@@ -106,6 +120,18 @@ function reconcileToast(result: api.ReconcileResponse): string {
     default:
       return result.detail || "Nothing to do";
   }
+}
+
+// fileKey names a card by its file, for everything held per card between a write
+// and its outcome: a row frame replaces the card's id with vault-api's own and a
+// reload puts the file name back, so the id at the click may not be the id at the
+// echo or the refusal.
+function fileKey(kind: CardKind, vault: string, name: string): string {
+  return [kind, vault, name].join("\u0000");
+}
+
+function cardFileKey(kind: CardKind, card: CardModel): string {
+  return fileKey(kind, (card as { vault: string }).vault, writeID(card));
 }
 
 export default function App() {
@@ -165,6 +191,14 @@ export default function App() {
   // Captured before any effect rewrites the address bar, so the persisted
   // vault selection is still restored on a bare load.
   const initialSearch = useRef(window.location.search);
+  // The read-back each card's latest flag write is waiting on, by fileKey.
+  // A refusal or a newer flag or running write on the card aborts it, so it
+  // neither nudges nor reports for a write that never shows.
+  const flagWaits = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const waits = flagWaits.current;
+    return () => waits.forEach((wait) => wait.abort());
+  }, []);
   const toastID = useRef(0);
   const dialogResolve = useRef<((value: unknown) => void) | null>(null);
   const restored = useRef(false);
@@ -242,7 +276,7 @@ export default function App() {
   // that has not landed is dropped so it cannot stick forever.
   const mergePending = useCallback((viewKind: CardKind, list: CardModel[]) => {
     const merged = list.map((card) => ({ ...card }));
-    const findCard = (key: string) => merged.find((candidate) => cardKey(viewKind, candidate) === key);
+    const findCard = (key: string) => merged.find((candidate) => cardFileKey(viewKind, candidate) === key);
     expired.current.forEach((entry, key) => {
       const card = findCard(key);
       if (card && caughtUp(card, entry.fields)) {
@@ -421,12 +455,16 @@ export default function App() {
         // so the refusal names the file. Resolve it back to the card's key.
         const named = loadedRef.current?.cards.find(
           (candidate) =>
-            cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id,
+            (candidate as { vault: string }).vault === failure.vault &&
+            (cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id),
         );
-        const key = named ? cardKey(failure.item_kind, named) : itemKey(failure.item_kind, failure.vault, failure.task_id);
+        const key = named
+          ? cardFileKey(failure.item_kind, named)
+          : fileKey(failure.item_kind, failure.vault, failure.task_id);
         // A refusal for a write whose overlay already expired is that write's
         // answer, not one racing ahead of a 202 — never park it in `refused`.
         if (!pending.current.delete(key) && !expired.current.delete(key)) refused.current.set(key, Date.now());
+        flagWaits.current.get(key)?.abort();
         const failedTitle = named ? cardTitle(named) : failure.task_id;
         setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
         addToast(`Write failed: ${failure.reason}`, true);
@@ -457,7 +495,7 @@ export default function App() {
         }
 
         if (row) {
-          const changedKey = cardKey(change.kind, row);
+          const changedKey = cardFileKey(change.kind, row);
           // A frame that disagrees with an unsettled write is that write's own
           // echo arriving late or out of order (the 202 is applied before the
           // file is written, so two quick toggles can be answered out of
@@ -498,7 +536,7 @@ export default function App() {
               ? {
                   ...current,
                   cards: current.cards.map((candidate) =>
-                    cardKey(change.kind, candidate) === changedKey ? updated : candidate,
+                    cardFileKey(change.kind, candidate) === changedKey ? updated : candidate,
                   ),
                 }
               : current,
@@ -534,27 +572,36 @@ export default function App() {
   // optimistic renders a queued write at once and holds it as a pending
   // overlay until a read or frame agrees with it.
   const optimistic = useCallback((viewKind: CardKind, card: CardModel, fields: Record<string, unknown>) => {
-    const key = cardKey(viewKind, card);
+    const key = cardFileKey(viewKind, card);
     const refusedAt = refused.current.get(key);
     refused.current.delete(key);
     // The write this 202 queued was already refused: render nothing, the card
     // keeps the value the file still holds.
     if (refusedAt !== undefined && Date.now() - refusedAt < REFUSAL_RACE_MS) return;
-    pending.current.set(key, { fields, until: Date.now() + 30000 });
+    const kept = Object.entries(pending.current.get(key)?.fields ?? {}).filter(([field]) =>
+      WANTED_FIELDS.has(field),
+    );
+    pending.current.set(key, {
+      fields: { ...Object.fromEntries(kept), ...fields },
+      until: Date.now() + 30000,
+    });
     // The badge counts the write until its own echo lands: the 202 means the
     // write is accepted and queued, but the file has not been rewritten yet, so
     // the operator still has a pending action to see. The entry leaves on the
     // agreeing row_changed, a caught-up load, or the overlay's expiry — never
     // as a failure, which only a write_failed frame reports.
     if (Object.keys(fields).some((field) => WRITE_FIELDS.has(field))) {
-      setSyncLog((log) => addWaiting(log, key, cardTitle(card), fields, Date.now()));
+      const shown = Object.fromEntries(
+        Object.entries(fields).filter(([field]) => WRITE_FIELDS.has(field) || field === "running"),
+      );
+      setSyncLog((log) => addWaiting(log, key, cardTitle(card), shown, Date.now()));
     }
     setLoaded((current) =>
       current && kindOfView(current.view) === viewKind
         ? {
             ...current,
             cards: current.cards.map((candidate) =>
-              cardKey(viewKind, candidate) === key ? { ...candidate, ...fields } : candidate,
+              cardFileKey(viewKind, candidate) === key ? { ...candidate, ...fields } : candidate,
             ),
           }
         : current,
@@ -601,6 +648,7 @@ export default function App() {
       try {
         const result = await api.updateRunning(route, writeID(card), vaultOf(card), next);
         optimistic(viewKind, card, { running: result.running, running_set: true });
+        flagWaits.current.get(cardFileKey(viewKind, card))?.abort();
       } catch (err) {
         addToast(api.errorText(err), true);
         return;
@@ -645,6 +693,7 @@ export default function App() {
       try {
         const written = await api.updateRunning(route, writeID(card), vaultOf(card), false);
         optimistic(viewKind, card, { running: written.running, running_set: true });
+        flagWaits.current.get(cardFileKey(viewKind, card))?.abort();
       } catch (err) {
         writeError = api.errorText(err);
       }
@@ -730,17 +779,84 @@ export default function App() {
     [addToast],
   );
 
-  const toggleFlag = useCallback(
-    async (viewKind: CardKind, card: CardModel) => {
-      const current = Boolean((card as { flag?: boolean }).flag);
+  // writeFlag queues one flag write and shows it on the card. With `landed` it
+  // then reads the page back until the write shows and nudges the reconcile; a
+  // write that is refused, superseded or not seen in time sends no nudge.
+  const writeFlag = useCallback(
+    async (
+      viewKind: CardKind,
+      card: CardModel,
+      write: () => Promise<Record<string, unknown>>,
+      landed?: PageWriteMatcher,
+      launching = false,
+    ) => {
+      const route = routeFor(viewKind);
+      const key = cardFileKey(viewKind, card);
+      flagWaits.current.get(key)?.abort();
+      const wait = new AbortController();
+      flagWaits.current.set(key, wait);
+      const id = (card as { id: string }).id;
       try {
-        const result = await api.updateFlag(routeFor(viewKind), writeID(card), !current, vaultOf(card));
-        optimistic(viewKind, card, { flag: result.flag });
+        optimistic(viewKind, card, await write());
+        if (!landed) return;
+        if (launching) markStarting(id, true);
+        const seen = await waitForPageWrite(
+          (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
+          landed,
+          { signal: wait.signal },
+        );
+        if (wait.signal.aborted) return;
+        if (seen) {
+          const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card));
+          addToast(reconcileToast(reconciled), reconciled.result.startsWith("refused:"));
+        } else {
+          addToast("The page write did not land in time, so the fleet was not asked to act on it", true);
+        }
+        void loadRef.current();
       } catch (err) {
         addToast(api.errorText(err), true);
+      } finally {
+        if (launching) markStarting(id, false);
+        if (flagWaits.current.get(key) === wait) flagWaits.current.delete(key);
       }
     },
-    [addToast, optimistic],
+    [addToast, markStarting, optimistic],
+  );
+
+  // toggleFlag sets or clears the flag. Setting it is the operator's "this
+  // should run": vault-api writes `running: true` with it, and the fleet is
+  // nudged the way Start does. On a finished page it writes only the flag, and
+  // clearing it always does: neither touches `running` or nudges.
+  const toggleFlag = useCallback(
+    async (viewKind: CardKind, card: CardModel) => {
+      const next = !(card as { flag?: boolean }).flag;
+      const runs = next && !isTerminal((card as { status?: string }).status);
+      const write = async () => {
+        await api.updateFlag(routeFor(viewKind), writeID(card), next, vaultOf(card));
+        return {
+          flag: next,
+          flag_set_by: next ? "operator" : "",
+          ...(runs ? { running: true, running_set: true } : {}),
+        };
+      };
+      // A session that is still there is not starting.
+      const live = ["live", "closing"].includes((card as { session_state?: string }).session_state ?? "");
+      await writeFlag(viewKind, card, write, runs ? flagLanded : undefined, runs && !live && !isParked(card));
+    },
+    [writeFlag],
+  );
+
+  // unflagAndStop is the Stop of an operator-flagged card: the flag alone keeps
+  // the row wanted, so one page write clears it and sets `running: false`.
+  const unflagAndStop = useCallback(
+    async (viewKind: CardKind, card: CardModel) => {
+      const write = async () => {
+        await api.unflagAndStop(routeFor(viewKind), writeID(card), vaultOf(card));
+        return { flag: false, flag_set_by: "", running: false, running_set: true };
+      };
+      await writeFlag(viewKind, card, write, unflagStopLanded);
+    },
+    [writeFlag],
   );
 
   const assign = useCallback(
@@ -1015,7 +1131,8 @@ export default function App() {
 
   const actions: CardActions = useMemo(
     () => ({
-      onToggleSession: (viewKind, card, run) => void toggleSession(viewKind, card, run),
+      onToggleSession: (viewKind, card, run) =>
+        void (!run && operatorFlagged(card) ? unflagAndStop(viewKind, card) : toggleSession(viewKind, card, run)),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
@@ -1025,7 +1142,7 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onSetMode: (viewKind, card, mode) => void setMode(viewKind, card, mode),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, setMode, toggleFlag, toggleSession],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, setMode, toggleFlag, toggleSession, unflagAndStop],
   );
 
   const noSource =

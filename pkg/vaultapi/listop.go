@@ -218,6 +218,7 @@ func (l *listOperation) topics(
 			CompletedDate:   t.Completed,
 			Goals:           t.Goals,
 			Flag:            t.Flag,
+			FlagSetBy:       t.FlagSetBy,
 		})
 	}
 	return items

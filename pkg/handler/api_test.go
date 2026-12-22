@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"testing/fstest"
 
+	"github.com/gorilla/mux"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -319,12 +320,12 @@ var _ = Describe("API router", func() {
 	Describe("the running read-back route", func() {
 		It("serves one row's running state and mode", func() {
 			fake.runningRead = api.RunningReadResponse{
-				Running: true, RunningSet: true, Mode: "interactive",
+				Running: true, RunningSet: true, Mode: "interactive", FlagSetBy: "operator",
 			}
 			recorder := doGet(router, "/api/tasks/TaskOne/running?vault=personal")
 			Expect(recorder.Code).To(Equal(http.StatusOK))
 			Expect(recorder.Body.String()).
-				To(Equal(`{"running":true,"running_set":true,"mode":"interactive"}`))
+				To(Equal(`{"running":true,"running_set":true,"mode":"interactive","flag_set_by":"operator"}`))
 			Expect(fake.gotRunningVault).To(Equal("personal"))
 			Expect(fake.gotRunningKind).To(Equal("task"))
 			Expect(fake.gotRunningID).To(Equal("TaskOne"))
@@ -337,6 +338,21 @@ var _ = Describe("API router", func() {
 			doGet(router, "/api/topics/TopicOne/running?vault=personal")
 			Expect(fake.gotRunningKind).To(Equal("topic"))
 			Expect(fake.gotRunningID).To(Equal("TopicOne"))
+		})
+
+		It("says when a write to the row has not been applied yet", func() {
+			var got []string
+			pending := handler.NewRunningReadHandler(fake, &fakeMutations{
+				writePending: func(vault, kind, itemID string) bool {
+					got = []string{vault, kind, itemID}
+					return true
+				},
+			}, "goal")
+			withID := mux.NewRouter()
+			withID.Path("/api/goals/{goal_id}/running").Handler(pending)
+			recorder := doGet(withID, "/api/goals/GoalOne/running?vault=personal")
+			Expect(recorder.Body.String()).To(ContainSubstring(`"write_pending":true`))
+			Expect(got).To(Equal([]string{"personal", "goal", "GoalOne"}))
 		})
 
 		It("requires vault with 422", func() {

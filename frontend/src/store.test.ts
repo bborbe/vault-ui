@@ -361,3 +361,13 @@ describe("applyRowChange goal and topic", () => {
     expect(deletedTopic).toHaveLength(0);
   });
 });
+
+describe("the wanted state in a row frame", () => {
+  it("takes the flag, who set it and running from the page", () => {
+    const item = { flag: true, flag_set_by: "operator", running: true, running_set: true };
+    const [row] = applyRowChange([rowA], change({ item }));
+    expect(row).toMatchObject(item);
+    const cleared = { flag: false, flag_set_by: "", running: true, running_set: true };
+    expect(applyRowChange([row], change({ item: cleared }))[0]).toMatchObject(cleared);
+  });
+});

@@ -214,6 +214,7 @@ func (b *board) goalResponse(
 		Upcoming:             row.upcoming,
 		Deferred:             row.deferred,
 		Flag:                 item.Flag,
+		FlagSetBy:            item.FlagSetBy,
 		Stopped:              b.stoppedFor(item),
 		ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 			ctx,

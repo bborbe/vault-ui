@@ -125,7 +125,10 @@ refusal that the retry contradicted.
 
 ## Board overlay
 
-The 202 body is applied to the card immediately and held as pending, per item.
+The 202 body is applied to the card immediately and held as pending, per item,
+keyed by kind, vault and **file name** (`cardFileKey` in `App.tsx`). The row's id
+does not serve: a `row_changed` swaps it for vault-api's own and a reload swaps it
+back, which would leave an older write's entry behind to be applied over a newer one.
 The board keeps one store of rows keyed by `(kind, lower-cased vault, id)` and
 renders from it. A `row_changed` event patches exactly the row it names —
 replaced, removed, or inserted for a create/rename — and never re-runs a view
