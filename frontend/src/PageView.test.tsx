@@ -83,3 +83,30 @@ describe("PageView hold banner", () => {
     );
   });
 });
+
+describe("PageView hand-off and backlinks", () => {
+  it("renders the Obsidian hand-off and backlinks from the page response", async () => {
+    mockPage({
+      title: "Alpha",
+      body: "<p>Alpha body</p>",
+      obsidian_url: "obsidian://open?vault=private-personal&file=Alpha.md",
+      backlinks: [{ name: "Links", url: "/v/private-personal/page/Links.md" }],
+    });
+
+    const { container } = render(
+      <PageView vault="private-personal" path="Alpha.md" />,
+    );
+
+    await waitFor(() => expect(container.querySelector(".page-view")).not.toBeNull());
+    expect(container.querySelector(".obsidian-link")!.getAttribute("href")).toBe(
+      "obsidian://open?vault=private-personal&file=Alpha.md",
+    );
+
+    const backlinks = container.querySelector(".backlinks")!;
+    const link = Array.from(backlinks.querySelectorAll("a")).find(
+      (anchor) => anchor.textContent === "Links",
+    );
+    expect(link).toBeDefined();
+    expect(link!.getAttribute("href")).toBe("/v/private-personal/page/Links.md");
+  });
+});

@@ -6,6 +6,7 @@ package pageview_test
 
 import (
 	"context"
+	stderrors "errors"
 	"os"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -82,6 +83,41 @@ var _ = Describe("The vault-service seam", func() {
 			{"Backlinks", vaultName, "Alpha.md"},
 		}))
 	})
+
+	// AC3: invalid vault or path costs zero reads.
+	DescribeTable("costs zero reads for an invalid vault or path",
+		func(vault, pagePath string) {
+			source := &recordingSource{}
+			service := pageview.NewService(fixtureVaults{}, source)
+			_, err := service.RenderBody(context.Background(), vault, pagePath)
+			Expect(err).To(HaveOccurred())
+			var notFound pageview.NotFoundError
+			Expect(stderrors.As(err, &notFound)).To(BeTrue())
+			Expect(source.calls).To(BeEmpty())
+		},
+		Entry("traversal", vaultName, "../../../../etc/passwd"),
+		Entry("empty path", vaultName, ""),
+		Entry("folder path", vaultName, "24 Goals/"),
+		Entry("non markdown", vaultName, "Alpha"),
+		Entry("unknown vault", "nonexistent", "Alpha.md"),
+	)
+
+	DescribeTable("Exists costs zero reads for an invalid vault or path",
+		func(vault, pagePath string) {
+			source := &recordingSource{}
+			service := pageview.NewService(fixtureVaults{}, source)
+			_, err := service.Exists(context.Background(), vault, pagePath)
+			Expect(err).To(HaveOccurred())
+			var notFound pageview.NotFoundError
+			Expect(stderrors.As(err, &notFound)).To(BeTrue())
+			Expect(source.calls).To(BeEmpty())
+		},
+		Entry("traversal", vaultName, "../../../../etc/passwd"),
+		Entry("empty path", vaultName, ""),
+		Entry("folder path", vaultName, "24 Goals/"),
+		Entry("non markdown", vaultName, "Alpha"),
+		Entry("unknown vault", "nonexistent", "Alpha.md"),
+	)
 
 	// Reading the source is the only way to catch a direct call that bypasses
 	// the seam: a stray os.ReadFile or whole-vault walk would still compile and

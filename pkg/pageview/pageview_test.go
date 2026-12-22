@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bborbe/errors"
 	markdown "github.com/bborbe/vault-markdown"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -144,6 +145,98 @@ func (f *fixtureSource) Backlinks(
 	}
 	name := strings.TrimSuffix(path.Base(pagePath), ".md")
 	rels := markdown.Backlinks(f.bodies, name)
+	out := make([]vaultapi.Backlink, 0, len(rels))
+	for _, rel := range rels {
+		out = append(out, vaultapi.Backlink{
+			Path: rel,
+			Name: strings.TrimSuffix(path.Base(rel), ".md"),
+		})
+	}
+	return out, nil
+}
+
+// liveFixtureSource is a PageSource that re-reads the fixture vault on every
+// call, so a page written after the service is constructed is visible to the
+// next read. It derives links, embeds and backlinks exactly as fixtureSource
+// does at construction time.
+type liveFixtureSource struct{ dir string }
+
+// snapshot walks dir and records every markdown page by relative path and by
+// bare page name.
+func (l *liveFixtureSource) snapshot(
+	ctx context.Context,
+) (map[string]string, map[string]string, error) {
+	bodies := map[string]string{}
+	byName := map[string]string{}
+	err := filepath.WalkDir(l.dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
+			return nil
+		}
+		rel, relErr := filepath.Rel(l.dir, p)
+		if relErr != nil {
+			return relErr
+		}
+		rel = filepath.ToSlash(rel)
+		raw, readErr := os.ReadFile(p)
+		if readErr != nil {
+			return readErr
+		}
+		bodies[rel] = string(raw)
+		byName[strings.TrimSuffix(d.Name(), ".md")] = rel
+		return nil
+	})
+	if err != nil {
+		return nil, nil, errors.Wrap(ctx, err, "walk fixture vault")
+	}
+	return bodies, byName, nil
+}
+
+func (l *liveFixtureSource) Page(
+	ctx context.Context,
+	_ string,
+	pagePath string,
+) (*vaultapi.Page, error) {
+	bodies, byName, err := l.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, ok := bodies[pagePath]
+	if !ok {
+		return nil, vaultapi.NotFoundError{Message: "page not found: " + pagePath}
+	}
+	links := make(map[string]string, len(byName))
+	embeds := make(map[string]string, len(byName))
+	for name, rel := range byName {
+		links[name] = rel
+		embeds[name] = bodies[rel]
+	}
+	return &vaultapi.Page{
+		Vault:   vaultName,
+		Path:    pagePath,
+		Name:    strings.TrimSuffix(path.Base(pagePath), ".md"),
+		Content: body,
+		Links:   links,
+		Embeds:  embeds,
+	}, nil
+}
+
+func (l *liveFixtureSource) Backlinks(
+	ctx context.Context,
+	_ string,
+	pagePath string,
+) ([]vaultapi.Backlink, error) {
+	bodies, _, err := l.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := bodies[pagePath]; !ok {
+		return nil, vaultapi.NotFoundError{Message: "page not found: " + pagePath}
+	}
+	name := strings.TrimSuffix(path.Base(pagePath), ".md")
+	rels := markdown.Backlinks(bodies, name)
 	out := make([]vaultapi.Backlink, 0, len(rels))
 	for _, rel := range rels {
 		out = append(out, vaultapi.Backlink{
@@ -379,6 +472,132 @@ var _ = Describe("Page view", func() {
 		Expect(got.Backlinks).To(HaveLen(1))
 		Expect(got.Backlinks[0].Name).To(Equal("Cross Folder Goal"))
 		Expect(got.Backlinks[0].URL).To(ContainSubstring("/page/24%20Goals/Cross%20Folder%20Goal.md"))
+	})
+
+	// AC1: the service must return the released vault-markdown renderer's HTML
+	// verbatim, not a reimplementation or raw markdown.
+	It("returns the vault-markdown renderer's output verbatim", func() {
+		dir := newFixture(GinkgoT())
+		service := newService(GinkgoT(), dir)
+		renderer := markdown.New(
+			markdown.WithResolver(markdown.ResolverFunc(func(target string) (string, bool) {
+				switch target {
+				case "Alpha":
+					return pageview.PageURL(vaultName, "Alpha.md"), true
+				case "Beta":
+					return pageview.PageURL(vaultName, "Beta.md"), true
+				}
+				return "", false
+			})),
+			markdown.WithPages(markdown.PagesFunc(func(name string) (string, bool) {
+				switch name {
+				case "Alpha":
+					return fixtureAlpha, true
+				case "Beta":
+					return "---\ntitle: Beta\n---\n\n# Beta\n\nBeta body text.\n", true
+				}
+				return "", false
+			})),
+		)
+		want, err := renderer.Render(context.Background(), fixtureAlpha)
+		Expect(err).NotTo(HaveOccurred())
+		got, err := service.RenderBody(context.Background(), vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Body).To(ContainSubstring(want))
+		Expect(got.Body).To(ContainSubstring("<table>"))
+		Expect(got.Body).NotTo(ContainSubstring("| --- |"))
+		Expect(got.Body).To(ContainSubstring(`class="callout"`))
+	})
+
+	// AC4 negative control: the service inlines embeds only because it supplies
+	// markdown.WithPages. Without the pages adapter the embedded body is absent.
+	It("inlines embeds only through the pages adapter", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		ctx := context.Background()
+		gamma, err := service.RenderBody(ctx, vaultName, "Gamma.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gamma.Body).To(ContainSubstring("Beta body text."))
+
+		const gammaSource = "---\ntitle: Gamma\n---\n\n# Gamma\n\n![[Beta]]\n"
+		direct := markdown.New(
+			markdown.WithResolver(markdown.ResolverFunc(func(target string) (string, bool) {
+				if target == "Beta" {
+					return pageview.PageURL(vaultName, "Beta.md"), true
+				}
+				return "", false
+			})),
+		)
+		withoutPages, err := direct.Render(ctx, gammaSource)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(withoutPages).NotTo(ContainSubstring("Beta body text."))
+		Expect(withoutPages).NotTo(Equal(gamma.Body))
+	})
+
+	// AC5: backlinks list exactly the linking pages.
+	It("lists exactly the linking pages as backlinks", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		ctx := context.Background()
+
+		alpha, err := service.RenderBody(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		alphaNames := make([]string, 0, len(alpha.Backlinks))
+		for _, backlink := range alpha.Backlinks {
+			alphaNames = append(alphaNames, backlink.Name)
+		}
+		Expect(alphaNames).To(ConsistOf("Links"))
+
+		beta, err := service.RenderBody(ctx, vaultName, "Beta.md")
+		Expect(err).NotTo(HaveOccurred())
+		betaNames := make([]string, 0, len(beta.Backlinks))
+		for _, backlink := range beta.Backlinks {
+			betaNames = append(betaNames, backlink.Name)
+		}
+		Expect(betaNames).To(ConsistOf("Alpha", "Gamma"))
+		Expect(betaNames).NotTo(ContainElement("Delta"))
+
+		delta, err := service.RenderBody(ctx, vaultName, "Delta.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(delta.Backlinks).To(BeEmpty())
+	})
+
+	// AC5: a page written after the service is constructed appears in the next
+	// render's backlinks, proving nothing is cached.
+	It("reflects a page written after the service was built", func() {
+		dir := newFixture(GinkgoT())
+		source := &liveFixtureSource{dir: dir}
+		service := pageview.NewService(fixtureVaults{dir: dir}, source)
+		ctx := context.Background()
+
+		before, err := service.RenderBody(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		beforeNames := make([]string, 0, len(before.Backlinks))
+		for _, backlink := range before.Backlinks {
+			beforeNames = append(beforeNames, backlink.Name)
+		}
+		Expect(beforeNames).To(ConsistOf("Links"))
+
+		epsilon := "---\ntitle: Epsilon\n---\n\n# Epsilon\n\n[[Alpha]]\n"
+		if err := os.WriteFile(filepath.Join(dir, "Epsilon.md"), []byte(epsilon), 0o600); err != nil {
+			GinkgoT().Fatalf("write Epsilon: %v", err)
+		}
+
+		after, err := service.RenderBody(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		afterNames := make([]string, 0, len(after.Backlinks))
+		for _, backlink := range after.Backlinks {
+			afterNames = append(afterNames, backlink.Name)
+		}
+		Expect(afterNames).To(ConsistOf("Links", "Epsilon"))
+	})
+
+	// AC1/DB8: the exact Obsidian hand-off URL for a top-level page.
+	It("builds the exact Obsidian hand-off URL", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		got, err := service.RenderBody(context.Background(), vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.ObsidianURL).To(Equal(
+			"obsidian://open?vault=private-personal&file=Alpha.md",
+		))
 	})
 })
 
