@@ -7,6 +7,7 @@ created: "2026-12-22T14:25:00Z"
 queued: "2026-12-22T14:56:21Z"
 started: "2026-12-22T15:50:46Z"
 completed: "2026-12-22T15:56:38Z"
+pr-url: https://github.com/bborbe/vault-ui/pull/450
 branch: feat/remove-session-decisions
 task: a02406c2-8aec-4569-9c19-59ba2f4aa997
 ---
