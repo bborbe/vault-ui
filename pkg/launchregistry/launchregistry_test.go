@@ -124,17 +124,6 @@ var _ = Describe("LaunchRegistry", func() {
 		Expect(registry.Size()).To(Equal(3))
 	})
 
-	It("mark taken over then a fresh begin clears the mark", func() {
-		registry.Begin("vault-a", "item", "task")
-		Expect(registry.WasTakenOver("vault-a", "item")).To(BeFalse())
-
-		registry.MarkTakenOver("vault-a", "item")
-		Expect(registry.WasTakenOver("vault-a", "item")).To(BeTrue())
-
-		registry.Begin("vault-a", "item", "task")
-		Expect(registry.WasTakenOver("vault-a", "item")).To(BeFalse())
-	})
-
 	It("is safe under concurrent access to disjoint keys", func() {
 		const workers = 32
 		results := make(chan bool, workers)

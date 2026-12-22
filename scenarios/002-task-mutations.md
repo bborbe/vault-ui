@@ -2,7 +2,9 @@
 status: active
 ---
 
-# Scenario 002: running and jumping to a task session from the board
+# Scenario 002: toggling and jumping to a task session from the board
+
+⚠️ **Superseded in part.** vault-ui no longer exposes `POST /api/tasks/{task_id}/run` or a take-over route: the card's Start/Stop control writes `running` through vault-api and nudges claude-wrapper's reconcile endpoint. The assertions below describe the current toggle + reconcile path.
 
 Validates that the board's two mutation paths — start a Claude Code session for a task, and jump to an already-running one — reach the right vault entry, that **▶ Start** reports its own failure rather than silently doing nothing, and that **jump** is offered only when there is a live pane to jump to.
 
@@ -24,7 +26,7 @@ Validates that the board's two mutation paths — start a Claude Code session fo
 
 ## Expected
 
-- [ ] **▶ Start** posts to `POST /api/tasks/{task_id}/run` and returns without an error; the response is not a 5xx and the console logs no uncaught exception
+- [ ] **▶ Start** posts to `PATCH /api/tasks/{task_id}/running` with `{"running":true}` (202) and then `POST /api/tasks/{task_id}/reconcile` (200); neither returns a 5xx and the console logs no uncaught exception
 - [ ] **Jump** renders only on a live task with a resolved pane — `app.js:1540` returns early when `kind !== 'task' || !item.jump_pane`, so a sessionless task shows **no** jump control at all; there is no click-to-fail path, and the observable is the control's absence, not an error message
 - [ ] **Jump** on a task with a live session moves the terminal focus to that session's tab
 - [ ] A second **▶ Start** on the same task does not create a second session, and does not report success for work it did not start

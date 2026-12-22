@@ -823,19 +823,6 @@ a.obsidian-handoff:hover {
     outline-offset: 1px;
 }
 
-/* Indeterminate session (id set, no transcript found) — cannot prove it dead,
-   so Resume is disabled with an amber tint and an explanatory tooltip. */
-.resume-btn.indeterminate {
-    background: #fcd34d;        /* amber-300 */
-    color: #78350f;             /* amber-900 */
-    cursor: not-allowed;
-    opacity: 0.75;
-}
-
-.resume-btn.indeterminate:hover {
-    background: #fcd34d;
-}
-
 .menu-btn {
     position: absolute;
     top: 0.25rem;

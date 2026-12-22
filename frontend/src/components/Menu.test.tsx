@@ -12,7 +12,7 @@ const labels = (kind: "task" | "goal" | "topic", fields: Record<string, unknown>
 };
 
 describe("Menu entries", () => {
-  it.each(["live", "quiet", "none"])("holds the lifecycle entries and the metadata switch, whatever the session: %s", (session_state) => {
+  it.each(["live", "no session", "unknown"])("holds the lifecycle entries and the metadata switch, whatever the session: %s", (session_state) => {
     const expected = ["Complete Task", "Defer Task", "Abort Task", "Hold Task"];
     if (session_state === "live") expected.push("Force Close Session…");
     expected.push("Show Metadata");

@@ -37,31 +37,6 @@ var _ = Describe("Client", func() {
 		ctx = context.Background()
 	})
 
-	It("decodes the session list", func() {
-		body := `[{"id":"s1","state":"idle","model":"opus","permission_mode":"default",` +
-			`"cwd":"/work","mode":"worker","role":"manager","started_at":"2026-12-09T10:00:00Z",` +
-			`"exit_code":null,"last_event_age_seconds":12,"pending_turns":2,"assistant_turns":7}]`
-		srv := server(http.StatusOK, body, nil)
-		defer srv.Close()
-
-		sessions, err := wrapperapi.NewClient(srv.URL, nil).Sessions(ctx)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(sessions).To(HaveLen(1))
-		Expect(sessions[0].ID).To(Equal("s1"))
-		Expect(sessions[0].State).To(Equal("idle"))
-		Expect(sessions[0].Model).To(Equal("opus"))
-		Expect(sessions[0].PermissionMode).To(Equal("default"))
-		Expect(sessions[0].Cwd).To(Equal("/work"))
-		Expect(sessions[0].Mode).To(Equal("worker"))
-		Expect(sessions[0].Role).To(Equal("manager"))
-		Expect(sessions[0].StartedAt).To(Equal("2026-12-09T10:00:00Z"))
-		Expect(sessions[0].ExitCode).To(BeNil())
-		Expect(sessions[0].LastEventAgeSeconds).NotTo(BeNil())
-		Expect(*sessions[0].LastEventAgeSeconds).To(Equal(12))
-		Expect(sessions[0].PendingTurns).To(Equal(2))
-		Expect(sessions[0].AssistantTurns).To(Equal(7))
-	})
-
 	It("decodes one session", func() {
 		body := `{"id":"s1","state":"generating","exit_code":3,"last_event_age_seconds":0,` +
 			`"pending_turns":1,"assistant_turns":4}`
@@ -164,28 +139,6 @@ var _ = Describe("Client", func() {
 		Expect(jump.Activated).To(BeTrue())
 	})
 
-	It("decodes the liveness set, leaving omitted fields at their zero value", func() {
-		body := `[{"session_id":"s1","liveness":"live","source":"store",` +
-			`"pid":4242,"heartbeat_live":true,"name":"Fleet"},` +
-			`{"session_id":"s2","liveness":"not-live","source":"ps"}]`
-		srv := server(http.StatusOK, body, nil)
-		defer srv.Close()
-
-		liveness, err := wrapperapi.NewClient(srv.URL, nil).Liveness(ctx)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(liveness).To(HaveLen(2))
-		Expect(liveness[0].SessionID).To(Equal("s1"))
-		Expect(liveness[0].Liveness).To(Equal(wrapperapi.LivenessLive))
-		Expect(liveness[0].Source).To(Equal("store"))
-		Expect(liveness[0].PID).To(Equal(4242))
-		Expect(liveness[0].Heartbeat).NotTo(BeNil())
-		Expect(*liveness[0].Heartbeat).To(BeTrue())
-		Expect(liveness[0].Name).To(Equal("Fleet"))
-		Expect(liveness[1].Heartbeat).To(BeNil())
-		Expect(liveness[1].PID).To(Equal(0))
-		Expect(liveness[1].Name).To(BeEmpty())
-	})
-
 	It("reports a no-pane 404 from Pane as no-pane", func() {
 		body := `{"error":{"code":"Not Found","message":"no-pane: session \"x\" has no pane"}}`
 		srv := server(http.StatusNotFound, body, nil)
@@ -237,7 +190,7 @@ var _ = Describe("Client", func() {
 		srv := server(http.StatusInternalServerError, `oops`, nil)
 		defer srv.Close()
 
-		_, err := wrapperapi.NewClient(srv.URL, nil).Sessions(ctx)
+		_, err := wrapperapi.NewClient(srv.URL, nil).Session(ctx, sessionID)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("HTTP 500"))
 		_, ok := wrapperapi.IsNotFound(err)
@@ -278,6 +231,78 @@ var _ = Describe("Client", func() {
 	It("returns the configured base URL", func() {
 		Expect(wrapperapi.NewClient("http://example.test", nil).BaseURL()).
 			To(Equal("http://example.test"))
+	})
+})
+
+var _ = Describe("RowState", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	DescribeTable("requests the row-state endpoint and decodes the answer",
+		func(kind, expectedQuery string) {
+			var (
+				method string
+				target string
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method = r.Method
+				target = r.URL.RequestURI()
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"vault":"Personal","kind":"` + kind + `",` +
+					`"name":"My Task","session_id":"s1","state":"live",` +
+					`"session_type":"interactive","pane":"7","detail":""}`))
+			}))
+			defer srv.Close()
+
+			answer, err := wrapperapi.NewClient(srv.URL, nil).RowState(
+				ctx, "Personal", kind, "My Task",
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(method).To(Equal(http.MethodGet))
+			Expect(target).To(Equal("/api/1.0/row-state?" + expectedQuery))
+			Expect(answer.Vault).To(Equal("Personal"))
+			Expect(answer.Kind).To(Equal(kind))
+			Expect(answer.Name).To(Equal("My Task"))
+			Expect(answer.SessionID).To(Equal("s1"))
+			Expect(answer.State).To(Equal("live"))
+			Expect(answer.SessionType).To(Equal("interactive"))
+			Expect(answer.Pane).To(Equal("7"))
+			Expect(answer.Detail).To(Equal(""))
+		},
+		Entry("task", "task", "kind=task&name=My+Task&vault=Personal"),
+		Entry("goal", "goal", "kind=goal&name=My+Task&vault=Personal"),
+		Entry("topic", "topic", "kind=topic&name=My+Task&vault=Personal"),
+	)
+
+	DescribeTable("decodes each state string verbatim",
+		func(state string) {
+			body := `{"vault":"Personal","kind":"task","name":"T","state":"` + state + `"}`
+			srv := server(http.StatusOK, body, nil)
+			defer srv.Close()
+
+			answer, err := wrapperapi.NewClient(srv.URL, nil).RowState(
+				ctx, "Personal", "task", "T",
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(answer.State).To(Equal(state))
+		},
+		Entry("no session", "no session"),
+		Entry("starting", "starting"),
+		Entry("live", "live"),
+		Entry("closing", "closing"),
+		Entry("unknown", "unknown"),
+	)
+
+	It("returns an error for a non-2xx answer", func() {
+		srv := server(http.StatusBadRequest, `{"error":{"code":"Bad Request","message":"bad kind"}}`, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).RowState(ctx, "Personal", "bogus", "T")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("400"))
 	})
 })
 

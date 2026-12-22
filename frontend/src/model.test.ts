@@ -506,13 +506,22 @@ describe("operationalStatus", () => {
     expect(operationalStatus(card({}), now)).toMatchObject({ key: "ready", label: "Ready" });
   });
 
-  it("derives Inactive with Resume for an explicit quiet session", () => {
-    const s = operationalStatus(
-      card({ claude_session_id: "s", session_state: "quiet", activity_date: "2026-12-21T11:51:00Z" }),
-      now,
-    );
-    expect(s.key).toBe("idle");
-    expect(s.label).toContain("Inactive");
+  it("derives Ready for the literal no session state", () => {
+    expect(operationalStatus(card({ session_state: "no session" }), now)).toMatchObject({
+      key: "ready",
+      label: "Ready",
+    });
+  });
+
+  it("maps no session with a session id to the same absent branch as the old none state", () => {
+    const s = operationalStatus(card({ claude_session_id: "s", session_state: "no session" }), now);
+    expect(s.key).toBe("unknown");
+  });
+
+  it("derives Starting from the wrapper starting state", () => {
+    const s = operationalStatus(card({ claude_session_id: "s", session_state: "starting" }), now);
+    expect(s.key).toBe("starting");
+    expect(s.label).toContain("Starting");
   });
 
   it("derives Live and the age", () => {
@@ -525,12 +534,20 @@ describe("operationalStatus", () => {
     expect(s.label).toBe("● Live · 1m");
   });
 
+  it("derives Session unknown for closing and unknown states", () => {
+    for (const state of ["closing", "unknown"]) {
+      const s = operationalStatus(card({ claude_session_id: "s", session_state: state }), now);
+      expect(s.key).toBe("unknown");
+      expect(s.label).toBe("Session unknown");
+    }
+  });
+
   it("derives Waiting for event from a hold reason on a flagged card", () => {
     const s = operationalStatus(
       card({
         flag: true,
         claude_session_id: "s",
-        session_state: "quiet",
+        session_state: "no session",
         hold_reason: { reason: "parked", summary: "x" },
       }),
       now,
@@ -543,14 +560,13 @@ describe("operationalStatus", () => {
     const s = operationalStatus(
       card({
         flag: false,
-        claude_session_id: "s",
-        session_state: "quiet",
+        session_state: "no session",
         hold_reason: { reason: "parked", summary: "x" },
       }),
       now,
     );
-    expect(s.key).toBe("idle");
-    expect(s.label).toContain("Inactive");
+    expect(s.key).toBe("ready");
+    expect(s.label).toBe("Ready");
   });
 
   it("derives Needs your input for waiting-on-operator", () => {
@@ -569,18 +585,8 @@ describe("operationalStatus", () => {
     expect(s.exception).toBeUndefined();
   });
 
-  it("derives Transcript missing", () => {
-    const s = operationalStatus(card({ claude_session_id: "s", session_state: "transcript_missing" }), now);
-    expect(s.key).toBe("transcript-missing");
-  });
-
-  it("derives Session unknown for an unrecognised non-quiet state", () => {
-    const s = operationalStatus(card({ claude_session_id: "s", session_state: "indeterminate" }), now);
-    expect(s.key).toBe("unknown");
-  });
-
   it("marks the requested-run mismatch in words", () => {
-    const s = operationalStatus(card({ running: true, running_set: true, session_state: "none" }), now);
+    const s = operationalStatus(card({ running: true, running_set: true, session_state: "no session" }), now);
     expect(s.mismatch).toBe(true);
     expect(s.exception).toBe("Should be running · not live");
     expect(s.key).toBe("idle");
@@ -634,13 +640,13 @@ describe("operationalStatus", () => {
     // Blocked outranks the mismatch.
     expect(
       operationalStatus(
-        card({ blockers: ["API migration"], running: true, running_set: true, session_state: "none" }),
+        card({ blockers: ["API migration"], running: true, running_set: true, session_state: "no session" }),
         now,
       ).key,
     ).toBe("blocked");
     // A mismatch outranks the base state and still names the base state.
     const mismatched = operationalStatus(
-      card({ running: true, running_set: true, session_state: "quiet" }),
+      card({ running: true, running_set: true, session_state: "no session" }),
       now,
     );
     expect(mismatched.key).toBe("idle");
@@ -653,7 +659,7 @@ describe("operationalStatus", () => {
         flag: true,
         running: true,
         running_set: true,
-        session_state: "quiet",
+        session_state: "no session",
         hold_reason: { reason: "parked", summary: "x" },
       }),
       now,
@@ -662,15 +668,8 @@ describe("operationalStatus", () => {
     expect(waiting.mismatch).toBe(true);
     expect(waiting.exception).toBe("Should be running · not live");
 
-    const missing = operationalStatus(
-      card({ running: true, running_set: true, session_state: "transcript_missing" }),
-      now,
-    );
-    expect(missing.key).toBe("transcript-missing");
-    expect(missing.exception).toBe("Should be running · not live");
-
     const unknown = operationalStatus(
-      card({ running: true, running_set: true, session_state: "indeterminate" }),
+      card({ running: true, running_set: true, session_state: "closing" }),
       now,
     );
     expect(unknown.key).toBe("unknown");

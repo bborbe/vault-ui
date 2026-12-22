@@ -20,7 +20,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/fdlimit"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sessionstate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -70,7 +69,6 @@ func execute(ctx context.Context) error {
 	configPath := factory.CreateVaultUIConfigPath(homeDir)
 
 	wrapperClient := factory.CreateWrapperClient()
-	paneResolver := factory.CreatePaneResolver(wrapperClient)
 	launches := launchregistry.NewRegistry()
 	// One session-lock registry for the process: the API's set_task_session and
 	// the cleanup sweep's re-bind write must share it to share the critical
@@ -80,9 +78,6 @@ func execute(ctx context.Context) error {
 	// The SSE hub must see every broadcast, so the manager is wrapped before it
 	// is handed to anything that publishes.
 	manager := factory.CreateNotifyingManager(factory.CreateConnectionManager(), hub)
-	sessionState := factory.CreateSessionState()
-	sessionSnapshot := factory.CreateSessionSnapshot(sessionState, wrapperClient)
-	heartbeatStore := factory.CreateHeartbeatStore()
 	writeQueue := factory.CreateWriteQueue()
 	client := vaultapi.New(vaultapi.ConfigFromEnv())
 	vaultSource := vaultapi.NewSource(client, libtime.NewCurrentDateTime())
@@ -99,8 +94,8 @@ func execute(ctx context.Context) error {
 		return errors.Wrap(ctx, err, "root frontend dist")
 	}
 	apiHandler := factory.CreateAPIHandler(
-		loader, configPath, wrapperClient, paneResolver, launches, locks, readiness,
-		manager, hub, sessionSnapshot, writeQueue, vaultSource, holds, flaggedStates, dist,
+		loader, configPath, wrapperClient, launches, locks, readiness,
+		manager, hub, writeQueue, vaultSource, holds, flaggedStates, dist,
 	)
 
 	limit, err := fdlimit.Raise(ctx)
@@ -126,16 +121,8 @@ func execute(ctx context.Context) error {
 	if err := run.CancelOnFirstErrorWait(ctx,
 		factory.CreateVaultDiscovery(loader, readiness),
 		eventStream.Run,
-		factory.CreateSessionStateWatcher(
-			loader, manager, sessionState, sessionSnapshot, heartbeatStore,
-			sessionstate.DefaultRescanInterval,
-		),
-		sessionSnapshot.Run,
 		holds.Run,
 		flaggedStates.Run,
-		factory.CreateCleanupSweep(
-			loader, configPath, launches, locks, homeDir, client, wrapperClient,
-		),
 		writeQueue.Consume,
 		factory.CreateHTTPServer(factory.CreateAdminListen(), readiness),
 		factory.CreateAPIServer(factory.CreateAPIListen(), apiHandler),

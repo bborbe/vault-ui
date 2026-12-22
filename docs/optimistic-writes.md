@@ -18,12 +18,9 @@ Eleven frontmatter-writing routes answer before the vault file is touched:
 Each validates its request synchronously, enqueues one write describing the
 frontmatter change, and answers **202** with the same typed body it returned
 before, carrying the requested value. The board renders that value at once; the
-vault file is rewritten just behind by the vault's queue consumer. The six
-process-spawning routes — task and goal `run`, `take-over` and
-`execute-command` — plus `POST /api/tasks/{id}/jump`,
-`POST /api/config/reload` and `POST /api/cache/reload` stay synchronous. The
-`run` routes no longer block through the headless turn: they return once
-claude-wrapper accepts the spawn and the opening turn message.
+vault file is rewritten just behind by the vault's queue consumer. The
+`execute-command` routes, plus `POST /api/tasks/{id}/jump`,
+`POST /api/config/reload` and `POST /api/cache/reload` stay synchronous.
 
 ## Queue and ordering
 

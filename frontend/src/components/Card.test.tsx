@@ -62,22 +62,40 @@ describe("Card operational status", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("renders Inactive for a quiet session", () => {
-    const { container } = renderCard(makeCard({ claude_session_id: sessionID, session_state: "quiet" }));
+  it("renders Ready for a no session state with no session id", () => {
+    const { container } = renderCard(makeCard({ session_state: "no session" }));
     const status = container.querySelector("[data-operational-status]");
-    expect(status?.getAttribute("data-status-key")).toBe("idle");
-    expect(status?.textContent).toContain("Inactive");
+    expect(status?.getAttribute("data-status-key")).toBe("ready");
+    expect(status?.textContent).toBe("Ready");
     const toggle = container.querySelector(".session-toggle") as HTMLButtonElement;
     expect(toggle.textContent).toContain("Start");
   });
 
-  it("renders Session unknown for an unproven session", () => {
+  it("renders Session unknown for a closing session", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "indeterminate" }),
+      makeCard({ claude_session_id: sessionID, session_state: "closing" }),
     );
     const status = container.querySelector("[data-operational-status]");
     expect(status?.getAttribute("data-status-key")).toBe("unknown");
     expect(status?.textContent).toBe("Session unknown");
+  });
+
+  it("renders Session unknown for an unknown session state", () => {
+    const { container } = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "unknown" }),
+    );
+    const status = container.querySelector("[data-operational-status]");
+    expect(status?.getAttribute("data-status-key")).toBe("unknown");
+    expect(status?.textContent).toBe("Session unknown");
+  });
+
+  it("renders Starting for the wrapper starting state", () => {
+    const { container } = renderCard(
+      makeCard({ claude_session_id: sessionID, session_state: "starting" }),
+    );
+    const status = container.querySelector("[data-operational-status]");
+    expect(status?.getAttribute("data-status-key")).toBe("starting");
+    expect(status?.textContent).toContain("Starting");
   });
 
   it("renders Live with Jump for a live session", () => {
@@ -94,7 +112,7 @@ describe("Card operational status", () => {
     const { container } = renderCard(
       makeCard({
         claude_session_id: sessionID,
-        session_state: "quiet",
+        session_state: "no session",
         hold_reason: { reason: "parked", label: "parked", summary: "parked on an event" },
       }),
     );
@@ -119,15 +137,6 @@ describe("Card operational status", () => {
     expect(status?.textContent).toBe("Broken · session failed");
   });
 
-  it("renders Transcript missing", () => {
-    const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "transcript_missing" }),
-    );
-    const status = container.querySelector("[data-operational-status]");
-    expect(status?.getAttribute("data-status-key")).toBe("transcript-missing");
-    expect(status?.textContent).toBe("Transcript missing");
-  });
-
   it("renders Blocked with the blocker link", () => {
     const { container } = renderCard(makeCard({ blockers: ["API migration"] }));
     const status = container.querySelector("[data-operational-status]");
@@ -137,7 +146,7 @@ describe("Card operational status", () => {
 
   it("renders the mismatch in words without hover for requested-run-not-live", () => {
     const { container } = renderCard(
-      makeCard({ running: true, running_set: true, session_state: "none" }),
+      makeCard({ running: true, running_set: true, session_state: "no session" }),
     );
     const exception = container.querySelector(".card-exception-mismatch");
     expect(exception?.textContent).toBe("Should be running · not live");
@@ -174,7 +183,7 @@ describe("Card operational status", () => {
 
   it("replaces the raw badge cluster: none of the old selectors render", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "quiet", running: true, running_set: true }),
+      makeCard({ claude_session_id: sessionID, session_state: "no session", running: true, running_set: true }),
     );
     for (const sel of [
       ".wanted-state",
@@ -187,7 +196,7 @@ describe("Card operational status", () => {
       expect(container.querySelector(sel), sel).toBeNull();
     }
     const statusRow = container.querySelector(".card-status-row")?.textContent ?? "";
-    for (const token of ["quiet", "pending", "running", "not set", "none"]) {
+    for (const token of ["closing", "pending", "running", "not set", "none"]) {
       expect(statusRow).not.toContain(token);
     }
   });
@@ -198,7 +207,7 @@ describe("Card diagnostic popover", () => {
     const { container } = renderCard(
       makeCard({
         claude_session_id: sessionID,
-        session_state: "quiet",
+        session_state: "closing",
         running: true,
         running_set: true,
         mode: "headless",
@@ -214,7 +223,7 @@ describe("Card diagnostic popover", () => {
     expect(labels).toEqual(["Requested", "Observed", "Last activity", "Mode", "Wait reason", "Transcript"]);
     const text = popover!.textContent ?? "";
     expect(text).toContain("running");
-    expect(text).toContain("quiet");
+    expect(text).toContain("closing");
     expect(text).toContain("headless");
     expect(text).toContain("parked on an event");
     expect(text).toContain("present");
@@ -451,9 +460,10 @@ describe("Card session safety controls", () => {
   const states: [string, Record<string, unknown>][] = [
     ["no session", {}],
     ["live", { claude_session_id: sessionID, session_state: "live" }],
-    ["quiet", { claude_session_id: sessionID, session_state: "quiet" }],
-    ["unproven", { claude_session_id: sessionID, session_state: "indeterminate" }],
-    ["transcript missing", { claude_session_id: sessionID, session_state: "transcript_missing" }],
+    ["no session bound", { claude_session_id: sessionID, session_state: "no session" }],
+    ["closing", { claude_session_id: sessionID, session_state: "closing" }],
+    ["unknown", { claude_session_id: sessionID, session_state: "unknown" }],
+    ["starting state", { claude_session_id: sessionID, session_state: "starting" }],
     ["starting", { claude_session_started: "2026-12-21T10:00:00Z" }],
     ["blocked", { blockers: ["API migration"] }],
     ["broken", { flagged_state: { state: "broken", known: true } }],
@@ -469,7 +479,7 @@ describe("Card session safety controls", () => {
   it.each(
     states.flatMap(([state, fields]) =>
       wanted.map(([name, page, label, key]) => {
-        const stops = label === "Stop" || state === "live" || state === "starting";
+        const stops = label === "Stop" || state === "live" || state === "starting" || state === "starting state";
         return [state, fields, name, page, stops ? "Stop" : "Start", key] as const;
       }),
     ),

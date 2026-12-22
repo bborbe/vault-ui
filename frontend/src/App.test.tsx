@@ -126,7 +126,7 @@ describe("App", () => {
     };
 
     it("offers Force Close in the menu only on a live session", async () => {
-      state = "quiet";
+      state = "no session";
       render(<App />);
       fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
       expect(screen.queryByText("Force Close Session…")).toBeNull();
@@ -270,9 +270,9 @@ describe("App", () => {
     it.each([
       ["live", true, "Stop", false],
       ["live", false, "Stop", false],
-      ["quiet", true, "Stop", false],
-      ["quiet", false, "Start", true],
-      ["indeterminate", false, "Start", true],
+      ["no session", true, "Stop", false],
+      ["no session", false, "Start", true],
+      ["closing", false, "Start", true],
     ])("on a %s session wanted %s, %s writes running %s and reconciles", async (session, wanted, label, next) => {
       state = session;
       running = wanted;
@@ -285,14 +285,13 @@ describe("App", () => {
     });
 
     it("switches the mode from the card's mode control: writes mode, then reconciles", async () => {
-      state = "quiet";
+      state = "no session";
       render(<App />);
       fireEvent.click(await screen.findByRole("button", { name: "headless" }));
       await waitFor(() => expect(calls).toHaveLength(2));
       expect(calls[0]).toMatch(/^PATCH .*\/mode/);
       expect(calls[0]).toContain(`{"mode":"interactive"}`);
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
-      expect(calls.some((call) => call.includes("/take-over"))).toBe(false);
     });
 
     it("waits for the page to show the new mode before nudging the reconcile", async () => {

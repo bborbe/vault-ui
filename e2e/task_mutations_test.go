@@ -7,6 +7,10 @@
 package e2e
 
 import (
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -198,6 +202,7 @@ func (r *recorder) joined() string {
 // Ginkgo assertion cannot be made from inside the Playwright callback.
 func stubSessionRoutes(page playwright.Page) func() {
 	errs := &recorder{}
+	restore := &fixturePages{original: map[string][]byte{}}
 	fulfilJSON := func(status int, body string) func(playwright.Route) {
 		return func(route playwright.Route) {
 			if err := route.Fulfill(playwright.RouteFulfillOptions{
@@ -209,14 +214,160 @@ func stubSessionRoutes(page playwright.Page) func() {
 			}
 		}
 	}
-	ExpectWithOffset(1, page.Route(runningRoutePattern, fulfilJSON(202,
-		`{"status":"success","task_id":"x","running":true,"running_set":true}`))).To(Succeed())
+	runningHandler := func(route playwright.Route) {
+		if err := restore.applyRunningWrite(route); err != nil {
+			errs.add(err.Error())
+		}
+		fulfilJSON(202,
+			`{"status":"success","task_id":"x","running":true,"running_set":true}`)(route)
+	}
+	ExpectWithOffset(1, page.Route(runningRoutePattern, runningHandler)).To(Succeed())
 	ExpectWithOffset(1, page.Route(reconcileRoutePattern, fulfilJSON(200,
 		`{"result":"opened","action":"open","detail":"created session s1","session_id":"s1"}`))).To(Succeed())
 	ExpectWithOffset(1, page.Route(jumpRoutePattern, fulfilJSON(200, `{"ok":true}`))).To(Succeed())
+	DeferCleanup(func() {
+		Expect(restore.restoreAll()).To(Succeed())
+	})
 
 	return func() {
 		ExpectWithOffset(1, errs.len()).To(Equal(0),
 			"route fulfil failed: %s", errs.joined())
 	}
+}
+
+// fixturePages remembers the original bytes of every fixture page the running
+// stub modifies, so DeferCleanup can put them back even after a failed spec.
+type fixturePages struct {
+	mu       sync.Mutex
+	original map[string][]byte
+}
+
+// applyRunningWrite lands a stubbed running PATCH on the fixture page so the
+// board's read-back sees the written value.
+func (f *fixturePages) applyRunningWrite(route playwright.Route) error {
+	req := route.Request()
+	if req.Method() != "PATCH" {
+		return nil
+	}
+	id, running, err := parseRunningRequest(req)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(vaultPath, "25 Tasks", id+".md")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read fixture page %s: %w", path, err)
+	}
+	updated, err := setFrontmatterBool(string(original), "running", running)
+	if err != nil {
+		return fmt.Errorf("rewrite frontmatter %s: %w", path, err)
+	}
+	if _, seen := f.original[path]; !seen {
+		f.original[path] = original
+	}
+	if err := writeFileAtomic(path, []byte(updated)); err != nil {
+		return fmt.Errorf("write fixture page %s: %w", path, err)
+	}
+	return nil
+}
+
+func (f *fixturePages) restoreAll() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for path, original := range f.original {
+		if err := writeFileAtomic(path, original); err != nil {
+			return fmt.Errorf("restore fixture page %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func parseRunningRequest(req playwright.Request) (string, bool, error) {
+	parsed, err := url.Parse(req.URL())
+	if err != nil {
+		return "", false, fmt.Errorf("parse running url: %w", err)
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) < 4 || parts[len(parts)-1] != "running" {
+		return "", false, fmt.Errorf("unexpected running path %q", parsed.Path)
+	}
+	id, err := url.PathUnescape(parts[len(parts)-2])
+	if err != nil {
+		return "", false, fmt.Errorf("unescape task id: %w", err)
+	}
+	var body struct {
+		Running bool `json:"running"`
+	}
+	if err := req.PostDataJSON(&body); err != nil {
+		return "", false, fmt.Errorf("decode running body: %w", err)
+	}
+	return id, body.Running, nil
+}
+
+// setFrontmatterBool replaces the key's line in the page frontmatter, or
+// inserts it before the closing delimiter when the key is absent.
+func setFrontmatterBool(content, key string, value bool) (string, error) {
+	lines := strings.Split(content, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return "", fmt.Errorf("page has no frontmatter")
+	}
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return "", fmt.Errorf("page frontmatter is not terminated")
+	}
+	entry := fmt.Sprintf("%s: %t", key, value)
+	replaced := false
+	for i := 1; i < end; i++ {
+		name, _, ok := strings.Cut(lines[i], ":")
+		if !ok || strings.TrimSpace(name) != key {
+			continue
+		}
+		lines[i] = entry
+		replaced = true
+		break
+	}
+	if !replaced {
+		updated := make([]string, 0, len(lines)+1)
+		updated = append(updated, lines[:end]...)
+		updated = append(updated, entry)
+		updated = append(updated, lines[end:]...)
+		lines = updated
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// writeFileAtomic writes data to a temp file in the same folder and renames it
+// into place so concurrent readers never see a truncated frontmatter.
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".fixture-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	remove := true
+	defer func() {
+		if remove {
+			_ = os.Remove(name)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	remove = false
+	return nil
 }

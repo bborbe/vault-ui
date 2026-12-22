@@ -20,7 +20,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
@@ -163,7 +162,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 	if query.SessionLive {
 		live := make([]api.TaskResponse, 0, len(responses))
 		for _, response := range responses {
-			if response.SessionState != nil && *response.SessionState == string(session.SessionStateLive) {
+			if response.SessionState != nil && *response.SessionState == "live" {
 				live = append(live, response)
 			}
 		}
@@ -181,7 +180,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 // selected vaults' published-rows signals the cache keys on only move when a
 // read rebuilds a key with rows that differ from the ones it last published,
 // and a cache hit would never make that read: an external page edit or a new
-// session snapshot would otherwise leave a held body serving indefinitely. The
+// session revision would otherwise leave a held body serving indefinitely. The
 // read is a per-vault revision check that returns the published rows unchanged
 // when nothing moved, so it rebuilds only what the page index has marked — the
 // same read ListTasks makes.
@@ -316,7 +315,6 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 	}
 
 	sig := b.taskRowSignals(ctx, vault)
-	b.registerRowSessionIDs(ctx, "tasks:"+vault.VaultName, openRowSessionIDs(items))
 
 	// One ListPages for the whole vault, attached to the rows so the request
 	// path never reads a page — the same precompute the other fields get.
@@ -330,31 +328,7 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 			b.deriveTaskRow(ctx, vault, item, taskPageFieldsFor(pageFields, item.Name), statuses, sig),
 		)
 	}
-	b.attachJumpPanes(ctx, rows)
-	b.attachSessionTypes(ctx, rows)
 	return rows, nil
-}
-
-// openRowSessionIDs returns the deduplicated session ids of the rows that will
-// actually probe a transcript: the same finished-or-unbound selection
-// deriveTaskRow and refreshTaskRows use to pick the probe. Those ids are what
-// the board hands the session snapshot for its next prefetch, so the board asks
-// about the rows it renders rather than only the registry, live and store-seen
-// ids the snapshot already knew.
-func openRowSessionIDs(items []ops.TaskListItem) []string {
-	seen := make(map[string]struct{}, len(items))
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" || uuid.Validate(item.ClaudeSessionID) != nil {
-			continue
-		}
-		if _, ok := seen[item.ClaudeSessionID]; ok {
-			continue
-		}
-		seen[item.ClaudeSessionID] = struct{}{}
-		ids = append(ids, item.ClaudeSessionID)
-	}
-	return ids
 }
 
 // abortedTaskRows fetches the vault's aborted tasks on demand and derives their
@@ -386,16 +360,10 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 }
 
 // taskRowSignals is the per-vault session precompute the per-row derivation
-// classifies against. It is read once per build (or per patch), never per row:
-// the session id sets and the transcript probe are the same for every row of a
-// vault, so reading them inside the loop would repeat the work for no reason.
+// reads. It is read once per build (or per patch), never per row: the
+// transcript probe is the same for every row of a vault, so reading it inside
+// the loop would repeat the work for no reason.
 type taskRowSignals struct {
-	registryIDs   []string
-	seenIDs       []string
-	seenLocalIDs  map[string]struct{}
-	seenLocations map[string]string
-	resumeIDs     []string
-	liveUnknown   bool
 	// transcripts answers this build's transcript probes, at most one call per
 	// distinct session id. One row asks the same question twice — the session
 	// badge and the activity date — and many rows can bind to one session, so a
@@ -407,16 +375,9 @@ type taskRowSignals struct {
 // taskRowSignals reads the vault's session precompute.
 func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 	return taskRowSignals{
-		registryIDs:   b.signals.RegistrySessionIDs(ctx),
-		seenIDs:       b.signals.SeenSessionIDs(ctx),
-		seenLocalIDs:  b.signals.SeenLocalSessionIDs(ctx),
-		seenLocations: b.signals.SeenLocations(ctx),
-		resumeIDs:     b.signals.ResumeSessionIDs(ctx),
-		liveUnknown:   !b.signals.LiveIDsKnown(),
 		transcripts: &transcriptMemo{
-			probe:    b.transcriptProbe(),
-			evidence: b.evidenceProbe(),
-			values:   map[string]*libtime.DateTime{},
+			probe:  b.transcriptProbe(),
+			values: map[string]*libtime.DateTime{},
 		},
 	}
 }
@@ -426,45 +387,9 @@ func (b *board) taskRowSignals(ctx context.Context, _ Vault) taskRowSignals {
 // share a session all cost one lookup. A nil answer is memoized too, so an
 // absent transcript is asked about once, not once per row.
 type transcriptMemo struct {
-	probe    activity.TranscriptMtimeGetter
-	evidence func(context.Context, string) (session.Evidence, bool)
-	mu       sync.Mutex
-	values   map[string]*libtime.DateTime
-	ev       map[string]*session.Evidence
-}
-
-// SessionEvidence memoizes the wrapper's typed resume evidence per session for
-// the build, so rows sharing a session cost one lookup.
-func (m *transcriptMemo) SessionEvidence(
-	ctx context.Context,
-	sessionID string,
-) (session.Evidence, bool) {
-	if m.evidence == nil || sessionID == "" {
-		return session.Evidence{}, false
-	}
-	m.mu.Lock()
-	if value, ok := m.ev[sessionID]; ok {
-		m.mu.Unlock()
-		if value == nil {
-			return session.Evidence{}, false
-		}
-		return *value, true
-	}
-	m.mu.Unlock()
-
-	value, ok := m.evidence(ctx, sessionID)
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.ev == nil {
-		m.ev = map[string]*session.Evidence{}
-	}
-	if !ok {
-		m.ev[sessionID] = nil
-		return session.Evidence{}, false
-	}
-	m.ev[sessionID] = &value
-	return value, true
+	probe  activity.TranscriptMtimeGetter
+	mu     sync.Mutex
+	values map[string]*libtime.DateTime
 }
 
 // TranscriptMtime returns the memoized transcript mtime for the session,
@@ -543,36 +468,18 @@ func (b *board) deriveTaskRow(
 		// 105,000 — take the branch that allocates nothing.
 		probe = sig.transcripts.TranscriptMtime
 	}
-	var evidence *session.Evidence
-	if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
-		if ev, ok := sig.transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
-			evidence = &ev
-		}
-	}
-	state, reason := classifySessionID(ctx, item.ClaudeSessionID, session.ClassifyParams{
-		SessionID:           item.ClaudeSessionID,
-		Now:                 b.clock.Now().UTC(),
-		LiveWindow:          session.DefaultLiveWindow,
-		ResumeSessionIDs:    sig.resumeIDs,
-		RegistrySessionIDs:  sig.registryIDs,
-		SeenSessionIDs:      sig.seenIDs,
-		SeenLocalSessionIDs: sig.seenLocalIDs,
-		SeenLocations:       sig.seenLocations,
-		LiveIDsUnknown:      sig.liveUnknown,
-		TranscriptMtime:     probe,
-		Evidence:            evidence,
-	})
+	rowState := b.resolveRowState(
+		ctx, vault, holdKindTask, item.Name, item.ClaudeSessionID, item.Status,
+	)
 	return taskSnapshotRow{
-		item:          item,
-		vault:         vault,
-		blockers:      blockers,
-		blocked:       len(blockers) > 0,
-		started:       b.sessionStarted(vault.Name, item.Name),
-		sessionState:  sessionStatePtr(state),
-		sessionReason: sessionReasonPtr(reason),
-		location: liveLocationPtr(
-			state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID),
-		),
+		item:         item,
+		vault:        vault,
+		blockers:     blockers,
+		blocked:      len(blockers) > 0,
+		started:      b.sessionStarted(vault.Name, item.Name),
+		sessionState: rowState.sessionState,
+		sessionType:  rowState.sessionType,
+		jumpPane:     rowState.jumpPane,
 		activityDate: activity.ComputeActivityDateWith(
 			ctx,
 			probe,
@@ -588,69 +495,9 @@ func (b *board) deriveTaskRow(
 	}
 }
 
-// attachJumpPanes resolves the panes of the live rows in one batch and stores
-// each live row's pane on the row. A nil Panes dependency leaves every row's
-// jumpPane nil, which is the feature-inert configuration. Only live rows are
-// resolved: a headless worker is live but has no terminal.
-func (b *board) attachJumpPanes(ctx context.Context, rows []taskSnapshotRow) {
-	if b.panes == nil {
-		return
-	}
-	seen := make(map[string]bool, len(rows))
-	sessionIDs := make([]string, 0, len(rows))
-	for _, row := range rows {
-		sessionID := row.item.ClaudeSessionID
-		if !isLiveRow(row) || sessionID == "" || seen[sessionID] {
-			continue
-		}
-		seen[sessionID] = true
-		sessionIDs = append(sessionIDs, sessionID)
-	}
-	if len(sessionIDs) == 0 {
-		return
-	}
-	panes := b.panes.ResolveAll(ctx, sessionIDs)
-	for i := range rows {
-		if !isLiveRow(rows[i]) {
-			continue
-		}
-		if paneID, ok := panes[rows[i].item.ClaudeSessionID]; ok {
-			value := paneID
-			rows[i].jumpPane = &value
-		}
-	}
-}
-
-// attachSessionTypes stamps each live row's session type and clears it on every
-// other row, so a refreshed row that left live does not keep the old answer.
-func (b *board) attachSessionTypes(ctx context.Context, rows []taskSnapshotRow) {
-	sessionIDs := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if isLiveRow(row) {
-			sessionIDs = append(sessionIDs, row.item.ClaudeSessionID)
-		}
-	}
-	types := b.resolveSessionTypes(ctx, sessionIDs)
-	for i := range rows {
-		rows[i].sessionType = nil
-		if isLiveRow(rows[i]) {
-			rows[i].sessionType = strPtr(types[rows[i].item.ClaudeSessionID])
-		}
-	}
-}
-
-// resolveSessionTypes returns the type of each live session id, and an empty map
-// when no source is wired or no session is live.
-func (b *board) resolveSessionTypes(ctx context.Context, sessionIDs []string) map[string]string {
-	if b.sessionTypes == nil || len(sessionIDs) == 0 {
-		return map[string]string{}
-	}
-	return b.sessionTypes.ResolveTypes(ctx, sessionIDs)
-}
-
-// isLiveRow reports whether the row's classified session state is live.
+// isLiveRow reports whether the row's session state is live.
 func isLiveRow(row taskSnapshotRow) bool {
-	return row.sessionState != nil && *row.sessionState == string(session.SessionStateLive)
+	return row.sessionState != nil && *row.sessionState == "live"
 }
 
 // sessionVolatileFields is a task's session-volatile values: the two fields a
@@ -686,7 +533,7 @@ func (b *board) sessionVolatileByTask(vault Vault) map[string]sessionVolatileFie
 // already built, so a session-snapshot move does not pay for the page-derived
 // work a second time.
 //
-// Three fields can move with the session snapshot and nothing else does: the
+// Three fields can move with the session revision and nothing else does: the
 // classified session state and the activity date, which read the transcript
 // probe and the live id sets, and the session-started marker, which is what the
 // old unconditional rebuild refreshed on every tick. The vault list, the
@@ -708,13 +555,6 @@ func (b *board) refreshTaskRows(
 	vault Vault,
 	rows []taskSnapshotRow,
 ) ([]taskSnapshotRow, error) {
-	registryIDs := b.signals.RegistrySessionIDs(ctx)
-	seenIDs := b.signals.SeenSessionIDs(ctx)
-	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
-	seenLocations := b.signals.SeenLocations(ctx)
-	liveIDsUnknown := !b.signals.LiveIDsKnown()
-	resumeIDs := b.signals.ResumeSessionIDs(ctx)
-
 	volatile := b.sessionVolatileByTask(vault)
 
 	// One memo per refresh, exactly as the full build constructs it: one row asks
@@ -722,15 +562,12 @@ func (b *board) refreshTaskRows(
 	// rows can bind to one session, so the memo keeps the refresh to one lookup
 	// per distinct session instead of two per row.
 	transcripts := &transcriptMemo{
-		probe:    b.transcriptProbe(),
-		evidence: b.evidenceProbe(),
-		values:   map[string]*libtime.DateTime{},
+		probe:  b.transcriptProbe(),
+		values: map[string]*libtime.DateTime{},
 	}
 
 	refreshed := make([]taskSnapshotRow, len(rows))
 	copy(refreshed, rows)
-	seen := make(map[string]bool, len(rows))
-	sessionIDs := make([]string, 0, len(rows))
 	for i := range refreshed {
 		item := refreshed[i].item
 		if fields, ok := volatile[item.Name]; ok {
@@ -740,48 +577,18 @@ func (b *board) refreshTaskRows(
 		}
 		refreshed[i].started = b.sessionStarted(vault.Name, item.Name)
 		// Select one probe per row exactly as deriveTaskRow does: a finished or
-		// unbound row classifies from the in-memory live sets alone and costs no
-		// wrapper call, so the refresh path agrees with the full build.
+		// unbound row costs no wrapper call, so the refresh path agrees with the
+		// full build.
 		var probe activity.TranscriptMtimeGetter = transcripts.TranscriptMtime
 		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" || uuid.Validate(item.ClaudeSessionID) != nil {
 			probe = noTranscriptProbe
 		}
-		var evidence *session.Evidence
-		if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
-			if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
-				evidence = &ev
-			}
-		}
-		state, reason := classifySessionID(
-			ctx,
-			item.ClaudeSessionID,
-			session.ClassifyParams{
-				SessionID:           item.ClaudeSessionID,
-				Now:                 b.clock.Now().UTC(),
-				LiveWindow:          session.DefaultLiveWindow,
-				ResumeSessionIDs:    resumeIDs,
-				RegistrySessionIDs:  registryIDs,
-				SeenSessionIDs:      seenIDs,
-				SeenLocalSessionIDs: seenLocalIDs,
-				SeenLocations:       seenLocations,
-				LiveIDsUnknown:      liveIDsUnknown,
-				TranscriptMtime:     probe,
-				Evidence:            evidence,
-			},
+		rowState := b.resolveRowState(
+			ctx, vault, holdKindTask, item.Name, item.ClaudeSessionID, item.Status,
 		)
-		refreshed[i].sessionState = sessionStatePtr(state)
-		refreshed[i].sessionReason = sessionReasonPtr(reason)
-		refreshed[i].location = liveLocationPtr(
-			state, b.signals.RegistryLocation(ctx, item.ClaudeSessionID),
-		)
-		// The row was copied, so a row that leaves live keeps the pointer it was
-		// copied with unless it is cleared here. Clear it first, then collect the
-		// ids to resolve in one batch after the pass.
-		refreshed[i].jumpPane = nil
-		if isLiveRow(refreshed[i]) && item.ClaudeSessionID != "" && !seen[item.ClaudeSessionID] {
-			seen[item.ClaudeSessionID] = true
-			sessionIDs = append(sessionIDs, item.ClaudeSessionID)
-		}
+		refreshed[i].sessionState = rowState.sessionState
+		refreshed[i].sessionType = rowState.sessionType
+		refreshed[i].jumpPane = rowState.jumpPane
 		refreshed[i].activityDate = activity.ComputeActivityDateWith(
 			ctx,
 			probe,
@@ -789,24 +596,6 @@ func (b *board) refreshTaskRows(
 			item.ClaudeSessionID,
 		)
 	}
-	refreshedItems := make([]ops.TaskListItem, len(refreshed))
-	for i := range refreshed {
-		refreshedItems[i] = refreshed[i].item
-	}
-	b.registerRowSessionIDs(ctx, "tasks:"+vault.VaultName, openRowSessionIDs(refreshedItems))
-	if b.panes != nil && len(sessionIDs) > 0 {
-		panes := b.panes.ResolveAll(ctx, sessionIDs)
-		for i := range refreshed {
-			if !isLiveRow(refreshed[i]) {
-				continue
-			}
-			if paneID, ok := panes[refreshed[i].item.ClaudeSessionID]; ok {
-				value := paneID
-				refreshed[i].jumpPane = &value
-			}
-		}
-	}
-	b.attachSessionTypes(ctx, refreshed)
 	return refreshed, nil
 }
 
@@ -1264,36 +1053,4 @@ func parseFlexibleDate(value string) *time.Time {
 	}
 	utc := parsed.UTC()
 	return &utc
-}
-
-// sessionStatePtr renders the classification as a nullable string: the "none"
-// state (empty session id) is Python None.
-func sessionStatePtr(state session.SessionState) *string {
-	if state == session.SessionStateNone {
-		return nil
-	}
-	value := string(state)
-	return &value
-}
-
-// sessionReasonPtr renders the classifier's reason as a nullable wire value:
-// nil when no reason applies (live, quiet or unbound cards).
-func sessionReasonPtr(reason session.Reason) *string {
-	if reason == session.ReasonNone {
-		return nil
-	}
-	value := string(reason)
-	return &value
-}
-
-// liveLocationPtr renders the store's location for a live session as a nullable
-// wire value: nil unless the session is live and the store reported a non-empty
-// location. A live session the store gives no location for — and a session
-// classified live by transcript recency or a live resume process rather than by
-// the store — therefore carries null, and the badge renders the plain "● Live".
-func liveLocationPtr(state session.SessionState, location string) *string {
-	if state != session.SessionStateLive || location == "" {
-		return nil
-	}
-	return &location
 }

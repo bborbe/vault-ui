@@ -26,7 +26,6 @@ import (
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/config"
 	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/golang/glog"
 
@@ -36,7 +35,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )
@@ -135,14 +133,8 @@ type Deps struct {
 	Pending      PendingRecorder
 	Queue        WriteQueue
 	Clock        libtime.CurrentDateTimeGetter
-	Terminator   terminate.Terminator
 	Jump         JumpClient
 	WatcherNames func(ctx context.Context) []string
-	// LiveNames maps a live session's registered name to its id and reports
-	// whether the read answered. The session-set route resolves a typed display
-	// name through it; a name no live session carries, or an unanswered read, is
-	// stored verbatim. A nil value disables the lookup.
-	LiveNames func(ctx context.Context) (map[string]string, bool)
 	// Readiness reports whether vault-api is ready. When set, a queued write
 	// that meets vault-api's boot gate is held until it reports ready instead of
 	// failing. A nil value leaves the hold disabled.
@@ -151,16 +143,10 @@ type Deps struct {
 
 // Service is the mutating board service.
 type Service interface {
-	RunTask(ctx context.Context, vault, taskID string) (api.SessionResponse, error)
 	JumpTask(ctx context.Context, vault, taskID string, sameOrigin bool) error
-	TakeOverTask(ctx context.Context, vault, taskID string) (api.SessionResponse, error)
 	ResumeTaskCommand(ctx context.Context, vault, taskID string) (api.SessionResponse, error)
-	RunGoal(ctx context.Context, vault, goalID string) (api.SessionResponse, error)
 	JumpGoal(ctx context.Context, vault, goalID string, sameOrigin bool) error
-	TakeOverGoal(ctx context.Context, vault, goalID string) (api.SessionResponse, error)
-	RunTopic(ctx context.Context, vault, topicID string) (api.SessionResponse, error)
 	JumpTopic(ctx context.Context, vault, topicID string, sameOrigin bool) error
-	TakeOverTopic(ctx context.Context, vault, topicID string) (api.SessionResponse, error)
 	ExecuteTaskCommand(
 		ctx context.Context, vault, taskID string, req api.ExecuteCommandRequest,
 	) (api.SessionResponse, error)
@@ -397,19 +383,6 @@ func (s *service) opsForVault(vault vaultconfig.Vault) vaultui.OpSet {
 	return s.deps.Ops(vault)
 }
 
-// cliVault reconstructs the vault-cli config entry the ops' Execute calls take.
-func cliVault(vault vaultconfig.Vault) *config.Vault {
-	return &config.Vault{
-		Path:              vault.Path,
-		Name:              vault.Name,
-		TasksDir:          vault.TasksFolder,
-		GoalsDir:          vault.GoalsFolder,
-		TopicsDir:         vault.TopicsFolder,
-		ClaudeScript:      vault.ClaudeScript,
-		SessionProjectDir: vault.SessionProjectDir,
-	}
-}
-
 // resumeCommand builds the claude --resume command, mirroring
 // _build_resume_command including the `-n <title>` suffix and the optional cd
 // prefix. script is the resolved launcher — the task's own `launcher:` value,
@@ -444,17 +417,6 @@ func sessionResponse(
 
 // launchCount counts launches in flight across every configured vault — the
 // Start-button admission gate.
-
-// startingMarker reports the launch marker the board shows for an item, or ""
-// when the board shows a session instead. A FINISHED registry record suppresses
-// a resurrected marker.
-func (s *service) startingMarker(vaultName, itemID, fileMarker string) string {
-	if state, ok := s.deps.Launch.State(vaultName, itemID); ok &&
-		state == launchregistry.Finished {
-		return ""
-	}
-	return fileMarker
-}
 
 // findGoal returns the goal row with the given id, or false when absent.
 //

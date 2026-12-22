@@ -8,86 +8,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/bborbe/errors"
-
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
-	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // goalNotFound is the Python 404 text for a missing goal on the run route.
 func goalNotFound(goalID string) string { return "Goal not found: " + goalID }
-
-// RunGoal starts a Claude session for a goal, mirroring run_goal.
-func (s *service) RunGoal(ctx context.Context, vault, goalID string) (api.SessionResponse, error) {
-	if guard := requireSafeID(goalID, "goal_id"); guard != nil {
-		return api.SessionResponse{}, guard
-	}
-	resolved, ok, err := s.vaultByName(ctx, vault)
-	if err != nil {
-		return api.SessionResponse{}, err
-	}
-	if !ok {
-		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
-	}
-	goal, found, err := s.findGoal(ctx, resolved, goalID)
-	if err != nil {
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	if !found {
-		return api.SessionResponse{}, newHTTPError(404, goalNotFound(goalID))
-	}
-	set := s.opsForVault(resolved)
-	s.deps.Launch.Begin(vault, goalID, "goal")
-	// Start marks the row `running` before the headless turn blocks, so a request
-	// lost mid-turn still leaves the field the tick reads to reopen the session.
-	// Every error path below clears it again.
-	if err := set.GoalSet.Execute(
-		ctx, resolved.Path, goalID, "running", "true", "", "", "",
-	); err != nil {
-		s.deps.Launch.Finish(vault, goalID)
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	if err := set.GoalSet.Execute(
-		ctx, resolved.Path, goalID, "claude_session_started", sessionStartedMarker(), "", "", "",
-	); err != nil {
-		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
-		s.deps.Launch.Finish(vault, goalID)
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	result, workErr := set.GoalWorkOn.Execute(
-		ctx, resolved.Path, goalID, "", resolved.Name, false, resolved.SessionProjectDir,
-		cliVault(resolved),
-	)
-	if workErr != nil {
-		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "claude_session_started")
-		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
-		s.deps.Launch.Finish(vault, goalID)
-		if s.deps.Launch.WasTakenOver(vault, goalID) {
-			return api.SessionResponse{}, newHTTPError(
-				409,
-				"Launch ended by take-over from the wall — "+
-					"resume the session from the take-over modal",
-			)
-		}
-		if errors.Is(workErr, wrapperapi.ErrSessionLive) {
-			return api.SessionResponse{}, newHTTPError(
-				409,
-				"Claude session is still running — resume from the session modal",
-			)
-		}
-		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
-	}
-	s.deps.Launch.Finish(vault, goalID)
-	_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "claude_session_started")
-	if result.SessionID == "" {
-		_ = set.GoalClear.Execute(ctx, resolved.Path, goalID, "running")
-		return api.SessionResponse{}, newHTTPError(
-			500, "vault-cli goal work-on did not start a claude session: no warnings reported",
-		)
-	}
-	return sessionResponse(resolved, resolved.ClaudeScript, result.SessionID, goal.Name), nil
-}
 
 // JumpGoal activates the WezTerm pane a live goal's manager session runs in,
 // mirroring JumpTask. sameOrigin carries the handler's same-origin verdict.
@@ -110,63 +36,6 @@ func (s *service) JumpGoal(ctx context.Context, vault, goalID string, sameOrigin
 		return newHTTPError(404, goalNotFound(goalID))
 	}
 	return s.jumpToSession(ctx, goal.ClaudeSessionID)
-}
-
-// TakeOverGoal terminates a live or starting goal session and returns the
-// resume command, mirroring take_over_goal.
-func (s *service) TakeOverGoal(
-	ctx context.Context, vault, goalID string,
-) (api.SessionResponse, error) {
-	if guard := requireSafeID(goalID, "goal_id"); guard != nil {
-		return api.SessionResponse{}, guard
-	}
-	resolved, ok, err := s.vaultByName(ctx, vault)
-	if err != nil {
-		return api.SessionResponse{}, err
-	}
-	if !ok {
-		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
-	}
-	goal, found, err := s.findGoal(ctx, resolved, goalID)
-	if err != nil {
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	if !found {
-		return api.SessionResponse{}, newHTTPError(404, goalNotFound(goalID))
-	}
-	set := s.opsForVault(resolved)
-	sessionID := goal.ClaudeSessionID
-	terminated := false
-	if s.startingMarker(vault, goalID, "") != "" {
-		var resolvedID string
-		resolvedID, terminated = s.terminateLaunch(ctx, sessionID, goal.Name)
-		if resolvedID != "" {
-			sessionID = resolvedID
-		}
-		if err := s.clearStartingMarker(ctx, resolved, set, vault, goalID, kindGoal); err != nil {
-			return api.SessionResponse{}, err
-		}
-		if sessionID != "" {
-			s.bindSessionID(ctx, resolved, set, vault, goalID, kindGoal, sessionID)
-		}
-		if sessionID == "" {
-			return api.SessionResponse{}, newHTTPError(
-				400,
-				"Goal has no Claude session to resume: "+goalID+
-					" (launch marker cleared — the card is back to Start)",
-			)
-		}
-	} else {
-		if sessionID == "" {
-			return api.SessionResponse{}, newHTTPError(
-				400, "Goal has no Claude session to take over: "+goalID,
-			)
-		}
-		terminated = s.terminateResumed(ctx, sessionID)
-	}
-	response := sessionResponse(resolved, resolved.ClaudeScript, sessionID, goal.Name)
-	response.Terminated = &terminated
-	return response, nil
 }
 
 // UpdateGoalStatus queues a goal's status update (drag-and-drop on the Goals
