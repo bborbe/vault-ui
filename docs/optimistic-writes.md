@@ -169,7 +169,11 @@ that write's own echo arriving late or out of order — two quick toggles can be
 answered out of sequence — so the overlay's fields win and the entry stays,
 while the frame's other fields still apply. Applying the frame's value there
 would revert what the operator just set. An `expired` entry is not protected:
-its overlay already ran out, and the frame is the newer truth.
+its overlay already ran out, and the frame is the newer truth. An agreeing late
+frame also ends the entry's badge row; a disagreeing one leaves the entry in
+place, so the 60 s linger ends the row. Nothing may drop an `expired` entry
+without settling its row: the linger settles from the entry, so an orphaned row
+would read `waiting` until a page reload.
 
 A `board` wake-up reloads the view only when no write is pending: a successful
 write emits one too, so reloading on it would issue a `/api/tasks` read after

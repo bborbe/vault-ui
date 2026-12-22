@@ -471,11 +471,16 @@ export default function App() {
           if (overlay && !caughtUp(updated, overlay.fields)) {
             updated = { ...updated, ...overlay.fields } as CardModel;
           } else {
-            if (overlay) {
+            // Dropping an entry must also settle its badge row: the entry is
+            // what the linger clock settles from, so a row left behind would
+            // read `waiting` until a page reload. A frame that disagrees with
+            // an expired write keeps the entry, and the linger ends the row.
+            const lapsed = expired.current.get(changedKey);
+            if (overlay || (lapsed && caughtUp(updated, lapsed.fields))) {
               pending.current.delete(changedKey);
+              expired.current.delete(changedKey);
               setSyncLog((log) => settle(log, changedKey));
             }
-            expired.current.delete(changedKey);
           }
           // Gate the row the frame would produce through the same predicate the
           // fetch uses. A row that no longer matches must leave the store, not
