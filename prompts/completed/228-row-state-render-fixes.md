@@ -1,7 +1,12 @@
 ---
-status: approved
+status: completed
+summary: Rendered closing as a live-style status with its own label and controls, fixed no-session/unknown/stale status texts, and switched the click read-back to the direct running route.
+execution_id: vault-ui-row-state-fixes-exec-228-row-state-render-fixes
+dark-factory-version: v0.201.6
 created: "2026-12-22T18:25:00Z"
 queued: "2026-12-22T17:36:06Z"
+started: "2026-12-22T18:04:47Z"
+completed: "2026-12-22T18:10:50Z"
 branch: feat/row-state-fixes
 task: a02406c2-8aec-4569-9c19-59ba2f4aa997
 ---

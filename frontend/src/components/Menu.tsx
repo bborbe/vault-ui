@@ -35,10 +35,11 @@ interface MenuItem {
   danger?: boolean;
 }
 
-// isLiveSession reports a card whose session is live: the one state Force
-// Close applies to.
+// isLiveSession reports a card whose session is live or closing: the states
+// Force Close applies to.
 function isLiveSession(card: CardModel): boolean {
-  return (card as { session_state?: string }).session_state === "live";
+  const state = (card as { session_state?: string }).session_state;
+  return state === "live" || state === "closing";
 }
 
 // menuItems is the per-kind lifecycle menu. Task, goal and topic share the

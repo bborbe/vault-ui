@@ -164,13 +164,13 @@ export default function Card({
   const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
   // A session that runs or is being launched can only be stopped, even when the
   // page never asked for it or already asks for a stop.
-  const sessionLive = op.key === "live" || op.key === "starting";
+  const sessionLive = op.key === "live" || op.key === "closing" || op.key === "starting";
   const stops = running || sessionLive;
   const showAssignee = assignee !== "";
   // A live card shows what its session really is; the page's mode only says how
   // the next Start opens the row, and the two can differ.
   const sessionType =
-    rawState === "live"
+    rawState === "live" || rawState === "closing"
       ? (card as { session_type?: string }).session_type || (jumpPane ? "interactive" : "")
       : "";
   const shownType = sessionType || mode;
@@ -418,7 +418,7 @@ export default function Card({
           aria-controls={statusOpen ? popoverId : undefined}
           aria-describedby={statusOpen ? popoverId : undefined}
           title={
-            op.key === "live"
+            op.key === "live" || op.key === "closing"
               ? `Session is live${activityDate ? `, last active ${formatActivityAge(activityDate, now)} ago` : ""} — click for session details`
               : op.key === "starting"
                 ? "Launch turn in flight — click for session details"
@@ -472,7 +472,7 @@ export default function Card({
               {stops ? "Stop" : "Start"}
             </button>
           )}
-          {op.key === "live" && jumpPane && (
+          {(op.key === "live" || op.key === "closing") && jumpPane && (
             <button
               type="button"
               className="jump-btn"
@@ -547,7 +547,11 @@ function safeHttpUrl(value?: string): string {
 function visibleHold(card: CardModel, flag: boolean, status?: string): HoldResponse | null {
   const hold = (card as { hold_reason?: HoldResponse }).hold_reason;
   if (!hold || !flag || isTerminal(status)) return null;
-  if (hold.reason === "not-absent" && (card as { session_state?: string }).session_state === "live") {
+  if (
+    hold.reason === "not-absent" &&
+    ((card as { session_state?: string }).session_state === "live" ||
+      (card as { session_state?: string }).session_state === "closing")
+  ) {
     return null;
   }
   const cardBlockers = (card as { blockers?: string[] }).blockers ?? [];

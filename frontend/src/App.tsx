@@ -603,9 +603,8 @@ export default function App() {
       // Only a start shows the launch-in-flight status; a stop keeps the
       // card's own state instead of reading Starting… while it closes.
       if (next) markStarting(id, true);
-      const status = (card as { status?: string }).status;
       await waitForRunning(
-        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
         next,
       );
       try {
@@ -646,9 +645,8 @@ export default function App() {
       }
       let landed = false;
       if (writeError === "") {
-        const status = (card as { status?: string }).status;
         landed = await waitForRunningFalse((signal) =>
-          api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+          api.fetchRunning(route, writeID(card), vaultOf(card), signal),
         );
       }
       try {
@@ -694,9 +692,8 @@ export default function App() {
         addToast(api.errorText(err), true);
         return;
       }
-      const status = (card as { status?: string }).status;
       await waitForMode(
-        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
         next,
       );
       try {

@@ -12,9 +12,9 @@ const labels = (kind: "task" | "goal" | "topic", fields: Record<string, unknown>
 };
 
 describe("Menu entries", () => {
-  it.each(["live", "no session", "unknown"])("holds the lifecycle entries and the metadata switch, whatever the session: %s", (session_state) => {
+  it.each(["live", "closing", "no session", "unknown"])("holds the lifecycle entries and the metadata switch, whatever the session: %s", (session_state) => {
     const expected = ["Complete Task", "Defer Task", "Abort Task", "Hold Task"];
-    if (session_state === "live") expected.push("Force Close Session…");
+    if (session_state === "live" || session_state === "closing") expected.push("Force Close Session…");
     expected.push("Show Metadata");
     expect(labels("task", { session_state })).toEqual(expected);
     expect(labels("task", { session_state, claude_session_id: "s" })[0]).toBe("Clear Session");
@@ -22,11 +22,16 @@ describe("Menu entries", () => {
     expect(labels("topic", { session_state, status: "hold" })).toContain("Resume Topic");
   });
 
-  it("marks Force Close Session… as the destructive menu entry on a live session", () => {
-    const card = { id: "t", title: "t", status: "in_progress", session_state: "live" } as never;
-    const anchor = document.createElement("button");
-    render(<Menu state={{ kind: "task", card, anchor }} onSelect={vi.fn()} onClose={vi.fn()} />);
-    expect(screen.getByText("Force Close Session…")).toHaveClass("danger");
+  it("marks Force Close Session… as the destructive menu entry on a live or closing session", () => {
+    for (const session_state of ["live", "closing"]) {
+      const card = { id: "t", title: "t", status: "in_progress", session_state } as never;
+      const anchor = document.createElement("button");
+      const { unmount } = render(
+        <Menu state={{ kind: "task", card, anchor }} onSelect={vi.fn()} onClose={vi.fn()} />,
+      );
+      expect(screen.getByText("Force Close Session…")).toHaveClass("danger");
+      unmount();
+    }
   });
 });
 

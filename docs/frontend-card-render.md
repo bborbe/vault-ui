@@ -94,24 +94,30 @@ Precedence, first match wins:
 | --- | --- |
 | `done` | `completed` / `aborted` |
 | `starting` | launch marker, `starting` session state, or a start sent from this board |
-| `live` | live session |
+| `live` | live session (`● Live`) |
+| `closing` | closing session (`● Closing…`), a live-style status |
 | `broken` | flagged verdict `broken` |
 | `needs-input` | flagged verdict `waiting-on-operator` |
 | `blocked` | open blockers |
 | `waiting` | hold on a flagged card, or flagged verdict `waiting` |
 | `idle` | a run is wanted and there is no session |
-| `unknown` | `closing` or `unknown` session state, or a session id with no state |
-| `ready` | `no session` |
+| `unknown` | `unknown` session state only |
+| `ready` | `no session` (with or without a recorded session id) |
 
 The status describes; it never decides which controls a card has. A page and
-session that disagree add a mismatch line: `Should be running · not live` or
-`Stop requested · session still live`. The blocker line shows on every open
+session that disagree add a mismatch line: `Should be running · not live`,
+`Should be running · state unknown` for an `unknown` session with a wanted run,
+or `Stop requested · session still live` (also on a `closing` session). When
+the wrapper answer is stale (`session_state_stale: true`) on a wrapper-answered
+state (`no session`, `live`, `closing`, `unknown`), the state label stays and
+the exception reads `Session state stale`, unless a mismatch exception applies —
+a mismatch wins. The blocker line shows on every open
 blocked card, and the flagged marker stays in the context row, so a live row
 still says why it waits.
 
 ### Headless or interactive
 
-A live card always shows what its session really is, in a filled pill from the
+A live or closing card always shows what its session really is, in a filled pill from the
 response's `session_type`: **headless** (claude-wrapper runs it, no terminal) or
 **interactive** (a terminal; blue). `interactive · no tab` is a terminal session
 detached from every tab, which has nothing to jump to. While no session is live,
@@ -136,23 +142,24 @@ against grey status text and a blue Start.
 
 
 - **Start / Stop** — one button on every open card, always enabled. Stop while a
-  session is live or starting, whatever the page says, and while the page's
-  `running` is `true`; else Start. Stop always writes `running: false`. After
-  the write, the click reads the page back until it shows the wanted `running`
-  value (bounded to 60 s — the write route answers 202 before the vault file is
-  rewritten, and a queued write was measured taking ~48 s) before nudging the
-  reconcile.
+  session is live, closing or starting, whatever the page says, and while the
+  page's `running` is `true`; else Start. A closing card never offers Start.
+  Stop always writes `running: false`. After the write, the click reads the row
+  back from `GET /api/{tasks,goals,topics}/{id}/running?vault=…` until it shows
+  the wanted `running` value (bounded to 60 s — the write route answers 202
+  before the vault file is rewritten, and a queued write was measured taking
+  ~48 s) before nudging the reconcile. A 404 resolves as a missing row.
 - **Mode** — a click on the mode pill writes `mode` (the opposite of the shown
   mode) through vault-api, reads the page back until it shows the wanted `mode`
   (same 60 s bound), and nudges the reconcile; the fleet switches a live
   session, or the next Start opens in the wanted mode. There is no board-ordered
   take-over.
-- **Jump** — beside the button, on a live card with a pane.
+- **Jump** — beside the button, on a live or closing card with a pane.
 - **Details** — a click on the status opens the diagnostic popover:
   Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
   rendered into `document.body`, so the scrolling column cannot clip it, and
   follows its button on scroll.
-- **Force Close Session…** — in the `⋯` menu on a live session; destructive
+- **Force Close Session…** — in the `⋯` menu on a live or closing session; destructive
   style, confirmed first. Writes `running: false`, reads the page back until it
   shows `running: false` (bounded to 8 s, since the write route answers 202
   before the vault file is rewritten and a nudge sent too early reads the page
@@ -162,7 +169,7 @@ against grey status text and a blue Start.
   mid-turn and vault-ui calls no `force-stop` route.
 
 The `⋯` menu holds the lifecycle entries (clear, complete, defer, abort,
-hold / resume), **Force Close Session…** for a live session, and
+hold / resume), **Force Close Session…** for a live or closing session, and
 **Show / Hide Metadata**.
 
 ## Colour
