@@ -4,6 +4,7 @@ import type { VaultResponse } from "../types";
 import { ALL_STATUSES, type SortKey, type View } from "../model";
 import type { BoardState } from "../state";
 import { clampUpcoming } from "../state";
+import Icon from "./Icon";
 
 const VIEWS: { view: View; label: string }[] = [
   { view: "tasks", label: "Tasks" },
@@ -43,6 +44,7 @@ function Dropdown({
   toggleClass,
   arrowClass,
   label,
+  dots = false,
   children,
 }: {
   containerID: string;
@@ -53,6 +55,8 @@ function Dropdown({
   toggleClass: string;
   arrowClass: string;
   label: string;
+  /** Shows the cards' three dots; the label becomes the tooltip. */
+  dots?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -76,9 +80,21 @@ function Dropdown({
 
   return (
     <div className={containerClass} id={containerID} ref={ref}>
-      <button type="button" className={toggleClass} id={toggleID} onClick={() => setOpen((value) => !value)}>
-        <span id={labelID}>{label}</span>
-        <span className={arrowClass}>▾</span>
+      <button
+        type="button"
+        className={`${toggleClass}${dots ? " dots" : ""}`}
+        id={toggleID}
+        title={dots ? label : undefined}
+        aria-label={dots ? label : undefined}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span id={labelID}>{dots ? "⋯" : label}</span>
+        {!dots && (
+          <span className={arrowClass}>
+            <Icon name="chevron-down" />
+          </span>
+        )}
       </button>
       <div className={`${containerClass}-dropdown${open ? "" : " hidden"}`} id={dropdownID}>
         {children}
@@ -113,7 +129,9 @@ function CheckRow({
         checked={checked}
         onChange={(event) => onChange(event.target.checked)}
       />
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} title={label}>
+        {label}
+      </label>
       {extra}
     </div>
   );
@@ -373,7 +391,9 @@ export default function Toolbar({
             }
             onClick={toggleHuman}
           >
-            👤 Human{humanCount > 0 && <span className="quick-chip-count">{humanCount}</span>}
+            <Icon name="user" />
+            Human
+            {humanCount > 0 && <span className="quick-chip-count">{humanCount}</span>}
           </button>
         )}
 
@@ -386,6 +406,7 @@ export default function Toolbar({
           toggleClass="more-selector-toggle"
           arrowClass="more-selector-arrow"
           label="More"
+          dots
         >
           <div className="more-panel">
             <label className="more-row" htmlFor="upcoming-window">
@@ -433,8 +454,8 @@ export default function Toolbar({
           ●
         </span>
 
-        <button type="button" id="refresh-btn" onClick={onRefresh}>
-          ↻ Refresh
+        <button type="button" id="refresh-btn" title="Refresh" aria-label="Refresh" onClick={onRefresh}>
+          <Icon name="refresh" />
         </button>
       </div>
     </header>

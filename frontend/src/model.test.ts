@@ -469,6 +469,16 @@ describe("isInboxPhase", () => {
 });
 
 describe("dateChips", () => {
+  it("takes today from the local clock, right after and right before midnight", () => {
+    for (const now of [new Date(2026, 11, 22, 0, 30), new Date(2026, 11, 22, 23, 30)]) {
+      expect(dateChips({ due_date: "2026-12-22" }, now)[0].text).toBe("Due today");
+      expect(dateChips({ due_date: "2026-12-21" }, now)[0].text).toBe("Overdue 1 day");
+      expect(urgencyTier({ due_date: "2026-12-22" }, now)).toBe(1);
+      expect(urgencyTier({ due_date: "2026-12-21" }, now)).toBe(0);
+      expect(urgencyTier({ planned_date: "2026-12-23" }, now)).toBe(3);
+    }
+  });
+
   const now = new Date("2026-12-21T12:00:00Z");
 
   it.each([
