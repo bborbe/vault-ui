@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- feat: **the page route serves the rendered HTML document and `/open` redirects to it.** `GET /v/{vault}/page/{path}` (`pkg/handler/page.go` `NewPageHandler`) writes the complete document from `pageview.Service.Render` with an HTML content type and returns `404` for an unknown vault or missing page and `405` for every non-GET verb; the `/open` compatibility redirect answers Obsidian's `vault`/`file` parameters with a `302` to the page route (also `GET` only) and both routes are registered ahead of the static catch-all so the board keeps serving. Change set: `pkg/handler/page.go`, `pkg/handler/router.go`, `pkg/handler/page_test.go`, `README.md`, `CHANGELOG.md`.
 - feat: **a vault page renders as a complete HTML document in-process.** `pageview.Service` gains `Render(ctx, vaultName, pagePath)`, sharing the vault resolution, path validation, single `Page` read, render and `Backlinks` read with `RenderBody` and wrapping the released `github.com/bborbe/vault-markdown` renderer output in a document carrying the stylesheet, the Obsidian hand-off link and a backlinks section; wikilinks, embeds and backlinks come from the vault service, every render reads fresh and caches nothing. Change set: `pkg/pageview/pageview.go`, `pkg/pageview/pageview_test.go`, `CHANGELOG.md`.
 
 ## v0.167.1

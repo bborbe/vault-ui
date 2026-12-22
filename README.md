@@ -268,9 +268,12 @@ the vault returns `404`, never `500`. `GET` only.
 
 ### `GET /v/{vault}/page/{path}`
 
-Serves the SPA shell (`index.html`), so the React client router renders the page
-from `GET /api/pages/{vault}/{path}`. The route serves `GET` only — every other
-verb returns `405`.
+Serves the server-rendered HTML document for a vault page: a `text/html;
+charset=utf-8` response carrying the doctype, charset, `/style.css` stylesheet
+link, the rendered body (tables, callouts, embeds and wikilinks), the backlinks
+section and the Obsidian hand-off link. The renderer output goes straight to the
+response. An unknown vault or missing page returns `404`, never `500`. The route
+serves `GET` only — every other verb returns `405`.
 
 ### `GET /open`
 

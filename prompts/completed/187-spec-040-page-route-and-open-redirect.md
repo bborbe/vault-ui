@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [040-page-view]
+summary: Added NewPageHandler serving the rendered HTML document at /v/{vault}/page/{path}, kept the /open compatibility redirect, registered both before the static catch-all, and updated tests, README, and CHANGELOG.
+execution_id: 912af3ad-a5fe-504b-a0d0-c34fdbeb0ff4-exec-187-spec-040-page-route-and-open-redirect
+dark-factory-version: dev
 created: "2026-12-22T15:30:00Z"
 queued: "2026-12-22T15:30:26Z"
+started: "2026-12-22T15:37:36Z"
+completed: "2026-12-22T15:41:52Z"
 branch: test/spec-040-order-v2run1f
 task: a7cb4906-850a-52da-afc5-17b98ff67375
 ---
