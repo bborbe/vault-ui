@@ -56,6 +56,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		if listErr != nil {
 			return nil, errors.Wrapf(ctx, listErr, "list topics for vault %s", vault.Name)
 		}
+		b.observeRowStateItems(vault, holdKindTopic, items)
 
 		// One transcript memo per vault: the item loop reads each row's
 		// activity date, and rows can share a session, so the memo keeps the vault
@@ -98,9 +99,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
 				probe = noTranscriptProbe
 			}
-			rowState := b.resolveRowState(
-				ctx, vault, holdKindTopic, item.Name, item.ClaudeSessionID, item.Status,
-			)
+			rowState := b.cachedRowStateFields(vault, holdKindTopic, item.Name)
 			response := api.TopicResponse{
 				ID:                   item.Name,
 				Title:                item.Name,
@@ -109,6 +108,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				SessionState:         rowState.sessionState,
 				SessionType:          rowState.sessionType,
 				JumpPane:             rowState.jumpPane,
+				SessionStateStale:    rowState.sessionStateStale,
 				ClaudeSessionID:      strPtr(item.ClaudeSessionID),
 				ClaudeSessionStarted: pageFieldsByTopic[item.Name].started,
 				Flag:                 item.Flag,

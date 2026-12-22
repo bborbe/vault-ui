@@ -61,12 +61,13 @@ filtered task poll does not hold, and merges the pending-write overlay.
   carry and re-runs the same in-memory cache lookups the full build's blocker
   read makes, so it adds no vault list, no page scan and no process spawn: the
   patch's I/O stays bounded by the changed set.
-- **Session-derived fields.** A page-only patch reuses the wrapper-answered
-  session state, session type, pane and the activity date from the rows already
-  published: a page-only patch is taken only when the session revision has not
-  moved, so they are already current. When the session revision moved too, the
-  patch is followed by the session refresh (see *Bounded or full*), which
-  re-derives them against the patched rows.
+- **Session-derived fields.** The session state, session type, pane and stale
+  flag are overlaid from the board's row-state cache at request time, not read
+  from the published rows, so a cache refresh shows on the next list read
+  without a snapshot rebuild. The activity date still comes from the rows
+  already published; when the session revision moved, the patch is followed by
+  the session refresh (see *Bounded or full*), which re-derives it against the
+  patched rows.
 - **Bounded or full.** A rebuild that cannot bound the changed set — a
   folder-level mark (the eight synchronous sites keep theirs), a forced reload, or
   a revision the key has since advanced past — still rebuilds in full. A move of
@@ -166,10 +167,11 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
   before reading. A watcher event's page read likewise moves the revision before
   its frame is broadcast. No stronger bound than that is claimed.
 - The session-derived fields — `session_state`, `session_type`, `jump_pane` and
-  the activity date — are read from claude-wrapper on each build (per-row
-  row-state and the batched activity endpoint), so they carry the rebuild bound
-  above rather than a separate snapshot-refresh bound. A session-only move in
-  vault-api's source still takes the bounded refresh path.
+  `session_state_stale` — are read from the board's row-state cache, refreshed
+  off the request path from claude-wrapper's batch `POST /api/1.0/row-states`
+  endpoint, and are overlaid at request time rather than read from published
+  rows. The activity date is still read from the batched activity endpoint; a
+  session-only move in vault-api's source still takes the bounded refresh path.
 - The first read after a mark resolves it before serving: a per-file mark
   re-reads exactly the marked files, a folder-level mark runs one stat-diff, and
   every concurrent reader waits on that same work — a reader of a key with a

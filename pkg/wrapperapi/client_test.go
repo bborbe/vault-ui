@@ -306,6 +306,92 @@ var _ = Describe("RowState", func() {
 	})
 })
 
+var _ = Describe("RowStates", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	It("posts the rows and decodes the answers in request order", func() {
+		var (
+			method      string
+			path        string
+			contentType string
+			queries     []wrapperapi.RowStateQuery
+			decodeErr   error
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			method = r.Method
+			path = r.URL.Path
+			contentType = r.Header.Get("Content-Type")
+			var body struct {
+				Rows []wrapperapi.RowStateQuery `json:"rows"`
+			}
+			decodeErr = json.NewDecoder(r.Body).Decode(&body)
+			queries = body.Rows
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"rows":[` +
+				`{"vault":"Personal","kind":"task","name":"One","state":"live",` +
+				`"session_type":"interactive","pane":"7"},` +
+				`{"vault":"Personal","kind":"goal","name":"Two","state":"closing"},` +
+				`{"vault":"Personal","kind":"topic","name":"Three","state":"unknown","detail":"boom"}]}`))
+		}))
+		defer srv.Close()
+
+		answers, err := wrapperapi.NewClient(srv.URL, nil).RowStates(ctx,
+			[]wrapperapi.RowStateQuery{
+				{Vault: "Personal", Kind: "task", Name: "One"},
+				{Vault: "Personal", Kind: "goal", Name: "Two"},
+				{Vault: "Personal", Kind: "topic", Name: "Three"},
+			},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(method).To(Equal(http.MethodPost))
+		Expect(path).To(Equal("/api/1.0/row-states"))
+		Expect(contentType).To(Equal("application/json"))
+		Expect(decodeErr).NotTo(HaveOccurred())
+		Expect(queries).To(Equal([]wrapperapi.RowStateQuery{
+			{Vault: "Personal", Kind: "task", Name: "One"},
+			{Vault: "Personal", Kind: "goal", Name: "Two"},
+			{Vault: "Personal", Kind: "topic", Name: "Three"},
+		}))
+		Expect(answers).To(HaveLen(3))
+		Expect(answers[0].State).To(Equal("live"))
+		Expect(answers[0].SessionType).To(Equal("interactive"))
+		Expect(answers[0].Pane).To(Equal("7"))
+		Expect(answers[1].Name).To(Equal("Two"))
+		Expect(answers[1].State).To(Equal("closing"))
+		Expect(answers[2].Detail).To(Equal("boom"))
+	})
+
+	It("returns an error for a non-2xx answer", func() {
+		srv := server(http.StatusBadRequest, `{"error":{"code":"Bad Request","message":"bad rows"}}`, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).RowStates(ctx,
+			[]wrapperapi.RowStateQuery{{Vault: "Personal", Kind: "task", Name: "T"}},
+		)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("/api/1.0/row-states"))
+		Expect(err.Error()).To(ContainSubstring("400"))
+	})
+
+	It("makes no request for an empty row list", func() {
+		requests := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			_, _ = w.Write([]byte(`{"rows":[]}`))
+		}))
+		defer srv.Close()
+
+		answers, err := wrapperapi.NewClient(srv.URL, nil).RowStates(ctx, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(answers).To(BeEmpty())
+		Expect(requests).To(Equal(0))
+	})
+})
+
 var _ = Describe("ConfigFromEnv", func() {
 	It("returns the default when CLAUDE_WRAPPER_URL is unset", func() {
 		GinkgoT().Setenv("CLAUDE_WRAPPER_URL", "")

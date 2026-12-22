@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { fetchRunning } from "./api";
 import type { TaskResponse } from "./types";
 
 const tasks = [
@@ -101,8 +102,12 @@ describe("App", () => {
           }
           let body: unknown = {};
           if (path.includes("/running")) {
-            body = JSON.parse(String(init?.body));
-            if (method === "PATCH") running = Boolean((body as { running?: boolean }).running);
+            if (method === "PATCH") {
+              body = JSON.parse(String(init?.body));
+              running = Boolean((body as { running?: boolean }).running);
+            } else {
+              body = { running, running_set: true, mode };
+            }
           } else if (path.includes("/mode")) {
             body = JSON.parse(String(init?.body));
             if (method === "PATCH") mode = String((body as { mode?: string }).mode ?? mode);
@@ -160,7 +165,6 @@ describe("App", () => {
     it("waits for the page to show running false before nudging the reconcile", async () => {
       const events: string[] = [];
       const readURLs: string[] = [];
-      let patchSeen = false;
       let readsAfterWrite = 0;
       vi.stubGlobal(
         "fetch",
@@ -168,7 +172,6 @@ describe("App", () => {
           const path = String(url);
           const method = init?.method ?? "GET";
           if (method === "PATCH" && path.includes("/running")) {
-            patchSeen = true;
             events.push("patch");
             return Promise.resolve({
               ok: true,
@@ -180,18 +183,18 @@ describe("App", () => {
             events.push("reconcile");
             return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "closed" }) });
           }
+          if (method === "GET" && path.includes("/running")) {
+            readsAfterWrite++;
+            readURLs.push(path);
+            const seen = readsAfterWrite >= 3;
+            events.push(seen ? "read:false" : "read:true");
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({ running: !seen, running_set: true, mode }),
+            });
+          }
           if (path.startsWith("/api/tasks")) {
-            if (patchSeen) {
-              readsAfterWrite++;
-              readURLs.push(path);
-              const seen = readsAfterWrite >= 3;
-              events.push(seen ? "read:false" : "read:true");
-              return Promise.resolve({
-                ok: true,
-                status: 200,
-                json: async () => row().map((r) => ({ ...r, running: !seen })),
-              });
-            }
             return Promise.resolve({ ok: true, status: 200, json: async () => row() });
           }
           if (path.startsWith("/api/vaults")) {
@@ -210,7 +213,7 @@ describe("App", () => {
       expect(events.indexOf("read:false")).toBeGreaterThan(0);
       expect(events.indexOf("reconcile")).toBeGreaterThan(events.indexOf("read:false"));
       expect(readURLs.length).toBeGreaterThan(0);
-      expect(readURLs[0]).toContain("status=in_progress");
+      expect(readURLs[0]).toBe("/api/tasks/Migrate/running?vault=private-personal");
       expect(await screen.findByText("Session closed")).toBeInTheDocument();
     });
 
@@ -233,6 +236,13 @@ describe("App", () => {
             if (method === "POST" && path.includes("/reconcile")) {
               events.push("reconcile");
               return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "closed" }) });
+            }
+            if (method === "GET" && path.includes("/running")) {
+              return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: async () => ({ running: true, running_set: true, mode }),
+              });
             }
             if (path.startsWith("/api/tasks")) {
               return Promise.resolve({
@@ -272,7 +282,7 @@ describe("App", () => {
       ["live", false, "Stop", false],
       ["no session", true, "Stop", false],
       ["no session", false, "Start", true],
-      ["closing", false, "Start", true],
+      ["closing", false, "Stop", false],
     ])("on a %s session wanted %s, %s writes running %s and reconciles", async (session, wanted, label, next) => {
       state = session;
       running = wanted;
@@ -297,7 +307,6 @@ describe("App", () => {
     it("waits for the page to show the new mode before nudging the reconcile", async () => {
       state = "quiet";
       const events: string[] = [];
-      let patchSeen = false;
       let readsAfterWrite = 0;
       vi.stubGlobal(
         "fetch",
@@ -305,7 +314,6 @@ describe("App", () => {
           const path = String(url);
           const method = init?.method ?? "GET";
           if (method === "PATCH" && path.includes("/mode")) {
-            patchSeen = true;
             events.push("patch");
             return Promise.resolve({
               ok: true,
@@ -317,17 +325,17 @@ describe("App", () => {
             events.push("reconcile");
             return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "noop" }) });
           }
+          if (method === "GET" && path.includes("/running")) {
+            readsAfterWrite++;
+            const seen = readsAfterWrite >= 3;
+            events.push(seen ? "read:interactive" : "read:headless");
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({ running, running_set: true, mode: seen ? "interactive" : "headless" }),
+            });
+          }
           if (path.startsWith("/api/tasks")) {
-            if (patchSeen) {
-              readsAfterWrite++;
-              const seen = readsAfterWrite >= 3;
-              events.push(seen ? "read:interactive" : "read:headless");
-              return Promise.resolve({
-                ok: true,
-                status: 200,
-                json: async () => row().map((r) => ({ ...r, mode: seen ? "interactive" : "headless" })),
-              });
-            }
             return Promise.resolve({ ok: true, status: 200, json: async () => row() });
           }
           if (path.startsWith("/api/vaults")) {
@@ -350,7 +358,6 @@ describe("App", () => {
     it("waits for the page to show the new running value before nudging the reconcile", async () => {
       state = "quiet";
       const events: string[] = [];
-      let patchSeen = false;
       let readsAfterWrite = 0;
       vi.stubGlobal(
         "fetch",
@@ -358,7 +365,6 @@ describe("App", () => {
           const path = String(url);
           const method = init?.method ?? "GET";
           if (method === "PATCH" && path.includes("/running")) {
-            patchSeen = true;
             events.push("patch");
             return Promise.resolve({
               ok: true,
@@ -370,17 +376,17 @@ describe("App", () => {
             events.push("reconcile");
             return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "opened" }) });
           }
+          if (method === "GET" && path.includes("/running")) {
+            readsAfterWrite++;
+            const seen = readsAfterWrite >= 3;
+            events.push(seen ? "read:true" : "read:false");
+            return Promise.resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({ running: seen, running_set: true, mode }),
+            });
+          }
           if (path.startsWith("/api/tasks")) {
-            if (patchSeen) {
-              readsAfterWrite++;
-              const seen = readsAfterWrite >= 3;
-              events.push(seen ? "read:true" : "read:false");
-              return Promise.resolve({
-                ok: true,
-                status: 200,
-                json: async () => row().map((r) => ({ ...r, running: seen })),
-              });
-            }
             return Promise.resolve({ ok: true, status: 200, json: async () => row() });
           }
           if (path.startsWith("/api/vaults")) {
@@ -683,6 +689,65 @@ describe("App", () => {
         }),
       );
       await waitFor(() => expect(screen.queryByTestId("sync-badge")).toBeNull());
+    });
+
+    // A flag write whose echo arrives after the overlay's 30 s TTL but before
+    // the 60 s linger ran out.
+    const lateEcho = async (flag: boolean) => {
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(await screen.findByTestId("sync-badge")).toHaveTextContent("1");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(35000);
+      });
+      expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+      await act(async () => {
+        FakeEventSource.current!.emit(
+          "row_changed",
+          JSON.stringify({
+            seq: 4,
+            vault: "private-personal",
+            kind: "task",
+            id: "t-1",
+            path: "25 Tasks/Migrate.md",
+            deleted: false,
+            item: {
+              id: "t-1",
+              title: "Migrate the board",
+              status: "in_progress",
+              phase: "execution",
+              vault: "private-personal",
+              flag,
+              // vault-api writes these with the operator's flag.
+              ...(flag ? { flag_set_by: "operator", running: true, running_set: true } : {}),
+            },
+          }),
+        );
+      });
+    };
+
+    it("clears the badge when the agreeing echo arrives after the overlay expired", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await lateEcho(true);
+        expect(screen.queryByTestId("sync-badge")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the badge on a disagreeing late echo until the linger runs out", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await lateEcho(false);
+        expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(60000);
+        });
+        expect(screen.queryByTestId("sync-badge")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("sends the page's file name on the write, not its UUID", async () => {
@@ -1488,5 +1553,38 @@ describe("switching views", () => {
 
     // ...and the wake-up produces exactly one follow-up reload.
     await waitFor(() => expect(goalAnswers).toHaveLength(2));
+  });
+});
+
+describe("fetchRunning", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads the direct running route and resolves undefined on 404", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ running: true, running_set: true, mode: "headless" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchRunning("tasks", "Migrate", "private-personal")).resolves.toEqual({
+      running: true,
+      running_set: true,
+      mode: "headless",
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/tasks/Migrate/running?vault=private-personal");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({ detail: "not found" }) }),
+    );
+    await expect(fetchRunning("tasks", "Migrate", "private-personal")).resolves.toBeUndefined();
+  });
+
+  it("rejects a non-404 failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 502, json: async () => ({ detail: "down" }) }),
+    );
+    await expect(fetchRunning("tasks", "Migrate", "private-personal")).rejects.toThrow();
   });
 });

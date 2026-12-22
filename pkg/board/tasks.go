@@ -35,6 +35,11 @@ const flaggedStatesSignalName = "\x00flagged-state"
 // keeps it from ever colliding with a configured vault name.
 const pendingSignalName = "\x00pending-write"
 
+// rowStatesSignalName is the pseudo-vault name the row-state cache's generation
+// travels under in a task body's signal vector, so a cache update drops a held
+// body built before it.
+const rowStatesSignalName = "\x00row-state"
+
 // defaultStatuses is the effective status set when no status[] is supplied.
 var defaultStatuses = []string{"todo", "next", "in_progress", "hold", "completed"}
 
@@ -106,6 +111,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			rows = slices.Clone(rows)
 			rows = append(rows, abortedRows...)
 		}
+		b.observeTaskRows(vault, rows)
 		for _, row := range rows {
 			// A warm snapshot serves rows built before a recorded write, so lay
 			// the pending overlay over the row before filtering and rendering.
@@ -149,6 +155,10 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.runningSet = row.runningSet
 			visibleTask.openQuestions = row.openQuestions
 			response := b.taskResponse(vault, visibleTask, row.activityDate)
+			response.SessionState, response.SessionType, response.JumpPane,
+				response.SessionStateStale = b.sessionStateFields(
+				vault, holdKindTask, item.Name,
+			)
 			response.HoldReason = b.holdFor(vault, holdKindTask, item.Name)
 			if response.Flag {
 				response.FlaggedState = b.flaggedStateFor(
@@ -229,7 +239,7 @@ func (b *board) refreshTaskSnapshots(ctx context.Context, selected []Vault) erro
 // configured vault, so a genuine change in any of them does. It reads the same
 // selection ListTasks makes and performs no vault I/O.
 func (b *board) taskSnapshotSignals(selected []Vault) []VaultSignal {
-	signals := make([]VaultSignal, 0, 2*len(selected)+2)
+	signals := make([]VaultSignal, 0, 2*len(selected)+3)
 	for _, vault := range selected {
 		signals = append(signals, VaultSignal{
 			Name: vault.Name,
@@ -262,6 +272,15 @@ func (b *board) taskSnapshotSignals(selected []Vault) []VaultSignal {
 		signals = append(signals, VaultSignal{
 			Name:   flaggedStatesSignalName,
 			Signal: b.flaggedStates.Generation(),
+		})
+	}
+	// The row-state cache is overlaid on the rows at request time, so a cache
+	// update must move the vector on its own or a held body would keep serving
+	// the session state from before the update.
+	if b.rowStates != nil {
+		signals = append(signals, VaultSignal{
+			Name:   rowStatesSignalName,
+			Signal: b.rowStates.Generation(),
 		})
 	}
 	return signals
@@ -468,9 +487,7 @@ func (b *board) deriveTaskRow(
 		// 105,000 — take the branch that allocates nothing.
 		probe = sig.transcripts.TranscriptMtime
 	}
-	rowState := b.resolveRowState(
-		ctx, vault, holdKindTask, item.Name, item.ClaudeSessionID, item.Status,
-	)
+	rowState, _ := b.cachedRowState(vault, holdKindTask, item.Name)
 	return taskSnapshotRow{
 		item:         item,
 		vault:        vault,
@@ -583,9 +600,7 @@ func (b *board) refreshTaskRows(
 		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" || uuid.Validate(item.ClaudeSessionID) != nil {
 			probe = noTranscriptProbe
 		}
-		rowState := b.resolveRowState(
-			ctx, vault, holdKindTask, item.Name, item.ClaudeSessionID, item.Status,
-		)
+		rowState, _ := b.cachedRowState(vault, holdKindTask, item.Name)
 		refreshed[i].sessionState = rowState.sessionState
 		refreshed[i].sessionType = rowState.sessionType
 		refreshed[i].jumpPane = rowState.jumpPane

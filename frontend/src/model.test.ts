@@ -558,7 +558,8 @@ describe("operationalStatus", () => {
 
   it("maps no session with a session id to the same absent branch as the old none state", () => {
     const s = operationalStatus(card({ claude_session_id: "s", session_state: "no session" }), now);
-    expect(s.key).toBe("unknown");
+    expect(s.key).toBe("ready");
+    expect(s.label).toBe("Ready");
   });
 
   it("derives Starting from the wrapper starting state", () => {
@@ -577,12 +578,42 @@ describe("operationalStatus", () => {
     expect(s.label).toBe("● Live · 1m");
   });
 
-  it("derives Session unknown for closing and unknown states", () => {
-    for (const state of ["closing", "unknown"]) {
-      const s = operationalStatus(card({ claude_session_id: "s", session_state: state }), now);
-      expect(s.key).toBe("unknown");
-      expect(s.label).toBe("Session unknown");
-    }
+  it("derives Closing as a live-style status with its own label and age", () => {
+    const s = operationalStatus(
+      card({ claude_session_id: "s", session_state: "closing", activity_date: "2026-12-21T11:59:00Z" }),
+      now,
+    );
+    expect(s.key).toBe("closing");
+    expect(s.tone).toBe("live");
+    expect(s.label).toBe("● Closing… · 1m");
+    expect(s.mismatch).toBe(false);
+    expect(s.exception).toBeUndefined();
+  });
+
+  it("marks the stop-requested mismatch on a closing session", () => {
+    const s = operationalStatus(
+      card({ running: false, running_set: true, session_state: "closing" }),
+      now,
+    );
+    expect(s.key).toBe("closing");
+    expect(s.mismatch).toBe(true);
+    expect(s.exception).toBe("Stop requested · session still live");
+  });
+
+  it("treats a running page with a closing session as Closing with no mismatch", () => {
+    const s = operationalStatus(
+      card({ running: true, running_set: true, session_state: "closing" }),
+      now,
+    );
+    expect(s.key).toBe("closing");
+    expect(s.mismatch).toBe(false);
+    expect(s.exception).toBeUndefined();
+  });
+
+  it("derives Session unknown for the unknown state only", () => {
+    const s = operationalStatus(card({ claude_session_id: "s", session_state: "unknown" }), now);
+    expect(s.key).toBe("unknown");
+    expect(s.label).toBe("Session unknown");
   });
 
   it("derives Waiting for event from a hold reason on a flagged card", () => {
@@ -712,11 +743,11 @@ describe("operationalStatus", () => {
     expect(waiting.exception).toBe("Should be running · not live");
 
     const unknown = operationalStatus(
-      card({ running: true, running_set: true, session_state: "closing" }),
+      card({ running: true, running_set: true, session_state: "unknown" }),
       now,
     );
     expect(unknown.key).toBe("unknown");
-    expect(unknown.exception).toBe("Should be running · not live");
+    expect(unknown.exception).toBe("Should be running · state unknown");
   });
 
   it("treats a running page with a live session as Live with no mismatch", () => {
@@ -735,8 +766,36 @@ describe("operationalStatus", () => {
     expect(s.mismatch).toBe(false);
   });
 
-  it("derives Session unknown when only a session id is present", () => {
+  it("derives Ready when only a session id is present with no state", () => {
     const s = operationalStatus(card({ claude_session_id: "s" }), now);
-    expect(s.key).toBe("unknown");
+    expect(s.key).toBe("ready");
+    expect(s.label).toBe("Ready");
+  });
+
+  it("marks a stale wrapper answer with its exception while keeping the state label", () => {
+    const cases: [Record<string, unknown>, string, string][] = [
+      [{ session_state: "no session", session_state_stale: true }, "ready", "Ready"],
+      [{ session_state: "live", session_state_stale: true }, "live", "● Live"],
+      [{ session_state: "closing", session_state_stale: true }, "closing", "● Closing…"],
+      [{ session_state: "unknown", session_state_stale: true }, "unknown", "Session unknown"],
+    ];
+    for (const [fields, key, label] of cases) {
+      const s = operationalStatus(card(fields), now);
+      expect(s.key).toBe(key);
+      expect(s.label).toBe(label);
+      expect(s.exception).toBe("Session state stale");
+      expect(s.mismatch).toBe(false);
+    }
+    const fresh = operationalStatus(card({ session_state: "live", session_state_stale: false }), now);
+    expect(fresh.exception).toBeUndefined();
+  });
+
+  it("lets a mismatch exception win over the stale exception", () => {
+    const s = operationalStatus(
+      card({ running: true, running_set: true, session_state: "no session", session_state_stale: true }),
+      now,
+    );
+    expect(s.mismatch).toBe(true);
+    expect(s.exception).toBe("Should be running · not live");
   });
 });

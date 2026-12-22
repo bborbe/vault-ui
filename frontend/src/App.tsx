@@ -508,11 +508,16 @@ export default function App() {
           if (overlay && !caughtUp(updated, overlay.fields)) {
             updated = { ...updated, ...overlay.fields } as CardModel;
           } else {
-            if (overlay) {
+            // Dropping an entry must also settle its badge row: the entry is
+            // what the linger clock settles from, so a row left behind would
+            // read `waiting` until a page reload. A frame that disagrees with
+            // an expired write keeps the entry, and the linger ends the row.
+            const lapsed = expired.current.get(changedKey);
+            if (overlay || (lapsed && caughtUp(updated, lapsed.fields))) {
               pending.current.delete(changedKey);
+              expired.current.delete(changedKey);
               setSyncLog((log) => settle(log, changedKey));
             }
-            expired.current.delete(changedKey);
           }
           // Gate the row the frame would produce through the same predicate the
           // fetch uses. A row that no longer matches must leave the store, not
@@ -649,9 +654,8 @@ export default function App() {
       // Only a start shows the launch-in-flight status; a stop keeps the
       // card's own state instead of reading Starting… while it closes.
       if (next) markStarting(id, true);
-      const status = (card as { status?: string }).status;
       await waitForRunning(
-        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
         next,
       );
       try {
@@ -692,9 +696,8 @@ export default function App() {
       }
       let landed = false;
       if (writeError === "") {
-        const status = (card as { status?: string }).status;
         landed = await waitForRunningFalse((signal) =>
-          api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+          api.fetchRunning(route, writeID(card), vaultOf(card), signal),
         );
       }
       try {
@@ -740,9 +743,8 @@ export default function App() {
         addToast(api.errorText(err), true);
         return;
       }
-      const status = (card as { status?: string }).status;
       await waitForMode(
-        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+        (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
         next,
       );
       try {
@@ -795,10 +797,8 @@ export default function App() {
         optimistic(viewKind, card, await write());
         if (!landed) return;
         if (launching) markStarting(id, true);
-        // No status is asked for: a flag moves a `next` task to `in_progress`,
-        // so the card's own status would filter the written row out.
         const seen = await waitForPageWrite(
-          (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), undefined, signal),
+          (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
           landed,
           { signal: wait.signal },
         );

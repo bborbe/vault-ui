@@ -48,43 +48,6 @@ func (p *countingProbe) count() int {
 	return p.calls
 }
 
-// refreshRowStates is the refresh-path RowStateSource double: it records each
-// call and answers from responses or defaultState.
-type refreshRowStates struct {
-	mu           sync.Mutex
-	calls        [][3]string
-	responses    map[string]wrapperapi.RowState
-	err          error
-	defaultState string
-}
-
-func (f *refreshRowStates) RowState(
-	ctx context.Context, vault, kind, name string,
-) (wrapperapi.RowState, error) {
-	f.mu.Lock()
-	f.calls = append(f.calls, [3]string{vault, kind, name})
-	err := f.err
-	answer, ok := f.responses[kind+"/"+name]
-	defaultState := f.defaultState
-	f.mu.Unlock()
-	if err != nil {
-		return wrapperapi.RowState{}, err
-	}
-	if ok {
-		return answer, nil
-	}
-	if defaultState == "" {
-		defaultState = "no session"
-	}
-	return wrapperapi.RowState{Vault: vault, Kind: kind, Name: name, State: defaultState}, nil
-}
-
-func (f *refreshRowStates) callCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.calls)
-}
-
 var refreshVault = Vault{
 	Name:         "personal",
 	VaultName:    "Personal",
@@ -240,54 +203,67 @@ var _ = Describe("refreshTaskRows", func() {
 		Expect(probe.count()).To(Equal(1))
 	})
 
-	DescribeTable("skips the wrapper call for finished and unbound rows",
-		func(row ops.TaskListItem) {
-			rowStates := &refreshRowStates{}
+	DescribeTable("maps the cached session fields and leaves uncached rows null",
+		func(row ops.TaskListItem, expectState bool) {
+			source := &fakeBatchSource{}
+			cache := NewRowStateCache(source, nil)
+			if row.ClaudeSessionID != "" {
+				cache.Observe(refreshVault.VaultName, "task", keys(
+					refreshVault.VaultName, "task", row.Name,
+				))
+				Expect(cache.Update(context.Background())).To(Succeed())
+			}
 			probe := &countingProbe{}
 			b := &board{
 				clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
 				transcript: probe.TranscriptMtime,
-				rowStates:  rowStates,
+				rowStates:  cache,
 			}
 			held := []taskSnapshotRow{{item: row}}
 
 			rows, err := b.refreshTaskRows(context.Background(), refreshVault, held)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(rows).To(HaveLen(1))
-			// Neither the finished nor the unbound row consults the wrapper.
 			Expect(probe.count()).To(Equal(0))
-			Expect(rowStates.callCount()).To(Equal(0))
-			Expect(rows[0].sessionState).To(HaveValue(Equal("no session")))
+			if expectState {
+				Expect(rows[0].sessionState).To(HaveValue(Equal("live")))
+			} else {
+				Expect(rows[0].sessionState).To(BeNil())
+			}
 		},
-		Entry("completed", ops.TaskListItem{
+		Entry("completed row with a session id uses the cached answer", ops.TaskListItem{
 			Name: "Done", Status: "completed",
 			ModifiedDate:    "2026-01-01T00:00:00Z",
 			ClaudeSessionID: "cccccccc-cccc-cccc-cccc-cccccccccccc",
-		}),
-		Entry("unbound", ops.TaskListItem{
+		}, true),
+		Entry("unbound row has null session fields", ops.TaskListItem{
 			Name: "Unbound", Status: "in_progress",
 			ModifiedDate: "2026-01-01T00:00:00Z",
-		}),
-		Entry("non-UUID session id", ops.TaskListItem{
+		}, false),
+		Entry("non-UUID session id uses the cached answer", ops.TaskListItem{
 			Name: "Malformed", Status: "in_progress",
 			ModifiedDate:    "2026-01-01T00:00:00Z",
 			ClaudeSessionID: "not-a-uuid",
-		}),
+		}, true),
 	)
 
-	It("calls the row-state source and maps its answer", func() {
+	It("maps the cached answer without calling the wrapper", func() {
 		const sessionID = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
-		rowStates := &refreshRowStates{responses: map[string]wrapperapi.RowState{
-			"task/Task": {
-				State:       "live",
-				SessionType: "interactive",
-				Pane:        "8",
-			},
-		}}
+		source := &fakeBatchSource{}
+		source.setAnswer(refreshVault.VaultName, "task", "Task", wrapperapi.RowState{
+			State:       "live",
+			SessionType: "interactive",
+			Pane:        "8",
+		})
+		cache := NewRowStateCache(source, nil)
+		cache.Observe(refreshVault.VaultName, "task", keys(
+			refreshVault.VaultName, "task", "Task",
+		))
+		Expect(cache.Update(context.Background())).To(Succeed())
 		b := &board{
 			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
 			transcript: stubProbe{}.TranscriptMtime,
-			rowStates:  rowStates,
+			rowStates:  cache,
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -302,19 +278,50 @@ var _ = Describe("refreshTaskRows", func() {
 		Expect(rows[0].sessionState).To(HaveValue(Equal("live")))
 		Expect(rows[0].sessionType).To(HaveValue(Equal("interactive")))
 		Expect(rows[0].jumpPane).To(HaveValue(Equal("8")))
-		Expect(rowStates.callCount()).To(Equal(1))
-		Expect(rowStates.calls[0]).To(Equal([3]string{
-			refreshVault.VaultName, "task", "Task",
-		}))
+		Expect(source.callCount()).To(Equal(1))
 	})
 
-	It("sets unknown when the row-state source fails", func() {
-		const sessionID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-		rowStates := &refreshRowStates{err: context.DeadlineExceeded}
+	It("does not prune an aborted observation", func() {
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, nil)
+		cache.Observe(refreshVault.VaultName, "task", keys(
+			refreshVault.VaultName, "task", "Open", "Aborted",
+		))
+		Expect(cache.Update(context.Background())).To(Succeed())
 		b := &board{
 			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
 			transcript: stubProbe{}.TranscriptMtime,
-			rowStates:  rowStates,
+			rowStates:  cache,
+		}
+		held := []taskSnapshotRow{{
+			item: ops.TaskListItem{
+				Name: "Open", Status: "in_progress",
+				ModifiedDate:    "2026-01-01T00:00:00Z",
+				ClaudeSessionID: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+			},
+		}}
+
+		_, err := b.refreshTaskRows(context.Background(), refreshVault, held)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.snapshotObserved()).To(ContainElement(RowStateKey{
+			Vault: refreshVault.VaultName, Kind: "task", Name: "Aborted",
+		}))
+	})
+
+	It("keeps the last cached answer when a refresh failed", func() {
+		const sessionID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, nil)
+		cache.Observe(refreshVault.VaultName, "task", keys(
+			refreshVault.VaultName, "task", "Task",
+		))
+		Expect(cache.Update(context.Background())).To(Succeed())
+		source.setErr(context.DeadlineExceeded)
+		Expect(cache.Update(context.Background())).To(HaveOccurred())
+		b := &board{
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: stubProbe{}.TranscriptMtime,
+			rowStates:  cache,
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -326,7 +333,7 @@ var _ = Describe("refreshTaskRows", func() {
 		rows, err := b.refreshTaskRows(context.Background(), refreshVault, held)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rows).To(HaveLen(1))
-		Expect(rows[0].sessionState).To(HaveValue(Equal("unknown")))
+		Expect(rows[0].sessionState).To(HaveValue(Equal("live")))
 	})
 })
 

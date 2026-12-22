@@ -71,13 +71,27 @@ describe("Card operational status", () => {
     expect(toggle.textContent).toContain("Start");
   });
 
-  it("renders Session unknown for a closing session", () => {
+  it("renders Closing as a live session with Stop, Jump and the live tooltip, no Start", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_id: sessionID, session_state: "closing" }),
+      makeCard({
+        claude_session_id: sessionID,
+        session_state: "closing",
+        jump_pane: "pane-1",
+        session_type: "interactive",
+        mode: "headless",
+      }),
     );
     const status = container.querySelector("[data-operational-status]");
-    expect(status?.getAttribute("data-status-key")).toBe("unknown");
-    expect(status?.textContent).toBe("Session unknown");
+    expect(status?.getAttribute("data-status-key")).toBe("closing");
+    expect(status?.getAttribute("data-tone")).toBe("live");
+    expect(status?.textContent).toBe("● Closing…");
+    expect(status?.getAttribute("title")).toContain("Session is live");
+    const toggle = container.querySelector(".session-toggle") as HTMLButtonElement;
+    expect(toggle.textContent).toBe("Stop");
+    expect(container.querySelector(".jump-btn")).not.toBeNull();
+    expect(container.querySelector(".mode-badge")?.textContent).toBe("interactive");
+    expect(container.querySelector(".mode-badge")?.classList.contains("session-type-interactive")).toBe(true);
+    expect(container.querySelector(".session-toggle")?.textContent).not.toContain("Start");
   });
 
   it("renders Session unknown for an unknown session state", () => {
@@ -467,6 +481,20 @@ describe("Card jump on a live session", () => {
 });
 
 describe("Card hold row", () => {
+  it("suppresses a not-absent hold while the session is live or closing", () => {
+    for (const session_state of ["live", "closing"]) {
+      const { container, unmount } = renderCard(
+        makeCard({
+          flag: true,
+          session_state,
+          hold_reason: { reason: "not-absent", label: "session present", summary: "session present" },
+        }),
+      );
+      expect(container.querySelector(".card-exception-hold")).toBeNull();
+      unmount();
+    }
+  });
+
   it("falls back to the label and links the pull request", () => {
     const { container } = renderCard(
       makeCard({
@@ -510,7 +538,7 @@ describe("Card session safety controls", () => {
   it.each(
     states.flatMap(([state, fields]) =>
       wanted.map(([name, page, label, key]) => {
-        const stops = label === "Stop" || state === "live" || state === "starting" || state === "starting state";
+        const stops = label === "Stop" || state === "live" || state === "closing" || state === "starting" || state === "starting state";
         return [state, fields, name, page, stops ? "Stop" : "Start", key] as const;
       }),
     ),

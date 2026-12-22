@@ -119,6 +119,12 @@ export interface TaskResponse {
    */
   session_type?: string;
   /**
+   * SessionStateStale reports whether the cached session answer is stale: true
+   * after a failed refresh that kept the last answer, false when fresh, and
+   * null when the cache has no answer for the row.
+   */
+  session_state_stale?: boolean;
+  /**
    * Jira is the task page's own `jira:` frontmatter value, carried verbatim —
    * in the vaults it is as often a bare key as a full browse URL. It is Go-only
    * (see the package doc) and always emitted, null when the page carries no
@@ -253,6 +259,11 @@ export interface GoalResponse {
    */
   session_type?: string;
   /**
+   * SessionStateStale reports whether the cached session answer is stale, on
+   * the same terms as TaskResponse.SessionStateStale.
+   */
+  session_state_stale?: boolean;
+  /**
    * Mode is the goal page's own `mode:` frontmatter value, carried verbatim
    * and null when the page carries none, on the same terms as
    * TaskResponse.Mode.
@@ -334,6 +345,11 @@ export interface TopicResponse {
    * same terms as TaskResponse.SessionType.
    */
   session_type?: string;
+  /**
+   * SessionStateStale reports whether the cached session answer is stale, on
+   * the same terms as TaskResponse.SessionStateStale.
+   */
+  session_state_stale?: boolean;
   /**
    * ClaudeSessionStarted is the durable launch marker a Start writes, on the
    * same terms as GoalResponse.ClaudeSessionStarted: always emitted, null when
@@ -519,6 +535,20 @@ export interface TopicDetailResponse {
  */
 export interface DetailResponse {
   detail: string;
+}
+/**
+ * RunningReadResponse is one row's page state, read directly from the vault-api
+ * source. Mode is "" when the row carries no mode.
+ */
+export interface RunningReadResponse {
+  running: boolean;
+  running_set: boolean;
+  mode: string;
+  /**
+   * FlagSetBy is the page's `flag_set_by`, empty without a recorded writer. The
+   * board waits for it to see a flag write land.
+   */
+  flag_set_by: string;
 }
 /**
  * PageResponse is the wire shape of one vault page's rendered body, served to

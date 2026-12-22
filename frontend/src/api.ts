@@ -14,8 +14,6 @@ import type {
   VaultResponse,
 } from "./types";
 import type { RowChange } from "./store";
-import { writeID } from "./model";
-import type { Card } from "./model";
 
 export const TASKS_URL = "/api/tasks";
 export const GOALS_URL = "/api/goals";
@@ -252,7 +250,7 @@ export function updateRunning(
   });
 }
 
-// RunningRead is one row's wanted state as the board's list read returns it:
+// RunningRead is one row's page state read directly from the running route:
 // the page's `running:` frontmatter value and whether the key is on the page,
 // plus the page's `mode:` value for the mode write read-back.
 export interface RunningRead {
@@ -263,40 +261,22 @@ export interface RunningRead {
   flag_set_by?: string;
 }
 
-// RUNNING_READ_STATUSES are the statuses the read-back asks for when the row's
-// own status is not known, so the row is never filtered out by the tasks
-// route's default status set, which omits backlog and aborted.
-const RUNNING_READ_STATUSES = ["next", "in_progress", "backlog", "hold", "completed", "aborted"];
-
-// fetchRunning reads one row back from the board's list route — the same read
-// the cards render — so a queued `running` write can be seen landing on the
-// page before the reconcile nudge is sent. The id is the write id (the vault
-// file's name); an absent row answers undefined. status is the row's own
-// status: the tasks route filters by status unless asked, and its default set
-// omits backlog and aborted, so the row's status is asked for explicitly. The
-// topics route ignores status filters and returns every topic.
+// fetchRunning reads one row's page state directly from the running route, so
+// a queued `running` or `mode` write can be seen landing on the page before
+// the reconcile nudge is sent. The id is the write id (the vault file's name);
+// a missing row answers 404, which resolves undefined.
 export async function fetchRunning(
   kind: "tasks" | "goals" | "topics",
   id: string,
   vault: string,
-  status?: string,
   signal?: AbortSignal,
 ): Promise<RunningRead | undefined> {
-  const params = new URLSearchParams();
-  params.set("vault", vault);
-  if (kind !== "topics") {
-    for (const value of status ? [status] : RUNNING_READ_STATUSES) params.append("status", value);
+  try {
+    return await getJSON<RunningRead>(sessionURL(kind, id, "running", vault), signal);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return undefined;
+    throw err;
   }
-  const base = kind === "goals" ? GOALS_URL : kind === "topics" ? TOPICS_URL : TASKS_URL;
-  const list = await getJSON<Card[]>(`${base}?${params.toString()}`, signal);
-  const row = list.find((candidate) => candidate.id === id || writeID(candidate) === id);
-  if (!row) return undefined;
-  return {
-    running: Boolean(row.running),
-    running_set: Boolean(row.running_set),
-    mode: row.mode ?? "",
-    flag_set_by: row.flag_set_by ?? "",
-  };
 }
 
 // ModeUpdateResponse is the 202 body of the mode route: the page's wanted mode

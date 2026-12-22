@@ -281,8 +281,10 @@ type harness struct {
 	// flaggedStates is the claude-wrapper verdict lookup; nil leaves every
 	// flagged_state null.
 	flaggedStates flaggedstate.Lookup
-	// rowStates is the claude-wrapper per-row session-state source.
-	rowStates *fakeRowStates
+	// rowStateSource is the claude-wrapper batch source the cache reads.
+	rowStateSource *fakeRowStateSource
+	// rowStates is the row-state cache; nil leaves session fields null.
+	rowStates *board.RowStateCache
 	// realOps, when set, backs the board's Ops with the real
 	// vaultapi.NewListOperation over the harness source, so the build path's
 	// TaskListItem overlay runs. The fake list bypasses it.
@@ -303,16 +305,18 @@ func newHarness(entries ...ops.TaskListItem) *harness {
 	show := &fakeShow{}
 	cache := fakeCache{statuses: map[string]string{}, started: map[string]string{}}
 	launch := launchregistry.NewRegistry()
+	rowStateSource := &fakeRowStateSource{}
 	h := &harness{
-		list:      list,
-		show:      show,
-		cache:     cache,
-		sessions:  &fakeProbe{},
-		index:     &fakeIndex{},
-		counter:   counter,
-		launch:    launch,
-		vaults:    []board.Vault{vault},
-		rowStates: &fakeRowStates{},
+		list:           list,
+		show:           show,
+		cache:          cache,
+		sessions:       &fakeProbe{},
+		index:          &fakeIndex{},
+		counter:        counter,
+		launch:         launch,
+		vaults:         []board.Vault{vault},
+		rowStateSource: rowStateSource,
+		rowStates:      board.NewRowStateCache(rowStateSource, nil),
 	}
 	h.build()
 	return h
@@ -345,78 +349,67 @@ func pageWithFrontmatter(
 // with its Open Questions pre-parsed off the body and its Content dropped, so a
 // test proves the board reads the questions from the entry, never the body.
 
-// rowStateCall is one recorded RowState lookup.
-type rowStateCall struct {
-	vault string
-	kind  string
-	name  string
-}
-
-// fakeRowStates is the board's RowStateSource double. It records every call,
-// answers from responses keyed kind+"/"+name, and otherwise returns
+// fakeRowStateSource is the board's RowStateBatchSource double. It records every
+// batch, answers from responses keyed kind+"/"+name, and otherwise returns
 // defaultState (or "no session").
-type fakeRowStates struct {
+type fakeRowStateSource struct {
 	mu           sync.Mutex
-	calls        []rowStateCall
+	calls        [][]wrapperapi.RowStateQuery
 	responses    map[string]wrapperapi.RowState
 	err          error
 	defaultState string
-	block        chan struct{}
-	inFlight     int
-	maxInFlight  int
 }
 
-func (f *fakeRowStates) RowState(
-	ctx context.Context, vault, kind, name string,
-) (wrapperapi.RowState, error) {
+func (f *fakeRowStateSource) RowStates(
+	ctx context.Context, rows []wrapperapi.RowStateQuery,
+) ([]wrapperapi.RowState, error) {
 	f.mu.Lock()
-	f.calls = append(f.calls, rowStateCall{vault: vault, kind: kind, name: name})
-	f.inFlight++
-	if f.inFlight > f.maxInFlight {
-		f.maxInFlight = f.inFlight
-	}
-	block := f.block
+	f.calls = append(f.calls, append([]wrapperapi.RowStateQuery(nil), rows...))
 	err := f.err
-	state, ok := f.responses[kind+"/"+name]
 	defaultState := f.defaultState
-	f.mu.Unlock()
-	defer func() {
-		f.mu.Lock()
-		f.inFlight--
-		f.mu.Unlock()
-	}()
-	if block != nil {
-		select {
-		case <-block:
-		case <-ctx.Done():
-			return wrapperapi.RowState{}, ctx.Err()
+	responses := make(map[string]wrapperapi.RowState, len(rows))
+	for _, row := range rows {
+		if state, ok := f.responses[row.Kind+"/"+row.Name]; ok {
+			responses[row.Kind+"/"+row.Name] = state
 		}
 	}
+	f.mu.Unlock()
 	if err != nil {
-		return wrapperapi.RowState{}, err
-	}
-	if ok {
-		return state, nil
+		return nil, err
 	}
 	if defaultState == "" {
 		defaultState = "no session"
 	}
-	return wrapperapi.RowState{Vault: vault, Kind: kind, Name: name, State: defaultState}, nil
+	out := make([]wrapperapi.RowState, len(rows))
+	for i, row := range rows {
+		answer, ok := responses[row.Kind+"/"+row.Name]
+		if !ok {
+			answer = wrapperapi.RowState{
+				Vault: row.Vault, Kind: row.Kind, Name: row.Name, State: defaultState,
+			}
+		}
+		out[i] = answer
+	}
+	return out, nil
 }
 
-func (f *fakeRowStates) callsCopy() []rowStateCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]rowStateCall(nil), f.calls...)
-}
-
-func (f *fakeRowStates) callCount() int {
+func (f *fakeRowStateSource) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.calls)
 }
 
-func (f *fakeRowStates) setResponse(kind, name string, state wrapperapi.RowState) {
+func (f *fakeRowStateSource) callsCopy() [][]wrapperapi.RowStateQuery {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([][]wrapperapi.RowStateQuery, len(f.calls))
+	for i, call := range f.calls {
+		out[i] = append([]wrapperapi.RowStateQuery(nil), call...)
+	}
+	return out
+}
+
+func (f *fakeRowStateSource) setResponse(kind, name string, state wrapperapi.RowState) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.responses == nil {
@@ -425,10 +418,47 @@ func (f *fakeRowStates) setResponse(kind, name string, state wrapperapi.RowState
 	f.responses[kind+"/"+name] = state
 }
 
-func (f *fakeRowStates) maxConcurrency() int {
+func (f *fakeRowStateSource) setErr(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.maxInFlight
+	f.err = err
+}
+
+// seedRowStates observes the harness's current list items and refreshes the
+// cache, so a spec starts from wrapper answers for the fixture rows.
+func (h *harness) seedRowStates() {
+	if h.rowStates == nil {
+		return
+	}
+	keysFor := func(folder string) []board.RowStateKey {
+		items := h.list.items[folder]
+		keys := make([]board.RowStateKey, 0, len(items))
+		for _, entry := range items {
+			if entry.Name == "" || entry.ClaudeSessionID == "" {
+				continue
+			}
+			keys = append(keys, board.RowStateKey{Name: entry.Name})
+		}
+		return keys
+	}
+	for _, v := range h.vaults {
+		taskKeys := keysFor(v.TasksFolder)
+		for i := range taskKeys {
+			taskKeys[i].Vault, taskKeys[i].Kind = v.VaultName, "task"
+		}
+		h.rowStates.Observe(v.VaultName, "task", taskKeys)
+		goalKeys := keysFor(v.GoalsFolder)
+		for i := range goalKeys {
+			goalKeys[i].Vault, goalKeys[i].Kind = v.VaultName, "goal"
+		}
+		h.rowStates.Observe(v.VaultName, "goal", goalKeys)
+		topicKeys := keysFor(v.TopicsFolder)
+		for i := range topicKeys {
+			topicKeys[i].Vault, topicKeys[i].Kind = v.VaultName, "topic"
+		}
+		h.rowStates.Observe(v.VaultName, "topic", topicKeys)
+	}
+	_ = h.rowStates.Update(context.Background())
 }
 
 // build (re)constructs the board from the current fakes, so a test can mutate a
@@ -445,10 +475,6 @@ func (h *harness) build() {
 			opsDep = blockingOpsProvider{inner: opsDep, blocked: h.blockedOps, release: h.releaseOps}
 		}
 	}
-	var rowStates board.RowStateSource
-	if h.rowStates != nil {
-		rowStates = h.rowStates
-	}
 	var transcriptProbe activity.TranscriptMtimeGetter
 	if h.sessions != nil {
 		transcriptProbe = h.sessions.TranscriptMtime
@@ -458,7 +484,7 @@ func (h *harness) build() {
 		Ops:             opsDep,
 		Launch:          h.launch,
 		Clock:           libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-		RowStates:       rowStates,
+		RowStates:       h.rowStates,
 		TranscriptProbe: transcriptProbe,
 		Index:           indexDep,
 		Source:          h.source,
@@ -466,6 +492,7 @@ func (h *harness) build() {
 		FlaggedStates:   h.flaggedStates,
 		StandDown:       standdown.NewOrder(),
 	})
+	h.seedRowStates()
 }
 
 // realOpsProvider backs the board's Ops with the real vaultapi.NewListOperation
@@ -937,7 +964,7 @@ var _ = Describe("ListTasks", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = sessionID
 		}))
-		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{
+		h.rowStateSource.setResponse("task", "Live", wrapperapi.RowState{
 			State:       "live",
 			SessionType: "interactive",
 			Pane:        "7",
@@ -954,9 +981,11 @@ var _ = Describe("ListTasks", func() {
 		Expect(responses[0].SessionReason).To(BeNil())
 		Expect(responses[0].Location).To(BeNil())
 
-		calls := h.rowStates.callsCopy()
-		Expect(calls).To(HaveLen(1))
-		Expect(calls[0]).To(Equal(rowStateCall{vault: vault.VaultName, kind: "task", name: "Live"}))
+		calls := h.rowStateSource.callsCopy()
+		Expect(calls).NotTo(BeEmpty())
+		Expect(calls[len(calls)-1]).To(Equal([]wrapperapi.RowStateQuery{{
+			Vault: vault.VaultName, Kind: "task", Name: "Live",
+		}}))
 	})
 
 	It("maps an empty wrapper session_type and pane to null", func() {
@@ -964,7 +993,7 @@ var _ = Describe("ListTasks", func() {
 		h := newHarness(item("Headless", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = sessionID
 		}))
-		h.rowStates.setResponse("task", "Headless", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("task", "Headless", wrapperapi.RowState{State: "live"})
 		h.build()
 
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
@@ -975,34 +1004,36 @@ var _ = Describe("ListTasks", func() {
 		Expect(responses[0].JumpPane).To(BeNil())
 	})
 
-	It("sets session_state to unknown when the wrapper call fails", func() {
+	It("leaves session_state null when the wrapper refresh fails with no prior answer", func() {
 		const sessionID = "22222222-2222-2222-2222-222222222222"
 		h := newHarness(item("Broken", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = sessionID
 		}))
-		h.rowStates.err = errors.New("wrapper down")
+		h.rowStateSource.setErr(errors.New("wrapper down"))
+		h.rowStates = board.NewRowStateCache(h.rowStateSource, nil)
 		h.build()
 
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(HaveValue(Equal("unknown")))
-		Expect(responses[0].SessionType).To(BeNil())
-		Expect(responses[0].JumpPane).To(BeNil())
+		Expect(responses[0].SessionState).To(BeNil())
+		Expect(responses[0].SessionStateStale).To(BeNil())
 	})
 
-	It("gives a non-UUID session id no session without calling the wrapper", func() {
+	It("observes a non-UUID session id and renders the wrapper's answer", func() {
 		h := newHarness(item("Malformed", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "not-a-uuid"
 		}))
+		h.rowStateSource.setResponse("task", "Malformed", wrapperapi.RowState{State: "live"})
+		h.build()
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("live")))
+		Expect(h.rowStateSource.callCount()).To(Equal(2))
 	})
 
-	It("gives a finished-status row no session without calling the wrapper", func() {
+	It("observes a finished-status row with a session id", func() {
 		const sessionID = "22222222-2222-2222-2222-222222222222"
 		h := newHarness(item("Done", func(i *ops.TaskListItem) {
 			i.Status = "completed"
@@ -1013,18 +1044,18 @@ var _ = Describe("ListTasks", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
 		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(h.rowStateSource.callCount()).To(Equal(1))
 	})
 
-	It("gives a row with an empty name no session without calling the wrapper", func() {
+	It("leaves a row with an empty name unobserved and its session fields null", func() {
 		h := newHarness(item("", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
 		}))
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(responses[0].SessionState).To(BeNil())
+		Expect(h.rowStateSource.callCount()).To(Equal(0))
 	})
 
 	It("leaves session_state null when no row-state source is wired", func() {
@@ -1084,7 +1115,7 @@ var _ = Describe("ListTasks", func() {
 			}),
 			item("Human"),
 		)
-		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.build()
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{
 			UpcomingHours: 8, SessionLive: true,
@@ -1380,8 +1411,8 @@ var _ = Describe("ListGoals", func() {
 			{Name: "Closed", Status: "in_progress", ClaudeSessionID: closedID},
 			{Name: "None", Status: "in_progress"},
 		}
-		h.rowStates.setResponse("goal", "Live", wrapperapi.RowState{State: "live"})
-		h.rowStates.setResponse("goal", "Closed", wrapperapi.RowState{State: "closing"})
+		h.rowStateSource.setResponse("goal", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("goal", "Closed", wrapperapi.RowState{State: "closing"})
 		h.build()
 
 		live, err := h.board.ListGoals(context.Background(), board.GoalQuery{
@@ -1426,7 +1457,7 @@ var _ = Describe("goal session id", func() {
 		func(state string) {
 			h := newHarness()
 			h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
-			h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{
+			h.rowStateSource.setResponse("goal", "Goal", wrapperapi.RowState{
 				State:       state,
 				SessionType: "headless",
 				Pane:        "9",
@@ -1437,11 +1468,11 @@ var _ = Describe("goal session id", func() {
 			Expect(response.SessionState).To(HaveValue(Equal(state)))
 			Expect(response.SessionType).To(HaveValue(Equal("headless")))
 			Expect(response.JumpPane).To(HaveValue(Equal("9")))
-			calls := h.rowStates.callsCopy()
+			calls := h.rowStateSource.callsCopy()
 			Expect(calls).To(HaveLen(1))
-			Expect(calls[0]).To(Equal(rowStateCall{
-				vault: vault.VaultName, kind: "goal", name: "Goal",
-			}))
+			Expect(calls[0]).To(Equal([]wrapperapi.RowStateQuery{{
+				Vault: vault.VaultName, Kind: "goal", Name: "Goal",
+			}}))
 		},
 		Entry("no session", "no session"),
 		Entry("starting", "starting"),
@@ -1450,17 +1481,18 @@ var _ = Describe("goal session id", func() {
 		Entry("unknown", "unknown"),
 	)
 
-	It("gives a goal with no session id the literal no session without a wrapper call", func() {
+	It("leaves a goal with no session id unobserved and its session fields null", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem("")}
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).To(HaveValue(Equal("no session")))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(response.SessionState).To(BeNil())
+		Expect(response.SessionStateStale).To(BeNil())
+		Expect(h.rowStateSource.callCount()).To(Equal(0))
 		encoded, err := json.Marshal(response)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(encoded)).To(ContainSubstring(`"session_state":"no session"`))
+		Expect(string(encoded)).To(ContainSubstring(`"session_state":null`))
 	})
 
 	It("ignores the retired manager_session_id", func() {
@@ -1472,33 +1504,34 @@ var _ = Describe("goal session id", func() {
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).To(HaveValue(Equal("no session")))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(response.SessionState).To(BeNil())
+		Expect(h.rowStateSource.callCount()).To(Equal(0))
 	})
 
-	It("gives a malformed id no session and never calls the wrapper", func() {
+	It("observes a malformed id and renders the wrapper's answer", func() {
 		const malformed = "not-a-uuid"
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(malformed)}
+		h.rowStateSource.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
 		h.sessions = &fakeProbe{
 			mtimes: map[string]*libtime.DateTime{malformed: &fresh},
 		}
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).To(HaveValue(Equal("no session")))
+		Expect(response.SessionState).To(HaveValue(Equal("live")))
 		Expect(response.Location).To(BeNil())
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(h.rowStateSource.callCount()).To(Equal(1))
 	})
 
-	It("sets unknown when the wrapper call fails", func() {
+	It("leaves session fields null when the wrapper refresh fails cold", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
-		h.rowStates.err = errors.New("wrapper down")
+		h.rowStateSource.setErr(errors.New("wrapper down"))
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).To(HaveValue(Equal("unknown")))
+		Expect(response.SessionState).To(BeNil())
 		Expect(response.SessionType).To(BeNil())
 		Expect(response.JumpPane).To(BeNil())
 	})
@@ -1506,7 +1539,7 @@ var _ = Describe("goal session id", func() {
 	It("leaves location null even when the wrapper reports live", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
-		h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
 		h.build()
 
 		response := listGoal(h)
@@ -1522,7 +1555,7 @@ var _ = Describe("goal session id", func() {
 			ClaudeSessionID: sessionID,
 			ModifiedDate:    "2026-10-04T11:00:00Z",
 		}}
-		h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
 		h.sessions = &fakeProbe{
 			mtimes: map[string]*libtime.DateTime{sessionID: &fresh},
 		}
@@ -1544,7 +1577,7 @@ var _ = Describe("goal session id", func() {
 			{Name: "One", Status: "in_progress", ClaudeSessionID: sharedID},
 			{Name: "Two", Status: "in_progress", ClaudeSessionID: sharedID},
 		}
-		h.rowStates.defaultState = "live"
+		h.rowStateSource.defaultState = "live"
 		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{sharedID: &freshLater}}
 		h.build()
 
@@ -1552,10 +1585,11 @@ var _ = Describe("goal session id", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(2))
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(1))
-		Expect(h.rowStates.callCount()).To(Equal(2))
+		// Both goal rows are observed and fetched in one batch.
+		Expect(h.rowStateSource.callCount()).To(Equal(1))
 	})
 
-	It("does not probe a completed goal and gives it no session", func() {
+	It("does not probe a completed goal and renders its cached answer", func() {
 		const doneID = "88888888-8888-8888-8888-888888888888"
 		freshLater := libtime.DateTime(baseTime.Add(time.Hour))
 		h := newHarness()
@@ -1573,7 +1607,7 @@ var _ = Describe("goal session id", func() {
 		Expect(responses).To(HaveLen(1))
 		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(0))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(h.rowStateSource.callCount()).To(Equal(1))
 	})
 })
 
@@ -1677,7 +1711,7 @@ var _ = Describe("ListTopics", func() {
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Armed", Status: "in_progress", ClaudeSessionID: managerID},
 		}
-		h.rowStates.setResponse("topic", "Armed", wrapperapi.RowState{
+		h.rowStateSource.setResponse("topic", "Armed", wrapperapi.RowState{
 			State:       "live",
 			SessionType: "interactive",
 			Pane:        "3",
@@ -1690,11 +1724,11 @@ var _ = Describe("ListTopics", func() {
 		Expect(responses[0].SessionState).To(HaveValue(Equal("live")))
 		Expect(responses[0].SessionType).To(HaveValue(Equal("interactive")))
 		Expect(responses[0].JumpPane).To(HaveValue(Equal("3")))
-		calls := h.rowStates.callsCopy()
+		calls := h.rowStateSource.callsCopy()
 		Expect(calls).To(HaveLen(1))
-		Expect(calls[0]).To(Equal(rowStateCall{
-			vault: vault.VaultName, kind: "topic", name: "Armed",
-		}))
+		Expect(calls[0]).To(Equal([]wrapperapi.RowStateQuery{{
+			Vault: vault.VaultName, Kind: "topic", Name: "Armed",
+		}}))
 	})
 
 	It("renders the wrapper's closing state for a topic", func() {
@@ -1703,7 +1737,7 @@ var _ = Describe("ListTopics", func() {
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Armed", Status: "in_progress", ClaudeSessionID: managerID},
 		}
-		h.rowStates.setResponse("topic", "Armed", wrapperapi.RowState{State: "closing"})
+		h.rowStateSource.setResponse("topic", "Armed", wrapperapi.RowState{State: "closing"})
 		h.build()
 
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
@@ -1720,7 +1754,7 @@ var _ = Describe("ListTopics", func() {
 			{Name: "One", Status: "in_progress", ClaudeSessionID: managerID},
 			{Name: "Two", Status: "in_progress", ClaudeSessionID: managerID},
 		}
-		h.rowStates.defaultState = "live"
+		h.rowStateSource.defaultState = "live"
 		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{managerID: &fresh}}
 		h.build()
 
@@ -1750,7 +1784,7 @@ var _ = Describe("ListTopics", func() {
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(0))
 	})
 
-	It("serializes a topic with no session id as the literal no session", func() {
+	It("leaves a topic with no session id unobserved and its session fields null", func() {
 		h := newHarness()
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Plain", Status: "in_progress"},
@@ -1758,12 +1792,13 @@ var _ = Describe("ListTopics", func() {
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(responses[0].SessionState).To(BeNil())
+		Expect(responses[0].SessionStateStale).To(BeNil())
+		Expect(h.rowStateSource.callCount()).To(Equal(0))
 
 		encoded, err := json.Marshal(responses)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(encoded)).To(ContainSubstring(`"session_state":"no session"`))
+		Expect(string(encoded)).To(ContainSubstring(`"session_state":null`))
 	})
 
 	It("ignores the retired manager_session_id on a topic", func() {
@@ -1777,23 +1812,23 @@ var _ = Describe("ListTopics", func() {
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
-		Expect(h.rowStates.callCount()).To(Equal(0))
+		Expect(responses[0].SessionState).To(BeNil())
+		Expect(h.rowStateSource.callCount()).To(Equal(0))
 	})
 
-	It("sets a topic unknown when the wrapper call fails", func() {
+	It("leaves topic session fields null when the wrapper refresh fails cold", func() {
 		const managerID = "55555555-5555-5555-5555-555555555555"
 		h := newHarness()
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Armed", Status: "in_progress", ClaudeSessionID: managerID},
 		}
-		h.rowStates.err = errors.New("wrapper down")
+		h.rowStateSource.setErr(errors.New("wrapper down"))
 		h.build()
 
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(HaveValue(Equal("unknown")))
+		Expect(responses[0].SessionState).To(BeNil())
 	})
 
 	It("serves the topic payload field set", func() {
@@ -1841,6 +1876,7 @@ var _ = Describe("ListTopics", func() {
 			"running_set",
 			"session_reason",
 			"session_state",
+			"session_state_stale",
 			"session_type",
 			"status",
 			"title",
@@ -1992,8 +2028,8 @@ var _ = Describe("ListTopics", func() {
 			{Name: "Quiet", Status: "in_progress", ClaudeSessionID: quietID},
 			{Name: "None", Status: "in_progress"},
 		}
-		h.rowStates.setResponse("topic", "Live", wrapperapi.RowState{State: "live"})
-		h.rowStates.setResponse("topic", "Quiet", wrapperapi.RowState{State: "closing"})
+		h.rowStateSource.setResponse("topic", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("topic", "Quiet", wrapperapi.RowState{State: "closing"})
 		h.sessions = &fakeProbe{
 			mtimes: map[string]*libtime.DateTime{quietID: &stale},
 		}
@@ -2371,7 +2407,7 @@ var _ = Describe("session state fields", func() {
 
 	It("leaves location null even when the wrapper reports live", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
-		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.build()
 
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
@@ -2383,7 +2419,7 @@ var _ = Describe("session state fields", func() {
 
 	It("renders location null in the body for a live task", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
-		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.build()
 
 		body, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{UpcomingHours: 8})
@@ -2397,7 +2433,7 @@ var _ = Describe("session state fields", func() {
 		h.list.items["23 Goals"] = []ops.TaskListItem{live, item("Human")}
 		h.list.items["23 Topics"] = []ops.TaskListItem{live, item("Human")}
 		for _, kind := range []string{"task", "goal", "topic"} {
-			h.rowStates.setResponse(kind, "Live", wrapperapi.RowState{
+			h.rowStateSource.setResponse(kind, "Live", wrapperapi.RowState{
 				State:       "live",
 				SessionType: "headless",
 				Pane:        "5",
@@ -2436,17 +2472,17 @@ var _ = Describe("session state fields", func() {
 
 	It("makes no additional wrapper call on a warm task read", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
-		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStateSource.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.build()
 
 		_, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		after := h.rowStates.callCount()
-		Expect(after).To(Equal(1))
+		after := h.rowStateSource.callCount()
+		Expect(after).To(Equal(2))
 
 		_, err = h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.rowStates.callCount()).To(Equal(after))
+		Expect(h.rowStateSource.callCount()).To(Equal(after))
 	})
 
 	It("renders a live goal's wrapper session_type and pane in JSON", func() {
@@ -2454,7 +2490,7 @@ var _ = Describe("session state fields", func() {
 		h.list.items["23 Goals"] = []ops.TaskListItem{{
 			Name: "Goal", Status: "in_progress", ClaudeSessionID: liveID,
 		}}
-		h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{
+		h.rowStateSource.setResponse("goal", "Goal", wrapperapi.RowState{
 			State:       "live",
 			SessionType: "interactive",
 			Pane:        "4",
@@ -2892,7 +2928,7 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(2))
 	})
 
-	It("gives a finished row no session and makes no wrapper call", func() {
+	It("skips the transcript probe for a finished row and uses its cached answer", func() {
 		h := newHarness(
 			item("Done", func(i *ops.TaskListItem) {
 				i.Status = "completed"
@@ -2911,6 +2947,140 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 		Expect(responses).To(HaveLen(1))
 		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
 		Expect(h.sessions.transcriptCalls.get()).To(BeZero())
-		Expect(h.rowStates.callCount()).To(BeZero())
+		Expect(h.rowStateSource.callCount()).To(Equal(2))
+	})
+})
+
+var _ = Describe("row-state cache overlay", func() {
+	const liveID = "11111111-1111-1111-1111-111111111111"
+
+	It("renders session_state_stale false when fresh and true when stale for all kinds", func() {
+		live := item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID })
+		h := newHarness(live)
+		h.list.items["23 Goals"] = []ops.TaskListItem{live}
+		h.list.items["23 Topics"] = []ops.TaskListItem{live}
+		for _, kind := range []string{"task", "goal", "topic"} {
+			h.rowStateSource.setResponse(kind, "Live", wrapperapi.RowState{State: "live"})
+		}
+		h.build()
+
+		tasks, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].SessionStateStale).To(HaveValue(BeFalse()))
+		goals, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(goals).To(HaveLen(1))
+		Expect(goals[0].SessionStateStale).To(HaveValue(BeFalse()))
+		topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(topics).To(HaveLen(1))
+		Expect(topics[0].SessionStateStale).To(HaveValue(BeFalse()))
+
+		h.rowStateSource.setErr(errors.New("wrapper down"))
+		Expect(h.rowStates.Update(context.Background())).To(HaveOccurred())
+
+		tasks, err = h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tasks[0].SessionStateStale).To(HaveValue(BeTrue()))
+		Expect(tasks[0].SessionState).To(HaveValue(Equal("live")))
+		goals, err = h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(goals[0].SessionStateStale).To(HaveValue(BeTrue()))
+		topics, err = h.board.ListTopics(context.Background(), board.TopicQuery{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(topics[0].SessionStateStale).To(HaveValue(BeTrue()))
+	})
+
+	It("invalidates a held ListTasksBody when the cache generation changes", func() {
+		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
+		h.rowStateSource.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
+		h.build()
+
+		first, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(first.Identity)).To(ContainSubstring(`"session_state":"live"`))
+
+		h.rowStateSource.setResponse("task", "Live", wrapperapi.RowState{State: "closing"})
+		Expect(h.rowStates.Update(context.Background())).To(Succeed())
+
+		second, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(second.Identity)).To(ContainSubstring(`"session_state":"closing"`))
+	})
+})
+
+var _ = Describe("RunningRead", func() {
+	mode := "interactive"
+	source := vaultapi.NewSourceFromData(
+		[]vaultapi.Task{
+			{
+				ID: "task-id", Title: "TaskTitle", Vault: vault.VaultName,
+				Running: true, RunningSet: true, Mode: &mode,
+			},
+			{Title: "NoModeTask", Vault: vault.VaultName, Running: false, RunningSet: true},
+		},
+		[]vaultapi.Goal{{
+			ID: "goal-id", Title: "GoalTitle", Vault: vault.VaultName,
+			Running: true, RunningSet: true, Mode: "headless",
+		}},
+		[]vaultapi.Topic{{
+			Title: "TopicTitle", Vault: vault.VaultName,
+			Running: false, RunningSet: true,
+		}},
+		nil,
+	)
+	h := newHarness()
+	h.source = source
+	h.build()
+
+	It("matches a task by ID and returns its mode", func() {
+		result, err := h.board.RunningRead(context.Background(), "personal", "task", "task-id")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(api.RunningReadResponse{
+			Running: true, RunningSet: true, Mode: "interactive",
+		}))
+	})
+
+	It("falls back to the task title", func() {
+		result, err := h.board.RunningRead(context.Background(), "personal", "task", "TaskTitle")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Running).To(BeTrue())
+		Expect(result.Mode).To(Equal("interactive"))
+	})
+
+	It("reports an empty mode when the task has none", func() {
+		result, err := h.board.RunningRead(context.Background(), "personal", "task", "NoModeTask")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(api.RunningReadResponse{
+			Running: false, RunningSet: true, Mode: "",
+		}))
+	})
+
+	It("reads a goal by ID and a topic by title", func() {
+		goal, err := h.board.RunningRead(context.Background(), "personal", "goal", "goal-id")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(goal).To(Equal(api.RunningReadResponse{
+			Running: true, RunningSet: true, Mode: "headless",
+		}))
+		topic, err := h.board.RunningRead(context.Background(), "personal", "topic", "TopicTitle")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(topic).To(Equal(api.RunningReadResponse{
+			Running: false, RunningSet: true, Mode: "",
+		}))
+	})
+
+	It("rejects an unknown vault", func() {
+		_, err := h.board.RunningRead(context.Background(), "Nope", "task", "task-id")
+		Expect(err).To(HaveOccurred())
+		var unknown board.UnknownVaultError
+		Expect(errors.As(err, &unknown)).To(BeTrue())
+	})
+
+	It("reports a missing row as RowNotFoundError", func() {
+		_, err := h.board.RunningRead(context.Background(), "personal", "task", "Missing")
+		Expect(err).To(HaveOccurred())
+		var notFound board.RowNotFoundError
+		Expect(errors.As(err, &notFound)).To(BeTrue())
 	})
 })

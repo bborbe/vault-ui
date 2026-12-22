@@ -80,6 +80,7 @@ var _ = Describe("task-list payload parity", func() {
 			"running_set",
 			"session_reason",
 			"session_state",
+			"session_state_stale",
 			"session_type",
 			"status",
 			"stopped",

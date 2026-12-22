@@ -93,6 +93,13 @@ func CreateWrapperClient() wrapperapi.Client {
 	return wrapperapi.NewClient(wrapperapi.ConfigFromEnv(), nil)
 }
 
+// CreateRowStateCache returns the board's row-state cache over the wrapper
+// client. onPublish is called when a refresh changes the cached answer set; its
+// Run must run in main's run group.
+func CreateRowStateCache(client wrapperapi.Client, onPublish func()) *board.RowStateCache {
+	return board.NewRowStateCache(client, onPublish)
+}
+
 // CreateHolds returns the claude-wrapper hold-reason store the board badges
 // held flagged cards from. The base URL comes from CLAUDE_WRAPPER_URL,
 // defaulting to openable.DefaultBaseURL (http://localhost:18090). A change in
@@ -177,6 +184,7 @@ func CreateAPIHandler(
 	vaultSource *vaultapi.Source,
 	holds openable.Lookup,
 	flaggedStates flaggedstate.Lookup,
+	rowStates *board.RowStateCache,
 	dist fs.FS,
 ) http.Handler {
 	// The startup serving proof: the board reads from this origin. Required by
@@ -194,8 +202,8 @@ func CreateAPIHandler(
 		// batched activity endpoint.
 		TranscriptProbe: activity.LazyGetter(activity.NewWrapperBatchProbe(client)),
 		// claude-wrapper is the single source of each card's session state,
-		// session type and pane; the board reads the per-row endpoint verbatim.
-		RowStates: client,
+		// session type and pane; the board reads the cache's last batch answer.
+		RowStates: rowStates,
 		Source:    vaultSource,
 		// Left nil, every card reads not stopped and every test still passes —
 		// this line is what makes a stopped-but-live card show after a reload.
