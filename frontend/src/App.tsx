@@ -455,7 +455,8 @@ export default function App() {
         // so the refusal names the file. Resolve it back to the card's key.
         const named = loadedRef.current?.cards.find(
           (candidate) =>
-            cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id,
+            (candidate as { vault: string }).vault === failure.vault &&
+            (cardKey(failure.item_kind, candidate) === failure.task_id || writeID(candidate) === failure.task_id),
         );
         const key = named
           ? cardFileKey(failure.item_kind, named)

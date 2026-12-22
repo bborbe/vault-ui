@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { fetchRunning } from "./api";
@@ -1224,6 +1224,8 @@ describe("the operator's flag", () => {
   let queued: Record<string, unknown>[];
   let calls: string[];
   let refuse: boolean;
+  // others are further rows the lists answer ahead of the page's own.
+  let others: Record<string, unknown>[];
   const land = () => {
     page = { ...page, ...queued.shift() };
   };
@@ -1234,6 +1236,7 @@ describe("the operator's flag", () => {
     queued = [];
     calls = [];
     refuse = false;
+    others = [];
     FakeEventSource.current = null;
     vi.stubGlobal("EventSource", FakeEventSource);
     vi.stubGlobal(
@@ -1257,7 +1260,7 @@ describe("the operator's flag", () => {
           return answer({ status: "success", task_id: "x", ...body, running_set: true }, 202);
         }
         if (path.endsWith("/running")) return answer({ ...page, write_pending: queued.length > 0 });
-        if (/^\/api\/(tasks|goals|topics)$/.test(path)) return answer([{ ...tasks[0], ...page }]);
+        if (/^\/api\/(tasks|goals|topics)$/.test(path)) return answer([...others, { ...tasks[0], ...page }]);
         if (path === "/api/vaults") return answer([{ name: "private-personal", source: true }]);
         if (path === "/api/assignees") return answer({ named: [], has_unassigned: false });
         return answer({});
@@ -1417,6 +1420,35 @@ describe("the operator's flag", () => {
     await screen.findByText(/guard refused/);
     await settle();
     expect(screen.getByTitle(/^Flag/)).toBeInTheDocument();
+  });
+
+  it("drops the overlay of a refused write when another vault shows a card with the same file name", async () => {
+    others = [
+      {
+        ...tasks[0],
+        ...page,
+        title: "Migrate elsewhere",
+        vault: "private-other",
+        obsidian_url: "obsidian://open?vault=private-other&file=25%20Tasks%2FMigrate.md",
+      },
+    ];
+    await open("tasks");
+    const card = (name: RegExp) =>
+      within(screen.getByRole("link", { name }).closest(".task-card") as HTMLElement);
+    expect(card(/Migrate elsewhere/).getByTitle(/^Flag/)).toBeInTheDocument();
+    fireEvent.click(card(/Migrate the board/).getByTitle(/^Flag/));
+    await waitFor(() => expect(card(/Migrate the board/).getByTitle(/^Unflag/)).toBeInTheDocument());
+    FakeEventSource.current!.emit("write_failed", {
+      type: "write_failed",
+      task_id: "Migrate",
+      item_kind: "task",
+      vault: "private-personal",
+      reason: "guard refused",
+    });
+    await screen.findByText(/guard refused/);
+    await settle();
+    expect(card(/Migrate the board/).getByTitle(/^Flag/)).toBeInTheDocument();
+    expect(card(/Migrate elsewhere/).getByTitle(/^Flag/)).toBeInTheDocument();
   });
 
   it("nudges a stop only after its own write, not on the page from before the flag", async () => {
