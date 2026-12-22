@@ -1,7 +1,10 @@
 ---
-status: approved
+status: prompted
 approved: "2026-11-23T08:35:00Z"
+generating: "2026-12-22T15:57:50Z"
+prompted: "2026-12-22T16:07:30Z"
 branch: test/spec-040-order-v2run1g
+task: b22141ce-cd1e-511d-b16b-84ded05102db
 ---
 
 ## Summary
