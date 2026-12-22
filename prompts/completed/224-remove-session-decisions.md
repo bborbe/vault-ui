@@ -1,7 +1,12 @@
 ---
-status: approved
+status: completed
+summary: Removed vault-ui's own session classification, snapshots, heartbeat/cleanup/stop/terminate packages, start/stop/take-over routes and work-on ops; the board now renders claude-wrapper's per-row state and uses its activity batch for activity_date, with /force-stop routed through reconcile.
+execution_id: vault-ui-remove-session-decisions-exec-224-remove-session-decisions
+dark-factory-version: v0.201.6
 created: "2026-12-22T14:20:00Z"
 queued: "2026-12-22T14:56:21Z"
+started: "2026-12-22T15:31:00Z"
+completed: "2026-12-22T15:47:48Z"
 branch: feat/remove-session-decisions
 ---
 

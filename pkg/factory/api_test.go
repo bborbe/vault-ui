@@ -78,7 +78,6 @@ func newTestAPIHandlerWithManager(
 		loader, configPath, stubWrapperClient{},
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
 		hub,
-		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
 		startWriteQueue(),
 		source,
 		nil,
@@ -104,7 +103,6 @@ func newTestAPIHandlerWithQueue(
 		loader, configPath, stubWrapperClient{},
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
 		hub,
-		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
 		writeQueue,
 		source,
 		nil,
@@ -133,6 +131,19 @@ func (c pageOnlyClient) Document(
 	ctx context.Context, vault string, kind vaultapi.DocumentKind, id string,
 ) (*vaultapi.EntityDocument, error) {
 	return c.reader.Document(ctx, vault, kind, id)
+}
+
+// activityWrapperClient is the stub wrapper client with a fixed activity batch
+// answer, so a spec can prove the board reads transcript mtimes from the wrapper.
+type activityWrapperClient struct {
+	stubWrapperClient
+	activities map[string]string
+}
+
+func (c activityWrapperClient) ActivityBatch(
+	context.Context, []string,
+) (map[string]string, error) {
+	return c.activities, nil
 }
 
 // testDist is a minimal frontend tree. The served bytes are not what these
@@ -245,6 +256,42 @@ var _ = Describe("API factory", func() {
 					Expect(value).To(Equal(tc.want), tc.name)
 				}
 			}
+		})
+
+		It("derives activity_date from the wrapper's activity batch", func() {
+			loader, configPath, vaultDir := apiFixture()
+			const sessionID = "22222222-2222-2222-2222-222222222222"
+			writeFile(
+				vaultDir, "24 Tasks/Probed.md",
+				"---\nstatus: in_progress\nclaude_session_id: "+sessionID+"\n---\n# Probed\n",
+			)
+			source := sourceFromVault(vaultDir, "personal", "24 Tasks", "23 Goals", "23 Topics")
+			readiness := vaultui.NewReadiness()
+			readiness.SetReady()
+			handler := factory.CreateAPIHandler(
+				loader, configPath,
+				activityWrapperClient{activities: map[string]string{
+					sessionID: "2026-10-04T13:00:00Z",
+				}},
+				launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness,
+				websocket.NewConnectionManager(websocket.NewMetrics()),
+				events.NewHub(), startWriteQueue(), source, nil, nil, testDist(),
+			)
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(
+				recorder,
+				httptest.NewRequest(http.MethodGet, "/api/tasks?vault=personal", nil),
+			)
+			Expect(recorder.Code).To(Equal(http.StatusOK))
+			var rows []map[string]any
+			Expect(json.Unmarshal(recorder.Body.Bytes(), &rows)).To(Succeed())
+			byID := map[string]map[string]any{}
+			for _, row := range rows {
+				byID[row["id"].(string)] = row
+			}
+			Expect(byID).To(HaveKey("Probed"))
+			Expect(byID["Probed"]).To(HaveKeyWithValue("activity_date", "2026-10-04T13:00:00Z"))
 		})
 
 		It("serves the frontend at root", func() {

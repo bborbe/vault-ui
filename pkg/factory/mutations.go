@@ -17,12 +17,9 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/pane"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
-	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
@@ -55,13 +52,12 @@ func vaultCLIConfig(vault vaultconfig.Vault) *config.Vault {
 	}
 }
 
-// mutationOpsFactory builds a vault-cli op set for one resolved vault, wiring
-// the session adapter to the claude-wrapper client. The three single-row reads
-// go through the source's own vault-api client.
+// mutationOpsFactory builds a vault-cli op set for one resolved vault. The three
+// single-row reads go through the source's own vault-api client.
 func mutationOpsFactory(
-	vault vaultconfig.Vault, source *vaultapi.Source, client wrapperapi.Client,
+	vault vaultconfig.Vault, source *vaultapi.Source,
 ) vaultui.OpSet {
-	return vaultOpsFactory(vault, source.Client(), source, client)
+	return vaultOpsFactory(vault, source.Client(), source)
 }
 
 // apiVaultName is the vault's identity at vault-api, which a write names so the
@@ -81,16 +77,13 @@ func vaultOpsFactory(
 	vault vaultconfig.Vault,
 	reader OpSetReader,
 	source *vaultapi.Source,
-	client wrapperapi.Client,
 ) vaultui.OpSet {
 	cliVault := vaultCLIConfig(vault)
-	adapter := vaultuiops.NewWrapperSessionAdapter(client, apiVaultName(vault))
 	return CreateOpSet(
 		cliVault,
 		apiVaultName(vault),
 		libtime.NewCurrentDateTime(),
 		ops.NewEscalationPublisher("", "", nil),
-		adapter,
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
 		defaultWriter(),
@@ -133,19 +126,17 @@ func CreateMutationService(
 	return mutations.New(mutations.Deps{
 		Config: &mutationConfigProvider{loader: loader, configPath: configPath},
 		Ops: func(vault vaultconfig.Vault) vaultui.OpSet {
-			return mutationOpsFactory(vault, source, client)
+			return mutationOpsFactory(vault, source)
 		},
-		Launch:     launches,
-		Locks:      locks,
-		Publisher:  publisher,
-		Refresher:  refresher,
-		Pending:    pending,
-		Queue:      writeQueue,
-		Clock:      libtime.NewCurrentDateTime(),
-		Terminator: terminate.NewWrapperTerminator(client),
-		Jump:       pane.NewWrapperJumper(client),
-		LiveNames:  session.NewWrapperLiveNames(client),
-		Readiness:  defaultReadiness(),
+		Launch:    launches,
+		Locks:     locks,
+		Publisher: publisher,
+		Refresher: refresher,
+		Pending:   pending,
+		Queue:     writeQueue,
+		Clock:     libtime.NewCurrentDateTime(),
+		Jump:      pane.NewWrapperJumper(client),
+		Readiness: defaultReadiness(),
 		WatcherNames: func(ctx context.Context) []string {
 			cfg, err := vaultconfig.Load(ctx, loader, configPath)
 			if err != nil {

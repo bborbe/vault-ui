@@ -93,16 +93,15 @@ Precedence, first match wins:
 | Key | When |
 | --- | --- |
 | `done` | `completed` / `aborted` |
-| `starting` | launch marker, or a start sent from this board |
+| `starting` | launch marker, `starting` session state, or a start sent from this board |
 | `live` | live session |
 | `broken` | flagged verdict `broken` |
 | `needs-input` | flagged verdict `waiting-on-operator` |
 | `blocked` | open blockers |
 | `waiting` | hold on a flagged card, or flagged verdict `waiting` |
-| `transcript-missing` | `transcript_missing` |
-| `idle` | `quiet`, or a run is wanted and there is no session |
-| `unknown` | any other session state, or an id with no state |
-| `ready` | no session |
+| `idle` | a run is wanted and there is no session |
+| `unknown` | `closing` or `unknown` session state, or a session id with no state |
+| `ready` | `no session` |
 
 The status describes; it never decides which controls a card has. A page and
 session that disagree add a mismatch line: `Should be running · not live` or
@@ -124,9 +123,9 @@ The pill is the **mode control**: a click writes the opposite `mode` (`headless`
 and then nudges claude-wrapper's reconcile endpoint. The fleet switches a live
 session to the wanted mode (keeping its session id); the board decides nothing.
 
-`session_type` comes from claude-wrapper's session list (`session.NewWrapperTypes`):
-a live session the wrapper runs itself is headless, any other is interactive, and
-the field is null when the list cannot be read.
+`session_type` comes from claude-wrapper's per-row row-state answer: a live
+session the wrapper runs itself is headless, any other is interactive, and the
+field is null when the wrapper reports none.
 
 ### Session controls
 
@@ -176,8 +175,7 @@ raw HTML sink: the component has no `dangerouslySetInnerHTML`.
 
 ## Session toggle and reconcile
 
-The card's session button is `.session-toggle`. `StopControl.tsx` is no longer
-rendered; the board uses only its refusal labels.
+The card's session button is `.session-toggle`.
 
 Start and Stop each make exactly two calls: `PATCH /api/{kind}/{id}/running` with
 `{"running": true|false}` (a queued frontmatter write, 202, applied optimistically

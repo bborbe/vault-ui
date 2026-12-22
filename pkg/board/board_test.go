@@ -22,10 +22,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/board"
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
-	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
 	"github.com/bborbe/vault-ui/pkg/standdown"
@@ -131,74 +131,6 @@ func (c *seamCounter) get() int {
 	return c.n
 }
 
-type fakeSignals struct {
-	registry []heartbeat.Session
-	// seen is the store's seen ids; the zero value leaves recency unguarded.
-	seen []string
-	// seenLocal is the subset of seen the store reported as running on this
-	// host; the zero value keeps every store-seen session indeterminate.
-	seenLocal []string
-	resume    []string
-	// unknown is "cannot tell": the live-session source could not be reached. It
-	// is the negative so the zero value keeps the pre-existing, known behaviour.
-	unknown bool
-
-	registryCalls *seamCounter
-	locationCalls *seamCounter
-	resumeCalls   *seamCounter
-}
-
-func (f fakeSignals) RegistrySessionIDs(_ context.Context) []string {
-	f.registryCalls.inc()
-	ids := make([]string, 0, len(f.registry))
-	for _, session := range f.registry {
-		ids = append(ids, session.ID)
-	}
-	return ids
-}
-
-func (f fakeSignals) SeenSessionIDs(_ context.Context) []string {
-	return f.seen
-}
-
-func (f fakeSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
-	local := make(map[string]struct{}, len(f.seenLocal))
-	for _, id := range f.seenLocal {
-		local[id] = struct{}{}
-	}
-	return local
-}
-
-func (f fakeSignals) SeenLocations(_ context.Context) map[string]string {
-	locations := make(map[string]string, len(f.seen))
-	for _, id := range f.seenLocal {
-		locations[id] = "local"
-	}
-	for _, id := range f.seen {
-		if _, ok := locations[id]; !ok {
-			locations[id] = "pod"
-		}
-	}
-	return locations
-}
-
-func (f fakeSignals) RegistryLocation(_ context.Context, sessionID string) string {
-	f.locationCalls.inc()
-	for _, session := range f.registry {
-		if session.ID == sessionID {
-			return session.Location
-		}
-	}
-	return ""
-}
-
-func (f fakeSignals) LiveIDsKnown() bool { return !f.unknown }
-
-func (f fakeSignals) ResumeSessionIDs(_ context.Context) []string {
-	f.resumeCalls.inc()
-	return f.resume
-}
-
 // fakeProbe is the injected session probe: it returns a fixed mtime and never
 // touches the filesystem, so a spec can prove the board reads the probe. Its
 // generation is a settable counter, so a spec can simulate a session refresh.
@@ -225,25 +157,11 @@ func (f *fakeProbe) TranscriptMtime(
 	return f.mtime
 }
 
-func (f *fakeProbe) Generation() uint64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.generation
-}
-
 // setMtime swaps the probe's transcript mtime.
 func (f *fakeProbe) setMtime(value *libtime.DateTime) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.mtime = value
-}
-
-// bumpGeneration advances the probe's generation, the effect of a session
-// snapshot refresh.
-func (f *fakeProbe) bumpGeneration() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.generation++
 }
 
 // fakeIndex is the injected page-index revision source: a settable counter
@@ -350,7 +268,6 @@ type harness struct {
 	list     *fakeList
 	show     *fakeShow
 	cache    fakeCache
-	signals  fakeSignals
 	sessions *fakeProbe
 	index    *fakeIndex
 	source   *vaultapi.Source
@@ -385,17 +302,11 @@ func newHarness(entries ...ops.TaskListItem) *harness {
 	}
 	show := &fakeShow{}
 	cache := fakeCache{statuses: map[string]string{}, started: map[string]string{}}
-	signals := fakeSignals{
-		registryCalls: &seamCounter{},
-		locationCalls: &seamCounter{},
-		resumeCalls:   &seamCounter{},
-	}
 	launch := launchregistry.NewRegistry()
 	h := &harness{
 		list:      list,
 		show:      show,
 		cache:     cache,
-		signals:   signals,
 		sessions:  &fakeProbe{},
 		index:     &fakeIndex{},
 		counter:   counter,
@@ -538,19 +449,22 @@ func (h *harness) build() {
 	if h.rowStates != nil {
 		rowStates = h.rowStates
 	}
+	var transcriptProbe activity.TranscriptMtimeGetter
+	if h.sessions != nil {
+		transcriptProbe = h.sessions.TranscriptMtime
+	}
 	h.board = board.New(board.Deps{
-		Vaults:        fakeVaults{vaults: h.vaults},
-		Ops:           opsDep,
-		Launch:        h.launch,
-		Clock:         libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-		Signals:       h.signals,
-		RowStates:     rowStates,
-		Sessions:      h.sessions,
-		Index:         indexDep,
-		Source:        h.source,
-		Holds:         h.holds,
-		FlaggedStates: h.flaggedStates,
-		StandDown:     standdown.NewOrder(),
+		Vaults:          fakeVaults{vaults: h.vaults},
+		Ops:             opsDep,
+		Launch:          h.launch,
+		Clock:           libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+		RowStates:       rowStates,
+		TranscriptProbe: transcriptProbe,
+		Index:           indexDep,
+		Source:          h.source,
+		Holds:           h.holds,
+		FlaggedStates:   h.flaggedStates,
+		StandDown:       standdown.NewOrder(),
 	})
 }
 
@@ -1138,6 +1052,20 @@ var _ = Describe("ListTasks", func() {
 		Expect(responses[0].ActivityDate).NotTo(BeNil())
 	})
 
+	It("uses a newer transcript mtime from the injected probe for activity_date", func() {
+		h := newHarness(item("Probed", func(i *ops.TaskListItem) {
+			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
+			i.ModifiedDate = "2026-10-04T11:00:00Z"
+		}))
+		newer := libtime.DateTime(baseTime.Add(time.Hour))
+		h.sessions = &fakeProbe{mtime: &newer}
+		h.build()
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].ActivityDate).To(HaveValue(Equal("2026-10-04T13:00:00Z")))
+	})
+
 	It("reads a missing transcript from the injected probe, not the filesystem", func() {
 		h := newHarness(item("Probed", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
@@ -1268,62 +1196,12 @@ var _ = Describe("ListTasks snapshot", func() {
 		Eventually(h.counter.get).Should(Equal(2))
 	})
 
-	It("rebuilds when the session snapshot refreshes and renders the new state", func() {
-		h := newHarness(item("Probed", func(i *ops.TaskListItem) {
-			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
-		}))
-		h.rowStates.setResponse("task", "Probed", wrapperapi.RowState{State: "closing"})
-		h.build()
-
-		first, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(first).To(HaveLen(1))
-		Expect(first[0].SessionState).NotTo(BeNil())
-		Expect(*first[0].SessionState).To(Equal("closing"))
-		Expect(h.counter.get()).To(Equal(1))
-
-		// The session snapshot refreshes and the wrapper now reports live. The
-		// read that moves the generation serves the held rows and refreshes
-		// behind it.
-		h.rowStates.setResponse("task", "Probed", wrapperapi.RowState{
-			State:       "live",
-			SessionType: "interactive",
-			Pane:        "7",
-		})
-		h.sessions.bumpGeneration()
-
-		Eventually(func() string {
-			responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(responses).To(HaveLen(1))
-			if responses[0].SessionState == nil {
-				return ""
-			}
-			return *responses[0].SessionState
-		}).Should(Equal("live"))
-		refreshed, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(refreshed[0].SessionType).To(HaveValue(Equal("interactive")))
-		Expect(refreshed[0].JumpPane).To(HaveValue(Equal("7")))
-
-		// The session-derived field moved, but the vault was NOT listed again.
-		Expect(h.counter.get()).To(Equal(1))
-	})
-
-	It("re-lists the vault when the page revision moves, not when only the session does", func() {
+	It("re-lists the vault when the page revision moves", func() {
 		h := newHarness(item("Either"))
 
 		_, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(h.counter.get()).To(Equal(1))
-
-		// Session-only move: re-derived, not re-listed. The read starts the
-		// refresh behind the caller, so the counter is read consistently across
-		// it.
-		h.sessions.bumpGeneration()
-		_, err = h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Consistently(h.counter.get, "100ms").Should(Equal(1))
 
 		// Page move: a full rebuild, which does re-list. The read is part of the
 		// poll: one that lands while the earlier refresh is still in flight is
@@ -1591,7 +1469,6 @@ var _ = Describe("goal session id", func() {
 			Name:   "Goal",
 			Status: "in_progress",
 		}}
-		h.signals.registry = []heartbeat.Session{{ID: retiredID}}
 		h.build()
 
 		response := listGoal(h)
@@ -1630,7 +1507,6 @@ var _ = Describe("goal session id", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
 		h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
-		h.signals.registry = []heartbeat.Session{{ID: sessionID, Location: "pod"}}
 		h.build()
 
 		response := listGoal(h)
@@ -1896,7 +1772,6 @@ var _ = Describe("ListTopics", func() {
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Retired", Status: "in_progress"},
 		}
-		h.signals.registry = []heartbeat.Session{{ID: retiredID}}
 		h.build()
 
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
@@ -2092,13 +1967,12 @@ var _ = Describe("ListTopics", func() {
 		noTopics := vault
 		noTopics.TopicsFolder = ""
 		service := board.New(board.Deps{
-			Vaults:   fakeVaults{vaults: []board.Vault{noTopics}},
-			Ops:      fakeOps{list: *h.list, show: *h.show},
-			Launch:   h.launch,
-			Clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-			Signals:  h.signals,
-			Sessions: h.sessions,
-			Index:    h.index,
+			Vaults:          fakeVaults{vaults: []board.Vault{noTopics}},
+			Ops:             fakeOps{list: *h.list, show: *h.show},
+			Launch:          h.launch,
+			Clock:           libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+			TranscriptProbe: h.sessions.TranscriptMtime,
+			Index:           h.index,
 		})
 		responses, err := service.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
@@ -2119,7 +1993,6 @@ var _ = Describe("ListTopics", func() {
 		}
 		h.rowStates.setResponse("topic", "Live", wrapperapi.RowState{State: "live"})
 		h.rowStates.setResponse("topic", "Quiet", wrapperapi.RowState{State: "closing"})
-		h.signals.registry = []heartbeat.Session{{ID: liveID}}
 		h.sessions = &fakeProbe{
 			mtimes: map[string]*libtime.DateTime{quietID: &stale},
 		}
@@ -2498,7 +2371,6 @@ var _ = Describe("session state fields", func() {
 	It("leaves location null even when the wrapper reports live", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
 		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
-		h.signals.registry = []heartbeat.Session{{ID: liveID, Location: "local"}}
 		h.build()
 
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
@@ -2848,14 +2720,12 @@ func filteredTaskServer(tasks []vaultapi.Task) *httptest.Server {
 // source's poll cache, with the source also supplying the revision signal.
 func sourceBackedBoard(source *vaultapi.Source) board.Board {
 	return board.New(board.Deps{
-		Vaults:   fakeVaults{vaults: []board.Vault{vault}},
-		Ops:      sourceOpsProvider{source: source},
-		Launch:   launchregistry.NewRegistry(),
-		Clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-		Signals:  fakeSignals{},
-		Sessions: &fakeProbe{},
-		Index:    source,
-		Source:   source,
+		Vaults: fakeVaults{vaults: []board.Vault{vault}},
+		Ops:    sourceOpsProvider{source: source},
+		Launch: launchregistry.NewRegistry(),
+		Clock:  libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
+		Index:  source,
+		Source: source,
 	})
 }
 
@@ -3030,7 +2900,6 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 			}),
 		)
 		h.sessions = &fakeProbe{}
-		h.signals.registry = []heartbeat.Session{{ID: "dddddddd-dddd-4ddd-8ddd-dddddddddd01", Location: "tab"}}
 		h.build()
 
 		responses, err := h.board.ListTasks(

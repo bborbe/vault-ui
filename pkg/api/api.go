@@ -239,10 +239,10 @@ type TopicResponse struct {
 	// SessionType is claude-wrapper's per-row session type for the topic, on the
 	// same terms as TaskResponse.SessionType.
 	SessionType *string `json:"session_type"`
-	// ClaudeSessionStarted is the durable launch marker a Start writes and the
-	// take-over clears, on the same terms as
-	// GoalResponse.ClaudeSessionStarted: always emitted, null when no launch is
-	// in flight, so the card can render "Starting…" across a reload.
+	// ClaudeSessionStarted is the durable launch marker a Start writes, on the
+	// same terms as GoalResponse.ClaudeSessionStarted: always emitted, null when
+	// no launch is in flight, so the card can render "Starting…" across a
+	// reload.
 	ClaudeSessionStarted *string `json:"claude_session_started"`
 	// Flag is the same picked-for-today marker a task and a goal carry, on the
 	// same terms as GoalResponse.Flag: always emitted, false when cleared.

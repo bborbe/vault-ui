@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/bborbe/errors"
 	libhttp "github.com/bborbe/http"
@@ -26,19 +25,14 @@ import (
 	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/handler"
-	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/openable"
 	"github.com/bborbe/vault-ui/pkg/pageview"
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/reconcile"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
-	"github.com/bborbe/vault-ui/pkg/sessionstate"
 	"github.com/bborbe/vault-ui/pkg/standdown"
-	"github.com/bborbe/vault-ui/pkg/stop"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/websocket"
@@ -97,13 +91,6 @@ func (p opsProvider) List(vault board.Vault) ops.ListOperation {
 // wrapperapi.DefaultBaseURL.
 func CreateWrapperClient() wrapperapi.Client {
 	return wrapperapi.NewClient(wrapperapi.ConfigFromEnv(), nil)
-}
-
-// CreateHeartbeatStore returns the attention-controller session-heartbeat store
-// the board's liveness reads come from. The base URL comes from
-// ATTENTION_STORE_URL, defaulting to heartbeat.DefaultBaseURL.
-func CreateHeartbeatStore() heartbeat.Store {
-	return heartbeat.NewStore(os.Getenv("ATTENTION_STORE_URL"), nil)
 }
 
 // CreateHolds returns the claude-wrapper hold-reason store the board badges
@@ -174,9 +161,9 @@ func CreateStaticFS(dist fs.FS) fs.FS {
 
 // CreateAPIHandler builds the :8000 API router. locks is the process-wide
 // per-(vault, item) session-lock registry; it is passed in rather than created
-// here so the cleanup sweep's re-bind write joins the API's own critical
-// section. holds supplies each flagged card's hold reason and flaggedStates its
-// wrapper verdict; both are nil-safe (a nil lookup leaves the field null).
+// here so every session-scoped write shares the same critical section. holds
+// supplies each flagged card's hold reason and flaggedStates its wrapper
+// verdict; both are nil-safe (a nil lookup leaves the field null).
 func CreateAPIHandler(
 	loader config.Loader,
 	configPath string,
@@ -186,7 +173,6 @@ func CreateAPIHandler(
 	readiness vaultui.Readiness,
 	manager websocket.ConnectionManager,
 	hub *events.Hub,
-	sessionSnapshot sessionsnapshot.Snapshot,
 	writeQueue queue.Queue,
 	vaultSource *vaultapi.Source,
 	holds openable.Lookup,
@@ -199,13 +185,14 @@ func CreateAPIHandler(
 	glog.Infof("board reads tasks from vault-api at %s", vaultSource.BaseURL())
 	vaults := &vaultProvider{loader: loader, configPath: configPath}
 	service := board.New(board.Deps{
-		Vaults:   vaults,
-		Ops:      opsProvider{source: vaultSource},
-		Launch:   launches,
-		Clock:    libtime.NewCurrentDateTime(),
-		Signals:  sessionSnapshot,
-		Sessions: sessionSnapshot,
-		Index:    vaultSource,
+		Vaults: vaults,
+		Ops:    opsProvider{source: vaultSource},
+		Launch: launches,
+		Clock:  libtime.NewCurrentDateTime(),
+		Index:  vaultSource,
+		// Transcript mtimes for the activity date come from claude-wrapper's
+		// batched activity endpoint.
+		TranscriptProbe: activity.LazyGetter(activity.NewWrapperBatchProbe(client)),
 		// claude-wrapper is the single source of each card's session state,
 		// session type and pane; the board reads the per-row endpoint verbatim.
 		RowStates: client,
@@ -231,7 +218,6 @@ func CreateAPIHandler(
 	pages := pageview.NewServiceWithHolds(vaults, vaultSource.Client(), holds)
 	return handler.CreateHTTPRouter(
 		service, mutationsService, CreateStaticFS(dist), hub, pages,
-		stop.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
 		reconcile.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
 	)
 }
@@ -306,119 +292,6 @@ func (p *streamingMutationPublisher) PublishWriteFailed(
 // Consume must run in main's run group.
 func CreateWriteQueue() queue.Queue {
 	return queue.NewQueue()
-}
-
-// CreateSessionState returns the process-wide live-session state the board reads.
-func CreateSessionState() sessionstate.State {
-	return sessionstate.NewState()
-}
-
-// CreateSessionSnapshot returns the process-wide session snapshot the board
-// reads session-derived fields from. Its Run must run in main's run group.
-//
-// Both session-state inputs come from claude-wrapper: the live ids from its
-// liveness endpoint and the transcript mtime from its activity endpoint. There
-// is no local transcript fallback — vault-ui holds no harness path at all.
-func CreateSessionSnapshot(
-	state sessionstate.State,
-	client wrapperapi.Client,
-) sessionsnapshot.Snapshot {
-	// One batched activity probe serves both seams: Batch fills the window's
-	// cache on each refresh, and Probe is the lazy fallback for a session the
-	// prefetch did not cover. Both go through GET /api/1.0/activity, so the
-	// per-session endpoint has no consumer left.
-	batchProbe := activity.NewWrapperBatchProbe(client)
-	return sessionsnapshot.NewSnapshot(sessionsnapshot.Params{
-		Registry: func(ctx context.Context) (heartbeat.Listing, bool) {
-			return heartbeat.Listing{
-				Live:          state.Sessions(ctx),
-				SeenIDs:       state.SeenIDs(ctx),
-				SeenLocations: state.SeenLocations(ctx),
-			}, state.LiveIDsKnown()
-		},
-		LiveIDs: session.NewWrapperLiveIDs(client),
-		Probe:   activity.LazyGetter(batchProbe),
-		Batch:   batchProbe,
-		// The typed resume evidence rides the same batched route with the
-		// include_resume_evidence opt-in; a wrapper that answers without it
-		// yields no evidence and the classifier keeps its probe-only rules.
-		EvidenceBatch: activity.NewWrapperEvidenceProbe(client),
-		Clock:         libtime.NewCurrentDateTime(),
-		Waiter:        libtime.NewWaiterDuration(),
-	})
-}
-
-// CreateSessionStateWatcher returns a run.Func that keeps state current from the
-// attention store and pushes a board refresh whenever the live set — or its
-// authoritative flag — changes. The initial read pushes nothing: only a later
-// change is worth a frame.
-//
-// interval is the poll period between two reads; a non-positive value falls back
-// to sessionstate.DefaultRescanInterval. It is a parameter so a test can drive
-// the poll without waiting a minute.
-//
-// snapshot is the session snapshot the board classifies from. A change syncs
-// the store listing into it before the frame is pushed: the frame makes the
-// browser re-read, and a read served from a snapshot that still predates the
-// change renders a just-resumed session as quiet (`▶ Resume`) — with no later
-// frame to correct it once the snapshot's own timer catches up.
-func CreateSessionStateWatcher(
-	loader config.Loader,
-	manager websocket.ConnectionManager,
-	state sessionstate.State,
-	snapshot sessionsnapshot.Snapshot,
-	store heartbeat.Store,
-	interval time.Duration,
-) run.Func {
-	return func(ctx context.Context) error {
-		vaults, err := loader.GetAllVaults(ctx)
-		if err != nil {
-			return errors.Wrap(ctx, err, "load vaults for session state watcher")
-		}
-		names := sessionStateVaultNames(vaults)
-		glog.V(2).Infof("starting session state watcher for %d vaults", len(names))
-		broadcast := sessionRefreshBroadcaster(manager, names)
-		return sessionstate.NewWatcher(sessionstate.WatchParams{
-			State: state,
-			Read:  store.LiveSessions,
-			Changed: func() {
-				snapshot.SyncRegistry(ctx)
-				broadcast()
-			},
-			Interval: interval,
-		}).Run(ctx)
-	}
-}
-
-// sessionStateVaultNames collects the names of the vaults a refresh frame is
-// addressed to.
-func sessionStateVaultNames(vaults []*config.Vault) []string {
-	names := make([]string, 0, len(vaults))
-	for _, vault := range vaults {
-		names = append(names, vault.Name)
-	}
-	return names
-}
-
-// sessionRefreshBroadcaster returns the callback the session-state watcher runs
-// when the live set changes. It pushes one frame per configured vault per
-// entity kind: the frontend dispatches a frame by item_kind and ignores the
-// other kind, so a task-only frame would never refresh a browser sitting on the
-// goals view.
-func sessionRefreshBroadcaster(
-	manager websocket.ConnectionManager,
-	names []string,
-) func() {
-	return func() {
-		for _, name := range names {
-			manager.Broadcast(websocket.WatcherFrame(ops.WatchEvent{
-				Event: "modified", Vault: name, Type: "task",
-			}))
-			manager.Broadcast(websocket.WatcherFrame(ops.WatchEvent{
-				Event: "modified", Vault: name, Type: "goal",
-			}))
-		}
-	}
 }
 
 // CreateConnectionManager returns the bounded, non-blocking WebSocket

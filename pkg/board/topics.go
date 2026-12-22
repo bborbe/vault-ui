@@ -56,7 +56,6 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 		if listErr != nil {
 			return nil, errors.Wrapf(ctx, listErr, "list topics for vault %s", vault.Name)
 		}
-		b.registerRowSessionIDs(ctx, "topics:"+vault.VaultName, openRowSessionIDs(items))
 
 		// One transcript memo per vault: the item loop reads each row's
 		// activity date, and rows can share a session, so the memo keeps the vault

@@ -183,39 +183,6 @@ func (benchCache) Count(string) int { return benchItemCount }
 
 func (benchCache) Invalidate(_, _ string) {}
 
-// benchSignals is the fixture's session-signal source: one live registry id, a
-// fixed location for it, a known live set and one pinned resume id.
-type benchSignals struct{}
-
-func (benchSignals) RegistrySessionIDs(context.Context) []string {
-	return []string{benchLiveSessionID}
-}
-
-func (benchSignals) SeenSessionIDs(context.Context) []string {
-	return nil
-}
-
-func (benchSignals) SeenLocalSessionIDs(context.Context) map[string]struct{} {
-	return nil
-}
-
-func (benchSignals) SeenLocations(context.Context) map[string]string {
-	return nil
-}
-
-func (benchSignals) RegistryLocation(_ context.Context, sessionID string) string {
-	if sessionID == benchLiveSessionID {
-		return benchRegistryLoc
-	}
-	return ""
-}
-
-func (benchSignals) LiveIDsKnown() bool { return true }
-
-func (benchSignals) ResumeSessionIDs(context.Context) []string {
-	return []string{benchResumeID}
-}
-
 // benchProbe is the fixture's transcript probe: a fixed mtime for the live
 // session id, nil otherwise, and a fixed generation. It never touches the
 // filesystem.
@@ -229,8 +196,6 @@ func (benchProbe) TranscriptMtime(
 	}
 	return nil
 }
-
-func (benchProbe) Generation() uint64 { return 1 }
 
 // benchIndex is the fixture's IndexRevisions: a fixed revision that bounds
 // nothing. buildTaskRows never reads it — the store does — but Deps requires
@@ -255,9 +220,8 @@ func benchBoard(tb testing.TB) *board {
 		Clock: libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
 			return libtime.DateTime(benchNow)
 		}),
-		Signals:  benchSignals{},
-		Sessions: benchProbe{},
-		Index:    benchIndex{},
+		TranscriptProbe: benchProbe{}.TranscriptMtime,
+		Index:           benchIndex{},
 	}).(*board)
 }
 
@@ -331,17 +295,6 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 		}
 	})
 
-	// registry_location is the store's location read for every item.
-	b.Run("registry_location", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			for _, item := range items {
-				benchSink.location = bd.signals.RegistryLocation(ctx, item.ClaudeSessionID)
-			}
-		}
-	})
-
 	// activity_date is the transcript-aware activity date for every item.
 	b.Run("activity_date", func(b *testing.B) {
 		b.ReportAllocs()
@@ -387,20 +340,13 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 	})
 
 	// residual is the allocation the whole function makes that no section
-	// models: the setup hoisted out of the per-task loop — the three
-	// session-signal reads — plus the row slice's own backing array.
+	// models: the row slice's own backing array.
 	b.Run("residual", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			derivedRegistryIDs := bd.signals.RegistrySessionIDs(ctx)
-			derivedUnknown := !bd.signals.LiveIDsKnown()
-			derivedResumeIDs := bd.signals.ResumeSessionIDs(ctx)
 			rows := make([]taskSnapshotRow, 0, len(items))
-			benchSink.n = len(derivedRegistryIDs) + len(derivedResumeIDs) + len(rows)
-			if derivedUnknown {
-				benchSink.n++
-			}
+			benchSink.n = len(rows)
 		}
 	})
 }

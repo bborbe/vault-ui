@@ -61,9 +61,8 @@ function queryString(query: BoardQuery): string {
   return encoded === "" ? "" : `?${encoded}`;
 }
 
-// ApiError carries the HTTP status so a caller can tell a 409 take-over apart
-// from a real failure, and the server's `detail` string when the body carries
-// one. vault-ui answers a refusal with {"detail": "..."} (writeDetail,
+// ApiError carries the HTTP status so a caller can tell a refusal apart from a
+// real failure, and the server's `detail` string when the body carries one. vault-ui answers a refusal with {"detail": "..."} (writeDetail,
 // pkg/handler/api_common.go), which is what tells the operator what to do next.
 export class ApiError extends Error {
   status: number;
@@ -342,33 +341,8 @@ export function updateStatus(
   });
 }
 
-export function runSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
-  return sendJSON<SessionResponse>("POST", sessionURL(kind, id, "run", vault));
-}
-
-export function takeOverSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
-  return sendJSON<SessionResponse>("POST", sessionURL(kind, id, "take-over", vault));
-}
-
 export function jumpToPane(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<void>("POST", sessionURL(kind, id, "jump", vault));
-}
-
-// StopResponse is claude-wrapper's answer to a stop, proxied by the vault-ui
-// stop routes. result is `closed`, `stopped` (no live session) or
-// `refused:<token>`.
-export interface StopResponse {
-  vault: string;
-  kind: string;
-  name: string;
-  session_id: string;
-  result: string;
-  detail?: string;
-  steps?: { step: string; ok: boolean; output: string }[];
-}
-
-export function stopSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
-  return sendJSON<StopResponse>("POST", sessionURL(kind, id, "stop", vault));
 }
 
 export function clearSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {

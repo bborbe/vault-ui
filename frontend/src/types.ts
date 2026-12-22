@@ -322,10 +322,10 @@ export interface TopicResponse {
    */
   session_type?: string;
   /**
-   * ClaudeSessionStarted is the durable launch marker a Start writes and the
-   * take-over clears, on the same terms as
-   * GoalResponse.ClaudeSessionStarted: always emitted, null when no launch is
-   * in flight, so the card can render "Starting…" across a reload.
+   * ClaudeSessionStarted is the durable launch marker a Start writes, on the
+   * same terms as GoalResponse.ClaudeSessionStarted: always emitted, null when
+   * no launch is in flight, so the card can render "Starting…" across a
+   * reload.
    */
   claude_session_started?: string;
   /**

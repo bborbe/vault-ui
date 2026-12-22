@@ -20,10 +20,8 @@ import (
 	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/sessionresolver"
-	"github.com/bborbe/vault-ui/pkg/terminate"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
-	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // clearFailure maps a clear error to the response the caller sees: 404 only when
@@ -68,88 +66,6 @@ func (s *service) taskLauncherScript(
 	return script, nil
 }
 
-// RunTask starts a Claude session for a task, mirroring run_task.
-func (s *service) RunTask(ctx context.Context, vault, taskID string) (api.SessionResponse, error) {
-	cfg, err := s.deps.Config.Load(ctx)
-	if err != nil {
-		return api.SessionResponse{}, err
-	}
-	resolved, ok, err := s.vaultByName(ctx, vault)
-	if err != nil {
-		return api.SessionResponse{}, err
-	}
-	if !ok {
-		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
-	}
-	set := s.opsForVault(resolved)
-	task, err := set.Show.Execute(ctx, resolved.Path, resolved.Name, taskID)
-	if err != nil {
-		return api.SessionResponse{}, newHTTPError(404, taskNotFound(taskID))
-	}
-	script, launcherErr := s.taskLauncherScript(ctx, resolved, set, taskID)
-	if launcherErr != nil {
-		return api.SessionResponse{}, launcherErr
-	}
-	if isInboxPhase(task.Phase, task.Status) {
-		if approveErr := approveAndQueue(ctx, resolved, set, taskID, cfg.CurrentUser); approveErr != nil {
-			return api.SessionResponse{}, approveErr
-		}
-	}
-	s.deps.Launch.Begin(vault, taskID, "task")
-	// Start marks the row `running` before the headless turn blocks. The tick
-	// reads this field to reopen a session that died mid-turn, so it must land
-	// before the request can be lost with the turn: writing it afterwards meant a
-	// client whose connection died mid-turn left no `running` behind and the tick
-	// never reopened the row. Every error path below clears it again, so a failed
-	// launch leaves no `running` behind.
-	if err := set.SetField.Execute(
-		ctx, resolved.Path, taskID, "running", "true", "", "", "", false,
-	); err != nil {
-		s.deps.Launch.Finish(vault, taskID)
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	if err := set.SetField.Execute(
-		ctx, resolved.Path, taskID, "claude_session_started", sessionStartedMarker(), "", "", "", false,
-	); err != nil {
-		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
-		s.deps.Launch.Finish(vault, taskID)
-		return api.SessionResponse{}, newHTTPErrorFrom(err)
-	}
-	result, workErr := set.WorkOn.Execute(
-		ctx, resolved.Path, taskID, "", resolved.Name, false, resolved.SessionProjectDir,
-		cliVault(resolved),
-	)
-	if workErr != nil {
-		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
-		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
-		s.deps.Launch.Finish(vault, taskID)
-		if s.deps.Launch.WasTakenOver(vault, taskID) {
-			return api.SessionResponse{}, newHTTPError(
-				409,
-				"Launch ended by take-over from the wall — "+
-					"resume the session from the take-over modal",
-			)
-		}
-		if errors.Is(workErr, wrapperapi.ErrSessionLive) {
-			return api.SessionResponse{}, newHTTPError(
-				409,
-				"Claude session is still running — resume from the session modal",
-			)
-		}
-		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
-	}
-	s.deps.Launch.Finish(vault, taskID)
-	_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "claude_session_started")
-	sessionID := result.SessionID
-	if sessionID == "" {
-		_ = set.ClearField.Execute(ctx, resolved.Path, taskID, "running")
-		return api.SessionResponse{}, newHTTPError(
-			500, "vault-cli work-on did not start a claude session: no warnings reported",
-		)
-	}
-	return sessionResponse(resolved, script, sessionID, task.Name), nil
-}
-
 // JumpTask activates the WezTerm pane a live task's session runs in, mirroring
 // jump_to_task. sameOrigin carries the handler's same-origin verdict.
 func (s *service) JumpTask(ctx context.Context, vault, taskID string, sameOrigin bool) error {
@@ -187,76 +103,6 @@ func (s *service) jumpToSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// TakeOverTask terminates a live or starting task session and returns the
-// resume command, mirroring take_over_task.
-func (s *service) TakeOverTask(
-	ctx context.Context, vault, taskID string,
-) (api.SessionResponse, error) {
-	if guard := requireSafeID(taskID, "task_id"); guard != nil {
-		return api.SessionResponse{}, guard
-	}
-	resolved, ok, err := s.vaultByName(ctx, vault)
-	if err != nil {
-		return api.SessionResponse{}, err
-	}
-	if !ok {
-		return api.SessionResponse{}, newHTTPError(500, unknownVault(vault))
-	}
-	set := s.opsForVault(resolved)
-	task, showErr := set.Show.Execute(ctx, resolved.Path, resolved.Name, taskID)
-	if showErr != nil {
-		return api.SessionResponse{}, newHTTPError(404, taskNotFound(taskID))
-	}
-	// Resolve before any SIGTERM: an invalid launcher must not terminate a
-	// session the caller then cannot resume.
-	script, launcherErr := s.taskLauncherScript(ctx, resolved, set, taskID)
-	if launcherErr != nil {
-		return api.SessionResponse{}, launcherErr
-	}
-	sessionID := task.ClaudeSessionID
-	terminated := false
-	// The status cache does not index claude_session_started, so startingMarker
-	// falls through to an empty file fallback when handed "" — which routes an
-	// in-flight launch down the resume branch and leaves the marker on disk.
-	// Read the task's own marker instead, as the topic take-over does.
-	fileMarker := ""
-	if stored, findErr := set.TaskStorage.FindTaskByName(
-		ctx, resolved.Path, task.Name,
-	); findErr == nil {
-		fileMarker = stored.GetString("claude_session_started")
-	}
-	if s.startingMarker(vault, taskID, fileMarker) != "" {
-		var resolvedID string
-		resolvedID, terminated = s.terminateLaunch(ctx, sessionID, task.Name)
-		if resolvedID != "" {
-			sessionID = resolvedID
-		}
-		if err := s.clearStartingMarker(ctx, resolved, set, vault, taskID, kindTask); err != nil {
-			return api.SessionResponse{}, err
-		}
-		if sessionID != "" {
-			s.bindSessionID(ctx, resolved, set, vault, taskID, kindTask, sessionID)
-		}
-		if sessionID == "" {
-			return api.SessionResponse{}, newHTTPError(
-				400,
-				"Task has no Claude session to resume: "+taskID+
-					" (launch marker cleared — the card is back to Start)",
-			)
-		}
-	} else {
-		if sessionID == "" {
-			return api.SessionResponse{}, newHTTPError(
-				400, "Task has no Claude session to take over: "+taskID,
-			)
-		}
-		terminated = s.terminateResumed(ctx, sessionID)
-	}
-	response := sessionResponse(resolved, script, sessionID, task.Name)
-	response.Terminated = &terminated
-	return response, nil
-}
-
 // ResumeTaskCommand returns the resume command for a task's existing session
 // without mutating anything — the Open button's server-side command. A task
 // with no session, or a launcher that does not resolve, is refused.
@@ -291,137 +137,6 @@ func (s *service) ResumeTaskCommand(
 	return sessionResponse(resolved, script, sessionID, task.Name), nil
 }
 
-// terminateLaunch SIGTERMs the in-flight launch process of a Starting card.
-func (s *service) terminateLaunch(
-	ctx context.Context, sessionID, itemName string,
-) (string, bool) {
-	return terminate.TerminateLaunchProcess(ctx, s.deps.Terminator, sessionID, itemName)
-}
-
-// terminateResumed SIGTERMs the live claude process pinning sessionID.
-func (s *service) terminateResumed(ctx context.Context, sessionID string) bool {
-	return terminate.TerminateResumedSession(ctx, s.deps.Terminator, sessionID)
-}
-
-// Item kinds a session route can address. The take-over helpers take one of
-// these rather than a goal-vs-task boolean, so a third kind needs a branch
-// instead of a second flag.
-const (
-	kindTask  = "task"
-	kindGoal  = "goal"
-	kindTopic = "topic"
-)
-
-// clearStartingMarker finishes the launch record, flags the take-over, and
-// clears the durable claude_session_started marker.
-func (s *service) clearStartingMarker(
-	ctx context.Context,
-	vaultCfg vaultconfig.Vault,
-	set vaultui.OpSet,
-	vault, itemID string,
-	kind string,
-) error {
-	s.deps.Launch.Finish(vault, itemID)
-	s.deps.Launch.MarkTakenOver(vault, itemID)
-	// A failed clear never fails the take-over: the cleanup sweep converges the
-	// file within one pass. The switch is exhaustive over the three kinds on
-	// purpose — an unrecognised kind must clear nothing rather than fall through
-	// to a task write.
-	switch kind {
-	case kindGoal:
-		_ = set.GoalClear.Execute(ctx, vaultCfg.Path, itemID, "claude_session_started")
-	case kindTopic:
-		_ = set.TopicClear.Execute(ctx, vaultCfg.Path, itemID, "claude_session_started")
-	case kindTask:
-		_ = set.ClearField.Execute(ctx, vaultCfg.Path, itemID, "claude_session_started")
-	}
-	return nil
-}
-
-// bindSessionID watches the session-id field for the SIGTERMed launcher's
-// compensating clear, re-writing the id whenever it goes missing. It is bounded
-// and never fails the take-over.
-func (s *service) bindSessionID(
-	ctx context.Context,
-	vaultCfg vaultconfig.Vault,
-	set vaultui.OpSet,
-	vault, itemID string,
-	kind string,
-	sessionID string,
-) {
-	const polls = 10
-	const stableReads = 2
-	sawClear := false
-	stable := 0
-	for i := 0; i < polls; i++ {
-		current, err := s.readBoundSessionID(ctx, set, vaultCfg, itemID, kind)
-		if err != nil {
-			return
-		}
-		if current == sessionID {
-			stable++
-			if sawClear && stable >= stableReads {
-				return
-			}
-		} else {
-			sawClear = true
-			stable = 0
-			switch kind {
-			case kindGoal:
-				_ = set.GoalSet.Execute(
-					ctx, vaultCfg.Path, itemID, "claude_session_id", sessionID, "", "", "",
-				)
-			case kindTopic:
-				_ = set.TopicSet.Execute(
-					ctx, vaultCfg.Path, itemID, "claude_session_id", sessionID, "", "", "",
-				)
-			case kindTask:
-				_ = set.SetField.Execute(
-					ctx, vaultCfg.Path, itemID, "claude_session_id", sessionID, "", "", "", false,
-				)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-}
-
-// readBoundSessionID re-reads an item's claude_session_id.
-func (s *service) readBoundSessionID(
-	ctx context.Context, set vaultui.OpSet, vaultCfg vaultconfig.Vault, itemID, kind string,
-) (string, error) {
-	switch kind {
-	case kindGoal:
-		goal, found, err := s.findGoal(ctx, vaultCfg, itemID)
-		if err != nil {
-			return "", err
-		}
-		if !found {
-			return "", nil
-		}
-		return goal.ClaudeSessionID, nil
-	case kindTopic:
-		topic, found, err := s.findTopic(ctx, vaultCfg, itemID)
-		if err != nil {
-			return "", err
-		}
-		if !found {
-			return "", nil
-		}
-		return topic.ClaudeSessionID, nil
-	case kindTask:
-		task, err := set.Show.Execute(ctx, vaultCfg.Path, vaultCfg.Name, itemID)
-		if err != nil {
-			return "", err
-		}
-		return task.ClaudeSessionID, nil
-	}
-	return "", nil
-}
-
 // ExecuteTaskCommand runs a task lifecycle command, mirroring
 // execute_slash_command.
 func (s *service) ExecuteTaskCommand(
@@ -439,35 +154,13 @@ func (s *service) ExecuteTaskCommand(
 	if showErr != nil {
 		return api.SessionResponse{}, newHTTPError(404, taskNotFound(taskID))
 	}
-	script, launcherErr := s.taskLauncherScript(ctx, resolved, set, taskID)
-	if launcherErr != nil {
+	if _, launcherErr := s.taskLauncherScript(ctx, resolved, set, taskID); launcherErr != nil {
 		return api.SessionResponse{}, launcherErr
 	}
-	if req.Command == "defer-task" || req.Command == "complete-task" {
-		return s.taskFastPath(ctx, resolved, set, vault, taskID, task.Name, req)
-	}
-	if req.Command != "work-on-task" && req.Command != "create-task" {
+	if req.Command != "defer-task" && req.Command != "complete-task" {
 		return api.SessionResponse{}, newHTTPError(400, "Unknown command: "+req.Command)
 	}
-	result, workErr := set.WorkOn.Execute(
-		ctx, resolved.Path, taskID, "", resolved.Name, false, resolved.SessionProjectDir,
-		cliVault(resolved),
-	)
-	if workErr != nil {
-		if errors.Is(workErr, wrapperapi.ErrSessionLive) {
-			return api.SessionResponse{}, newHTTPError(
-				409,
-				"Claude session is still running — resume from the session modal",
-			)
-		}
-		return api.SessionResponse{}, newHTTPErrorFrom(workErr)
-	}
-	if result.SessionID == "" {
-		return api.SessionResponse{}, newHTTPError(
-			500, "vault-cli work-on did not start a claude session: no warnings reported",
-		)
-	}
-	return sessionResponse(resolved, script, result.SessionID, task.Name), nil
+	return s.taskFastPath(ctx, resolved, set, vault, taskID, task.Name, req)
 }
 
 // taskFastPath runs the vault-cli defer/complete fast path in-process, then
@@ -904,26 +597,6 @@ func (s *service) SetTaskSession(
 		return api.SessionSetResponse{}, newHTTPError(404, unknownVault(vault))
 	}
 	storedValue := req.ClaudeSessionID
-	if !sessionresolver.IsUUID(storedValue) {
-		if s.deps.LiveNames != nil {
-			names, known := s.deps.LiveNames(ctx)
-			if known {
-				if resolvedID, found := sessionresolver.ResolveSessionID(
-					ctx, storedValue, names,
-				); found {
-					storedValue = resolvedID
-				}
-			}
-		} else {
-			// Without a live-name source the name→UUID lookup cannot run, so the
-			// display name is stored verbatim. Say so rather than dropping it
-			// silently.
-			glog.Warningf(
-				"[Mutations] No live-name source is wired: storing session name %q verbatim",
-				storedValue,
-			)
-		}
-	}
 	// The different-session conflict read stays on the request path, without
 	// the lock, so the frozen 409 body (parity case set-task-session-conflict)
 	// answers synchronously. No vault-cli write, no Cache.Invalidate, no

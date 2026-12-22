@@ -49,11 +49,10 @@ ordering matters.
 
 ## Before you start
 
-**Wait for in-flight launches.** A restart kills the subprocesses vault-ui itself
-spawned. If the board shows any `⏳ Starting...` card, let it finish before you
-restart — `docs/starting-marker-lifecycle.md` § Set and clear paths explains what a
-restart leaves behind (a post-restart orphan whose launching coroutine no longer
-exists, cleared by take-over or the TTL sweep).
+**Restarting does not interrupt sessions.** vault-ui no longer spawns Claude
+sessions itself: cards toggle the page's `running` field and nudge claude-wrapper's
+reconcile endpoint, and claude-wrapper owns the session lifecycle. A restart
+leaves no vault-ui-side session state behind.
 
 **Check where your config lives.** The two backends do not resolve `config.yaml` the
 same way, and this is the one difference that can leave you with no board at all:
@@ -358,5 +357,4 @@ prior invocation and has no further use.
 ## Related
 
 - `docs/launchd-service.md` — plist shape, PATH contract, upgrade flow
-- `docs/starting-marker-lifecycle.md` — what a restart leaves behind
 - `src/vault_ui/README.md` — the superseded marker on the Python backend

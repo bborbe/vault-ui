@@ -652,8 +652,8 @@ export const CARD_CONFIG: Record<CardKind, CardConfig> = {
 // place of the raw session badge cluster (wanted state + session state +
 // pending marker + live/starting badge + activity age). Precedence: Starting
 // (launch in flight) › Live › Broken › Needs input › Blocked › mismatch ›
-// Waiting › Idle › Ready. Live comes early because its status is also the
-// take-over control; the blocker line and the flagged marker still say why the
+// Waiting › Idle › Ready. Live comes early because its status is the session's
+// live indicator; the blocker line and the flagged marker still say why the
 // row waits. The status never decides which controls a card has.
 export type OperationalTone = "live" | "wait" | "needs" | "bad" | "idle" | "done";
 

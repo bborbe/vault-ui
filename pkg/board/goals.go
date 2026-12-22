@@ -72,7 +72,6 @@ func (b *board) goalsForVault(
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
 	}
-	b.registerRowSessionIDs(ctx, "goals:"+vault.VaultName, openRowSessionIDs(items))
 
 	rows := make([]goalRow, 0, len(items))
 	for _, item := range items {
@@ -114,7 +113,7 @@ func (b *board) goalsForVault(
 	// once per goal.
 	statuses := b.taskStatuses(vault.VaultName)
 
-	// One transcript memo per vault: the goal builder classifies each row, and
+	// One transcript memo per vault: the goal builder derives each row, and
 	// rows can share a session, so the memo keeps the vault to one lookup per
 	// distinct session instead of one per row per field.
 	transcripts := &transcriptMemo{

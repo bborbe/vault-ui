@@ -44,13 +44,8 @@ type FinishedRecord struct {
 type Registry interface {
 	// Begin records that a launch turn for (vault, itemID) is in flight. It
 	// overwrites any prior record for the key — a new launch supersedes an old
-	// one — and clears any take-over mark left by the previous launch.
+	// one.
 	Begin(vault, itemID, kind string)
-	// MarkTakenOver records that a take-over from the wall ended the launch turn.
-	MarkTakenOver(vault, itemID string)
-	// WasTakenOver reports whether a take-over ended the launch whose request is
-	// still pending.
-	WasTakenOver(vault, itemID string) bool
 	// Finish marks the launch finished (its turn has returned). It is a no-op
 	// when no record exists.
 	Finish(vault, itemID string)
@@ -82,16 +77,14 @@ type record struct {
 }
 
 type registry struct {
-	mu        sync.Mutex
-	records   map[key]record
-	takenOver map[key]struct{}
+	mu      sync.Mutex
+	records map[key]record
 }
 
 // NewRegistry creates an empty launch registry.
 func NewRegistry() Registry {
 	return &registry{
-		records:   map[key]record{},
-		takenOver: map[key]struct{}{},
+		records: map[key]record{},
 	}
 }
 
@@ -100,20 +93,6 @@ func (r *registry) Begin(vault, itemID, kind string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.records[k] = record{state: InFlight, kind: kind}
-	delete(r.takenOver, k)
-}
-
-func (r *registry) MarkTakenOver(vault, itemID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.takenOver[key{vault: vault, itemID: itemID}] = struct{}{}
-}
-
-func (r *registry) WasTakenOver(vault, itemID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	_, ok := r.takenOver[key{vault: vault, itemID: itemID}]
-	return ok
 }
 
 func (r *registry) Finish(vault, itemID string) {

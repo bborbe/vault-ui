@@ -3,6 +3,7 @@ status: approved
 created: "2026-12-22T14:25:00Z"
 queued: "2026-12-22T14:56:21Z"
 branch: feat/remove-session-decisions
+task: a02406c2-8aec-4569-9c19-59ba2f4aa997
 ---
 
 # Guard the removed session-state surfaces in precommit

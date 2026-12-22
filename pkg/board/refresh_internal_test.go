@@ -18,20 +18,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
-// stubSignals is a SessionSignals with no live sessions: the refresh path only
-// needs the reads to succeed.
-type stubSignals struct{}
-
-func (stubSignals) RegistrySessionIDs(_ context.Context) []string             { return nil }
-func (stubSignals) SeenSessionIDs(_ context.Context) []string                 { return nil }
-func (stubSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} { return nil }
-func (stubSignals) SeenLocations(_ context.Context) map[string]string         { return nil }
-func (stubSignals) RegistryLocation(_ context.Context, _ string) string {
-	return ""
-}
-func (stubSignals) LiveIDsKnown() bool                          { return true }
-func (stubSignals) ResumeSessionIDs(_ context.Context) []string { return nil }
-
 // stubProbe is a SessionProbe whose transcript read always misses, so the
 // activity date derives from the row's own updated_at.
 type stubProbe struct{}
@@ -39,7 +25,6 @@ type stubProbe struct{}
 func (stubProbe) TranscriptMtime(_ context.Context, _ string) *libtime.DateTime {
 	return nil
 }
-func (stubProbe) Generation() uint64 { return 0 }
 
 // countingProbe is a SessionProbe that counts TranscriptMtime calls and answers
 // with a configurable mtime, so a spec can prove how many wrapper lookups a
@@ -56,8 +41,6 @@ func (p *countingProbe) TranscriptMtime(_ context.Context, _ string) *libtime.Da
 	p.calls++
 	return p.mtime
 }
-
-func (p *countingProbe) Generation() uint64 { return 0 }
 
 func (p *countingProbe) count() int {
 	p.mu.Lock()
@@ -124,10 +107,9 @@ var _ = Describe("refreshTaskRows", func() {
 			nil, nil, nil,
 		)
 		b := &board{
-			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-			signals:  stubSignals{},
-			sessions: stubProbe{},
-			source:   source,
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: stubProbe{}.TranscriptMtime,
+			source:     source,
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -167,10 +149,9 @@ var _ = Describe("refreshTaskRows", func() {
 			ClaudeSessionID: strptr("session-written"),
 		})
 		b := &board{
-			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-			signals:  stubSignals{},
-			sessions: stubProbe{},
-			source:   source,
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: stubProbe{}.TranscriptMtime,
+			source:     source,
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -189,9 +170,8 @@ var _ = Describe("refreshTaskRows", func() {
 
 	It("leaves the held items untouched when the board has no source", func() {
 		b := &board{
-			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-			signals:  stubSignals{},
-			sessions: stubProbe{},
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: stubProbe{}.TranscriptMtime,
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -214,9 +194,8 @@ var _ = Describe("refreshTaskRows", func() {
 		mtime := libtime.DateTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 		probe := &countingProbe{mtime: &mtime}
 		b := &board{
-			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-			signals:  stubSignals{},
-			sessions: probe,
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: probe.TranscriptMtime,
 		}
 		held := []taskSnapshotRow{
 			{item: ops.TaskListItem{
@@ -241,9 +220,8 @@ var _ = Describe("refreshTaskRows", func() {
 		const sessionID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 		probe := &countingProbe{}
 		b := &board{
-			clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-			signals:  stubSignals{},
-			sessions: probe,
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: probe.TranscriptMtime,
 		}
 		held := []taskSnapshotRow{
 			{item: ops.TaskListItem{
@@ -267,10 +245,9 @@ var _ = Describe("refreshTaskRows", func() {
 			rowStates := &refreshRowStates{}
 			probe := &countingProbe{}
 			b := &board{
-				clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-				signals:   stubSignals{},
-				sessions:  probe,
-				rowStates: rowStates,
+				clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+				transcript: probe.TranscriptMtime,
+				rowStates:  rowStates,
 			}
 			held := []taskSnapshotRow{{item: row}}
 
@@ -308,10 +285,9 @@ var _ = Describe("refreshTaskRows", func() {
 			},
 		}}
 		b := &board{
-			clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-			signals:   stubSignals{},
-			sessions:  stubProbe{},
-			rowStates: rowStates,
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: stubProbe{}.TranscriptMtime,
+			rowStates:  rowStates,
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{
@@ -336,10 +312,9 @@ var _ = Describe("refreshTaskRows", func() {
 		const sessionID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 		rowStates := &refreshRowStates{err: context.DeadlineExceeded}
 		b := &board{
-			clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-			signals:   stubSignals{},
-			sessions:  stubProbe{},
-			rowStates: rowStates,
+			clock:      libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			transcript: stubProbe{}.TranscriptMtime,
+			rowStates:  rowStates,
 		}
 		held := []taskSnapshotRow{{
 			item: ops.TaskListItem{

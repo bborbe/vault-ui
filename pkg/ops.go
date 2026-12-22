@@ -23,7 +23,6 @@ type OpSet struct {
 	Show          ops.ShowOperation
 	SetField      fieldwrite.SetOperation
 	ClearField    fieldwrite.ClearOperation
-	WorkOn        ops.WorkOnOperation
 	Approve       ops.TaskApproveOperation
 	GoalApprove   ops.GoalApproveOperation
 	TopicApprove  ops.TopicApproveOperation
@@ -32,14 +31,12 @@ type OpSet struct {
 	Complete      ops.CompleteOperation
 	GoalSet       ops.EntitySetOperation
 	GoalClear     ops.EntityClearOperation
-	GoalWorkOn    ops.GoalWorkOnOperation
 	GoalDefer     ops.GoalDeferOperation
 	GoalComplete  ops.GoalCompleteOperation
 	TopicShow     ops.EntityShowOperation
 	GoalShow      ops.EntityShowOperation
 	TopicSet      ops.EntitySetOperation
 	TopicClear    ops.EntityClearOperation
-	TopicWorkOn   ops.TopicWorkOnOperation
 	TopicDefer    ops.TopicDeferOperation
 	TopicComplete ops.TopicCompleteOperation
 }

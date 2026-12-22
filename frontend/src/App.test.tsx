@@ -287,7 +287,6 @@ describe("App", () => {
       expect(calls[0]).toMatch(/^PATCH .*\/mode/);
       expect(calls[0]).toContain(`{"mode":"interactive"}`);
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
-      expect(calls.some((call) => call.includes("/take-over"))).toBe(false);
     });
 
     it("opens the session details from the Live status and never takes over", async () => {

@@ -21,7 +21,6 @@ import (
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/factory"
-	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -87,20 +86,12 @@ func paneHandler(
 	readiness := vaultui.NewReadiness()
 	readiness.SetReady()
 
-	sessionState := factory.CreateSessionState()
-	sessionState.Replace(heartbeat.Listing{
-		Live:    []heartbeat.Session{{ID: liveSessionID}},
-		SeenIDs: []string{liveSessionID},
-	})
-	sessionSnapshot := factory.CreateSessionSnapshot(sessionState, stubWrapperClient{})
-	Expect(sessionSnapshot.RefreshOnce(context.Background())).To(Succeed())
-
 	return factory.CreateAPIHandler(
 		loader, configPath, client,
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness,
 		websocket.NewConnectionManager(websocket.NewMetrics()),
 		events.NewHub(),
-		sessionSnapshot, startWriteQueue(), source, nil, nil,
+		startWriteQueue(), source, nil, nil,
 		fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<!doctype html><html></html>")}},
 	)
 }

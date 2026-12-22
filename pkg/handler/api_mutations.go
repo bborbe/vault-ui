@@ -194,22 +194,6 @@ func writeStatusEnumError(resp http.ResponseWriter, value string) {
 	}})
 }
 
-// NewRunTaskHandler returns the POST /api/tasks/{task_id}/run handler.
-func NewRunTaskHandler(m mutations.Service) http.Handler {
-	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		vault, ok := requireVault(resp, req)
-		if !ok {
-			return
-		}
-		result, err := m.RunTask(req.Context(), vault, pathVar(req, "task_id"))
-		if err != nil {
-			writeMutationError(resp, err)
-			return
-		}
-		writeJSON(resp, http.StatusOK, result)
-	})
-}
-
 // NewJumpTaskHandler returns the POST /api/tasks/{task_id}/jump handler.
 func NewJumpTaskHandler(m mutations.Service) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
@@ -261,22 +245,6 @@ func NewJumpTopicHandler(m mutations.Service) http.Handler {
 	})
 }
 
-// NewTakeOverTaskHandler returns the POST /api/tasks/{task_id}/take-over handler.
-func NewTakeOverTaskHandler(m mutations.Service) http.Handler {
-	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		vault, ok := requireVault(resp, req)
-		if !ok {
-			return
-		}
-		result, err := m.TakeOverTask(req.Context(), vault, pathVar(req, "task_id"))
-		if err != nil {
-			writeMutationError(resp, err)
-			return
-		}
-		writeJSON(resp, http.StatusOK, result)
-	})
-}
-
 // NewResumeTaskCommandHandler returns the GET /api/tasks/{task_id}/resume-command
 // handler. It reads, never mutates, and answers 200 with the resolved command.
 func NewResumeTaskCommandHandler(m mutations.Service) http.Handler {
@@ -286,70 +254,6 @@ func NewResumeTaskCommandHandler(m mutations.Service) http.Handler {
 			return
 		}
 		result, err := m.ResumeTaskCommand(req.Context(), vault, pathVar(req, "task_id"))
-		if err != nil {
-			writeMutationError(resp, err)
-			return
-		}
-		writeJSON(resp, http.StatusOK, result)
-	})
-}
-
-// NewRunGoalHandler returns the POST /api/goals/{goal_id}/run handler.
-func NewRunGoalHandler(m mutations.Service) http.Handler {
-	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		vault, ok := requireVault(resp, req)
-		if !ok {
-			return
-		}
-		result, err := m.RunGoal(req.Context(), vault, pathVar(req, "goal_id"))
-		if err != nil {
-			writeMutationError(resp, err)
-			return
-		}
-		writeJSON(resp, http.StatusOK, result)
-	})
-}
-
-// NewTakeOverGoalHandler returns the POST /api/goals/{goal_id}/take-over handler.
-func NewTakeOverGoalHandler(m mutations.Service) http.Handler {
-	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		vault, ok := requireVault(resp, req)
-		if !ok {
-			return
-		}
-		result, err := m.TakeOverGoal(req.Context(), vault, pathVar(req, "goal_id"))
-		if err != nil {
-			writeMutationError(resp, err)
-			return
-		}
-		writeJSON(resp, http.StatusOK, result)
-	})
-}
-
-// NewRunTopicHandler returns the POST /api/topics/{topic_id}/run handler.
-func NewRunTopicHandler(m mutations.Service) http.Handler {
-	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		vault, ok := requireVault(resp, req)
-		if !ok {
-			return
-		}
-		result, err := m.RunTopic(req.Context(), vault, pathVar(req, "topic_id"))
-		if err != nil {
-			writeMutationError(resp, err)
-			return
-		}
-		writeJSON(resp, http.StatusOK, result)
-	})
-}
-
-// NewTakeOverTopicHandler returns the POST /api/topics/{topic_id}/take-over handler.
-func NewTakeOverTopicHandler(m mutations.Service) http.Handler {
-	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		vault, ok := requireVault(resp, req)
-		if !ok {
-			return
-		}
-		result, err := m.TakeOverTopic(req.Context(), vault, pathVar(req, "topic_id"))
 		if err != nil {
 			writeMutationError(resp, err)
 			return

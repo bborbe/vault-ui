@@ -4,8 +4,8 @@
 
 // Package activity reproduces the Python vault_ui.activity activity-date helper
 // as a behavior-preserving port. The transcript-mtime signal is read from
-// claude-wrapper's activity endpoint (see NewWrapperProbe); the board no longer
-// scans the harness transcript directory, so a session the wrapper cannot
+// claude-wrapper's activity endpoint (see NewWrapperBatchProbe); the board no
+// longer scans the harness transcript directory, so a session the wrapper cannot
 // resolve contributes no transcript signal.
 package activity
 
@@ -20,8 +20,8 @@ import (
 )
 
 // TranscriptMtimeGetter returns a session transcript's mtime, or nil when the
-// transcript is absent. NewWrapperProbe is the production implementation; a nil
-// getter means "no transcript signal".
+// transcript is absent. LazyGetter over NewWrapperBatchProbe is the production
+// implementation; a nil getter means "no transcript signal".
 type TranscriptMtimeGetter func(
 	ctx context.Context,
 	sessionID string,
@@ -77,42 +77,6 @@ func NewWrapperBatchProbe(client wrapperapi.Client) BatchGetter {
 			values[id] = libtime.DateTime(parsed.UTC()).Ptr()
 		}
 		return values
-	}
-}
-
-// EvidenceBatchGetter answers many sessions' resume evidence in one call.
-//
-// The map is keyed by session id and carries only the ids the wrapper answered
-// with a resume object; an absent id is "no evidence". The seam carries no
-// error because a wrapper outage must degrade to "no evidence" rather than
-// break the board.
-type EvidenceBatchGetter func(
-	ctx context.Context,
-	sessionIDs []string,
-) map[string]wrapperapi.ResumeEvidence
-
-// NewWrapperEvidenceProbe returns an EvidenceBatchGetter backed by the
-// wrapper's batched activity route with the resume-evidence opt-in. Any
-// wrapper failure yields no evidence for that batch: the classifier then keeps
-// its probe-only rules instead of reading an outage as a verdict.
-func NewWrapperEvidenceProbe(client wrapperapi.Client) EvidenceBatchGetter {
-	return func(
-		ctx context.Context,
-		sessionIDs []string,
-	) map[string]wrapperapi.ResumeEvidence {
-		if len(sessionIDs) == 0 {
-			return nil
-		}
-		answer, err := client.ActivityEvidence(ctx, sessionIDs)
-		if err != nil {
-			glog.Warningf(
-				"[Activity] Cannot read resume evidence for %d sessions: %v",
-				len(sessionIDs),
-				err,
-			)
-			return nil
-		}
-		return answer
 	}
 }
 

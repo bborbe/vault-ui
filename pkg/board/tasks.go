@@ -180,7 +180,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 // selected vaults' published-rows signals the cache keys on only move when a
 // read rebuilds a key with rows that differ from the ones it last published,
 // and a cache hit would never make that read: an external page edit or a new
-// session snapshot would otherwise leave a held body serving indefinitely. The
+// session revision would otherwise leave a held body serving indefinitely. The
 // read is a per-vault revision check that returns the published rows unchanged
 // when nothing moved, so it rebuilds only what the page index has marked — the
 // same read ListTasks makes.
@@ -315,7 +315,6 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 	}
 
 	sig := b.taskRowSignals(ctx, vault)
-	b.registerRowSessionIDs(ctx, "tasks:"+vault.VaultName, openRowSessionIDs(items))
 
 	// One ListPages for the whole vault, attached to the rows so the request
 	// path never reads a page — the same precompute the other fields get.
@@ -330,28 +329,6 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 		)
 	}
 	return rows, nil
-}
-
-// openRowSessionIDs returns the deduplicated session ids of the rows that will
-// actually probe a transcript: the same finished-or-unbound selection
-// deriveTaskRow and refreshTaskRows use to pick the probe. Those ids are what
-// the board hands the session snapshot for its next prefetch, so the board asks
-// about the rows it renders rather than only the registry, live and store-seen
-// ids the snapshot already knew.
-func openRowSessionIDs(items []ops.TaskListItem) []string {
-	seen := make(map[string]struct{}, len(items))
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		if finishedStatuses[item.Status] || item.ClaudeSessionID == "" || uuid.Validate(item.ClaudeSessionID) != nil {
-			continue
-		}
-		if _, ok := seen[item.ClaudeSessionID]; ok {
-			continue
-		}
-		seen[item.ClaudeSessionID] = struct{}{}
-		ids = append(ids, item.ClaudeSessionID)
-	}
-	return ids
 }
 
 // abortedTaskRows fetches the vault's aborted tasks on demand and derives their
@@ -556,7 +533,7 @@ func (b *board) sessionVolatileByTask(vault Vault) map[string]sessionVolatileFie
 // already built, so a session-snapshot move does not pay for the page-derived
 // work a second time.
 //
-// Three fields can move with the session snapshot and nothing else does: the
+// Three fields can move with the session revision and nothing else does: the
 // classified session state and the activity date, which read the transcript
 // probe and the live id sets, and the session-started marker, which is what the
 // old unconditional rebuild refreshed on every tick. The vault list, the
@@ -619,11 +596,6 @@ func (b *board) refreshTaskRows(
 			item.ClaudeSessionID,
 		)
 	}
-	refreshedItems := make([]ops.TaskListItem, len(refreshed))
-	for i := range refreshed {
-		refreshedItems[i] = refreshed[i].item
-	}
-	b.registerRowSessionIDs(ctx, "tasks:"+vault.VaultName, openRowSessionIDs(refreshedItems))
 	return refreshed, nil
 }
 

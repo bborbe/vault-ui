@@ -108,14 +108,6 @@ func (f *fakeGenerations) lastAsked() string {
 	return f.asked[len(f.asked)-1]
 }
 
-// fakeSessionSnapshot is a sessionGenerationSource — the session snapshot's
-// vault-agnostic refresh count.
-type fakeSessionSnapshot struct {
-	value uint64
-}
-
-func (f fakeSessionSnapshot) Generation() uint64 { return f.value }
-
 // namedGenerations is a generationSource whose value is per vault name, so a
 // spec can move one vault's generation and leave another's alone.
 type namedGenerations struct {
@@ -995,17 +987,16 @@ var _ = Describe("taskSnapshotStore", func() {
 		Expect(refreshes).To(Equal(1))
 	})
 
-	It("combines the session snapshot generation with the vault's session revision", func() {
-		sessions := fakeSessionSnapshot{value: 5}
+	It("reads the vault's session revision from the source", func() {
 		source := vaultapi.NewSourceFromData(
 			[]vaultapi.Task{{Title: "T", Vault: "vault-a"}}, nil, nil, nil,
 		)
-		gens := taskGenerations{sessions: sessions, source: source}
+		gens := taskGenerations{source: source}
 
-		// vault-a carries one session revision on top of the snapshot's five.
-		Expect(gens.Generation("vault-a")).To(Equal(uint64(6)))
-		// A vault the source has not seen contributes only the snapshot's count.
-		Expect(gens.Generation("vault-zzz")).To(Equal(uint64(5)))
+		// vault-a carries one session revision.
+		Expect(gens.Generation("vault-a")).To(Equal(uint64(1)))
+		// A vault the source has not seen contributes nothing.
+		Expect(gens.Generation("vault-zzz")).To(Equal(uint64(0)))
 	})
 })
 
