@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { RunningRead } from "./api";
-import { waitForRunningFalse } from "./forceCloseWait";
+import {
+  PAGE_WRITE_WAIT_MS,
+  waitForMode,
+  waitForRunning,
+  waitForRunningFalse,
+} from "./pageWriteWait";
 
 // fakeClock is the injectable time source the wait takes: sleep advances the
 // clock so the bound is reached without a real wait.
@@ -113,5 +118,91 @@ describe("waitForRunningFalse", () => {
     expect(landed).toBe(false);
     expect(sawAbort).toBe(true);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("waitForMode", () => {
+  it("returns at once when the page already shows the wanted mode", async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const landed = await waitForMode(
+      async () => {
+        reads++;
+        return { running: false, running_set: true, mode: "headless" };
+      },
+      "headless",
+      { now: clock.now, sleep: clock.sleep },
+    );
+    expect(landed).toBe(true);
+    expect(reads).toBe(1);
+    expect(clock.slept).toEqual([]);
+  });
+
+  it("reads the page back until the queued mode write lands", async () => {
+    const clock = fakeClock();
+    const pages: RunningRead[] = [
+      { running: false, running_set: true, mode: "interactive" },
+      { running: false, running_set: true, mode: "interactive" },
+      { running: false, running_set: true, mode: "headless" },
+    ];
+    let reads = 0;
+    const landed = await waitForMode(
+      async () => pages[Math.min(reads++, pages.length - 1)],
+      "headless",
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 1000 },
+    );
+    expect(landed).toBe(true);
+    expect(reads).toBe(3);
+  });
+
+  it("gives up at the bound when the page still shows the old mode", async () => {
+    const clock = fakeClock();
+    const landed = await waitForMode(
+      async () => ({ running: false, running_set: true, mode: "interactive" }),
+      "headless",
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 1000 },
+    );
+    expect(landed).toBe(false);
+    expect(clock.now()).toBe(1000);
+  });
+
+  it("bounds the mode wait at 60 s, covering the measured ~48 s write", async () => {
+    const clock = fakeClock();
+    const landed = await waitForMode(
+      async () => ({ running: false, running_set: true, mode: "interactive" }),
+      "headless",
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200 },
+    );
+    expect(landed).toBe(false);
+    expect(clock.now()).toBe(PAGE_WRITE_WAIT_MS);
+    expect(PAGE_WRITE_WAIT_MS).toBeGreaterThan(48000);
+  });
+});
+
+describe("waitForRunning", () => {
+  it("waits until the page shows the wanted running value", async () => {
+    const clock = fakeClock();
+    const pages: RunningRead[] = [
+      { running: false, running_set: true },
+      { running: true, running_set: true },
+    ];
+    let reads = 0;
+    const landed = await waitForRunning(
+      async () => pages[Math.min(reads++, pages.length - 1)],
+      true,
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 1000 },
+    );
+    expect(landed).toBe(true);
+    expect(reads).toBe(2);
+  });
+
+  it("does not treat a page with no running key as the write landing", async () => {
+    const clock = fakeClock();
+    const landed = await waitForRunning(
+      async () => ({ running: true, running_set: false }),
+      true,
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 400 },
+    );
+    expect(landed).toBe(false);
   });
 });
