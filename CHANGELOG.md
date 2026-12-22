@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.167.2
 
 - chore: **precommit now fails when a removed session-state surface returns.** `session_state_grep_guard_test.go` walks the tree (no git, so it works with `hideGit`) over `*.go`, `*.ts` and `*.tsx`, failing with `path:line` on the removed session-state patterns or on any of the removed files and packages, with a planted-violation case per pattern, removed path, extension and excluded prefix; `make lint-session-state` runs it and is part of `make precommit`. Change set: `session_state_grep_guard_test.go`, `Makefile`, `CHANGELOG.md`.
 - refactor: **vault-ui no longer makes session decisions of its own: it renders claude-wrapper's per-row state and makes only the page write and the reconcile nudge.** Delete `pkg/session`, `pkg/sessionsnapshot`, `pkg/sessionstate`, `pkg/heartbeat`, `pkg/cleanup`, `pkg/stop` and `pkg/terminate`; drop the board's `Signals`/`Sessions` plumbing and rewire `activity_date` to claude-wrapper's batched activity endpoint through `Deps.TranscriptProbe`; remove the `/run`, `/take-over` and `/stop` routes and their handlers, `RunTask`/`RunGoal`/`RunTopic`/`TakeOver*`, `pkg/vaultuiops` work-on ops and `SessionAdapter`, `wrapperapi` spawn/terminate/liveness/evidence calls and `sessionresolver.ResolveSessionID`; rewrite `/force-stop` to call the reconcile client with `now: true`; retire the liveness/cleanup/starting-marker docs and update the README, card-render, page-index, pane-resolution and scenario docs; remove the dead frontend `runSession`/`takeOverSession`/`stopSession` helpers and `StopControl`.
