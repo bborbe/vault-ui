@@ -155,6 +155,14 @@ against grey status text and a blue Start.
   session, or the next Start opens in the wanted mode. There is no board-ordered
   take-over.
 - **Jump** — beside the button, on a live or closing card with a pane.
+- **Detach** — beside Jump, when the card also carries `detachable: true`: dtach
+  holds the session, so closing its tab leaves it running. A session without
+  dtach never shows it, because closing its tab would end it.
+- **Reattach** — instead of both, on an `interactive · no tab` card with
+  `detachable: true`: opens a new terminal tab on the running session and brings it
+  to the front. A headless card shows none of the three. claude-wrapper decides and
+  acts; when it declines, the toast shows its reason. Detach and Reattach stay
+  disabled after a click until the row shows the new state.
 - **Details** — a click on the status opens the diagnostic popover:
   Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
   rendered into `document.body`, so the scrolling column cannot clip it, and
