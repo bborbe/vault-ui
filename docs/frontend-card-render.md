@@ -135,9 +135,14 @@ against grey status text and a blue Start.
 
 - **Start / Stop** — one button on every open card, always enabled. Stop while a
   session is live or starting, whatever the page says, and while the page's
-  `running` is `true`; else Start. Stop always writes `running: false`.
+  `running` is `true`; else Start. Stop always writes `running: false`. After
+  the write, the click reads the page back until it shows the wanted `running`
+  value (bounded to 60 s — the write route answers 202 before the vault file is
+  rewritten, and a queued write was measured taking ~48 s) before nudging the
+  reconcile.
 - **Mode** — a click on the mode pill writes `mode` (the opposite of the shown
-  mode) through vault-api and nudges the reconcile; the fleet switches a live
+  mode) through vault-api, reads the page back until it shows the wanted `mode`
+  (same 60 s bound), and nudges the reconcile; the fleet switches a live
   session, or the next Start opens in the wanted mode. There is no board-ordered
   take-over.
 - **Jump** — beside the button, on a live card with a pane.

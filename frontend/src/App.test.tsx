@@ -100,8 +100,13 @@ describe("App", () => {
             return Promise.resolve({ ok: false, status: 502, json: async () => ({ detail: "vault-api down" }) });
           }
           let body: unknown = {};
-          if (path.includes("/running")) body = JSON.parse(String(init?.body));
-          else if (path.includes("/mode")) body = JSON.parse(String(init?.body));
+          if (path.includes("/running")) {
+            body = JSON.parse(String(init?.body));
+            if (method === "PATCH") running = Boolean((body as { running?: boolean }).running);
+          } else if (path.includes("/mode")) {
+            body = JSON.parse(String(init?.body));
+            if (method === "PATCH") mode = String((body as { mode?: string }).mode ?? mode);
+          }
           else if (path.includes("/reconcile")) body = { result: "noop" };
           else if (path.startsWith("/api/tasks")) body = row();
           else if (path.startsWith("/api/vaults")) body = [{ name: "private-personal", source: true }];
@@ -287,6 +292,112 @@ describe("App", () => {
       expect(calls[0]).toMatch(/^PATCH .*\/mode/);
       expect(calls[0]).toContain(`{"mode":"interactive"}`);
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
+    });
+
+    it("waits for the page to show the new mode before nudging the reconcile", async () => {
+      state = "quiet";
+      const events: string[] = [];
+      let patchSeen = false;
+      let readsAfterWrite = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          const path = String(url);
+          const method = init?.method ?? "GET";
+          if (method === "PATCH" && path.includes("/mode")) {
+            patchSeen = true;
+            events.push("patch");
+            return Promise.resolve({
+              ok: true,
+              status: 202,
+              json: async () => ({ status: "success", task_id: "t-1", mode: "interactive" }),
+            });
+          }
+          if (method === "POST" && path.includes("/reconcile")) {
+            events.push("reconcile");
+            return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "noop" }) });
+          }
+          if (path.startsWith("/api/tasks")) {
+            if (patchSeen) {
+              readsAfterWrite++;
+              const seen = readsAfterWrite >= 3;
+              events.push(seen ? "read:interactive" : "read:headless");
+              return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: async () => row().map((r) => ({ ...r, mode: seen ? "interactive" : "headless" })),
+              });
+            }
+            return Promise.resolve({ ok: true, status: 200, json: async () => row() });
+          }
+          if (path.startsWith("/api/vaults")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => [{ name: "private-personal", source: true }] });
+          }
+          if (path.startsWith("/api/assignees")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => ({ named: [], has_unassigned: false }) });
+          }
+          return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+        }),
+      );
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "headless" }));
+      await waitFor(() => expect(events).toContain("reconcile"), { timeout: 3000 });
+      expect(events[0]).toBe("patch");
+      expect(events.indexOf("read:interactive")).toBeGreaterThan(0);
+      expect(events.indexOf("reconcile")).toBeGreaterThan(events.indexOf("read:interactive"));
+    });
+
+    it("waits for the page to show the new running value before nudging the reconcile", async () => {
+      state = "quiet";
+      const events: string[] = [];
+      let patchSeen = false;
+      let readsAfterWrite = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          const path = String(url);
+          const method = init?.method ?? "GET";
+          if (method === "PATCH" && path.includes("/running")) {
+            patchSeen = true;
+            events.push("patch");
+            return Promise.resolve({
+              ok: true,
+              status: 202,
+              json: async () => ({ status: "success", task_id: "t-1", running: true, running_set: true }),
+            });
+          }
+          if (method === "POST" && path.includes("/reconcile")) {
+            events.push("reconcile");
+            return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "opened" }) });
+          }
+          if (path.startsWith("/api/tasks")) {
+            if (patchSeen) {
+              readsAfterWrite++;
+              const seen = readsAfterWrite >= 3;
+              events.push(seen ? "read:true" : "read:false");
+              return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: async () => row().map((r) => ({ ...r, running: seen })),
+              });
+            }
+            return Promise.resolve({ ok: true, status: 200, json: async () => row() });
+          }
+          if (path.startsWith("/api/vaults")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => [{ name: "private-personal", source: true }] });
+          }
+          if (path.startsWith("/api/assignees")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => ({ named: [], has_unassigned: false }) });
+          }
+          return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+        }),
+      );
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+      await waitFor(() => expect(events).toContain("reconcile"), { timeout: 3000 });
+      expect(events[0]).toBe("patch");
+      expect(events.indexOf("read:true")).toBeGreaterThan(0);
+      expect(events.indexOf("reconcile")).toBeGreaterThan(events.indexOf("read:true"));
     });
 
     it("opens the session details from the Live status and never takes over", async () => {

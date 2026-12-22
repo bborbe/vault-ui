@@ -243,10 +243,12 @@ export function updateRunning(
 }
 
 // RunningRead is one row's wanted state as the board's list read returns it:
-// the page's `running:` frontmatter value and whether the key is on the page.
+// the page's `running:` frontmatter value and whether the key is on the page,
+// plus the page's `mode:` value for the mode write read-back.
 export interface RunningRead {
   running: boolean;
   running_set: boolean;
+  mode?: string;
 }
 
 // RUNNING_READ_STATUSES are the statuses the read-back asks for when the row's
@@ -277,7 +279,11 @@ export async function fetchRunning(
   const list = await getJSON<Card[]>(`${base}?${params.toString()}`, signal);
   const row = list.find((candidate) => candidate.id === id || writeID(candidate) === id);
   if (!row) return undefined;
-  return { running: Boolean(row.running), running_set: Boolean(row.running_set) };
+  return {
+    running: Boolean(row.running),
+    running_set: Boolean(row.running_set),
+    mode: row.mode ?? "",
+  };
 }
 
 // ModeUpdateResponse is the 202 body of the mode route: the page's wanted mode
