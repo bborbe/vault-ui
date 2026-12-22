@@ -303,6 +303,7 @@ func opsFactory(
 			Show:          vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
+			UnflagStop:    vaultapi.NewUnflagStop(taskStore, goalStore, topicStore, writer, vault.VaultName),
 			Approve:       ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:        vaultuiops.NewTaskAnswer(taskStore),
 			Defer:         vaultuiops.NewTaskDefer(taskStore, dailyStore, clock),
@@ -486,6 +487,139 @@ var _ = Describe("Mutation service", func() {
 			h.drain()
 			Expect(h.readTopic(topicOneID)).NotTo(ContainSubstring("flag:"))
 			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(2))
+		})
+	})
+
+	Describe("UpdateFlag with running false", func() {
+		on, off := true, false
+		stop := api.UpdateFlagRequest{Flag: &off, Running: &off}
+
+		DescribeTable("sends one PATCH carrying both fields",
+			func(kind, id string) {
+				// A page that already says running: false must still be told so.
+				_, err := h.service.UpdateRunning(
+					ctx, "personal", id, api.UpdateRunningRequest{Kind: kind, Running: &off},
+				)
+				Expect(err).NotTo(HaveOccurred())
+				h.drain()
+				before := len(h.writer.Calls())
+
+				req := stop
+				req.Kind = kind
+				result, err := h.service.UpdateFlag(ctx, "personal", id, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Flag).To(BeFalse())
+				h.drain()
+
+				calls := h.writer.Calls()[before:]
+				Expect(calls).To(HaveLen(1))
+				Expect(calls[0].Kind).To(Equal(kind))
+				Expect(calls[0].Op).To(Equal("patch"))
+				Expect(calls[0].Fields).To(Equal(map[string]any{"flag": false, "running": false}))
+				Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(0))
+			},
+			Entry("task", "task", taskTwoID),
+			Entry("goal", "goal", goalOneID),
+			Entry("topic", "topic", topicOneID),
+		)
+
+		It("reports a refused write and changes nothing", func() {
+			before := h.readTask(taskTwoID)
+			h.writer.FailWith(vaultapi.WriteError{Code: 502, Body: "down"})
+			_, err := h.service.UpdateFlag(ctx, "personal", taskTwoID, stop)
+			Expect(err).NotTo(HaveOccurred())
+			h.drain()
+			Expect(h.writer.Calls()).To(HaveLen(1))
+			Expect(h.readTask(taskTwoID)).To(Equal(before))
+			Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(1))
+			Expect(h.publisher.PublishTaskUpdatedCallCount()).To(Equal(0))
+		})
+
+		It("400s every other combination before any write", func() {
+			for _, req := range []api.UpdateFlagRequest{
+				{Flag: &on, Running: &off},
+				{Flag: &on, Running: &on},
+				{Flag: &off, Running: &on},
+				{Running: &off},
+			} {
+				_, err := h.service.UpdateFlag(ctx, "personal", taskOneID, req)
+				Expect(httpStatus(err)).To(Equal(400))
+			}
+			h.drain()
+			Expect(h.writer.Calls()).To(BeEmpty())
+		})
+
+		It("leaves running out of a plain unflag", func() {
+			_, err := h.service.UpdateFlag(ctx, "personal", goalOneID, api.UpdateFlagRequest{Kind: "goal"})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = h.service.UpdateFlag(
+				ctx, "personal", goalOneID, api.UpdateFlagRequest{Kind: "goal", Flag: &off},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			h.drain()
+			calls := h.writer.Calls()
+			Expect(calls).To(HaveLen(2))
+			Expect(calls[1].Op).To(Equal("delete"))
+			Expect(calls[1].Cleared).To(Equal("flag"))
+		})
+	})
+
+	Describe("WritePending", func() {
+		It("holds until the item's last queued write was applied and the source re-read", func() {
+			q := &mocks.WriteQueue{}
+			service := h.withQueue(q)
+			off := false
+			for _, req := range []api.UpdateFlagRequest{{}, {Flag: &off, Running: &off}} {
+				_, err := service.UpdateFlag(ctx, "personal", taskOneID, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			Expect(service.WritePending("personal", "goal", taskOneID)).To(BeFalse())
+			Expect(service.WritePending("personal", "task", taskTwoID)).To(BeFalse())
+
+			_, first := q.EnqueueArgsForCall(0)
+			Expect(first.Apply(ctx)).To(Succeed())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			_, second := q.EnqueueArgsForCall(1)
+			h.publisher.PublishTaskUpdatedStub = func(context.Context, string, string) {
+				Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			}
+			Expect(second.Apply(ctx)).To(Succeed())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
+		})
+
+		It("survives a retry and ends with the refusal", func() {
+			q := &mocks.WriteQueue{}
+			service := h.withQueue(q)
+			_, err := service.UpdateFlag(ctx, "personal", taskOneID, api.UpdateFlagRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			h.writer.FailWith(vaultapi.WriteError{Code: 502, Body: "down"})
+			_, write := q.EnqueueArgsForCall(0)
+			applyErr := write.Apply(ctx)
+			Expect(applyErr).To(HaveOccurred())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeTrue())
+			write.Failed(ctx, applyErr)
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
+		})
+
+		It("is over when a side-effect panics, which the queue survives without Failed", func() {
+			q := &mocks.WriteQueue{}
+			service := h.withQueue(q)
+			_, err := service.UpdateFlag(ctx, "personal", taskOneID, api.UpdateFlagRequest{})
+			Expect(err).NotTo(HaveOccurred())
+			h.publisher.PublishTaskUpdatedStub = func(context.Context, string, string) { panic("boom") }
+			_, write := q.EnqueueArgsForCall(0)
+			Expect(func() { _ = write.Apply(ctx) }).To(PanicWith("boom"))
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
+		})
+
+		It("is over when the queue does not take the write", func() {
+			q := &mocks.WriteQueue{}
+			q.EnqueueReturns(errors.New("closed"))
+			service := h.withQueue(q)
+			_, err := service.UpdateFlag(ctx, "personal", taskOneID, api.UpdateFlagRequest{})
+			Expect(err).To(HaveOccurred())
+			Expect(service.WritePending("personal", "task", taskOneID)).To(BeFalse())
 		})
 	})
 

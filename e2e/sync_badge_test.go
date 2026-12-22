@@ -70,9 +70,11 @@ var _ = Describe("Scenario: the header sync badge", func() {
 			"the badge must be visible while the write is unconfirmed")
 
 		// The file's own change is the echo, and it ends the pending entry.
+		// vault-api writes the operator's provenance and the wanted state with it.
+		written := operatorFlaggedTaskBody(title)
 		Expect(os.WriteFile(
 			filepath.Join(vaultPath, "25 Tasks", title+".md"),
-			[]byte(flaggedTaskBody(title, true)),
+			[]byte(written),
 			0o600,
 		)).To(Succeed())
 		Eventually(func() int {
@@ -120,7 +122,7 @@ var _ = Describe("Scenario: the header sync badge", func() {
 		// clear the badge here.
 		Expect(os.WriteFile(
 			filepath.Join(vaultPath, "25 Tasks", title+".md"),
-			[]byte(flaggedTaskBody(title, true)),
+			[]byte(operatorFlaggedTaskBody(title)),
 			0o600,
 		)).To(Succeed())
 		Eventually(func() int {

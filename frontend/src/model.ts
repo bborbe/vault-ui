@@ -90,6 +90,28 @@ export function isTerminal(status?: string | null): boolean {
   return status === "completed" || status === "aborted";
 }
 
+// operatorFlagged reports a flag the operator set. An agent-set flag, or one
+// with no recorded writer, is not the operator's word that the row should run.
+export function operatorFlagged(card: Card): boolean {
+  const { flag, flag_set_by: setBy } = card as { flag?: boolean; flag_set_by?: string };
+  return flag === true && (setBy === "operator" || setBy === "legacy");
+}
+
+// wantedRunning is the one answer to "should this row have a session": the
+// operator flagged it, whatever the page's `running` says, or the page says so.
+// A finished row never should, flagged or not.
+export function wantedRunning(card: Card): boolean {
+  if (isTerminal((card as { status?: string }).status)) return false;
+  return operatorFlagged(card) || (card as { running?: boolean }).running === true;
+}
+
+// isParked reports a row on hold or deferred to a later date: both beat the
+// flag, so the flag alone does not make the fleet open it.
+export function isParked(card: Card): boolean {
+  const row = card as { status?: string; upcoming?: boolean; deferred?: boolean };
+  return row.status === "hold" || row.upcoming === true || row.deferred === true;
+}
+
 // hasPriority reports whether a priority value is set. Zero is vault-api's
 // absent sentinel — a row_changed event carries the raw Go int, which is 0 for
 // a page with no priority — so 0 and "0" mean no priority and render no chip.
@@ -674,7 +696,11 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   if (isTerminal(status)) {
     return { key: "done", label: "✓ Done", tone: "done", mismatch: false };
   }
-  const running = (card as { running?: boolean }).running === true;
+  // Hold and a future defer date beat the operator's flag, and vault-api writes
+  // `running: true` with every such flag, so on a parked row neither says that
+  // a missing session is a mismatch.
+  const flagParked = isParked(card) && operatorFlagged(card);
+  const running = isParked(card) ? (card as { running?: boolean }).running === true : wantedRunning(card);
   const runningSet = (card as { running_set?: boolean }).running_set === true;
   const raw = (card as { session_state?: string }).session_state || "no session";
   const wrapperState =
@@ -726,7 +752,7 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
     stale ? { ...s, exception: "Session state stale" } : s;
 
   // Mismatch: the page requests a run, but no session is live.
-  if (runningSet && running) {
+  if (running && !flagParked) {
     let base: OperationalStatus;
     if (waiting) {
       base = { key: "waiting", label: waitingLabel, tone: "wait", mismatch: true };

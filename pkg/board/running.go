@@ -59,6 +59,7 @@ func (b *board) runningTask(
 				Running:    task.Running,
 				RunningSet: task.RunningSet,
 				Mode:       stringValue(task.Mode),
+				FlagSetBy:  task.FlagSetBy,
 			}, nil
 		}
 	}
@@ -74,6 +75,7 @@ func (b *board) runningGoal(
 				Running:    goal.Running,
 				RunningSet: goal.RunningSet,
 				Mode:       goal.Mode,
+				FlagSetBy:  goal.FlagSetBy,
 			}, nil
 		}
 	}
@@ -89,6 +91,7 @@ func (b *board) runningTopic(
 				Running:    topic.Running,
 				RunningSet: topic.RunningSet,
 				Mode:       topic.Mode,
+				FlagSetBy:  topic.FlagSetBy,
 			}, nil
 		}
 	}

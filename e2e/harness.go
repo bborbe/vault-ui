@@ -324,7 +324,8 @@ func stubItemFor(dir, name string) stubItem {
 		// The board joins claude-wrapper's flagged-state verdicts to a flagged
 		// row only. The stub's list item must carry the same flag the real
 		// vault-api emits, or the marker specs could not fail.
-		Flag: front["flag"] == "true",
+		Flag:      front["flag"] == "true",
+		FlagSetBy: front["flag_set_by"],
 		// Running mirrors the page's own `running:` frontmatter value and
 		// RunningSet reports whether the key is present at all, so the card's
 		// wanted-state and pending-marker specs see the same values vault-api
@@ -794,6 +795,9 @@ type stubItem struct {
 	// wrapper verdict to a flagged row, so without it the flagged-state marker
 	// specs could not fail.
 	Flag bool `json:"flag,omitempty"`
+	// FlagSetBy mirrors the vault-api's `flag_set_by` projection, "" when absent:
+	// only the operator's own flag makes a card wanted running.
+	FlagSetBy string `json:"flag_set_by"`
 	// Running and RunningSet mirror the vault-api's `running` and `running_set`
 	// projections. No omitempty: both keys are always emitted, so the card can
 	// tell an explicit `running: false` from an absent key.
@@ -1268,6 +1272,13 @@ Tags: [[Task]]
 
 %s, written by the e2e fixture.
 `, flagLine, title)
+}
+
+// operatorFlaggedTaskBody renders the page vault-api leaves after the operator's
+// flag write: the flag, its provenance and `running: true` land together.
+func operatorFlaggedTaskBody(title string) string {
+	return strings.Replace(flaggedTaskBody(title, true),
+		"flag: true\n", "flag: true\nflag_set_by: operator\nrunning: true\n", 1)
 }
 
 // roleTaskBody renders a task page that declares an owner role, so the role

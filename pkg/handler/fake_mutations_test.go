@@ -15,6 +15,7 @@ import (
 // route has a function field so a test can assert on the exact arguments the
 // handler passed; a nil field panics, surfacing an unexpected call.
 type fakeMutations struct {
+	writePending       func(vault, kind, itemID string) bool
 	jumpTask           func(context.Context, string, string, bool) error
 	jumpGoal           func(context.Context, string, string, bool) error
 	jumpTopic          func(context.Context, string, string, bool) error
@@ -116,6 +117,10 @@ func (f *fakeMutations) UpdateRunning(
 	ctx context.Context, vault, itemID string, req api.UpdateRunningRequest,
 ) (api.RunningUpdateResponse, error) {
 	return f.updateRunning(ctx, vault, itemID, req)
+}
+
+func (f *fakeMutations) WritePending(vault, kind, itemID string) bool {
+	return f.writePending != nil && f.writePending(vault, kind, itemID)
 }
 
 func (f *fakeMutations) UpdateMode(
