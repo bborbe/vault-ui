@@ -75,6 +75,14 @@ export interface TaskResponse {
   goals: string[];
   flag: boolean;
   /**
+   * FlagSetBy is who set the flag, as the page records it: "operator" or
+   * "legacy" is the operator's own flag and counts as wanted running, any other
+   * value or "" does not. Always emitted, "" when the page carries none — the
+   * shape vault-api's row frames use. It is never overlaid with a pending
+   * write, so a reader can tell a landed flag write from a queued one.
+   */
+  flag_set_by: string;
+  /**
    * Stopped is true while the page's Stop mark is in force: the page carries
    * `stopped:` and the operator has not flagged it again since its
    * `stop_date` (the stand-down ordering claude-supervisor applies). Always
@@ -231,6 +239,11 @@ export interface GoalResponse {
    */
   flag: boolean;
   /**
+   * FlagSetBy is who set the flag, on the same terms as
+   * TaskResponse.FlagSetBy.
+   */
+  flag_set_by: string;
+  /**
    * Stopped is true while the goal page's Stop mark is in force, on the same
    * terms as TaskResponse.Stopped.
    */
@@ -364,6 +377,11 @@ export interface TopicResponse {
    * same terms as GoalResponse.Flag: always emitted, false when cleared.
    */
   flag: boolean;
+  /**
+   * FlagSetBy is who set the flag, on the same terms as
+   * TaskResponse.FlagSetBy.
+   */
+  flag_set_by: string;
   vault: string;
   obsidian_url: string;
   /**
@@ -541,6 +559,17 @@ export interface RunningReadResponse {
   running: boolean;
   running_set: boolean;
   mode: string;
+  /**
+   * FlagSetBy is the page's `flag_set_by`, empty without a recorded writer. The
+   * board waits for it to see a flag write land.
+   */
+  flag_set_by: string;
+  /**
+   * WritePending is true while a board write to this row is queued or being
+   * applied: the values above may still be the ones from before it. Emitted
+   * only when true.
+   */
+  write_pending?: boolean;
 }
 /**
  * PageResponse is the wire shape of one vault page's rendered body, served to
@@ -587,10 +616,16 @@ export interface PageBacklink {
  * "task" so a pre-change client keeps working. The flag defaults to true when
  * the body omits it, matching the Python `flag: bool = True` model, so a nil
  * Flag means "true".
+ * Running is set only by "Unflag and stop": `{"flag": false, "running": false}`
+ * clears the flag and writes `running: false` in one page write. Every other
+ * combination is refused, because a flag write on its own never carries it:
+ * vault-api sets `running: true` with an operator flag, and clearing the flag
+ * alone leaves `running` untouched.
  */
 export interface UpdateFlagRequest {
   kind: string;
   flag?: boolean;
+  running?: boolean;
 }
 /**
  * UpdateRunningRequest is the body of PATCH /api/{tasks,goals,topics}/{id}/running:

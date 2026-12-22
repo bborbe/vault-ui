@@ -50,7 +50,7 @@ every card: **title → context → exception → status**.
 | --- | --- |
 | due or planned date | a chip with the date in words (`dateChips` in `model.ts`): `Overdue 2 days` red, `Due today` orange, `Planned today` blue, an earlier planned date outlined in blue, a later date outlined in grey. None on a finished card |
 | overdue / due today / planned for today or earlier | also a red / orange / blue left edge, the most urgent one; the left edge means nothing else on an open, active card |
-| flag | a yellow border around the whole card and a yellow flag; no date uses yellow |
+| flag | a yellow border around the whole card and a yellow flag, whoever set it; no date uses yellow. The operator's flag also makes the row wanted running, see § The flag and running |
 | deferred | `Until Tue 22 Dec` (or `Until 18:00` today) and a grey edge, the rest dimmed; flagged, it keeps its yellow flag but not the yellow border. A session that still runs keeps its status row bright |
 | hold | the HOLD badge and a violet edge, the rest dimmed; a flagged held card keeps its yellow flag but not the yellow border |
 
@@ -141,6 +141,8 @@ Colour tells a running row from the rest: a green Live pill and a red Stop,
 against grey status text and a blue Start.
 
 
+- **Unflag and stop** — the same button on an open card the operator flagged,
+  see § The flag and running. An agent-flagged card keeps Start / Stop.
 - **Start / Stop** — one button on every open card, always enabled. Stop while a
   session is live, closing or starting, whatever the page says, and while the
   page's `running` is `true`; else Start. A closing card never offers Start.
@@ -180,6 +182,43 @@ The `⋯` menu holds the lifecycle entries (clear, complete, defer, abort,
 hold / resume), **Force Close Session…** for a live or closing session, and
 **Show / Hide Metadata**.
 
+### The flag and running
+
+The operator's flag means "this should run". `flag_set_by` on the response says
+who set it: `operator` and `legacy` are the operator, any other value or `""` is
+not. `wantedRunning()` in `model.ts` is the one place that decides whether a row
+should have a session: operator-flagged, or `running: true` on the page. A
+`completed` or `aborted` row never should. The button, the Requested value and
+the mismatch line all use it. An operator-flagged row that is on hold or deferred
+raises no `Should be running` line, also with the `running: true` the flag brought,
+because hold and defer beat the flag. Without the operator's flag, `running: true`
+on such a row still raises it.
+
+| Click | Page write | Then |
+| --- | --- | --- |
+| Flag | `{"flag": true}`; vault-api adds the provenance and `running: true` in the same write | nudge once the page shows the operator's flag and `running: true` |
+| Flag on a finished card | `{"flag": true}`; no `running` | nothing |
+| Unflag | `{"flag": false}`; `running` and a live session stay as they are | nothing |
+| Unflag and stop | one request, one page write: `{"flag": false, "running": false}` | nudge once the page shows no provenance and `running: false`; the fleet's guarded close waits for the turn to end |
+| Force Close Session… | `running: false` only; the flag stays | the forced nudge, as above |
+
+All of them go through `PATCH /api/{tasks,goals,topics}/{id}/flag` except Force
+Close. The read-back checks `flag_set_by`, not `flag`: the board overlays a
+queued `flag` on its lists before the page shows it, and never overlays the
+provenance. These clicks nudge only for a write that landed. A refused write puts
+the card back and shows the reason, a write not seen within 60 s says so, and a
+newer Flag, Start / Stop or Force Close click on the card replaces the wait of the
+older one; in each case the fleet's 2-minute tick acts on whatever the page then
+says.
+
+The running route also answers `write_pending: true` while a board write to the
+row is still queued, and no read-back counts such a page as landed. Otherwise
+Unflag and stop clicked right after Flag would take the page from before both
+writes for its own result, and nudge too early.
+
+A queued write keeps the flag and running values an earlier unsettled write set
+on the same card, so a read between the two never shows the page's old state.
+
 ## Colour
 
 Tokens live in `frontend/src/styles.css` (`--ui-*`). Surfaces are neutral; red is
@@ -199,7 +238,7 @@ raw HTML sink: the component has no `dangerouslySetInnerHTML`.
 
 The card's session button is `.session-toggle`.
 
-Start and Stop each make exactly two calls: `PATCH /api/{kind}/{id}/running` with
+Start and Stop (not Unflag and stop, see § The flag and running) each make exactly two calls: `PATCH /api/{kind}/{id}/running` with
 `{"running": true|false}` (a queued frontmatter write, 202, applied optimistically
 to the card), then `POST /api/{kind}/{id}/reconcile`, which vault-ui proxies to
 claude-wrapper's `POST /api/1.0/reconcile`. The wrapper compares the page's

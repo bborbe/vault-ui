@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { fetchRunning } from "./api";
@@ -738,6 +738,8 @@ describe("App", () => {
               phase: "execution",
               vault: "private-personal",
               flag,
+              // vault-api writes these with the operator's flag.
+              ...(flag ? { flag_set_by: "operator", running: true, running_set: true } : {}),
             },
           }),
         );
@@ -1213,6 +1215,327 @@ describe("rejecting a drop the board cannot honour", () => {
       dataTransfer: { getData: (key: string) => (key === "text/plain" ? "g-1" : "private-personal") },
     });
     expect(patches).toHaveLength(0);
+  });
+});
+
+describe("the operator's flag", () => {
+  class FakeEventSource {
+    static current: FakeEventSource | null = null;
+    private listeners = new Map<string, ((event: MessageEvent) => void)[]>();
+    constructor(public url: string) {
+      FakeEventSource.current = this;
+    }
+    addEventListener(name: string, listener: (event: MessageEvent) => void) {
+      this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+    }
+    close() {}
+    emit(name: string, data: unknown) {
+      act(() => {
+        (this.listeners.get(name) ?? []).forEach((listener) =>
+          listener(new MessageEvent(name, { data: JSON.stringify(data) })),
+        );
+      });
+    }
+  }
+
+  // page is what the vault file holds; a write lands on it only when the test
+  // calls land(), oldest first, so a test can look at the board in between.
+  let page: Record<string, unknown>;
+  let queued: Record<string, unknown>[];
+  let calls: string[];
+  let refuse: boolean;
+  // others are further rows the lists answer ahead of the page's own.
+  let others: Record<string, unknown>[];
+  const land = () => {
+    page = { ...page, ...queued.shift() };
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    page = { flag: false, flag_set_by: "", running: false, running_set: true, session_state: "no session" };
+    queued = [];
+    calls = [];
+    refuse = false;
+    others = [];
+    FakeEventSource.current = null;
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        const path = String(url).split("?")[0];
+        const answer = (body: unknown, status = 200) =>
+          Promise.resolve({ ok: status < 400, status, json: async () => body });
+        if (init?.method) calls.push(`${init.method} ${path} ${init.body ?? ""}`.trim());
+        if (path.endsWith("/reconcile")) return answer({ result: "opened" });
+        if (init?.method === "PATCH") {
+          if (refuse) return answer({ detail: "vault-api down" }, 502);
+          const body = JSON.parse(String(init.body)) as { flag?: boolean; running?: boolean };
+          if (path.endsWith("/flag")) {
+            queued.push(
+              body.flag
+                ? { flag: true, flag_set_by: "operator", running: true, running_set: true }
+                : { flag: false, flag_set_by: "", ...("running" in body ? { running: body.running } : {}) },
+            );
+          } else queued.push({ running: body.running, running_set: true });
+          return answer({ status: "success", task_id: "x", ...body, running_set: true }, 202);
+        }
+        if (path.endsWith("/running")) return answer({ ...page, write_pending: queued.length > 0 });
+        if (/^\/api\/(tasks|goals|topics)$/.test(path)) return answer([...others, { ...tasks[0], ...page }]);
+        if (path === "/api/vaults") return answer([{ name: "private-personal", source: true }]);
+        if (path === "/api/assignees") return answer({ named: [], has_unassigned: false });
+        return answer({});
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const open = async (view: string) => {
+    window.history.replaceState({}, "", `/?view=${view}`);
+    render(<App />);
+    await screen.findByRole("link", { name: /Migrate the board/ });
+  };
+  const toggle = () => document.querySelector(".session-toggle") as HTMLElement;
+  const settle = (ms = 300) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+  const nudges = () => calls.filter((call) => call.includes("/reconcile"));
+
+  for (const view of ["tasks", "goals", "topics"]) {
+    it(`${view}: flagging shows running at once and nudges only after the page write landed`, async () => {
+      await open(view);
+      fireEvent.click(screen.getByTitle(/^Flag/));
+      await waitFor(() => expect(toggle()).toHaveTextContent("Unflag and stop"));
+      expect(calls).toEqual([`PATCH /api/${view}/Migrate/flag {"kind":"${view.slice(0, -1)}","flag":true}`]);
+      await settle();
+      expect(nudges()).toEqual([]);
+      land();
+      await waitFor(() => expect(nudges()).toEqual([`POST /api/${view}/Migrate/reconcile`]));
+      expect(toggle()).toHaveTextContent("Unflag and stop");
+    });
+
+    it(`${view}: unflagging leaves running alone and sends no nudge`, async () => {
+      page = { ...page, flag: true, flag_set_by: "operator", running: true };
+      await open(view);
+      fireEvent.click(screen.getByTitle(/^Unflag/));
+      await waitFor(() => expect(toggle()).toHaveTextContent(/^Stop$/));
+      land();
+      await settle();
+      expect(calls).toEqual([`PATCH /api/${view}/Migrate/flag {"kind":"${view.slice(0, -1)}","flag":false}`]);
+    });
+
+    it(`${view}: Unflag and stop is one request, then the guarded nudge once it landed`, async () => {
+      page = { ...page, flag: true, flag_set_by: "operator", running: false };
+      await open(view);
+      fireEvent.click(screen.getByRole("button", { name: "Unflag and stop" }));
+      await waitFor(() => expect(toggle()).toHaveTextContent("Start"));
+      await settle();
+      const write = `PATCH /api/${view}/Migrate/flag {"kind":"${view.slice(0, -1)}","flag":false,"running":false}`;
+      expect(calls).toEqual([write]);
+      land();
+      await waitFor(() => expect(calls).toEqual([write, `POST /api/${view}/Migrate/reconcile`]));
+    });
+  }
+
+  it.each(["completed", "aborted"])("flagging a card with status %s writes only the flag", async (status) => {
+    page = { ...page, status, running_set: false };
+    await open(`goals&status=${status}`);
+    fireEvent.click(screen.getByRole("button", { name: "Card menu" }));
+    fireEvent.click(screen.getByText("Show Metadata"));
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    await screen.findByTitle(/^Unflag/);
+    page = { ...page, flag: true, flag_set_by: "operator" };
+    await settle();
+    expect(document.querySelector(".metadata-extra")).toHaveTextContent("requested: not set");
+    expect(screen.queryByText(/Starting/)).toBeNull();
+    expect(nudges()).toEqual([]);
+  });
+
+  it("changes nothing and shows the error when Unflag and stop fails", async () => {
+    page = { ...page, flag: true, flag_set_by: "operator", running: true };
+    refuse = true;
+    await open("tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Unflag and stop" }));
+    expect(await screen.findByText("vault-api down")).toHaveClass("error");
+    expect(toggle()).toHaveTextContent("Unflag and stop");
+    expect(nudges()).toEqual([]);
+  });
+
+  it("restores the card and never nudges when the queued write is refused", async () => {
+    page = { ...page, flag: true, flag_set_by: "operator", running: true };
+    await open("tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Unflag and stop" }));
+    await waitFor(() => expect(toggle()).toHaveTextContent("Start"));
+    FakeEventSource.current!.emit("write_failed", {
+      type: "write_failed",
+      task_id: "Migrate",
+      item_kind: "task",
+      vault: "private-personal",
+      reason: "guard refused",
+    });
+    expect(await screen.findByText(/guard refused/)).toHaveClass("error");
+    await waitFor(() => expect(toggle()).toHaveTextContent("Unflag and stop"));
+    land();
+    await settle(500);
+    expect(nudges()).toEqual([]);
+  });
+
+  it("keeps running when a flag is cleared before its own write landed", async () => {
+    await open("tasks");
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    fireEvent.click(await screen.findByTitle(/^Unflag/));
+    await waitFor(() => expect(toggle()).toHaveTextContent(/^Stop$/));
+    // The file still holds the page from before both writes.
+    FakeEventSource.current!.emit("row_changed", {
+      seq: 2,
+      vault: "private-personal",
+      kind: "task",
+      id: "uuid",
+      path: "25 Tasks/Migrate.md",
+      deleted: false,
+      item: { status: "in_progress", phase: "execution", flag: false, flag_set_by: "", running: false, running_set: true },
+    });
+    expect(toggle()).toHaveTextContent(/^Stop$/);
+  });
+
+  // frame is vault-api's report of the page as it is now, under its own id.
+  const frame = () =>
+    FakeEventSource.current!.emit("row_changed", {
+      seq: 2,
+      vault: "private-personal",
+      kind: "task",
+      id: "9b1c7a52-uuid",
+      path: "25 Tasks/Migrate.md",
+      deleted: false,
+      item: { status: "in_progress", phase: "execution", ...page, id: "9b1c7a52-uuid" },
+    });
+
+  it("shows the last of flag, unflag, flag although a frame renamed the row in between", async () => {
+    await open("tasks");
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    fireEvent.click(await screen.findByTitle(/^Unflag/));
+    await screen.findByTitle(/^Flag/);
+    land();
+    frame();
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    await waitFor(() => expect(toggle()).toHaveTextContent("Unflag and stop"));
+    land();
+    land();
+    // The nudge is followed by a reload, which names the row by its file again.
+    await waitFor(() => expect(nudges()).toHaveLength(1));
+    await settle();
+    expect(screen.getByTitle(/^Unflag/)).toBeInTheDocument();
+    expect(toggle()).toHaveTextContent("Unflag and stop");
+  });
+
+  it("drops the overlay of a refused write although a frame renamed the row", async () => {
+    await open("tasks");
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    await screen.findByTitle(/^Unflag/);
+    frame();
+    FakeEventSource.current!.emit("write_failed", {
+      type: "write_failed",
+      task_id: "Migrate",
+      item_kind: "task",
+      vault: "private-personal",
+      reason: "guard refused",
+    });
+    await screen.findByText(/guard refused/);
+    await settle();
+    expect(screen.getByTitle(/^Flag/)).toBeInTheDocument();
+  });
+
+  it("drops the overlay of a refused write when another vault shows a card with the same file name", async () => {
+    others = [
+      {
+        ...tasks[0],
+        ...page,
+        title: "Migrate elsewhere",
+        vault: "private-other",
+        obsidian_url: "obsidian://open?vault=private-other&file=25%20Tasks%2FMigrate.md",
+      },
+    ];
+    await open("tasks");
+    const card = (name: RegExp) =>
+      within(screen.getByRole("link", { name }).closest(".task-card") as HTMLElement);
+    expect(card(/Migrate elsewhere/).getByTitle(/^Flag/)).toBeInTheDocument();
+    fireEvent.click(card(/Migrate the board/).getByTitle(/^Flag/));
+    await waitFor(() => expect(card(/Migrate the board/).getByTitle(/^Unflag/)).toBeInTheDocument());
+    FakeEventSource.current!.emit("write_failed", {
+      type: "write_failed",
+      task_id: "Migrate",
+      item_kind: "task",
+      vault: "private-personal",
+      reason: "guard refused",
+    });
+    await screen.findByText(/guard refused/);
+    await settle();
+    expect(card(/Migrate the board/).getByTitle(/^Flag/)).toBeInTheDocument();
+    expect(card(/Migrate elsewhere/).getByTitle(/^Flag/)).toBeInTheDocument();
+  });
+
+  it("nudges a stop only after its own write, not on the page from before the flag", async () => {
+    await open("tasks");
+    fireEvent.click(screen.getByTitle(/^Flag/));
+    fireEvent.click(await screen.findByRole("button", { name: "Unflag and stop" }));
+    await waitFor(() => expect(queued).toHaveLength(2));
+    await settle(500);
+    expect(nudges()).toEqual([]);
+    land();
+    await settle(500);
+    expect(nudges()).toEqual([]);
+    land();
+    await waitFor(() => expect(nudges()).toHaveLength(1));
+  });
+
+  it.each(["Start", "Force Close"])("%s replaces the wait of an earlier flag click", async (next) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const flagged = next === "Start";
+      page = { ...page, session_state: flagged ? "no session" : "live" };
+      if (flagged) page = { ...page, flag: true, flag_set_by: "operator", running: true };
+      await open("tasks");
+      if (flagged) {
+        fireEvent.click(screen.getByRole("button", { name: "Unflag and stop" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+      } else {
+        fireEvent.click(screen.getByTitle(/^Flag/));
+        await screen.findByTitle(/^Unflag/);
+        fireEvent.click(screen.getByRole("button", { name: "Card menu" }));
+        fireEvent.click(screen.getByText("Force Close Session…"));
+        fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      }
+      await waitFor(() => expect(queued).toHaveLength(2));
+      land();
+      land();
+      await waitFor(() => expect(nudges()).toHaveLength(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(59000);
+      });
+      // An error toast shows for 4 s, so look around the 60 s bound.
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(screen.queryByText(/did not land in time/)).toBeNull();
+      }
+      expect(nudges()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("force-stops an operator-flagged card without clearing its flag", async () => {
+    page = { ...page, flag: true, flag_set_by: "operator", running: true, session_state: "live", claude_session_id: "s" };
+    await open("tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Card menu" }));
+    fireEvent.click(screen.getByText("Force Close Session…"));
+    fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    land();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls).toEqual([
+      'PATCH /api/tasks/Migrate/running {"running":false}',
+      'POST /api/tasks/Migrate/reconcile {"now":true}',
+    ]);
+    expect(toggle()).toHaveTextContent("Unflag and stop");
   });
 });
 

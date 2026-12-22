@@ -505,7 +505,7 @@ type realOpsProvider struct {
 }
 
 func (r realOpsProvider) List(board.Vault) ops.ListOperation {
-	return vaultapi.NewListOperation(r.source, r.vault.VaultName, r.vault.TasksFolder, "", "")
+	return vaultapi.NewListOperation(r.source, r.vault.VaultName, r.vault.TasksFolder, r.vault.GoalsFolder, r.vault.TopicsFolder)
 }
 
 // useRealOps switches the board to the real list operation over its source and
@@ -1862,6 +1862,7 @@ var _ = Describe("ListTopics", func() {
 			"deferred",
 			"detachable",
 			"flag",
+			"flag_set_by",
 			"flagged_state",
 			"hold_reason",
 			"id",

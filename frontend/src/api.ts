@@ -220,6 +220,16 @@ export function updateFlag(
   });
 }
 
+// unflagAndStop clears the flag and writes `running: false` in one request, so
+// the page never shows one change without the other.
+export function unflagAndStop(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
+  return sendJSON<{ flag: boolean }>("PATCH", sessionURL(kind, id, "flag", vault), {
+    kind: kind.slice(0, -1),
+    flag: false,
+    running: false,
+  });
+}
+
 // RunningUpdateResponse is the 202 body of the running route: the page's wanted
 // state as the queued write will put it.
 export interface RunningUpdateResponse {
@@ -247,6 +257,10 @@ export interface RunningRead {
   running: boolean;
   running_set: boolean;
   mode?: string;
+  /** Who set the page's flag, "" when unflagged: the read-back of a flag write. */
+  flag_set_by?: string;
+  /** A board write to the row is still queued: the page may predate it. */
+  write_pending?: boolean;
 }
 
 // fetchRunning reads one row's page state directly from the running route, so

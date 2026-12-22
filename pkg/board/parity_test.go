@@ -58,6 +58,7 @@ var _ = Describe("task-list payload parity", func() {
 			"detachable",
 			"due_date",
 			"flag",
+			"flag_set_by",
 			"flagged_state",
 			"goals",
 			"hold_reason",

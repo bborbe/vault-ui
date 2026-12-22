@@ -433,7 +433,9 @@ func (s *service) approveOwnerGuard(
 // marker). Kind selects the frontmatter operation family — "task", "goal" or
 // "topic" — and every kind shares one write body: the per-kind fork lives only
 // in which operations the kind resolves to, never in the set/clear calls
-// themselves. The route answers 202 before the vault is written.
+// themselves. A request that also says `running: false` ("Unflag and stop") is
+// one page write of both fields. The route answers 202 before the vault is
+// written.
 func (s *service) UpdateFlag(
 	ctx context.Context, vault, itemID string, req api.UpdateFlagRequest,
 ) (api.FlagUpdateResponse, error) {
@@ -469,6 +471,12 @@ func (s *service) UpdateFlag(
 	if req.Flag != nil {
 		flag = *req.Flag
 	}
+	stop := req.Running != nil
+	if stop && (flag || *req.Running) {
+		return api.FlagUpdateResponse{}, newHTTPError(
+			400, "running may only be false, together with flag false",
+		)
+	}
 	if kind == "task" && flag && !selftestSkipFlagWrite() {
 		if guard := s.flagPhaseGuard(ctx, resolved, itemID); guard != nil {
 			return api.FlagUpdateResponse{}, guard
@@ -484,9 +492,15 @@ func (s *service) UpdateFlag(
 			s.recordPending(resolved, kind, itemID, vaultapi.PendingFields{Flag: boolPtr(true)})
 			return nil
 		}
-		if clearErr := target.ops.ClearField.Execute(
-			ctx, resolved.Path, itemID, "flag",
-		); clearErr != nil {
+		clearFlag := func() error {
+			return target.ops.ClearField.Execute(ctx, resolved.Path, itemID, "flag")
+		}
+		if stop {
+			clearFlag = func() error {
+				return s.opsForVault(resolved).UnflagStop.Execute(ctx, resolved.Path, kind, itemID)
+			}
+		}
+		if clearErr := clearFlag(); clearErr != nil {
 			return newHTTPErrorFrom(clearErr)
 		}
 		s.recordPending(resolved, kind, itemID, vaultapi.PendingFields{Flag: boolPtr(false)})

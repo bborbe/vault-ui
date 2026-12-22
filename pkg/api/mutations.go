@@ -12,9 +12,16 @@ import "github.com/bborbe/vault-cli/pkg/domain"
 // "task" so a pre-change client keeps working. The flag defaults to true when
 // the body omits it, matching the Python `flag: bool = True` model, so a nil
 // Flag means "true".
+//
+// Running is set only by "Unflag and stop": `{"flag": false, "running": false}`
+// clears the flag and writes `running: false` in one page write. Every other
+// combination is refused, because a flag write on its own never carries it:
+// vault-api sets `running: true` with an operator flag, and clearing the flag
+// alone leaves `running` untouched.
 type UpdateFlagRequest struct {
-	Kind string `json:"kind"`
-	Flag *bool  `json:"flag"`
+	Kind    string `json:"kind"`
+	Flag    *bool  `json:"flag"`
+	Running *bool  `json:"running,omitempty"`
 }
 
 // UpdateRunningRequest is the body of PATCH /api/{tasks,goals,topics}/{id}/running:

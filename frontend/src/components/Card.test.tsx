@@ -322,6 +322,37 @@ describe("Card anatomy and progressive disclosure", () => {
   });
 });
 
+describe("Card flag and session button", () => {
+  const show = (kind: "task" | "goal" | "topic", fields: Record<string, unknown>) => {
+    const onToggleSession = vi.fn();
+    const card = makeCard({ running: false, running_set: true, ...fields });
+    const { container } = renderCard(card, { kind, actions: { ...actions, onToggleSession } });
+    return { button: container.querySelector(".session-toggle") as HTMLButtonElement, onToggleSession, card };
+  };
+
+  for (const kind of ["task", "goal", "topic"] as const) {
+    it(`offers Unflag and stop on an operator-flagged ${kind}, whatever the page says`, () => {
+      for (const flag_set_by of ["operator", "legacy"]) {
+        const { button, onToggleSession, card } = show(kind, { flag_set_by });
+        expect(button.textContent).toBe("Unflag and stop");
+        expect(button.getAttribute("data-running")).toBe("running");
+        expect(button.getAttribute("aria-pressed")).toBe("true");
+        button.click();
+        expect(onToggleSession).toHaveBeenCalledWith(kind, card, false);
+      }
+    });
+
+    it(`keeps Start and Stop on an agent-flagged ${kind}`, () => {
+      for (const flag_set_by of ["agent", ""]) {
+        const stopped = show(kind, { flag_set_by }).button;
+        expect(stopped.textContent).toBe("Start");
+        expect(stopped.getAttribute("data-running")).toBe("stopped");
+        expect(show(kind, { flag_set_by, running: true }).button.textContent).toBe("Stop");
+      }
+    });
+  }
+});
+
 describe("Card dates, flag and hold", () => {
   const now = new Date("2026-12-21T12:00:00Z");
   const show = (fields: Record<string, unknown>) =>
