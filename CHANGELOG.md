@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: render a vault page as a self-contained HTML document in-process with the released `github.com/bborbe/vault-markdown` renderer, wrapped with the stylesheet and Obsidian hand-off, with wikilinks, embeds and a backlinks section read from the vault service; every render reads fresh and caches nothing.
+
 ## v0.165.0
 
 - fix: due and planned dates take today from the local clock instead of UTC, so a card due today no longer reads as due tomorrow in the first hours after midnight. Change set: `frontend/src/model.ts`, `frontend/src/model.test.ts`. Task: af2b69bb-347d-4417-9b19-bc078dd220a6

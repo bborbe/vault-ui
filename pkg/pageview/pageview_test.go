@@ -7,6 +7,7 @@ package pageview_test
 import (
 	"context"
 	stderrors "errors"
+	"html"
 	"io/fs"
 	"os"
 	"path"
@@ -75,26 +76,30 @@ type testHelper interface {
 // the renderer needs, and a Backlinks read answers the inbound set computed over
 // the whole fixture vault.
 type fixtureSource struct {
-	bodies map[string]string
-	byName map[string]string
+	dir string
 }
 
-// newFixtureSource walks dir once and records every markdown page by relative
-// path and by bare page name.
+// newFixtureSource builds a PageSource over the fixture vault directory. Every
+// read walks the directory fresh, so a page written after construction is
+// visible to the next read.
 func newFixtureSource(tb testHelper, dir string) *fixtureSource {
 	tb.Helper()
-	source := &fixtureSource{
-		bodies: map[string]string{},
-		byName: map[string]string{},
-	}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+	return &fixtureSource{dir: dir}
+}
+
+// readVault walks the fixture directory and returns every markdown page by
+// relative path and by bare page name.
+func (f *fixtureSource) readVault() (map[string]string, map[string]string, error) {
+	bodies := map[string]string{}
+	byName := map[string]string{}
+	err := filepath.WalkDir(f.dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
 			return nil
 		}
-		rel, relErr := filepath.Rel(dir, p)
+		rel, relErr := filepath.Rel(f.dir, p)
 		if relErr != nil {
 			return relErr
 		}
@@ -103,26 +108,30 @@ func newFixtureSource(tb testHelper, dir string) *fixtureSource {
 		if readErr != nil {
 			return readErr
 		}
-		source.bodies[rel] = string(raw)
-		source.byName[strings.TrimSuffix(d.Name(), ".md")] = rel
+		bodies[rel] = string(raw)
+		byName[strings.TrimSuffix(d.Name(), ".md")] = rel
 		return nil
 	})
 	if err != nil {
-		tb.Fatalf("index fixture vault: %v", err)
+		return nil, nil, err
 	}
-	return source
+	return bodies, byName, nil
 }
 
 func (f *fixtureSource) Page(_ context.Context, _ string, pagePath string) (*vaultapi.Page, error) {
-	body, ok := f.bodies[pagePath]
+	bodies, byName, err := f.readVault()
+	if err != nil {
+		return nil, err
+	}
+	body, ok := bodies[pagePath]
 	if !ok {
 		return nil, vaultapi.NotFoundError{Message: "page not found: " + pagePath}
 	}
-	links := make(map[string]string, len(f.byName))
-	embeds := make(map[string]string, len(f.byName))
-	for name, rel := range f.byName {
+	links := make(map[string]string, len(byName))
+	embeds := make(map[string]string, len(byName))
+	for name, rel := range byName {
 		links[name] = rel
-		embeds[name] = f.bodies[rel]
+		embeds[name] = bodies[rel]
 	}
 	return &vaultapi.Page{
 		Vault:   vaultName,
@@ -139,11 +148,15 @@ func (f *fixtureSource) Backlinks(
 	_ string,
 	pagePath string,
 ) ([]vaultapi.Backlink, error) {
-	if _, ok := f.bodies[pagePath]; !ok {
+	bodies, _, err := f.readVault()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := bodies[pagePath]; !ok {
 		return nil, vaultapi.NotFoundError{Message: "page not found: " + pagePath}
 	}
 	name := strings.TrimSuffix(path.Base(pagePath), ".md")
-	rels := markdown.Backlinks(f.bodies, name)
+	rels := markdown.Backlinks(bodies, name)
 	out := make([]vaultapi.Backlink, 0, len(rels))
 	for _, rel := range rels {
 		out = append(out, vaultapi.Backlink{
@@ -159,15 +172,20 @@ func newFixture(tb testHelper) string {
 	tb.Helper()
 	dir := tb.TempDir()
 	files := map[string]string{
-		"Alpha.md": fixtureAlpha,
-		"Beta.md":  "---\ntitle: Beta\n---\n\n# Beta\n\nBeta body text.\n",
-		"Gamma.md": "---\ntitle: Gamma\n---\n\n# Gamma\n\n![[Beta]]\n",
-		"Delta.md": "---\ntitle: Delta\n---\n\n# Delta\n\n[[Nope]]\n",
-		"Links.md": "---\ntitle: Links\n---\n\n# Links\n\n[[Alpha]]\n",
-		"Echo.md":  "---\ntitle: Echo\n---\n\n# Echo\n\n<script>alert(1)</script>\n",
+		"Alpha.md":              fixtureAlpha,
+		"Beta.md":               "---\ntitle: Beta\n---\n\n# Beta\n\nBeta body text.\n",
+		"Gamma.md":              "---\ntitle: Gamma\n---\n\n# Gamma\n\n![[Beta]]\n",
+		"Delta.md":              "---\ntitle: Delta\n---\n\n# Delta\n\n[[Nope]]\n",
+		"Links.md":              "---\ntitle: Links\n---\n\n# Links\n\n[[Alpha]]\n",
+		"Echo.md":               "---\ntitle: Echo\n---\n\n# Echo\n\n<script>alert(1)</script>\n",
+		"24 Goals/Some Goal.md": "---\ntitle: Some Goal\n---\n\n# Some Goal\n\nNested goal body.\n",
 	}
 	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		full := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			tb.Fatalf("mkdir fixture %s: %v", name, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
 			tb.Fatalf("write fixture %s: %v", name, err)
 		}
 	}
@@ -379,6 +397,267 @@ var _ = Describe("Page view", func() {
 		Expect(got.Backlinks).To(HaveLen(1))
 		Expect(got.Backlinks[0].Name).To(Equal("Cross Folder Goal"))
 		Expect(got.Backlinks[0].URL).To(ContainSubstring("/page/24%20Goals/Cross%20Folder%20Goal.md"))
+	})
+})
+
+// backlinksSection returns the body of the document's backlinks section so a
+// spec can assert its entries without matching the page body.
+func backlinksSection(tb testHelper, doc string) string {
+	tb.Helper()
+	_, after, ok := strings.Cut(doc, `<section class="backlinks">`)
+	if !ok {
+		tb.Fatalf("document has no backlinks section")
+	}
+	section, _, ok := strings.Cut(after, `</section>`)
+	if !ok {
+		tb.Fatalf("backlinks section is not closed")
+	}
+	return section
+}
+
+var _ = Describe("Page document", func() {
+	It("renders the released renderer output verbatim", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		ctx := context.Background()
+		expected, err := markdown.New(
+			markdown.WithResolver(markdown.ResolverFunc(func(target string) (string, bool) {
+				if target == "Beta" {
+					return "/v/private-personal/page/Beta.md", true
+				}
+				return "", false
+			})),
+			markdown.WithPages(markdown.PagesFunc(func(string) (string, bool) { return "", false })),
+		).Render(ctx, fixtureAlpha)
+		Expect(err).NotTo(HaveOccurred())
+
+		doc, err := service.Render(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doc).To(ContainSubstring(expected))
+		Expect(doc).To(ContainSubstring("<table>"))
+		Expect(doc).To(ContainSubstring("Important Title"))
+		Expect(doc).NotTo(ContainSubstring("| --- |"))
+	})
+
+	It("links an existing wikilink and leaves a missing one as text", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		ctx := context.Background()
+
+		alpha, err := service.Render(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(alpha).To(ContainSubstring(`href="/v/private-personal/page/Beta.md"`))
+
+		delta, err := service.Render(ctx, vaultName, "Delta.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(delta).To(ContainSubstring("Nope"))
+		Expect(delta).NotTo(ContainSubstring(`href="/v/private-personal/page/Nope.md"`))
+	})
+
+	It("reads the page and its backlinks once per render and caches nothing", func() {
+		source := &recordingSource{
+			page: &vaultapi.Page{
+				Name:    "Alpha",
+				Content: "# Alpha\n\nSee [[Beta]].\n",
+				Links:   map[string]string{"Beta": "Beta.md"},
+				Embeds:  map[string]string{},
+			},
+			backlinks: []vaultapi.Backlink{{Path: "Links.md", Name: "Links"}},
+		}
+		ctx := context.Background()
+		wantCalls := []recordedCall{
+			{"Page", vaultName, "Alpha.md"},
+			{"Backlinks", vaultName, "Alpha.md"},
+		}
+
+		first := pageview.NewService(fixtureVaults{}, source)
+		_, err := first.Render(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(source.calls).To(Equal(wantCalls))
+
+		source.calls = nil
+		second := pageview.NewService(fixtureVaults{}, source)
+		_, err = second.Render(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(source.calls).To(Equal(wantCalls))
+	})
+
+	It("inlines an embedded page and differs from a renderer without pages", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		ctx := context.Background()
+		gammaSource := "---\ntitle: Gamma\n---\n\n# Gamma\n\n![[Beta]]\n"
+
+		doc, err := service.Render(ctx, vaultName, "Gamma.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doc).To(ContainSubstring("Beta body text."))
+
+		control, err := markdown.New().Render(ctx, gammaSource)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(control).NotTo(ContainSubstring("Beta body text."))
+		Expect(doc).NotTo(Equal(control))
+	})
+
+	It("lists backlinks and names no page that does not link to the page", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		ctx := context.Background()
+
+		alpha, err := service.Render(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		alphaSection := backlinksSection(GinkgoT(), alpha)
+		Expect(alphaSection).To(ContainSubstring(`href="/v/private-personal/page/Links.md"`))
+		Expect(alphaSection).To(ContainSubstring("Links"))
+		Expect(alphaSection).NotTo(ContainSubstring("/page/Beta.md"))
+		Expect(alphaSection).NotTo(ContainSubstring("/page/Gamma.md"))
+		Expect(alphaSection).NotTo(ContainSubstring("/page/Delta.md"))
+
+		beta, err := service.Render(ctx, vaultName, "Beta.md")
+		Expect(err).NotTo(HaveOccurred())
+		betaSection := backlinksSection(GinkgoT(), beta)
+		Expect(betaSection).To(ContainSubstring(`href="/v/private-personal/page/Alpha.md"`))
+		Expect(betaSection).To(ContainSubstring(`href="/v/private-personal/page/Gamma.md"`))
+		Expect(betaSection).NotTo(ContainSubstring("/page/Delta.md"))
+
+		delta, err := service.Render(ctx, vaultName, "Delta.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(backlinksSection(GinkgoT(), delta)).NotTo(ContainSubstring("Nope"))
+	})
+
+	It("lists a page written after the fixture was built", func() {
+		dir := newFixture(GinkgoT())
+		service := newService(GinkgoT(), dir)
+		ctx := context.Background()
+		if err := os.WriteFile(
+			filepath.Join(dir, "Epsilon.md"),
+			[]byte("---\ntitle: Epsilon\n---\n\n# Epsilon\n\n[[Alpha]]\n"),
+			0o600,
+		); err != nil {
+			GinkgoT().Fatalf("write Epsilon: %v", err)
+		}
+
+		alpha, err := service.Render(ctx, vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		section := backlinksSection(GinkgoT(), alpha)
+		Expect(section).To(ContainSubstring(`href="/v/private-personal/page/Epsilon.md"`))
+		Expect(section).To(ContainSubstring("Epsilon"))
+	})
+
+	It("wraps the page in a self-contained HTML document", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		doc, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doc).To(ContainSubstring("<!doctype html>"))
+		Expect(doc).To(ContainSubstring(`<meta charset="utf-8">`))
+		Expect(doc).To(ContainSubstring("/style.css"))
+		Expect(doc).To(ContainSubstring(`<main class="page-view">`))
+		Expect(doc).To(ContainSubstring(`<section class="backlinks">`))
+		Expect(html.UnescapeString(doc)).To(ContainSubstring(
+			"obsidian://open?vault=private-personal&file=Alpha.md",
+		))
+		Expect(doc).NotTo(ContainSubstring("#ZgotmplZ"))
+	})
+
+	It("renders a page with a nested path", func() {
+		service := newService(GinkgoT(), newFixture(GinkgoT()))
+		doc, err := service.Render(context.Background(), vaultName, "24 Goals/Some Goal.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doc).To(ContainSubstring("Nested goal body."))
+	})
+
+	It("maps a vault-service not-found to a page NotFoundError", func() {
+		source := errorSource{err: vaultapi.NotFoundError{Message: "not found"}}
+		service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
+		_, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		Expect(err).To(HaveOccurred())
+		var notFound pageview.NotFoundError
+		Expect(stderrors.As(err, &notFound)).To(BeTrue())
+		Expect(err.Error()).To(HavePrefix("Page not found: "))
+	})
+
+	It("wraps a generic read error and does not classify it as not-found", func() {
+		source := errorSource{err: stderrors.New("permission denied")}
+		service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
+		_, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("read page"))
+		var notFound pageview.NotFoundError
+		Expect(stderrors.As(err, &notFound)).To(BeFalse())
+	})
+
+	It("fails Render when the backlink read fails", func() {
+		source := backlinkErrorSource{
+			page: &vaultapi.Page{
+				Name:    "Alpha",
+				Content: "# Alpha\n",
+				Links:   map[string]string{},
+				Embeds:  map[string]string{},
+			},
+			err: stderrors.New("vault-api unreachable"),
+		}
+		service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
+		_, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("read backlinks"))
+	})
+
+	DescribeTable("refuses an invalid path before any read",
+		func(pagePath string) {
+			source := &recordingSource{
+				page: &vaultapi.Page{
+					Name:    "Alpha",
+					Content: "# Alpha\n",
+					Links:   map[string]string{},
+					Embeds:  map[string]string{},
+				},
+			}
+			service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
+			_, err := service.Render(context.Background(), vaultName, pagePath)
+			Expect(err).To(HaveOccurred())
+			var notFound pageview.NotFoundError
+			Expect(stderrors.As(err, &notFound)).To(BeTrue())
+			Expect(source.calls).To(BeEmpty())
+		},
+		Entry("empty", ""),
+		Entry("non markdown", "Alpha"),
+		Entry("folder", "24 Goals/"),
+		Entry("traversal without suffix", "../../../../etc/passwd"),
+		Entry("traversal markdown", "../../../../etc/passwd.md"),
+	)
+
+	It("reports a missing vault root without calling the page source", func() {
+		source := &recordingSource{
+			page: &vaultapi.Page{
+				Name:    "Alpha",
+				Content: "# Alpha\n",
+				Links:   map[string]string{},
+				Embeds:  map[string]string{},
+			},
+		}
+		missing := filepath.Join(GinkgoT().TempDir(), "missing")
+		service := pageview.NewService(fixtureVaults{dir: missing}, source)
+		_, err := service.Render(context.Background(), vaultName, "Alpha.md")
+		Expect(err).To(HaveOccurred())
+		var notFound pageview.NotFoundError
+		Expect(stderrors.As(err, &notFound)).To(BeTrue())
+		Expect(source.calls).To(BeEmpty())
+	})
+
+	DescribeTable("Exists reports false without error for a missing, unknown or invalid page",
+		func(vault, pagePath string) {
+			service := newService(GinkgoT(), newFixture(GinkgoT()))
+			ok, err := service.Exists(context.Background(), vault, pagePath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ok).To(BeFalse())
+		},
+		Entry("missing page", vaultName, "Missing.md"),
+		Entry("unknown vault", "nonexistent", "Alpha.md"),
+		Entry("invalid path", vaultName, "Alpha"),
+		Entry("empty path", vaultName, ""),
+	)
+
+	It("returns an error from Exists for a generic read error", func() {
+		source := errorSource{err: stderrors.New("permission denied")}
+		service := pageview.NewService(fixtureVaults{dir: GinkgoT().TempDir()}, source)
+		ok, err := service.Exists(context.Background(), vaultName, "Alpha.md")
+		Expect(err).To(HaveOccurred())
+		Expect(ok).To(BeFalse())
 	})
 })
 
