@@ -7,6 +7,7 @@ created: "2026-12-22T18:25:00Z"
 queued: "2026-12-22T17:36:06Z"
 started: "2026-12-22T18:04:47Z"
 completed: "2026-12-22T18:10:50Z"
+pr-url: https://github.com/bborbe/vault-ui/pull/453
 branch: feat/row-state-fixes
 task: a02406c2-8aec-4569-9c19-59ba2f4aa997
 ---
