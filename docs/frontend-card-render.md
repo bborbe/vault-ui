@@ -138,9 +138,14 @@ against grey status text and a blue Start.
   Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
   rendered into `document.body`, so the scrolling column cannot clip it, and
   follows its button on scroll.
+- **Force Close Session…** — in the `⋯` menu on a live session; destructive
+  style, confirmed first. Writes `running: false`, then nudges the reconcile
+  with the one-shot `{"now": true}` flag even if that write failed; the fleet
+  force-closes the session mid-turn and vault-ui calls no `force-stop` route.
 
-The `⋯` menu holds the lifecycle entries only (clear, complete, defer, abort,
-hold / resume) and **Show / Hide Metadata**.
+The `⋯` menu holds the lifecycle entries (clear, complete, defer, abort,
+hold / resume), **Force Close Session…** for a live session, and
+**Show / Hide Metadata**.
 
 ## Colour
 

@@ -1071,6 +1071,15 @@ a.obsidian-handoff:hover {
     cursor: not-allowed;
 }
 
+.task-menu-item.danger {
+    color: #f47777;
+}
+
+.modal-buttons .danger-btn {
+    background: #b91c1c;
+    color: #fff;
+}
+
 /* Spinner animation */
 @keyframes spin {
     0% { transform: rotate(0deg); }

@@ -9,6 +9,7 @@ export interface MenuState {
 
 export type MenuAction =
   | "toggle_metadata"
+  | "force_close"
   | "clear_session"
   | "complete_task"
   | "defer_task"
@@ -30,6 +31,14 @@ interface MenuItem {
   label: string;
   action: MenuAction;
   disabled?: boolean;
+  /** Renders in the destructive style. */
+  danger?: boolean;
+}
+
+// isLiveSession reports a card whose session is live: the one state Force
+// Close applies to.
+function isLiveSession(card: CardModel): boolean {
+  return (card as { session_state?: string }).session_state === "live";
 }
 
 // menuItems is the per-kind lifecycle menu. Task, goal and topic share the
@@ -151,6 +160,9 @@ export default function Menu({
 
   const items: MenuItem[] = [
     ...menuItems(state.kind, state.card),
+    ...(isLiveSession(state.card)
+      ? [{ label: "Force Close Session…", action: "force_close" as const, danger: true }]
+      : []),
     { label: showsMetadata ? "Hide Metadata" : "Show Metadata", action: "toggle_metadata" },
   ];
 
@@ -168,7 +180,7 @@ export default function Menu({
       {items.map((item) => (
         <div
           key={item.action}
-          className={`task-menu-item${item.disabled ? " disabled" : ""}`}
+          className={`task-menu-item${item.disabled ? " disabled" : ""}${item.danger ? " danger" : ""}`}
           role="menuitem"
           tabIndex={-1}
           aria-disabled={item.disabled || undefined}

@@ -6,6 +6,7 @@ import {
   ApproveModal,
   type ApproveResult,
   type Dialog,
+  ForceCloseModal,
   LoadingModal,
   ReasonModal,
   type ReasonResult,
@@ -614,6 +615,46 @@ export default function App() {
     [addToast, markStarting, optimistic],
   );
 
+  // forceClose kills the session without the fleet's guards, after a confirm.
+  // `running: false` is written first, because a page still asking for a run has
+  // its session reopened by the next tick, and then the reconcile nudge carries
+  // the one-shot `now` flag: the fleet force-closes the session mid-turn and
+  // vault-ui decides nothing about sessions. A failed write must not keep a
+  // runaway session alive, so the nudge is sent either way and the toast says so.
+  const forceClose = useCallback(
+    async (viewKind: CardKind, card: CardModel) => {
+      const confirmed = await ask<boolean>({ type: "force_close", title: cardTitle(card) });
+      if (!confirmed) return;
+      const route = routeFor(viewKind);
+      let writeError = "";
+      try {
+        const written = await api.updateRunning(route, writeID(card), vaultOf(card), false);
+        optimistic(viewKind, card, { running: written.running, running_set: true });
+      } catch (err) {
+        writeError = api.errorText(err);
+      }
+      try {
+        const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card), { now: true });
+        if (reconciled.result.startsWith("refused:")) {
+          addToast(
+            `Not closed: ${reconciled.detail || reconciled.result.slice("refused:".length)}`,
+            true,
+          );
+        } else if (writeError !== "") {
+          addToast(`Session closed, but the page still asks for a run and may reopen it: ${writeError}`, true);
+        } else {
+          addToast("Session closed");
+        }
+      } catch (err) {
+        addToast(api.errorText(err), true);
+      } finally {
+        void loadRef.current();
+      }
+    },
+    [addToast, ask, optimistic],
+  );
+
+
   const takeOver = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const id = (card as { id: string }).id;
@@ -802,6 +843,9 @@ export default function App() {
           });
           return;
         }
+        case "force_close":
+          await forceClose(viewKind, card);
+          return;
         case "clear_session": {
           try {
             await api.clearSession(routeFor(viewKind), writeID(card), vaultOf(card));
@@ -882,7 +926,7 @@ export default function App() {
           return;
       }
     },
-    [addToast, ask, optimistic, patchStatus, runTaskCommand],
+    [addToast, ask, forceClose, optimistic, patchStatus, runTaskCommand],
   );
 
   // A drop writes a phase. Dropping a todo item into Planning is the
@@ -1051,6 +1095,9 @@ export default function App() {
       )}
 
       {dialog?.type === "takeover" && <TakeOverModal onResolve={(confirmed) => resolveDialog(confirmed)} />}
+      {dialog?.type === "force_close" && (
+        <ForceCloseModal title={dialog.title} onResolve={(confirmed) => resolveDialog(confirmed)} />
+      )}
       {dialog?.type === "reason" && <ReasonModal dialog={dialog} onResolve={(result) => resolveDialog(result)} />}
       {dialog?.type === "approve" && <ApproveModal dialog={dialog} onResolve={(result) => resolveDialog(result)} />}
       {session && <SessionModal session={session} onClose={() => setSession(null)} />}

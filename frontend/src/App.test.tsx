@@ -79,6 +79,7 @@ describe("App", () => {
   describe("session controls on the card", () => {
     let state = "live";
     let running = false;
+    let failRunning = false;
     const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7" }];
     let calls: string[];
 
@@ -86,12 +87,16 @@ describe("App", () => {
       calls = [];
       state = "live";
       running = false;
+      failRunning = false;
       vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string, init?: RequestInit) => {
           const path = String(url);
           const method = init?.method ?? "GET";
           if (method !== "GET") calls.push(`${method} ${path.split("?")[0]} ${init?.body ?? ""}`.trim());
+          if (failRunning && path.includes("/running")) {
+            return Promise.resolve({ ok: false, status: 502, json: async () => ({ detail: "vault-api down" }) });
+          }
           let body: unknown = {};
           if (path.includes("/running")) body = JSON.parse(String(init?.body));
           else if (path.includes("/reconcile")) body = { result: "noop" };
@@ -101,6 +106,47 @@ describe("App", () => {
           return Promise.resolve({ ok: true, status: 200, json: async () => body });
         }),
       );
+    });
+
+    const openForceClose = async () => {
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+      const item = screen.getByText("Force Close Session…");
+      expect(item).toHaveClass("danger");
+      fireEvent.click(item);
+      return screen.findByRole("dialog", { name: "Force Close Session" });
+    };
+
+    it("offers Force Close in the menu only on a live session", async () => {
+      state = "quiet";
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+      expect(screen.queryByText("Force Close Session…")).toBeNull();
+    });
+
+    it("does nothing until confirmed, and nothing on cancel", async () => {
+      await openForceClose();
+      expect(calls).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Force Close Session" })).toBeNull());
+      expect(calls).toEqual([]);
+    });
+
+    it("clears running, then nudges the reconcile with now, once confirmed", async () => {
+      await openForceClose();
+      fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      await waitFor(() => expect(calls).toHaveLength(2));
+      expect(calls[0]).toMatch(/^PATCH .*\/running .*false/);
+      expect(calls[1]).toMatch(/^POST .*\/reconcile \{"now":true\}$/);
+      expect(calls.some((call) => call.includes("/force-stop"))).toBe(false);
+    });
+
+    it("still sends the force nudge when the page write fails, and says the page may reopen it", async () => {
+      failRunning = true;
+      await openForceClose();
+      fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      await waitFor(() => expect(calls.at(-1)).toMatch(/^POST .*\/reconcile \{"now":true\}$/));
+      expect(await screen.findByText(/may reopen it/)).toBeInTheDocument();
     });
 
     it.each([

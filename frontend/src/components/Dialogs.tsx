@@ -7,6 +7,7 @@ import { kindLabel, type CardKind } from "../model";
 // a close-out reason, or answer a task's open questions before approving it.
 export type Dialog =
   | { type: "takeover" }
+  | { type: "force_close"; title: string }
   | { type: "reason"; kind: "task" | "goal" | "topic"; verb: "abort" }
   | { type: "approve"; kind: CardKind; questions: { index: number; text: string }[] };
 
@@ -322,6 +323,57 @@ export function TakeOverModal({ onResolve }: { onResolve: (confirmed: boolean) =
           </button>
           <button type="button" id="takeover-confirm-btn" onClick={() => onResolve(true)}>
             End &amp; Resume
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ForceCloseModal confirms killing a session without waiting for it to be idle.
+export function ForceCloseModal({
+  title,
+  onResolve,
+}: {
+  title: string;
+  onResolve: (confirmed: boolean) => void;
+}) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onResolve(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onResolve]);
+
+  return (
+    <div
+      id="force-close-modal"
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="force-close-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onResolve(false);
+      }}
+    >
+      <div className="modal-content">
+        <h2 id="force-close-title">Force Close Session</h2>
+        <p>
+          Kill the session of <strong>{title}</strong> now, without waiting for it to be idle? In-flight work
+          is lost unless already saved.
+        </p>
+        <div className="modal-buttons">
+          <button type="button" id="force-close-cancel-btn" autoFocus onClick={() => onResolve(false)}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            id="force-close-confirm-btn"
+            className="danger-btn"
+            onClick={() => onResolve(true)}
+          >
+            Force Close
           </button>
         </div>
       </div>

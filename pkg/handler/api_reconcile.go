@@ -5,7 +5,10 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
 	stderrors "errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -19,9 +22,11 @@ import (
 // handler: the card's session-toggle nudge. The card has already written the
 // page's `running` field; this asks claude-wrapper to compare the page's wanted
 // state with the row's actual session state and open, close or leave it alone.
-// The wrapper's answer is returned verbatim with a 200 — a refusal is a wrapper
-// verdict inside that body, not an HTTP error. A wrapper that cannot be reached
-// answers 502.
+// An optional JSON body `{"now": true}` carries the one-shot force flag the
+// card's Force stop sends; the wrapper then force-closes the row's session
+// mid-turn. The wrapper's answer is returned verbatim with a 200 — a refusal is
+// a wrapper verdict inside that body, not an HTTP error. A wrapper that cannot
+// be reached answers 502.
 func NewReconcileHandler(client reconcile.Client, kind, idVar string) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		// The reconcile can run a guarded close (the wrapper bounds one stop at 4
@@ -42,7 +47,11 @@ func NewReconcileHandler(client reconcile.Client, kind, idVar string) http.Handl
 			writeDetail(resp, http.StatusBadRequest, "Invalid id")
 			return
 		}
-		result, err := client.Reconcile(req.Context(), vault, kind, name)
+		now, ok := reconcileNow(resp, req)
+		if !ok {
+			return
+		}
+		result, err := client.Reconcile(req.Context(), vault, kind, name, now)
 		if err != nil {
 			var unavailable *reconcile.UnavailableError
 			if stderrors.As(err, &unavailable) {
@@ -56,4 +65,36 @@ func NewReconcileHandler(client reconcile.Client, kind, idVar string) http.Handl
 		}
 		writeJSON(resp, http.StatusOK, result)
 	})
+}
+
+// reconcileNow reads the optional JSON body `{"now": true}`. An absent or empty
+// body is false; a malformed body is a 422 and reports false.
+func reconcileNow(resp http.ResponseWriter, req *http.Request) (bool, bool) {
+	if req.Body == nil {
+		return false, true
+	}
+	raw, err := io.ReadAll(req.Body)
+	if err != nil {
+		writeValidation(resp, []validationItem{{
+			Type: "json_invalid",
+			Loc:  []string{"body"},
+			Msg:  "JSON decode error",
+		}})
+		return false, false
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false, true
+	}
+	var body struct {
+		Now bool `json:"now"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		writeValidation(resp, []validationItem{{
+			Type: "json_invalid",
+			Loc:  []string{"body"},
+			Msg:  "JSON decode error",
+		}})
+		return false, false
+	}
+	return body.Now, true
 }
