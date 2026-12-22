@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.165.0
 
 - fix: due and planned dates take today from the local clock instead of UTC, so a card due today no longer reads as due tomorrow in the first hours after midnight. Change set: `frontend/src/model.ts`, `frontend/src/model.test.ts`. Task: af2b69bb-347d-4417-9b19-bc078dd220a6
 - feat: the header, its filters and the columns use the cards' palette, button shape and icon set, so the board reads as one surface; every control keeps its place and behaviour. Refresh is only its icon and More the cards' three dots, each with its name as the tooltip. The icon set moves to its own file. Change set: `frontend/src/components/Icon.tsx`, `frontend/src/components/Card.tsx`, `frontend/src/components/Toolbar.tsx`, `frontend/src/styles.css`, `docs/frontend-card-render.md`. Task: af2b69bb-347d-4417-9b19-bc078dd220a6
