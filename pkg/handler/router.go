@@ -40,6 +40,12 @@ func CreateHTTPRouter(
 	router.Methods(http.MethodGet).Path("/api/goals").Handler(NewGoalsHandler(b))
 	router.Methods(http.MethodGet).Path("/api/topics").Handler(NewTopicsHandler(b))
 	router.Methods(http.MethodGet).Path("/api/topics/{topic_id}").Handler(NewTopicDetailHandler(b))
+	router.Methods(http.MethodGet).Path("/api/tasks/{task_id}/running").
+		Handler(NewRunningReadHandler(b, "task"))
+	router.Methods(http.MethodGet).Path("/api/goals/{goal_id}/running").
+		Handler(NewRunningReadHandler(b, "goal"))
+	router.Methods(http.MethodGet).Path("/api/topics/{topic_id}/running").
+		Handler(NewRunningReadHandler(b, "topic"))
 
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/jump").
 		Handler(NewJumpTaskHandler(m))

@@ -38,3 +38,15 @@ func (stubWrapperClient) RowState(
 ) (wrapperapi.RowState, error) {
 	return wrapperapi.RowState{}, nil
 }
+
+func (stubWrapperClient) RowStates(
+	_ context.Context, rows []wrapperapi.RowStateQuery,
+) ([]wrapperapi.RowState, error) {
+	answers := make([]wrapperapi.RowState, len(rows))
+	for i, row := range rows {
+		answers[i] = wrapperapi.RowState{
+			Vault: row.Vault, Kind: row.Kind, Name: row.Name, State: "no session",
+		}
+	}
+	return answers, nil
+}

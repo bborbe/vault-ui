@@ -73,6 +73,8 @@ func (b *board) goalsForVault(
 		return nil, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
 	}
 
+	b.observeRowStateItems(vault, holdKindGoal, items)
+
 	rows := make([]goalRow, 0, len(items))
 	for _, item := range items {
 		if statusFilter != nil && !hasString(statusFilter, item.Status) {
@@ -190,9 +192,7 @@ func (b *board) goalResponse(
 		probe = noTranscriptProbe
 	}
 
-	rowState := b.resolveRowState(
-		ctx, vault, holdKindGoal, item.Name, item.ClaudeSessionID, item.Status,
-	)
+	rowState := b.cachedRowStateFields(vault, holdKindGoal, item.Name)
 
 	return api.GoalResponse{
 		ID:                   item.Name,
@@ -221,13 +221,14 @@ func (b *board) goalResponse(
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
 		)),
-		SessionState: rowState.sessionState,
-		SessionType:  rowState.sessionType,
-		JumpPane:     rowState.jumpPane,
-		Mode:         fields.mode,
-		Jira:         fields.jira,
-		Running:      fields.running,
-		RunningSet:   fields.runningSet,
+		SessionState:      rowState.sessionState,
+		SessionType:       rowState.sessionType,
+		JumpPane:          rowState.jumpPane,
+		SessionStateStale: rowState.sessionStateStale,
+		Mode:              fields.mode,
+		Jira:              fields.jira,
+		Running:           fields.running,
+		RunningSet:        fields.runningSet,
 	}
 }
 

@@ -154,5 +154,10 @@ func writeBoardError(resp http.ResponseWriter, err error) {
 		writeDetail(resp, http.StatusNotFound, topicNotFound.Error())
 		return
 	}
+	var rowNotFound board.RowNotFoundError
+	if stderrors.As(err, &rowNotFound) {
+		writeDetail(resp, http.StatusNotFound, rowNotFound.Error())
+		return
+	}
 	writeDetail(resp, http.StatusInternalServerError, err.Error())
 }

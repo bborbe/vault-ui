@@ -86,9 +86,14 @@ Lists tasks from one or more vaults.
 | `upcoming_hours` | no | Width of the "upcoming" window for deferred tasks, 0–168 hours (default 8). A task deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
 | `session_live` | no | `true` keeps only tasks whose `session_state` is `live` — a Claude session claude-wrapper reports running right now. Default `false`. |
 
-Each task carries `session_state`, read verbatim from claude-wrapper's per-row
-session-state endpoint: `no session`, `starting`, `live`, `closing` or
-`unknown`.
+Each task carries `session_state`, `session_type` and `jump_pane`, read verbatim
+from claude-wrapper's batch row-state endpoint (`POST /api/1.0/row-states`). The
+board keeps the last answer in a cache refreshed off the request path; a row
+with no cached answer yet carries `null` session fields, never a vault-ui
+literal. `session_state` is one of `no session`, `starting`, `live`, `closing`
+or `unknown` as the wrapper answered it. `session_state_stale` is `true` when
+the last refresh failed and the previous answer was kept, `false` when fresh,
+and `null` when the cache has no answer for the row.
 
 Each task also carries `open_questions`: the items of its `Open Questions`
 section in section order, each `{index, text}`. A task with no such section
@@ -122,9 +127,11 @@ Lists goals from one or more vaults.
 | `upcoming_hours` | no | Width of the "upcoming" window for deferred goals, 0–168 hours (default 8). A goal deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
 | `session_live` | no | `true` keeps only goals whose `session_state` is `live` — a Claude session claude-wrapper reports running right now. Default `false`. |
 
-Each goal carries `session_state`, read verbatim from claude-wrapper's per-row
-session-state endpoint: `no session`, `starting`, `live`, `closing` or
-`unknown`.
+Each goal carries `session_state`, `session_type`, `jump_pane` and
+`session_state_stale`, read from the same cached claude-wrapper batch answer as
+tasks: `no session`, `starting`, `live`, `closing` or `unknown` verbatim, `null`
+when the cache has no answer yet, and `session_state_stale` `true` while the
+last answer is stale.
 
 Each goal also carries `running`: the goal page's own `running:` frontmatter
 value — what the page says should run — always present (no `omitempty`), and
@@ -185,9 +192,11 @@ Every topic is returned, completed ones included — the endpoint always passes
 Each topic carries the status read from that topic's own file, and a vault with
 no topics folder contributes an empty list rather than an error.
 
-Each topic also carries `session_state`, read verbatim from claude-wrapper's
-per-row session-state endpoint: `no session`, `starting`, `live`, `closing` or
-`unknown`.
+Each topic also carries `session_state`, `session_type`, `jump_pane` and
+`session_state_stale`, read from the same cached claude-wrapper batch answer as
+tasks: `no session`, `starting`, `live`, `closing` or `unknown` verbatim, `null`
+when the cache has no answer yet, and `session_state_stale` `true` while the
+last answer is stale.
 
 Each topic also carries `running`: the topic page's own `running:` frontmatter
 value — what the page says should run — always present (no `omitempty`), and
@@ -203,6 +212,7 @@ the page carries a `running` key at all, so a reader can tell an explicit
     "status": "in_progress",
     "phase": "execution",
     "session_state": "no session",
+    "session_state_stale": false,
     "flag": false,
     "vault": "personal",
     "obsidian_url": "obsidian://open?vault=personal&file=23%20Topics/Manager%20Layer.md",
@@ -215,6 +225,19 @@ the page carries a `running` key at all, so a reader can tell an explicit
   }
 ]
 ```
+
+### `GET /api/{tasks,goals,topics}/{id}/running`
+
+Reads one row's page state directly from the vault-api source, independent of
+the list rebuild, the task-list body cache and the row-state cache.
+
+| Parameter | Required | Description |
+|---|---|---|
+| `vault` | **yes** | Vault name. A missing value answers 422; an unknown vault or a missing row answers 404. |
+
+The response carries `{"running": bool, "running_set": bool, "mode": string}`:
+the page's own `running:` value and whether the key is present, plus the page's
+`mode:` value (`""` when the row carries none).
 
 ### `GET /api/topics/{topic_id}`
 

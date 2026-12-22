@@ -19,6 +19,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
+	"github.com/bborbe/vault-ui/pkg/board"
 	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
@@ -45,6 +46,22 @@ func (c rowStateWrapperClient) RowState(
 		return state, nil
 	}
 	return wrapperapi.RowState{}, nil
+}
+
+func (c rowStateWrapperClient) RowStates(
+	_ context.Context, rows []wrapperapi.RowStateQuery,
+) ([]wrapperapi.RowState, error) {
+	answers := make([]wrapperapi.RowState, len(rows))
+	for i, row := range rows {
+		if state, ok := c.states[row.Kind+"/"+row.Name]; ok {
+			answers[i] = state
+		} else {
+			answers[i] = wrapperapi.RowState{
+				Vault: row.Vault, Kind: row.Kind, Name: row.Name,
+			}
+		}
+	}
+	return answers, nil
 }
 
 // paneFixture builds a vault holding one task, so the board can render its
@@ -86,12 +103,18 @@ func paneHandler(
 	readiness := vaultui.NewReadiness()
 	readiness.SetReady()
 
+	cache := factory.CreateRowStateCache(client, nil)
+	cache.Observe("Personal", "task", []board.RowStateKey{{
+		Vault: "Personal", Kind: "task", Name: "LiveTask",
+	}})
+	_ = cache.Update(context.Background())
+
 	return factory.CreateAPIHandler(
 		loader, configPath, client,
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness,
 		websocket.NewConnectionManager(websocket.NewMetrics()),
 		events.NewHub(),
-		startWriteQueue(), source, nil, nil,
+		startWriteQueue(), source, nil, nil, cache,
 		fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<!doctype html><html></html>")}},
 	)
 }

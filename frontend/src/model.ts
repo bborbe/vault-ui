@@ -677,7 +677,10 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   const running = (card as { running?: boolean }).running === true;
   const runningSet = (card as { running_set?: boolean }).running_set === true;
   const raw = (card as { session_state?: string }).session_state || "no session";
-  const sessionID = (card as { claude_session_id?: string }).claude_session_id;
+  const wrapperState =
+    raw === "no session" || raw === "live" || raw === "closing" || raw === "unknown";
+  const stale =
+    wrapperState && (card as { session_state_stale?: boolean }).session_state_stale === true;
   const activityDate = (card as { activity_date?: string }).activity_date;
   const age = formatActivityAge(activityDate, now);
   const startedMarker = (card as { claude_session_started?: string }).claude_session_started;
@@ -690,17 +693,20 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   const blockers = ((card as { blockers?: string[] }).blockers ?? []) as string[];
 
   const live = raw === "live";
+  const closing = raw === "closing";
   if (starting || startedMarker || raw === "starting") {
     const elapsed = startingElapsed(startedMarker, now);
     return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", mismatch: false };
   }
-  if (live) {
-    const base = { key: "live", label: `● Live${age ? ` · ${age}` : ""}`, tone: "live" as const };
-    // Mismatch: the page requests a stop, but a session is live.
+  if (live || closing) {
+    const base = closing
+      ? { key: "closing", label: `● Closing…${age ? ` · ${age}` : ""}`, tone: "live" as const }
+      : { key: "live", label: `● Live${age ? ` · ${age}` : ""}`, tone: "live" as const };
+    // Mismatch: the page requests a stop, but a session is still live.
     if (runningSet && !running) {
       return { ...base, exception: "Stop requested · session still live", mismatch: true };
     }
-    return { ...base, mismatch: false };
+    return { ...base, exception: stale ? "Session state stale" : undefined, mismatch: false };
   }
   if (flagged && flagged.known !== false && flagged.state === "broken") {
     return { key: "broken", label: "Broken · session failed", tone: "bad", mismatch: false };
@@ -713,9 +719,11 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   }
 
   const waiting = Boolean(hold) || (flagged && flagged.known !== false && flagged.state === "waiting");
-  const unknownState = raw === "closing" || raw === "unknown";
+  const unknownState = raw === "unknown";
   const idleLabel = `◐ Inactive${age ? ` · last active ${age} ago` : ""}`;
   const waitingLabel = `◷ Waiting for event${age ? ` · ${age}` : ""}`;
+  const withStale = (s: OperationalStatus): OperationalStatus =>
+    stale ? { ...s, exception: "Session state stale" } : s;
 
   // Mismatch: the page requests a run, but no session is live.
   if (runningSet && running) {
@@ -727,13 +735,16 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
     } else {
       base = { key: "idle", label: idleLabel, tone: "idle", mismatch: true };
     }
-    return { ...base, exception: "Should be running · not live" };
+    return {
+      ...base,
+      exception: unknownState ? "Should be running · state unknown" : "Should be running · not live",
+    };
   }
   if (waiting) {
-    return { key: "waiting", label: waitingLabel, tone: "wait", mismatch: false };
+    return withStale({ key: "waiting", label: waitingLabel, tone: "wait", mismatch: false });
   }
-  if (unknownState || sessionID) {
-    return { key: "unknown", label: "Session unknown", tone: "idle", mismatch: false };
+  if (unknownState) {
+    return withStale({ key: "unknown", label: "Session unknown", tone: "idle", mismatch: false });
   }
-  return { key: "ready", label: "Ready", tone: "idle", mismatch: false };
+  return withStale({ key: "ready", label: "Ready", tone: "idle", mismatch: false });
 }

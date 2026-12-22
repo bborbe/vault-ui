@@ -82,6 +82,7 @@ func newTestAPIHandlerWithManager(
 		source,
 		nil,
 		nil,
+		nil,
 		testDist(),
 	)
 }
@@ -105,6 +106,7 @@ func newTestAPIHandlerWithQueue(
 		hub,
 		writeQueue,
 		source,
+		nil,
 		nil,
 		nil,
 		testDist(),
@@ -275,7 +277,7 @@ var _ = Describe("API factory", func() {
 				}},
 				launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness,
 				websocket.NewConnectionManager(websocket.NewMetrics()),
-				events.NewHub(), startWriteQueue(), source, nil, nil, testDist(),
+				events.NewHub(), startWriteQueue(), source, nil, nil, nil, testDist(),
 			)
 
 			recorder := httptest.NewRecorder()
