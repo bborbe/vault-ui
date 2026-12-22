@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.168.0
 
 - test: **the session-toggle e2e stub lands the stubbed running PATCH on the fixture page on disk**, rewriting the page's frontmatter `running:` value atomically and restoring the original bytes after each spec, so the click's page-write read-back sees the write and the reconcile nudge fires. Change set: `e2e/task_mutations_test.go`, `CHANGELOG.md`.
 - chore: **precommit now fails when a removed session-state surface returns.** `session_state_grep_guard_test.go` walks the tree (no git, so it works with `hideGit`) over `*.go`, `*.ts` and `*.tsx`, failing with `path:line` on the removed session-state patterns or on any of the removed files and packages, with a planted-violation case per pattern, removed path, extension and excluded prefix; `make lint-session-state` runs it and is part of `make precommit`. Change set: `session_state_grep_guard_test.go`, `Makefile`, `CHANGELOG.md`.
