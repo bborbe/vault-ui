@@ -303,6 +303,7 @@ func opsFactory(
 			Show:          vaultapiread.NewTaskShow(reader, nil, vault.VaultName, vault.TasksFolder),
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
+			UnflagStop:    vaultapi.NewUnflagStop(taskStore, goalStore, topicStore, writer, vault.VaultName),
 			Approve:       ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:        vaultuiops.NewTaskAnswer(taskStore),
 			Defer:         vaultuiops.NewTaskDefer(taskStore, dailyStore, clock),
@@ -486,6 +487,80 @@ var _ = Describe("Mutation service", func() {
 			h.drain()
 			Expect(h.readTopic(topicOneID)).NotTo(ContainSubstring("flag:"))
 			Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(2))
+		})
+	})
+
+	Describe("UpdateFlag with running false", func() {
+		on, off := true, false
+		stop := api.UpdateFlagRequest{Flag: &off, Running: &off}
+
+		DescribeTable("sends one PATCH carrying both fields",
+			func(kind, id string) {
+				// A page that already says running: false must still be told so.
+				_, err := h.service.UpdateRunning(
+					ctx, "personal", id, api.UpdateRunningRequest{Kind: kind, Running: &off},
+				)
+				Expect(err).NotTo(HaveOccurred())
+				h.drain()
+				before := len(h.writer.Calls())
+
+				req := stop
+				req.Kind = kind
+				result, err := h.service.UpdateFlag(ctx, "personal", id, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Flag).To(BeFalse())
+				h.drain()
+
+				calls := h.writer.Calls()[before:]
+				Expect(calls).To(HaveLen(1))
+				Expect(calls[0].Kind).To(Equal(kind))
+				Expect(calls[0].Op).To(Equal("patch"))
+				Expect(calls[0].Fields).To(Equal(map[string]any{"flag": false, "running": false}))
+				Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(0))
+			},
+			Entry("task", "task", taskTwoID),
+			Entry("goal", "goal", goalOneID),
+			Entry("topic", "topic", topicOneID),
+		)
+
+		It("reports a refused write and changes nothing", func() {
+			before := h.readTask(taskTwoID)
+			h.writer.FailWith(vaultapi.WriteError{Code: 502, Body: "down"})
+			_, err := h.service.UpdateFlag(ctx, "personal", taskTwoID, stop)
+			Expect(err).NotTo(HaveOccurred())
+			h.drain()
+			Expect(h.writer.Calls()).To(HaveLen(1))
+			Expect(h.readTask(taskTwoID)).To(Equal(before))
+			Expect(h.publisher.PublishWriteFailedCallCount()).To(Equal(1))
+			Expect(h.publisher.PublishTaskUpdatedCallCount()).To(Equal(0))
+		})
+
+		It("400s every other combination before any write", func() {
+			for _, req := range []api.UpdateFlagRequest{
+				{Flag: &on, Running: &off},
+				{Flag: &on, Running: &on},
+				{Flag: &off, Running: &on},
+				{Running: &off},
+			} {
+				_, err := h.service.UpdateFlag(ctx, "personal", taskOneID, req)
+				Expect(httpStatus(err)).To(Equal(400))
+			}
+			h.drain()
+			Expect(h.writer.Calls()).To(BeEmpty())
+		})
+
+		It("leaves running out of a plain unflag", func() {
+			_, err := h.service.UpdateFlag(ctx, "personal", goalOneID, api.UpdateFlagRequest{Kind: "goal"})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = h.service.UpdateFlag(
+				ctx, "personal", goalOneID, api.UpdateFlagRequest{Kind: "goal", Flag: &off},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			h.drain()
+			calls := h.writer.Calls()
+			Expect(calls).To(HaveLen(2))
+			Expect(calls[1].Op).To(Equal("delete"))
+			Expect(calls[1].Cleared).To(Equal("flag"))
 		})
 	})
 

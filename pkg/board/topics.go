@@ -112,6 +112,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				ClaudeSessionID:      strPtr(item.ClaudeSessionID),
 				ClaudeSessionStarted: pageFieldsByTopic[item.Name].started,
 				Flag:                 item.Flag,
+				FlagSetBy:            item.FlagSetBy,
 				Vault:                vault.Name,
 				ObsidianURL:          topicURL(vault, item.Name),
 				Assignee:             strPtr(item.Assignee),

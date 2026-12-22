@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **the operator's flag now means "this should run": an operator-flagged card counts as wanted running, and its button reads "Unflag and stop".** Task, goal and topic responses carry `flag_set_by`; `wantedRunning()` in `frontend/src/model.ts` is the one rule (flag set by `operator` or `legacy`, or `running: true`; never on a completed or aborted row). Flagging shows the card as running and nudges the fleet once the page write landed; unflagging changes only the flag. "Unflag and stop" is one request and one vault-api `PATCH {"flag": false, "running": false}`, then the guarded nudge; a refused write restores the card and sends no nudge. Agent-flagged cards keep Start / Stop, and Force Close never clears the flag. Needs a vault-api that writes `running: true` with the flag. Docs: `docs/frontend-card-render.md`.
+
 ## v0.168.0
 
 - test: **the session-toggle e2e stub lands the stubbed running PATCH on the fixture page on disk**, rewriting the page's frontmatter `running:` value atomically and restoring the original bytes after each spec, so the click's page-write read-back sees the write and the reconcile nudge fires. Change set: `e2e/task_mutations_test.go`, `CHANGELOG.md`.

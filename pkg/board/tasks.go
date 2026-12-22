@@ -941,6 +941,7 @@ func (b *board) taskResponse(
 		Vault:                vault.Name,
 		Goals:                goalsValue(item.Goals),
 		Flag:                 item.Flag,
+		FlagSetBy:            item.FlagSetBy,
 		Stopped:              b.stoppedFor(item),
 		ActivityDate:         dateTimeString(activityDate),
 		SessionState:         row.sessionState,

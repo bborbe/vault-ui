@@ -15,10 +15,12 @@ import {
   matchesAssignee,
   matchesBoardFilters,
   operationalStatus,
+  operatorFlagged,
   pageUrlFromObsidianUrl,
   priorityValue,
   sortCards,
   urgencyTier,
+  wantedRunning,
   writeID,
 } from "./model";
 import { buildSearch, parseSearch } from "./state";
@@ -498,12 +500,53 @@ describe("dateChips", () => {
   });
 });
 
+describe("wantedRunning", () => {
+  const card = (fields: Record<string, unknown>) => ({ id: "t", title: "t", ...fields }) as never;
+
+  it.each([
+    ["operator", true],
+    ["legacy", true],
+    ["agent", false],
+    ["", false],
+    [undefined, false],
+  ])("a flag set by %s counts as running: %s", (setBy, wanted) => {
+    const flagged = card({ flag: true, flag_set_by: setBy, running: false, running_set: true });
+    expect(operatorFlagged(flagged)).toBe(wanted);
+    expect(wantedRunning(flagged)).toBe(wanted);
+  });
+
+  it("counts a page that asks for a run, and ignores a leftover provenance without a flag", () => {
+    expect(wantedRunning(card({ flag: true, flag_set_by: "agent", running: true }))).toBe(true);
+    expect(wantedRunning(card({ flag: false, flag_set_by: "operator" }))).toBe(false);
+  });
+
+  it.each(["completed", "aborted"])("never counts a %s row, flagged or not", (status) => {
+    expect(wantedRunning(card({ status, flag: true, flag_set_by: "operator", running: true }))).toBe(false);
+    expect(wantedRunning(card({ status, running: true }))).toBe(false);
+  });
+});
+
 describe("operationalStatus", () => {
   const now = new Date("2026-12-21T12:00:00Z");
   const card = (overrides: Record<string, unknown>) => ({ id: "t", title: "t", ...overrides }) as never;
 
   it("derives Ready for a card with no session", () => {
     expect(operationalStatus(card({}), now)).toMatchObject({ key: "ready", label: "Ready" });
+  });
+
+  it("reports an operator-flagged row with no session as a mismatch, unless it is parked", () => {
+    const flagged = { flag: true, flag_set_by: "operator", running: false, running_set: true };
+    expect(operationalStatus(card(flagged), now).exception).toBe("Should be running · not live");
+    expect(operationalStatus(card({ ...flagged, flag_set_by: "agent" }), now).exception).toBeUndefined();
+    for (const parked of [{ status: "hold" }, { deferred: true }, { upcoming: true }]) {
+      expect(operationalStatus(card({ ...flagged, ...parked }), now).exception).toBeUndefined();
+    }
+  });
+
+  it("reports no stop request on a live operator-flagged row", () => {
+    const live = { session_state: "live", flag: true, running: false, running_set: true };
+    expect(operationalStatus(card({ ...live, flag_set_by: "operator" }), now).mismatch).toBe(false);
+    expect(operationalStatus(card({ ...live, flag_set_by: "agent" }), now).mismatch).toBe(true);
   });
 
   it("derives Ready for the literal no session state", () => {

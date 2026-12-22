@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { RunningRead } from "./api";
 import {
+  flagLanded,
   PAGE_WRITE_WAIT_MS,
+  unflagStopLanded,
   waitForMode,
+  waitForPageWrite,
   waitForRunning,
   waitForRunningFalse,
 } from "./pageWriteWait";
@@ -204,5 +207,33 @@ describe("waitForRunning", () => {
       { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 400 },
     );
     expect(landed).toBe(false);
+  });
+});
+
+describe("flag writes", () => {
+  const page = (flag_set_by: string, running: boolean, running_set = true): RunningRead => ({
+    running,
+    running_set,
+    flag_set_by,
+  });
+
+  it("has landed only when the page shows both halves", () => {
+    expect(flagLanded(page("operator", true))).toBe(true);
+    expect(flagLanded(page("", true))).toBe(false);
+    expect(flagLanded(page("operator", false))).toBe(false);
+    expect(unflagStopLanded(page("", false))).toBe(true);
+    expect(unflagStopLanded(page("operator", false))).toBe(false);
+    expect(unflagStopLanded(page("", true))).toBe(false);
+    expect(unflagStopLanded(page("", false, false))).toBe(false);
+  });
+
+  it("ends a wait whose write was refused, even while a read hangs", async () => {
+    const abort = new AbortController();
+    const waiting = waitForPageWrite(() => new Promise(() => undefined), flagLanded, {
+      signal: abort.signal,
+      intervalMs: 1,
+    });
+    abort.abort();
+    expect(await waiting).toBe(false);
   });
 });

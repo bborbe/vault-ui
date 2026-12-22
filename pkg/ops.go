@@ -9,6 +9,7 @@ import (
 	"github.com/bborbe/vault-cli/pkg/storage"
 
 	"github.com/bborbe/vault-ui/pkg/fieldwrite"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 // OpSet is the full set of operations the backend needs, wired once from a
@@ -23,6 +24,7 @@ type OpSet struct {
 	Show          ops.ShowOperation
 	SetField      fieldwrite.SetOperation
 	ClearField    fieldwrite.ClearOperation
+	UnflagStop    vaultapi.UnflagStopOperation
 	Approve       ops.TaskApproveOperation
 	GoalApprove   ops.GoalApproveOperation
 	TopicApprove  ops.TopicApproveOperation

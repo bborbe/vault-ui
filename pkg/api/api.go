@@ -66,6 +66,12 @@ type TaskResponse struct {
 	Vault             string   `json:"vault"`
 	Goals             []string `json:"goals"`
 	Flag              bool     `json:"flag"`
+	// FlagSetBy is who set the flag, as the page records it: "operator" or
+	// "legacy" is the operator's own flag and counts as wanted running, any other
+	// value or "" does not. Always emitted, "" when the page carries none — the
+	// shape vault-api's row frames use. It is never overlaid with a pending
+	// write, so a reader can tell a landed flag write from a queued one.
+	FlagSetBy string `json:"flag_set_by"`
 	// Stopped is true while the page's Stop mark is in force: the page carries
 	// `stopped:` and the operator has not flagged it again since its
 	// `stop_date` (the stand-down ordering claude-supervisor applies). Always
@@ -172,6 +178,9 @@ type GoalResponse struct {
 	// emitted (no omitempty), so a cleared flag reads back as "flag": false
 	// rather than vanishing from the payload.
 	Flag bool `json:"flag"`
+	// FlagSetBy is who set the flag, on the same terms as
+	// TaskResponse.FlagSetBy.
+	FlagSetBy string `json:"flag_set_by"`
 	// Stopped is true while the goal page's Stop mark is in force, on the same
 	// terms as TaskResponse.Stopped.
 	Stopped bool `json:"stopped"`
@@ -246,7 +255,10 @@ type TopicResponse struct {
 	ClaudeSessionStarted *string `json:"claude_session_started"`
 	// Flag is the same picked-for-today marker a task and a goal carry, on the
 	// same terms as GoalResponse.Flag: always emitted, false when cleared.
-	Flag        bool   `json:"flag"`
+	Flag bool `json:"flag"`
+	// FlagSetBy is who set the flag, on the same terms as
+	// TaskResponse.FlagSetBy.
+	FlagSetBy   string `json:"flag_set_by"`
 	Vault       string `json:"vault"`
 	ObsidianURL string `json:"obsidian_url"`
 	// Assignee is the topic page's own `assignee:` frontmatter value, on the

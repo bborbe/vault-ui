@@ -29,6 +29,8 @@ export interface PageWriteWaitOptions {
   intervalMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Ends the wait early, as not landed: the write was refused or superseded. */
+  signal?: AbortSignal;
 }
 
 // PageWriteMatcher says whether a page read shows the wanted value.
@@ -43,6 +45,17 @@ export function runningIs(wanted: boolean): PageWriteMatcher {
 export function modeIs(wanted: string): PageWriteMatcher {
   return (row) => row.mode === wanted;
 }
+
+// flagLanded matches a page carrying the operator's flag and `running: true`,
+// which vault-api writes together. It reads the provenance and not `flag`: the
+// board overlays `flag` before the page shows it.
+export const flagLanded: PageWriteMatcher = (row) =>
+  row.flag_set_by === "operator" && runningIs(true)(row);
+
+// unflagStopLanded matches a page after "Unflag and stop": the provenance went
+// with the flag, and `running: false` is there.
+export const unflagStopLanded: PageWriteMatcher = (row) =>
+  row.flag_set_by === "" && runningIs(false)(row);
 
 // waitForPageWrite reads the page back until it shows the wanted value, or the
 // bound passes. Each read is aborted at the deadline so a stalled request
@@ -63,17 +76,20 @@ export async function waitForPageWrite(
   const deadline = now() + timeoutMs;
   for (;;) {
     const remaining = deadline - now();
-    if (remaining <= 0) return false;
+    if (remaining <= 0 || options.signal?.aborted) return false;
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    options.signal?.addEventListener("abort", cancel, { once: true });
     const timer = window.setTimeout(() => controller.abort(), remaining);
     try {
       const row = await readWithinAbort(read, controller.signal);
-      if (row && landed(row)) return true;
+      if (row && landed(row)) return !options.signal?.aborted;
     } catch {
       // A failed or timed-out read proves nothing about the write; keep
       // polling until the bound.
     } finally {
       window.clearTimeout(timer);
+      options.signal?.removeEventListener("abort", cancel);
     }
     const left = deadline - now();
     if (left <= 0) return false;

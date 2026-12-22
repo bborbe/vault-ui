@@ -13,10 +13,12 @@ import {
   modeLabel,
   modeTitle,
   operationalStatus,
+  operatorFlagged,
   pageUrlFromObsidianUrl,
   roleLabel,
   roleTitle,
   urgencyTier,
+  wantedRunning,
 } from "../model";
 import Icon from "./Icon";
 
@@ -128,7 +130,7 @@ export default function Card({
   const hold = visibleHold(card, flag, status);
   const markerInfo = flaggedStateMarker(flag, status, flaggedState);
   const marker = markerInfo ? <FlaggedStateMarker marker={markerInfo} /> : null;
-  const running = (card as { running?: boolean }).running === true;
+  const running = wantedRunning(card);
   const runningSet = (card as { running_set?: boolean }).running_set === true;
   const rawState = (card as { session_state?: string }).session_state || "no session";
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
@@ -160,8 +162,10 @@ export default function Card({
 
   // Hidden-by-default metadata: low-value values render only when the operator
   // picks Show Metadata in the card menu.
-  const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
-  const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
+  const wantedLabel = running ? "running" : runningSet ? "stopped" : "not set";
+  const wantedKey = running ? "running" : runningSet ? "stopped" : "unset";
+  // The operator's flag alone keeps the row wanted, so its stop clears the flag.
+  const unflags = operatorFlagged(card);
   // A session that runs or is being launched can only be stopped, even when the
   // page never asked for it or already asks for a stop.
   const sessionLive = op.key === "live" || op.key === "starting";
@@ -263,7 +267,7 @@ export default function Card({
             type="button"
             className={`flag-btn${flag ? " flagged" : ""}`}
             onClick={() => actions.onFlag(kind, card)}
-            title={flag ? "Unflag — not picked for today" : "Flag — picked for today"}
+            title={flag ? "Unflag — a running session keeps running" : "Flag — should run: the fleet opens a session"}
           >
             <Icon name="flag" />
           </button>
@@ -462,14 +466,16 @@ export default function Card({
               aria-pressed={stops}
               data-running={wantedKey}
               title={
-                stops
+                unflags
+                  ? "Clear the flag, write running: false on the page and ask the fleet to close the session"
+                  : stops
                   ? "Write running: false on the page and ask the fleet to close the session"
                   : "Write running: true on the page and ask the fleet to open a session"
               }
               onClick={() => actions.onToggleSession(kind, card, !stops)}
             >
               <Icon name={stops ? "stop" : "play"} />
-              {stops ? "Stop" : "Start"}
+              {unflags ? "Unflag and stop" : stops ? "Stop" : "Start"}
             </button>
           )}
           {op.key === "live" && jumpPane && (

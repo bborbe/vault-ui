@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -71,6 +72,47 @@ var _ = Describe("Scenario 002: the session toggle and jumping to a task session
 		Expect(rec.joined()).To(ContainSubstring("reconcile:POST"))
 		Expect(rec.joined()).NotTo(ContainSubstring("run:"),
 			"the toggle must not call the direct run route")
+		checkStubs()
+	})
+
+	It("runs a card on the operator's flag and ends it with one Unflag and stop write", func() {
+		page := newPage("/")
+		defer func() { _ = page.Close() }()
+		checkStubs := stubSessionRoutes(page)
+
+		rec := &recorder{}
+		page.OnRequest(func(req playwright.Request) {
+			switch {
+			case flagRoutePattern.MatchString(req.URL()):
+				body, _ := req.PostData()
+				rec.add("flag:" + body)
+			case runningRoutePattern.MatchString(req.URL()) && req.Method() == "PATCH":
+				rec.add("running")
+			case reconcileRoutePattern.MatchString(req.URL()):
+				rec.add("reconcile")
+			}
+		})
+
+		card := page.Locator(".task-card").Filter(
+			playwright.LocatorFilterOptions{HasText: "Sessionless Fixture Task"})
+		label := func() string {
+			text, err := card.Locator(".session-toggle").InnerText()
+			if err != nil {
+				return err.Error()
+			}
+			return strings.TrimSpace(text)
+		}
+		Eventually(label, "15s", "500ms").Should(Equal("Start"))
+
+		const flagOn = `flag:{"kind":"task","flag":true}`
+		Expect(card.Locator(".flag-btn").Click()).To(Succeed())
+		Eventually(rec.joined, "15s", "200ms").Should(Equal(flagOn + "; reconcile"))
+		Eventually(label, "10s", "200ms").Should(Equal("Unflag and stop"))
+
+		Expect(card.Locator(".session-toggle").Click()).To(Succeed())
+		Eventually(rec.joined, "15s", "200ms").Should(Equal(
+			flagOn + `; reconcile; flag:{"kind":"task","flag":false,"running":false}; reconcile`))
+		Eventually(label, "10s", "200ms").Should(Equal("Start"))
 		checkStubs()
 	})
 
@@ -222,6 +264,13 @@ func stubSessionRoutes(page playwright.Page) func() {
 			`{"status":"success","task_id":"x","running":true,"running_set":true}`)(route)
 	}
 	ExpectWithOffset(1, page.Route(runningRoutePattern, runningHandler)).To(Succeed())
+	flagHandler := func(route playwright.Route) {
+		if err := restore.applyFlagWrite(route); err != nil {
+			errs.add(err.Error())
+		}
+		fulfilJSON(202, `{"status":"success","task_id":"x"}`)(route)
+	}
+	ExpectWithOffset(1, page.Route(flagRoutePattern, flagHandler)).To(Succeed())
 	ExpectWithOffset(1, page.Route(reconcileRoutePattern, fulfilJSON(200,
 		`{"result":"opened","action":"open","detail":"created session s1","session_id":"s1"}`))).To(Succeed())
 	ExpectWithOffset(1, page.Route(jumpRoutePattern, fulfilJSON(200, `{"ok":true}`))).To(Succeed())
@@ -253,6 +302,39 @@ func (f *fixturePages) applyRunningWrite(route playwright.Route) error {
 	if err != nil {
 		return err
 	}
+	return f.rewrite(id, map[string]string{"running": strconv.FormatBool(running)})
+}
+
+// applyFlagWrite lands a stubbed flag PATCH on the fixture page the way
+// vault-api does: the operator's flag brings its provenance and
+// `running: true`, and `running` moves on an unflag only when the request
+// names it.
+func (f *fixturePages) applyFlagWrite(route playwright.Route) error {
+	req := route.Request()
+	id, err := requestTaskID(req, "flag")
+	if err != nil {
+		return err
+	}
+	var body struct {
+		Flag    bool  `json:"flag"`
+		Running *bool `json:"running"`
+	}
+	if err := req.PostDataJSON(&body); err != nil {
+		return fmt.Errorf("decode flag body: %w", err)
+	}
+	fields := map[string]string{"flag": strconv.FormatBool(body.Flag), "flag_set_by": ""}
+	if body.Flag {
+		fields["flag_set_by"] = "operator"
+		fields["running"] = "true"
+	} else if body.Running != nil {
+		fields["running"] = strconv.FormatBool(*body.Running)
+	}
+	return f.rewrite(id, fields)
+}
+
+// rewrite sets the frontmatter fields on one fixture task page in one file
+// write, remembering the original bytes.
+func (f *fixturePages) rewrite(id string, fields map[string]string) error {
 	path := filepath.Join(vaultPath, "25 Tasks", id+".md")
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -260,9 +342,11 @@ func (f *fixturePages) applyRunningWrite(route playwright.Route) error {
 	if err != nil {
 		return fmt.Errorf("read fixture page %s: %w", path, err)
 	}
-	updated, err := setFrontmatterBool(string(original), "running", running)
-	if err != nil {
-		return fmt.Errorf("rewrite frontmatter %s: %w", path, err)
+	updated := string(original)
+	for key, value := range fields {
+		if updated, err = setFrontmatterField(updated, key, value); err != nil {
+			return fmt.Errorf("rewrite frontmatter %s: %w", path, err)
+		}
 	}
 	if _, seen := f.original[path]; !seen {
 		f.original[path] = original
@@ -284,18 +368,27 @@ func (f *fixturePages) restoreAll() error {
 	return nil
 }
 
-func parseRunningRequest(req playwright.Request) (string, bool, error) {
+// requestTaskID reads the task id out of a /api/tasks/{id}/{action} request.
+func requestTaskID(req playwright.Request, action string) (string, error) {
 	parsed, err := url.Parse(req.URL())
 	if err != nil {
-		return "", false, fmt.Errorf("parse running url: %w", err)
+		return "", fmt.Errorf("parse %s url: %w", action, err)
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) < 4 || parts[len(parts)-1] != "running" {
-		return "", false, fmt.Errorf("unexpected running path %q", parsed.Path)
+	if len(parts) < 4 || parts[len(parts)-1] != action {
+		return "", fmt.Errorf("unexpected %s path %q", action, parsed.Path)
 	}
 	id, err := url.PathUnescape(parts[len(parts)-2])
 	if err != nil {
-		return "", false, fmt.Errorf("unescape task id: %w", err)
+		return "", fmt.Errorf("unescape task id: %w", err)
+	}
+	return id, nil
+}
+
+func parseRunningRequest(req playwright.Request) (string, bool, error) {
+	id, err := requestTaskID(req, "running")
+	if err != nil {
+		return "", false, err
 	}
 	var body struct {
 		Running bool `json:"running"`
@@ -306,9 +399,9 @@ func parseRunningRequest(req playwright.Request) (string, bool, error) {
 	return id, body.Running, nil
 }
 
-// setFrontmatterBool replaces the key's line in the page frontmatter, or
+// setFrontmatterField replaces the key's line in the page frontmatter, or
 // inserts it before the closing delimiter when the key is absent.
-func setFrontmatterBool(content, key string, value bool) (string, error) {
+func setFrontmatterField(content, key, value string) (string, error) {
 	lines := strings.Split(content, "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
 		return "", fmt.Errorf("page has no frontmatter")
@@ -323,7 +416,7 @@ func setFrontmatterBool(content, key string, value bool) (string, error) {
 	if end < 0 {
 		return "", fmt.Errorf("page frontmatter is not terminated")
 	}
-	entry := fmt.Sprintf("%s: %t", key, value)
+	entry := fmt.Sprintf("%s: %s", key, value)
 	replaced := false
 	for i := 1; i < end; i++ {
 		name, _, ok := strings.Cut(lines[i], ":")
