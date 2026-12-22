@@ -82,4 +82,52 @@ var _ = Describe("Scenario: the header sync badge", func() {
 
 		Expect(errs.len()).To(Equal(0), "route fulfil failed: %s", errs.joined())
 	})
+
+	It("clears a write whose echo lands after the overlay expired", func(ctx SpecContext) {
+		const title = "Late Badge Fixture Task"
+		Expect(writeFixtureTask(ctx, vaultPath, title)).To(Succeed())
+
+		page := newPage("/")
+		defer func() { _ = page.Close() }()
+
+		errs := &recorder{}
+		Expect(page.Route(flagRoutePattern, func(route playwright.Route) {
+			if err := route.Fulfill(playwright.RouteFulfillOptions{
+				Status:      playwright.Int(202),
+				ContentType: playwright.String("application/json"),
+				Body:        playwright.String(`{"flag":true}`),
+			}); err != nil {
+				errs.add(err.Error())
+			}
+		})).To(Succeed())
+
+		card := page.Locator(".task-card").Filter(playwright.LocatorFilterOptions{HasText: title})
+		Eventually(func() int {
+			return countOf(page, ".task-card:has-text('"+title+"')")
+		}, "15s", "500ms").Should(Equal(1))
+		Expect(card.Locator(".flag-btn").First().Click()).To(Succeed())
+		Eventually(func() int {
+			return countOf(page, ".sync-badge")
+		}, "10s", "200ms").Should(Equal(1))
+
+		// Past the overlay's 30 s TTL the write is expired but still counted.
+		Consistently(func() int {
+			return countOf(page, ".sync-badge")
+		}, "35s", "1s").Should(Equal(1),
+			"an expired write stays counted while its echo is outstanding")
+
+		// The 15 s bound ends before the 60 s linger does, so only the echo can
+		// clear the badge here.
+		Expect(os.WriteFile(
+			filepath.Join(vaultPath, "25 Tasks", title+".md"),
+			[]byte(flaggedTaskBody(title, true)),
+			0o600,
+		)).To(Succeed())
+		Eventually(func() int {
+			return countOf(page, ".sync-badge")
+		}, "15s", "500ms").Should(Equal(0),
+			"a late echo must clear the badge, not orphan its row")
+
+		Expect(errs.len()).To(Equal(0), "route fulfil failed: %s", errs.joined())
+	})
 })

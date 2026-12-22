@@ -686,6 +686,63 @@ describe("App", () => {
       await waitFor(() => expect(screen.queryByTestId("sync-badge")).toBeNull());
     });
 
+    // A flag write whose echo arrives after the overlay's 30 s TTL but before
+    // the 60 s linger ran out.
+    const lateEcho = async (flag: boolean) => {
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(await screen.findByTestId("sync-badge")).toHaveTextContent("1");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(35000);
+      });
+      expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+      await act(async () => {
+        FakeEventSource.current!.emit(
+          "row_changed",
+          JSON.stringify({
+            seq: 4,
+            vault: "private-personal",
+            kind: "task",
+            id: "t-1",
+            path: "25 Tasks/Migrate.md",
+            deleted: false,
+            item: {
+              id: "t-1",
+              title: "Migrate the board",
+              status: "in_progress",
+              phase: "execution",
+              vault: "private-personal",
+              flag,
+            },
+          }),
+        );
+      });
+    };
+
+    it("clears the badge when the agreeing echo arrives after the overlay expired", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await lateEcho(true);
+        expect(screen.queryByTestId("sync-badge")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the badge on a disagreeing late echo until the linger runs out", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await lateEcho(false);
+        expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(60000);
+        });
+        expect(screen.queryByTestId("sync-badge")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("sends the page's file name on the write, not its UUID", async () => {
       render(<App />);
       fireEvent.click(await screen.findByTitle(/^Flag/));
