@@ -123,9 +123,11 @@ The pill is the **mode control**: a click writes the opposite `mode` (`headless`
 and then nudges claude-wrapper's reconcile endpoint. The fleet switches a live
 session to the wanted mode (keeping its session id); the board decides nothing.
 
-`session_type` comes from claude-wrapper's per-row row-state answer: a live
-session the wrapper runs itself is headless, any other is interactive, and the
-field is null when the wrapper reports none.
+`session_type` comes from the board's cache of claude-wrapper's batch row-state
+answer: a live session the wrapper runs itself is headless, any other is
+interactive, and the field is null when the wrapper reports none. The card also
+carries `session_state_stale`: true when the last refresh failed and the
+previous answer was kept, false when fresh, and null when no answer is cached.
 
 ### Session controls
 

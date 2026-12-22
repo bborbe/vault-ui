@@ -14,7 +14,6 @@ package board
 
 import (
 	"context"
-	"time"
 
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
@@ -27,7 +26,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/openable"
 	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
-	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // DefaultUpcomingHours is the default "upcoming" window in hours.
@@ -68,13 +66,6 @@ type OpsProvider interface {
 	List(vault Vault) ops.ListOperation
 }
 
-// RowStateSource reads claude-wrapper's per-row session state. A nil value
-// leaves every card's session_state, session_type and jump_pane null (tests
-// only). Production wires the wrapperapi.Client in pkg/factory/api.go.
-type RowStateSource interface {
-	RowState(ctx context.Context, vault, kind, name string) (wrapperapi.RowState, error)
-}
-
 // Deps are the board's injected dependencies.
 type Deps struct {
 	Vaults VaultsProvider
@@ -88,9 +79,9 @@ type Deps struct {
 	// Index reports the page revision the task-list store rebuilds on, per
 	// vault. It is the store's rebuild input. The vault-api Source satisfies it.
 	Index IndexRevisions
-	// RowStates answers each card's session state from claude-wrapper's per-row
-	// endpoint. A nil value leaves every card's session fields null (tests only).
-	RowStates RowStateSource
+	// RowStates holds claude-wrapper's last batch answer for each observed row.
+	// A nil value leaves every card's session fields null (tests only).
+	RowStates *RowStateCache
 	// Source supplies the vault-api task items the board derives jira, mode and
 	// Open Questions from — the fields its list rows do not carry. A nil value
 	// means those fields are empty (tests only).
@@ -128,6 +119,9 @@ type Board interface {
 	ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalResponse, error)
 	ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicResponse, error)
 	ShowTopic(ctx context.Context, vault, topicID string) (api.TopicDetailResponse, error)
+	// RunningRead reads one row's page state directly from the vault-api source,
+	// independent of the list and row-state paths.
+	RunningRead(ctx context.Context, vault, kind, id string) (api.RunningReadResponse, error)
 	// SourceUnavailable reports whether the vault-api source's last poll failed;
 	// the board keeps serving last-good rows and the frontend shows a banner.
 	SourceUnavailable() bool
@@ -170,34 +164,29 @@ type board struct {
 	clock         libtime.CurrentDateTimeGetter
 	transcript    activity.TranscriptMtimeGetter
 	index         IndexRevisions
-	rowStates     RowStateSource
-	rowStateSlots chan struct{}
-	// rowStateTimeout bounds one per-row call; zero uses rowStateTimeout.
-	rowStateTimeout time.Duration
-	source          *vaultapi.Source
-	holds           openable.Lookup
-	flaggedStates   flaggedstate.Lookup
-	stand           standdown.Order
-	snapshot        *taskSnapshotStore
-	bodies          *taskBodyCache
+	rowStates     *RowStateCache
+	source        *vaultapi.Source
+	holds         openable.Lookup
+	flaggedStates flaggedstate.Lookup
+	stand         standdown.Order
+	snapshot      *taskSnapshotStore
+	bodies        *taskBodyCache
 }
 
 // New returns a Board backed by the given dependencies.
 func New(deps Deps) Board {
 	b := &board{
-		vaults:          deps.Vaults,
-		ops:             deps.Ops,
-		launch:          deps.Launch,
-		clock:           deps.Clock,
-		transcript:      deps.TranscriptProbe,
-		index:           deps.Index,
-		rowStates:       deps.RowStates,
-		rowStateSlots:   make(chan struct{}, rowStateConcurrency),
-		rowStateTimeout: rowStateTimeout,
-		source:          deps.Source,
-		holds:           deps.Holds,
-		flaggedStates:   deps.FlaggedStates,
-		stand:           deps.StandDown,
+		vaults:        deps.Vaults,
+		ops:           deps.Ops,
+		launch:        deps.Launch,
+		clock:         deps.Clock,
+		transcript:    deps.TranscriptProbe,
+		index:         deps.Index,
+		rowStates:     deps.RowStates,
+		source:        deps.Source,
+		holds:         deps.Holds,
+		flaggedStates: deps.FlaggedStates,
+		stand:         deps.StandDown,
 	}
 	b.snapshot = newTaskSnapshotStore(taskSnapshotParams{
 		Build:       b.buildTaskRows,

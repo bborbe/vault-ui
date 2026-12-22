@@ -52,25 +52,29 @@ func newStubPageService() pageview.Service {
 }
 
 type fakeBoard struct {
-	vaults    []api.VaultResponse
-	assignees api.AssigneesResponse
-	tasks     []api.TaskResponse
-	taskBody  board.TaskListBody
-	goals     []api.GoalResponse
-	topics    []api.TopicResponse
-	topic     api.TopicDetailResponse
-	err       error
+	vaults      []api.VaultResponse
+	assignees   api.AssigneesResponse
+	tasks       []api.TaskResponse
+	taskBody    board.TaskListBody
+	goals       []api.GoalResponse
+	topics      []api.TopicResponse
+	topic       api.TopicDetailResponse
+	runningRead api.RunningReadResponse
+	err         error
 
 	// unavailableVaults is what the source-status route reports as
 	// unavailable_vaults.
 	unavailableVaults []string
 
-	gotVaults     []string
-	gotTaskQuery  board.TaskQuery
-	gotGoalQuery  board.GoalQuery
-	gotTopicQuery board.TopicQuery
-	gotTopicVault string
-	gotTopicID    string
+	gotVaults       []string
+	gotTaskQuery    board.TaskQuery
+	gotGoalQuery    board.GoalQuery
+	gotTopicQuery   board.TopicQuery
+	gotTopicVault   string
+	gotTopicID      string
+	gotRunningVault string
+	gotRunningKind  string
+	gotRunningID    string
 }
 
 func (f *fakeBoard) ListVaults(_ context.Context) ([]api.VaultResponse, error) {
@@ -122,6 +126,15 @@ func (f *fakeBoard) ShowTopic(
 	f.gotTopicVault = vault
 	f.gotTopicID = topicID
 	return f.topic, f.err
+}
+
+func (f *fakeBoard) RunningRead(
+	_ context.Context, vault, kind, id string,
+) (api.RunningReadResponse, error) {
+	f.gotRunningVault = vault
+	f.gotRunningKind = kind
+	f.gotRunningID = id
+	return f.runningRead, f.err
 }
 
 func newRouter(fake *fakeBoard) http.Handler {
@@ -301,6 +314,51 @@ var _ = Describe("API router", func() {
 		doGet(router, "/api/topics/SomeTopic?vault=personal")
 		Expect(fake.gotTopicID).To(Equal("SomeTopic"))
 		Expect(fake.gotTopicVault).To(Equal("personal"))
+	})
+
+	Describe("the running read-back route", func() {
+		It("serves one row's running state and mode", func() {
+			fake.runningRead = api.RunningReadResponse{
+				Running: true, RunningSet: true, Mode: "interactive",
+			}
+			recorder := doGet(router, "/api/tasks/TaskOne/running?vault=personal")
+			Expect(recorder.Code).To(Equal(http.StatusOK))
+			Expect(recorder.Body.String()).
+				To(Equal(`{"running":true,"running_set":true,"mode":"interactive"}`))
+			Expect(fake.gotRunningVault).To(Equal("personal"))
+			Expect(fake.gotRunningKind).To(Equal("task"))
+			Expect(fake.gotRunningID).To(Equal("TaskOne"))
+		})
+
+		It("reads goals and topics through their own routes", func() {
+			doGet(router, "/api/goals/GoalOne/running?vault=personal")
+			Expect(fake.gotRunningKind).To(Equal("goal"))
+			Expect(fake.gotRunningID).To(Equal("GoalOne"))
+			doGet(router, "/api/topics/TopicOne/running?vault=personal")
+			Expect(fake.gotRunningKind).To(Equal("topic"))
+			Expect(fake.gotRunningID).To(Equal("TopicOne"))
+		})
+
+		It("requires vault with 422", func() {
+			recorder := doGet(router, "/api/tasks/TaskOne/running")
+			Expect(recorder.Code).To(Equal(http.StatusUnprocessableEntity))
+			Expect(recorder.Body.String()).To(ContainSubstring(`"type":"missing"`))
+			Expect(recorder.Body.String()).To(ContainSubstring(`["query","vault"]`))
+		})
+
+		It("maps an unknown vault to 404", func() {
+			fake.err = board.UnknownVaultError{Vault: "Nope"}
+			recorder := doGet(router, "/api/tasks/TaskOne/running?vault=Nope")
+			Expect(recorder.Code).To(Equal(http.StatusNotFound))
+			Expect(decodeDetail(recorder.Body)).To(Equal("Unknown vault: Nope"))
+		})
+
+		It("maps a missing row to 404", func() {
+			fake.err = board.RowNotFoundError{Kind: "task", ID: "Missing"}
+			recorder := doGet(router, "/api/tasks/Missing/running?vault=personal")
+			Expect(recorder.Code).To(Equal(http.StatusNotFound))
+			Expect(decodeDetail(recorder.Body)).To(Equal("Row not found: Missing"))
+		})
 	})
 })
 

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the board reads every card's session state from one batch row-state cache refreshed off the request path, and adds a direct running read-back route.** `pkg/wrapperapi` adds `RowStateQuery` and `Client.RowStates` (`POST /api/1.0/row-states`); `pkg/board/rowstate_cache.go` replaces the per-row `resolveRowState` with a thread-safe `RowStateCache` refreshed every 3 s under one 10 s timeout in batches of at most 2,000 rows, keeping the last answer and marking `session_state_stale` true on a failed refresh instead of synthesizing `no session`/`unknown`; task, goal and topic builds/lists observe their complete per-vault row set and overlay the cached fields at request time, the cache generation joins the task body signals, and `pkg/factory`/`main.go` own and run the cache; `GET /api/{tasks,goals,topics}/{id}/running` (`pkg/board/running.go`, `pkg/handler/api_running.go`) reads one row's `running`/`running_set`/`mode` directly from the vault-api source with `RowNotFoundError` mapped to 404; `api.TaskResponse`, `api.GoalResponse` and `api.TopicResponse` add `session_state_stale`, `frontend/src/types.ts` is regenerated with `make types`, and the README and pane-resolution/page-index/card-render docs describe the cache and the new route.
+
 ## v0.168.0
 
 - test: **the session-toggle e2e stub lands the stubbed running PATCH on the fixture page on disk**, rewriting the page's frontmatter `running:` value atomically and restoring the original bytes after each spec, so the click's page-write read-back sees the write and the reconcile nudge fires. Change set: `e2e/task_mutations_test.go`, `CHANGELOG.md`.

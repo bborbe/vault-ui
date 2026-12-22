@@ -87,6 +87,9 @@ func execute(ctx context.Context) error {
 	eventStream := factory.CreateEventStream(vaultSource, hub)
 	holds := factory.CreateHolds(manager)
 	flaggedStates := factory.CreateFlaggedStates(manager)
+	rowStates := factory.CreateRowStateCache(
+		wrapperClient, factory.CreateSourceChangeBroadcaster(manager),
+	)
 	// The embedded React build is the served page; `make build` refreshes it
 	// before the binary is linked, so the bytes are always the current build.
 	dist, err := fs.Sub(frontendDist, "frontend/dist")
@@ -95,7 +98,7 @@ func execute(ctx context.Context) error {
 	}
 	apiHandler := factory.CreateAPIHandler(
 		loader, configPath, wrapperClient, launches, locks, readiness,
-		manager, hub, writeQueue, vaultSource, holds, flaggedStates, dist,
+		manager, hub, writeQueue, vaultSource, holds, flaggedStates, rowStates, dist,
 	)
 
 	limit, err := fdlimit.Raise(ctx)
@@ -123,6 +126,7 @@ func execute(ctx context.Context) error {
 		eventStream.Run,
 		holds.Run,
 		flaggedStates.Run,
+		rowStates.Run,
 		writeQueue.Consume,
 		factory.CreateHTTPServer(factory.CreateAdminListen(), readiness),
 		factory.CreateAPIServer(factory.CreateAPIListen(), apiHandler),

@@ -91,8 +91,29 @@ type RowState struct {
 	Detail      string `json:"detail"`
 }
 
+// RowStateQuery is one row in a batch row-state request.
+type RowStateQuery struct {
+	Vault string `json:"vault"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+}
+
 // rowStatePath is the wrapper's per-row session-state endpoint.
 const rowStatePath = "/api/1.0/row-state"
+
+// rowStatesPath is the wrapper's batch session-state endpoint.
+const rowStatesPath = "/api/1.0/row-states"
+
+// rowStatesRequest is the body of POST /api/1.0/row-states.
+type rowStatesRequest struct {
+	Rows []RowStateQuery `json:"rows"`
+}
+
+// rowStatesResponse is the body of POST /api/1.0/row-states. The wrapper
+// answers the rows in request order.
+type rowStatesResponse struct {
+	Rows []RowState `json:"rows"`
+}
 
 // NotFoundError reports a 404 from the wrapper. Code is a symbolic reason —
 // ReasonNoPane or ReasonNotFound — so a caller can tell "this session has no
@@ -140,6 +161,10 @@ type Client interface {
 	// vault name. A malformed request is a 400 error; an unknown vault answers
 	// 200 with state `unknown`.
 	RowState(ctx context.Context, vault, kind, name string) (RowState, error)
+	// RowStates reads POST /api/1.0/row-states for many cards in one request.
+	// The answer is in request order; a malformed request is a 400 error, while
+	// per-row failures come back 200 with state `unknown` and detail.
+	RowStates(ctx context.Context, rows []RowStateQuery) ([]RowState, error)
 }
 
 // ConfigFromEnv reads CLAUDE_WRAPPER_URL, defaulting to DefaultBaseURL.
@@ -255,6 +280,23 @@ func (c *httpClient) RowState(
 		return RowState{}, err
 	}
 	return state, nil
+}
+
+// RowStates performs one POST of many cards' session state. An empty list is
+// answered without a request: there is nothing to ask.
+func (c *httpClient) RowStates(
+	ctx context.Context, rows []RowStateQuery,
+) ([]RowState, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	var body rowStatesResponse
+	if err := c.post(
+		ctx, rowStatesPath, rowStatesRequest{Rows: rows}, &body,
+	); err != nil {
+		return nil, err
+	}
+	return body.Rows, nil
 }
 
 // post performs one POST with payload as the JSON body and decodes the reply

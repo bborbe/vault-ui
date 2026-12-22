@@ -6,17 +6,20 @@ claude-wrapper: `GET /api/1.0/sessions/{id}/pane` resolves the session to a
 pane, and `POST /api/1.0/sessions/{id}/jump` activates it. vault-ui runs no
 `wezterm` subprocess and reads no registry directory of its own.
 
-There is no background pane work of any interval. A list build renders the
-pane claude-wrapper's per-row row-state answer carries, and a click jumps by
-session id; both happen on demand, never on a timer.
+The board keeps no per-request pane work: claude-wrapper's batch row-state
+answer is refreshed off the request path on a short timer (every 3 seconds, with
+a 10-second overall limit), and a list read renders the cached pane verbatim. A
+click jumps by session id, and the running read-back route reads the page's own
+state directly from vault-api.
 
 ## When a pane is resolved
 
-- `jump_pane` arrives on each list row from claude-wrapper's per-row
-  `GET /api/1.0/row-state` answer, alongside `session_state` and `session_type`.
-  The board renders it verbatim: `/api/tasks`, `/api/goals` and `/api/topics`
-  carry `jump_pane` on a live interactive row and `null` otherwise. There is no
-  separate pane-resolution batch in the board build.
+- `jump_pane` arrives on each list row from the board's cache of claude-wrapper's
+  batch `POST /api/1.0/row-states` answers, alongside `session_state` and
+  `session_type`. The board renders it verbatim: `/api/tasks`, `/api/goals` and
+  `/api/topics` carry `jump_pane` on a live interactive row and `null` otherwise.
+  The request path makes no wrapper call; the cache is refreshed on a timer off
+  the request path.
 - The click path does not resolve a pane at all: the jump is addressed by
   session id and `POST /api/1.0/sessions/{id}/jump` asks claude-wrapper to
   activate the pane it resolves. The route is
@@ -39,10 +42,15 @@ session id; both happen on demand, never on a timer.
 
 ## Session state freshness
 
-Session state no longer has a vault-ui-side freshness loop. Each card's
-`session_state`, `session_type` and `jump_pane` are read verbatim from
-claude-wrapper's per-row `GET /api/1.0/row-state` endpoint during the board
-build; a failed call renders `unknown`, and a row the wrapper cannot address
-reads `no session`. The attention store, the session snapshot, the classifier
-and their timers are gone. The list build's transcript probe for `activity_date`
-comes from claude-wrapper's batched `POST /api/1.0/activity` endpoint.
+The board owns a thread-safe row-state cache refreshed off the request path.
+Each per-vault build or list observes the complete row set for that vault and
+kind (only rows with a non-empty `claude_session_id`), and a timer calls
+claude-wrapper's batch `POST /api/1.0/row-states` every 3 seconds under one
+overall 10-second timeout, in batches of at most 2,000 rows. A failed refresh
+keeps the last answer and marks it stale (`session_state_stale: true`) instead of
+turning it into `unknown` or "not live"; a row the wrapper has never answered
+has `null` session fields. The request path reads the cache and makes no wrapper
+call and no per-row decision. The attention store, the session snapshot, the
+classifier and their timers are gone. The list build's transcript probe for
+`activity_date` comes from claude-wrapper's batched `POST /api/1.0/activity`
+endpoint.

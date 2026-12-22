@@ -6,126 +6,432 @@ package board
 
 import (
 	"context"
+	stderrors "errors"
 	"sync"
 	"time"
 
+	libtime "github.com/bborbe/time"
+	"github.com/bborbe/vault-cli/pkg/ops"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/vault-ui/pkg/launchregistry"
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
-// blockingRowStates blocks each RowState call until release closes or the
-// context ends, counting how many calls are in flight at once.
-type blockingRowStates struct {
-	release  chan struct{}
-	mu       sync.Mutex
-	inFlight int
-	max      int
-	calls    int
+// fakeBatchSource is a controllable RowStateBatchSource: it records every batch
+// it receives, answers from answers or a default, and can fail, block or return
+// a short response.
+type fakeBatchSource struct {
+	mu      sync.Mutex
+	calls   [][]wrapperapi.RowStateQuery
+	answers map[string]wrapperapi.RowState
+	err     error
+	block   chan struct{}
+	short   bool
+	// deadline records the deadline of the context handed to the last call.
+	deadline time.Time
 }
 
-func (f *blockingRowStates) RowState(
-	ctx context.Context, _, _, _ string,
-) (wrapperapi.RowState, error) {
+func (f *fakeBatchSource) RowStates(
+	ctx context.Context, rows []wrapperapi.RowStateQuery,
+) ([]wrapperapi.RowState, error) {
 	f.mu.Lock()
-	f.calls++
-	f.inFlight++
-	if f.inFlight > f.max {
-		f.max = f.inFlight
+	f.calls = append(f.calls, append([]wrapperapi.RowStateQuery(nil), rows...))
+	block := f.block
+	err := f.err
+	short := f.short
+	if deadline, ok := ctx.Deadline(); ok {
+		f.deadline = deadline
 	}
 	f.mu.Unlock()
-	defer func() {
-		f.mu.Lock()
-		f.inFlight--
-		f.mu.Unlock()
-	}()
-	select {
-	case <-f.release:
-		return wrapperapi.RowState{State: "live"}, nil
-	case <-ctx.Done():
-		return wrapperapi.RowState{}, ctx.Err()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
+	if err != nil {
+		return nil, err
+	}
+	if short {
+		return nil, nil
+	}
+	out := make([]wrapperapi.RowState, len(rows))
+	for i, query := range rows {
+		answer, ok := f.answers[query.Vault+"/"+query.Kind+"/"+query.Name]
+		if !ok {
+			answer = wrapperapi.RowState{
+				Vault: query.Vault, Kind: query.Kind, Name: query.Name, State: "live",
+			}
+		}
+		out[i] = answer
+	}
+	return out, nil
 }
 
-func (f *blockingRowStates) maxConcurrency() int {
+func (f *fakeBatchSource) callCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.max
+	return len(f.calls)
 }
 
-func (f *blockingRowStates) callCount() int {
+func (f *fakeBatchSource) callsCopy() [][]wrapperapi.RowStateQuery {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.calls
+	out := make([][]wrapperapi.RowStateQuery, len(f.calls))
+	for i, call := range f.calls {
+		out[i] = append([]wrapperapi.RowStateQuery(nil), call...)
+	}
+	return out
 }
 
-var _ = Describe("resolveRowState", func() {
+func (f *fakeBatchSource) setAnswer(vault, kind, name string, answer wrapperapi.RowState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.answers == nil {
+		f.answers = map[string]wrapperapi.RowState{}
+	}
+	f.answers[vault+"/"+kind+"/"+name] = answer
+}
+
+func (f *fakeBatchSource) setErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
+func (f *fakeBatchSource) setShort(short bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.short = short
+}
+
+func keys(vault, kind string, names ...string) []RowStateKey {
+	out := make([]RowStateKey, 0, len(names))
+	for _, name := range names {
+		out = append(out, RowStateKey{Vault: vault, Kind: kind, Name: name})
+	}
+	return out
+}
+
+var _ = Describe("RowStateCache", func() {
+	var ctx context.Context
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	It("returns false for a cold lookup", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		fields, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeFalse())
+		Expect(fields.sessionState).To(BeNil())
+		Expect(fields.stale).To(BeFalse())
+	})
+
+	It("fetches many observed rows in one batch call", func() {
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, nil)
+		cache.Observe("V", "task", keys("V", "task", "A", "B", "C", "D", "E"))
+
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(source.callCount()).To(Equal(1))
+		Expect(source.callsCopy()[0]).To(HaveLen(5))
+		for _, name := range []string{"A", "B", "C", "D", "E"} {
+			fields, ok := cache.Lookup("V", "task", name)
+			Expect(ok).To(BeTrue(), name)
+			Expect(fields.sessionState).To(HaveValue(Equal("live")), name)
+			Expect(fields.stale).To(BeFalse(), name)
+		}
+	})
+
+	It("splits rows into batches bounded by rowStateMaxBatchRows", func() {
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, nil)
+		names := make([]string, 0, rowStateMaxBatchRows+1)
+		for i := 0; i <= rowStateMaxBatchRows; i++ {
+			names = append(names, "Row"+string(rune('a'+i%26))+string(rune('0'+i%10))+time.Duration(i).String())
+		}
+		cache.Observe("V", "task", keys("V", "task", names...))
+
+		Expect(cache.Update(ctx)).To(Succeed())
+		calls := source.callsCopy()
+		Expect(calls).To(HaveLen(2))
+		Expect(calls[0]).To(HaveLen(rowStateMaxBatchRows))
+		Expect(calls[1]).To(HaveLen(1))
+	})
+
+	It("bounds the whole update with one overall timeout", func() {
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, nil)
+		cache.Observe("V", "task", keys("V", "task", "A"))
+
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(source.deadline).NotTo(BeZero())
+		remaining := time.Until(source.deadline)
+		Expect(remaining).To(BeNumerically("<=", rowStateBatchTimeout))
+		Expect(remaining).To(BeNumerically(">", rowStateBatchTimeout-time.Second))
+	})
+
+	It("treats a short response as an error for the batch", func() {
+		source := &fakeBatchSource{}
+		source.setShort(true)
+		cache := NewRowStateCache(source, nil)
+		cache.Observe("V", "task", keys("V", "task", "A"))
+
+		Expect(cache.Update(ctx)).To(HaveOccurred())
+		_, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeFalse())
+	})
+
+	It("keeps the last answer and marks it stale on error, never unknown", func() {
+		source := &fakeBatchSource{}
+		source.setAnswer("V", "task", "A", wrapperapi.RowState{
+			State: "live", SessionType: "interactive", Pane: "7",
+		})
+		cache := NewRowStateCache(source, nil)
+		cache.Observe("V", "task", keys("V", "task", "A"))
+		Expect(cache.Update(ctx)).To(Succeed())
+
+		source.setErr(stderrors.New("wrapper down"))
+		Expect(cache.Update(ctx)).To(HaveOccurred())
+		fields, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeTrue())
+		Expect(fields.sessionState).To(HaveValue(Equal("live")))
+		Expect(fields.sessionType).To(HaveValue(Equal("interactive")))
+		Expect(fields.jumpPane).To(HaveValue(Equal("7")))
+		Expect(fields.stale).To(BeTrue())
+	})
+
+	It("leaves a row with no prior answer absent on error", func() {
+		source := &fakeBatchSource{}
+		source.setErr(stderrors.New("wrapper down"))
+		cache := NewRowStateCache(source, nil)
+		cache.Observe("V", "task", keys("V", "task", "A"))
+
+		Expect(cache.Update(ctx)).To(HaveOccurred())
+		_, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeFalse())
+	})
+
+	It("publishes once on change and not on an unchanged refresh", func() {
+		publishes := 0
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, func() { publishes++ })
+		cache.Observe("V", "task", keys("V", "task", "A"))
+
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(publishes).To(Equal(1))
+		Expect(cache.Generation()).To(Equal(uint64(1)))
+
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(publishes).To(Equal(1))
+		Expect(cache.Generation()).To(Equal(uint64(1)))
+
+		source.setAnswer("V", "task", "A", wrapperapi.RowState{State: "closing"})
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(publishes).To(Equal(2))
+		Expect(cache.Generation()).To(Equal(uint64(2)))
+	})
+
+	It("counts an observed-set removal as a change and prunes per vault and kind", func() {
+		publishes := 0
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, func() { publishes++ })
+		cache.Observe("V", "task", keys("V", "task", "A", "B"))
+		cache.Observe("V", "goal", keys("V", "goal", "G"))
+		cache.Observe("W", "task", keys("W", "task", "W1"))
+
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(publishes).To(Equal(1))
+
+		// Replacing the goal set removes G and adds H; the task and other-vault
+		// observations are untouched.
+		cache.Observe("V", "goal", keys("V", "goal", "H"))
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(publishes).To(Equal(2))
+		last := source.callsCopy()[1]
+		Expect(last).To(ConsistOf(
+			wrapperapi.RowStateQuery{Vault: "V", Kind: "task", Name: "A"},
+			wrapperapi.RowStateQuery{Vault: "V", Kind: "task", Name: "B"},
+			wrapperapi.RowStateQuery{Vault: "V", Kind: "goal", Name: "H"},
+			wrapperapi.RowStateQuery{Vault: "W", Kind: "task", Name: "W1"},
+		))
+		_, goalRemoved := cache.Lookup("V", "goal", "G")
+		Expect(goalRemoved).To(BeFalse())
+		_, taskKept := cache.Lookup("V", "task", "A")
+		Expect(taskKept).To(BeTrue())
+	})
+})
+
+// internalVaults is a minimal VaultsProvider for the cache's board-level specs.
+type internalVaults struct {
+	vaults []Vault
+}
+
+func (v internalVaults) Vaults(context.Context) ([]Vault, error) { return v.vaults, nil }
+
+type internalOps struct {
+	items map[string][]ops.TaskListItem
+}
+
+func (o internalOps) List(Vault) ops.ListOperation { return internalList(o) }
+
+type internalList struct {
+	items map[string][]ops.TaskListItem
+}
+
+func (l internalList) Execute(
+	_ context.Context,
+	_, _, pagesDir string,
+	_ []string,
+	_ bool,
+	_, _ string,
+) ([]ops.TaskListItem, error) {
+	return l.items[pagesDir], nil
+}
+
+type internalIndex struct{}
+
+func (internalIndex) Revision(string) uint64 { return 1 }
+
+var internalVault = Vault{
+	Name:         "v1",
+	VaultName:    "V1",
+	Path:         "/v1",
+	TasksFolder:  "Tasks",
+	GoalsFolder:  "Goals",
+	TopicsFolder: "Topics",
+}
+
+func internalTestBoard(
+	items map[string][]ops.TaskListItem,
+	cache *RowStateCache,
+	source *vaultapi.Source,
+) Board {
+	return New(Deps{
+		Vaults: internalVaults{vaults: []Vault{internalVault}},
+		Ops:    internalOps{items: items},
+		Launch: launchregistry.NewRegistry(),
+		Clock: libtime.CurrentDateTimeGetterFunc(
+			func() libtime.DateTime { return libtime.DateTime(time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)) },
+		),
+		Index:     internalIndex{},
+		RowStates: cache,
+		Source:    source,
+	})
+}
+
+var _ = Describe("board row-state observation", func() {
 	const sessionID = "11111111-1111-1111-1111-111111111111"
 
-	It("does not call the wrapper for an empty kind or name", func() {
-		source := &blockingRowStates{release: make(chan struct{})}
-		close(source.release)
-		b := &board{
-			rowStates:       source,
-			rowStateSlots:   make(chan struct{}, rowStateConcurrency),
-			rowStateTimeout: time.Second,
-		}
-		for _, args := range [][3]string{
-			{"", "Live", sessionID},
-			{"task", "", sessionID},
-		} {
-			fields := b.resolveRowState(
-				context.Background(), Vault{VaultName: "Personal"},
-				args[0], args[1], args[2], "in_progress",
-			)
-			Expect(fields.sessionState).To(HaveValue(Equal("no session")))
-		}
-		Expect(source.callCount()).To(Equal(0))
+	It("observes only rows with a non-empty session id", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		service := internalTestBoard(map[string][]ops.TaskListItem{
+			"Tasks": {
+				{Name: "WithSession", Status: "in_progress", ClaudeSessionID: sessionID},
+				{Name: "NoSession", Status: "in_progress"},
+			},
+		}, cache, nil)
+
+		_, err := service.ListTasks(context.Background(), TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.snapshotObserved()).To(ConsistOf(RowStateKey{
+			Vault: "V1", Kind: "task", Name: "WithSession",
+		}))
 	})
 
-	It("bounds the per-call timeout", func() {
-		source := &blockingRowStates{release: make(chan struct{})}
-		b := &board{
-			rowStates:       source,
-			rowStateSlots:   make(chan struct{}, rowStateConcurrency),
-			rowStateTimeout: 20 * time.Millisecond,
-		}
-		start := time.Now()
-		fields := b.resolveRowState(
-			context.Background(), Vault{VaultName: "Personal"},
-			"task", "Live", sessionID, "in_progress",
-		)
-		Expect(fields.sessionState).To(HaveValue(Equal("unknown")))
-		Expect(time.Since(start)).To(BeNumerically("<", time.Second))
+	It("does not prune a task observation when a goal or topic list runs", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		service := internalTestBoard(map[string][]ops.TaskListItem{
+			"Tasks":  {{Name: "TaskRow", Status: "in_progress", ClaudeSessionID: sessionID}},
+			"Goals":  {{Name: "GoalRow", Status: "in_progress", ClaudeSessionID: sessionID}},
+			"Topics": {{Name: "TopicRow", Status: "in_progress", ClaudeSessionID: sessionID}},
+		}, cache, nil)
+
+		_, err := service.ListTasks(context.Background(), TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = service.ListGoals(context.Background(), GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = service.ListTopics(context.Background(), TopicQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.snapshotObserved()).To(ConsistOf(
+			RowStateKey{Vault: "V1", Kind: "task", Name: "TaskRow"},
+			RowStateKey{Vault: "V1", Kind: "goal", Name: "GoalRow"},
+			RowStateKey{Vault: "V1", Kind: "topic", Name: "TopicRow"},
+		))
 	})
 
-	It("keeps at most rowStateConcurrency calls in flight", func() {
-		source := &blockingRowStates{release: make(chan struct{})}
-		b := &board{
-			rowStates:       source,
-			rowStateSlots:   make(chan struct{}, rowStateConcurrency),
-			rowStateTimeout: 5 * time.Second,
+	It("does not prune open task rows on an aborted-status request", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		source := vaultapi.NewSourceFromData([]vaultapi.Task{{
+			Title:           "AbortedRow",
+			Vault:           internalVault.VaultName,
+			Status:          "aborted",
+			ClaudeSessionID: strPtr(sessionID),
+		}}, nil, nil, nil)
+		service := internalTestBoard(map[string][]ops.TaskListItem{
+			"Tasks": {{Name: "OpenRow", Status: "in_progress", ClaudeSessionID: sessionID}},
+		}, cache, source)
+
+		_, err := service.ListTasks(context.Background(), TaskQuery{
+			Statuses: []string{"aborted"}, UpcomingHours: 8,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.snapshotObserved()).To(ConsistOf(
+			RowStateKey{Vault: "V1", Kind: "task", Name: "OpenRow"},
+			RowStateKey{Vault: "V1", Kind: "task", Name: "AbortedRow"},
+		))
+	})
+
+	It("does not prune another vault's observations on a filtered request", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		second := Vault{
+			Name: "v2", VaultName: "V2", Path: "/v2",
+			TasksFolder: "Tasks", GoalsFolder: "Goals", TopicsFolder: "Topics",
 		}
-		const total = rowStateConcurrency * 3
-		done := make(chan struct{}, total)
-		for i := 0; i < total; i++ {
-			go func() {
-				defer GinkgoRecover()
-				b.resolveRowState(
-					context.Background(), Vault{VaultName: "Personal"},
-					"task", "Live", sessionID, "in_progress",
-				)
-				done <- struct{}{}
-			}()
+		service := New(Deps{
+			Vaults: internalVaults{vaults: []Vault{internalVault, second}},
+			Ops: internalOps{items: map[string][]ops.TaskListItem{
+				"Tasks": {
+					{Name: "One", Status: "in_progress", ClaudeSessionID: sessionID},
+				},
+			}},
+			Launch:    launchregistry.NewRegistry(),
+			Clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			Index:     internalIndex{},
+			RowStates: cache,
+		})
+
+		_, err := service.ListTasks(context.Background(), TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = service.ListTasks(context.Background(), TaskQuery{
+			Vaults: []string{"v1"}, UpcomingHours: 8,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.snapshotObserved()).To(ConsistOf(
+			RowStateKey{Vault: "V1", Kind: "task", Name: "One"},
+			RowStateKey{Vault: "V2", Kind: "task", Name: "One"},
+		))
+	})
+
+	It("renders null session fields for a cold row and never a vault-ui literal", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		service := internalTestBoard(map[string][]ops.TaskListItem{
+			"Tasks": {
+				{Name: "Cold", Status: "in_progress", ClaudeSessionID: sessionID},
+				{Name: "NoSession", Status: "in_progress"},
+			},
+		}, cache, nil)
+
+		responses, err := service.ListTasks(context.Background(), TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(2))
+		for _, response := range responses {
+			Expect(response.SessionState).To(BeNil())
+			Expect(response.SessionStateStale).To(BeNil())
 		}
-		Eventually(source.callCount).Should(Equal(rowStateConcurrency))
-		Consistently(source.maxConcurrency, "50ms").Should(Equal(rowStateConcurrency))
-		close(source.release)
-		for i := 0; i < total; i++ {
-			<-done
-		}
-		Expect(source.maxConcurrency()).To(Equal(rowStateConcurrency))
-		Expect(source.callCount()).To(Equal(total))
 	})
 })
