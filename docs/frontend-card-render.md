@@ -147,9 +147,13 @@ against grey status text and a blue Start.
   rendered into `document.body`, so the scrolling column cannot clip it, and
   follows its button on scroll.
 - **Force Close Session…** — in the `⋯` menu on a live session; destructive
-  style, confirmed first. Writes `running: false`, then nudges the reconcile
-  with the one-shot `{"now": true}` flag even if that write failed; the fleet
-  force-closes the session mid-turn and vault-ui calls no `force-stop` route.
+  style, confirmed first. Writes `running: false`, reads the page back until it
+  shows `running: false` (bounded to 8 s, since the write route answers 202
+  before the vault file is rewritten and a nudge sent too early reads the page
+  as `running: true` and no-ops), then nudges the reconcile with the one-shot
+  `{"now": true}` flag; the nudge goes out even if the write failed or did not
+  land in time and the toast says so. The fleet force-closes the session
+  mid-turn and vault-ui calls no `force-stop` route.
 
 The `⋯` menu holds the lifecycle entries (clear, complete, defer, abort,
 hold / resume), **Force Close Session…** for a live session, and

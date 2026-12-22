@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import type { RunningRead } from "./api";
+import { waitForRunningFalse } from "./forceCloseWait";
+
+// fakeClock is the injectable time source the wait takes: sleep advances the
+// clock so the bound is reached without a real wait.
+function fakeClock() {
+  let now = 0;
+  const slept: number[] = [];
+  return {
+    now: () => now,
+    sleep: async (ms: number) => {
+      slept.push(ms);
+      now += ms;
+    },
+    slept,
+  };
+}
+
+describe("waitForRunningFalse", () => {
+  it("returns at once when the page already shows running false", async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const landed = await waitForRunningFalse(
+      async () => {
+        reads++;
+        return { running: false, running_set: true };
+      },
+      { now: clock.now, sleep: clock.sleep },
+    );
+    expect(landed).toBe(true);
+    expect(reads).toBe(1);
+    expect(clock.slept).toEqual([]);
+  });
+
+  it("reads the page back until the queued write shows running false", async () => {
+    const clock = fakeClock();
+    const pages: RunningRead[] = [
+      { running: true, running_set: true },
+      { running: true, running_set: true },
+      { running: false, running_set: true },
+    ];
+    let reads = 0;
+    const landed = await waitForRunningFalse(
+      async () => pages[Math.min(reads++, pages.length - 1)],
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 1000 },
+    );
+    expect(landed).toBe(true);
+    expect(reads).toBe(3);
+    expect(clock.slept).toEqual([200, 200]);
+  });
+
+  it("gives up at the bound when the page still shows running true", async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const landed = await waitForRunningFalse(
+      async () => {
+        reads++;
+        return { running: true, running_set: true };
+      },
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 1000 },
+    );
+    expect(landed).toBe(false);
+    expect(clock.now()).toBe(1000);
+    expect(reads).toBe(6);
+  });
+
+  it("keeps polling through a failed read and still sees the write land", async () => {
+    const clock = fakeClock();
+    let reads = 0;
+    const landed = await waitForRunningFalse(
+      async () => {
+        reads++;
+        if (reads === 1) throw new Error("read failed");
+        return { running: false, running_set: true };
+      },
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 1000 },
+    );
+    expect(landed).toBe(true);
+    expect(reads).toBe(2);
+  });
+
+  it("does not treat a page with no running key as the write landing", async () => {
+    const clock = fakeClock();
+    const landed = await waitForRunningFalse(
+      async () => ({ running: false, running_set: false }),
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 400 },
+    );
+    expect(landed).toBe(false);
+  });
+
+  it("treats a missing row as not landed yet", async () => {
+    const clock = fakeClock();
+    const landed = await waitForRunningFalse(
+      async () => undefined,
+      { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 400 },
+    );
+    expect(landed).toBe(false);
+  });
+});

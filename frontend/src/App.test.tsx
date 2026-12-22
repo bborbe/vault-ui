@@ -152,6 +152,112 @@ describe("App", () => {
       expect(await screen.findByText(/may reopen it/)).toBeInTheDocument();
     });
 
+    it("waits for the page to show running false before nudging the reconcile", async () => {
+      const events: string[] = [];
+      let patchSeen = false;
+      let readsAfterWrite = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          const path = String(url);
+          const method = init?.method ?? "GET";
+          if (method === "PATCH" && path.includes("/running")) {
+            patchSeen = true;
+            events.push("patch");
+            return Promise.resolve({
+              ok: true,
+              status: 202,
+              json: async () => ({ status: "success", task_id: "t-1", running: false, running_set: true }),
+            });
+          }
+          if (method === "POST" && path.includes("/reconcile")) {
+            events.push("reconcile");
+            return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "closed" }) });
+          }
+          if (path.startsWith("/api/tasks")) {
+            if (patchSeen) {
+              readsAfterWrite++;
+              const seen = readsAfterWrite >= 3;
+              events.push(seen ? "read:false" : "read:true");
+              return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: async () => row().map((r) => ({ ...r, running: !seen })),
+              });
+            }
+            return Promise.resolve({ ok: true, status: 200, json: async () => row() });
+          }
+          if (path.startsWith("/api/vaults")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => [{ name: "private-personal", source: true }] });
+          }
+          if (path.startsWith("/api/assignees")) {
+            return Promise.resolve({ ok: true, status: 200, json: async () => ({ named: [], has_unassigned: false }) });
+          }
+          return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+        }),
+      );
+      await openForceClose();
+      fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      await waitFor(() => expect(events).toContain("reconcile"), { timeout: 3000 });
+      expect(events[0]).toBe("patch");
+      expect(events.indexOf("read:false")).toBeGreaterThan(0);
+      expect(events.indexOf("reconcile")).toBeGreaterThan(events.indexOf("read:false"));
+      expect(await screen.findByText("Session closed")).toBeInTheDocument();
+    });
+
+    it("sends the nudge anyway and says so when the page write never lands", async () => {
+      vi.useFakeTimers();
+      try {
+        const events: string[] = [];
+        vi.stubGlobal(
+          "fetch",
+          vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+            const path = String(url);
+            const method = init?.method ?? "GET";
+            if (method === "PATCH" && path.includes("/running")) {
+              return Promise.resolve({
+                ok: true,
+                status: 202,
+                json: async () => ({ status: "success", task_id: "t-1", running: false, running_set: true }),
+              });
+            }
+            if (method === "POST" && path.includes("/reconcile")) {
+              events.push("reconcile");
+              return Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "closed" }) });
+            }
+            if (path.startsWith("/api/tasks")) {
+              return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: async () => row().map((r) => ({ ...r, running: true })),
+              });
+            }
+            if (path.startsWith("/api/vaults")) {
+              return Promise.resolve({ ok: true, status: 200, json: async () => [{ name: "private-personal", source: true }] });
+            }
+            if (path.startsWith("/api/assignees")) {
+              return Promise.resolve({ ok: true, status: 200, json: async () => ({ named: [], has_unassigned: false }) });
+            }
+            return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+          }),
+        );
+        render(<App />);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Card menu" }));
+        fireEvent.click(screen.getByText("Force Close Session…"));
+        fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(9000);
+        });
+        expect(events).toEqual(["reconcile"]);
+        expect(screen.getByText(/did not land in time/)).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it.each([
       ["live", true, "Stop", false],
       ["live", false, "Stop", false],

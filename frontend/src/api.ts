@@ -14,6 +14,8 @@ import type {
   VaultResponse,
 } from "./types";
 import type { RowChange } from "./store";
+import { writeID } from "./model";
+import type { Card } from "./model";
 
 export const TASKS_URL = "/api/tasks";
 export const GOALS_URL = "/api/goals";
@@ -239,6 +241,42 @@ export function updateRunning(
   return sendJSON<RunningUpdateResponse>("PATCH", sessionURL(kind, id, "running", vault), {
     running,
   });
+}
+
+// RunningRead is one row's wanted state as the board's list read returns it:
+// the page's `running:` frontmatter value and whether the key is on the page.
+export interface RunningRead {
+  running: boolean;
+  running_set: boolean;
+}
+
+// RUNNING_READ_STATUSES are the statuses the read-back asks for so the row is
+// never filtered out by the tasks route's default status set, which omits
+// backlog and aborted.
+const RUNNING_READ_STATUSES = ["next", "in_progress", "backlog", "hold", "completed"];
+
+// fetchRunning reads one row back from the board's list route — the same read
+// the cards render — so a queued `running` write can be seen landing on the
+// page before the reconcile nudge is sent. The id is the write id (the vault
+// file's name); an absent row answers undefined. The topics route ignores
+// status filters and returns every topic; tasks and goals filter by status
+// unless each one is asked for.
+export async function fetchRunning(
+  kind: "tasks" | "goals" | "topics",
+  id: string,
+  vault: string,
+  signal?: AbortSignal,
+): Promise<RunningRead | undefined> {
+  const params = new URLSearchParams();
+  params.set("vault", vault);
+  if (kind !== "topics") {
+    for (const status of RUNNING_READ_STATUSES) params.append("status", status);
+  }
+  const base = kind === "goals" ? GOALS_URL : kind === "topics" ? TOPICS_URL : TASKS_URL;
+  const list = await getJSON<Card[]>(`${base}?${params.toString()}`, signal);
+  const row = list.find((candidate) => candidate.id === id || writeID(candidate) === id);
+  if (!row) return undefined;
+  return { running: Boolean(row.running), running_set: Boolean(row.running_set) };
 }
 
 // ModeUpdateResponse is the 202 body of the mode route: the page's wanted mode
