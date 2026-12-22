@@ -14,8 +14,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // stubSignals is a SessionSignals with no live sessions: the refresh path only
@@ -39,9 +39,6 @@ type stubProbe struct{}
 func (stubProbe) TranscriptMtime(_ context.Context, _ string) *libtime.DateTime {
 	return nil
 }
-func (stubProbe) SessionEvidence(_ context.Context, _ string) (session.Evidence, bool) {
-	return session.Evidence{}, false
-}
 func (stubProbe) Generation() uint64 { return 0 }
 
 // countingProbe is a SessionProbe that counts TranscriptMtime calls and answers
@@ -60,10 +57,6 @@ func (p *countingProbe) TranscriptMtime(_ context.Context, _ string) *libtime.Da
 	return p.mtime
 }
 
-func (p *countingProbe) SessionEvidence(_ context.Context, _ string) (session.Evidence, bool) {
-	return session.Evidence{}, false
-}
-
 func (p *countingProbe) Generation() uint64 { return 0 }
 
 func (p *countingProbe) count() int {
@@ -72,33 +65,42 @@ func (p *countingProbe) count() int {
 	return p.calls
 }
 
-// testSignals is a SessionSignals with configurable live sets, so a spec can
-// drive the classifier's registry, seen and store-local branches.
-type testSignals struct {
-	registry  []string
-	seen      []string
-	seenLocal []string
+// refreshRowStates is the refresh-path RowStateSource double: it records each
+// call and answers from responses or defaultState.
+type refreshRowStates struct {
+	mu           sync.Mutex
+	calls        [][3]string
+	responses    map[string]wrapperapi.RowState
+	err          error
+	defaultState string
 }
 
-func (s testSignals) RegistrySessionIDs(_ context.Context) []string { return s.registry }
-func (s testSignals) SeenSessionIDs(_ context.Context) []string     { return s.seen }
-func (s testSignals) SeenLocalSessionIDs(_ context.Context) map[string]struct{} {
-	local := make(map[string]struct{}, len(s.seenLocal))
-	for _, id := range s.seenLocal {
-		local[id] = struct{}{}
+func (f *refreshRowStates) RowState(
+	ctx context.Context, vault, kind, name string,
+) (wrapperapi.RowState, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, [3]string{vault, kind, name})
+	err := f.err
+	answer, ok := f.responses[kind+"/"+name]
+	defaultState := f.defaultState
+	f.mu.Unlock()
+	if err != nil {
+		return wrapperapi.RowState{}, err
 	}
-	return local
-}
-func (s testSignals) SeenLocations(_ context.Context) map[string]string {
-	locations := make(map[string]string, len(s.seenLocal))
-	for _, id := range s.seenLocal {
-		locations[id] = "local"
+	if ok {
+		return answer, nil
 	}
-	return locations
+	if defaultState == "" {
+		defaultState = "no session"
+	}
+	return wrapperapi.RowState{Vault: vault, Kind: kind, Name: name, State: defaultState}, nil
 }
-func (s testSignals) RegistryLocation(_ context.Context, _ string) string { return "" }
-func (s testSignals) LiveIDsKnown() bool                                  { return true }
-func (s testSignals) ResumeSessionIDs(_ context.Context) []string         { return nil }
+
+func (f *refreshRowStates) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
 
 var refreshVault = Vault{
 	Name:         "personal",
@@ -260,51 +262,97 @@ var _ = Describe("refreshTaskRows", func() {
 		Expect(probe.count()).To(Equal(1))
 	})
 
-	DescribeTable("skips the probe for finished and unbound rows",
-		func(signals testSignals, expected string) {
-			const sessionID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
-			mtime := libtime.DateTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-			probe := &countingProbe{mtime: &mtime}
+	DescribeTable("skips the wrapper call for finished and unbound rows",
+		func(row ops.TaskListItem) {
+			rowStates := &refreshRowStates{}
+			probe := &countingProbe{}
 			b := &board{
-				clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
-				signals:  signals,
-				sessions: probe,
+				clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+				signals:   stubSignals{},
+				sessions:  probe,
+				rowStates: rowStates,
 			}
-			held := []taskSnapshotRow{
-				{item: ops.TaskListItem{
-					Name: "Done", Status: "completed",
-					ModifiedDate: "2026-01-01T00:00:00Z", ClaudeSessionID: sessionID,
-				}},
-				{item: ops.TaskListItem{
-					Name: "Unbound", Status: "in_progress",
-					ModifiedDate: "2026-01-01T00:00:00Z",
-				}},
-			}
+			held := []taskSnapshotRow{{item: row}}
 
 			rows, err := b.refreshTaskRows(context.Background(), refreshVault, held)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(rows).To(HaveLen(2))
+			Expect(rows).To(HaveLen(1))
 			// Neither the finished nor the unbound row consults the wrapper.
 			Expect(probe.count()).To(Equal(0))
-			// The finished row's activity date is its own ModifiedDate, and its
-			// session state comes from the in-memory live sets alone — exactly what
-			// the full build produces for the same row.
-			Expect(rows[0].activityDate).NotTo(BeNil())
-			Expect(rows[0].activityDate.Time().UTC().Format(time.RFC3339)).
-				To(Equal("2026-01-01T00:00:00Z"))
-			Expect(rows[0].sessionState).NotTo(BeNil())
-			Expect(*rows[0].sessionState).To(Equal(expected))
+			Expect(rowStates.callCount()).To(Equal(0))
+			Expect(rows[0].sessionState).To(HaveValue(Equal("no session")))
 		},
-		Entry("registry live wins without a probe",
-			testSignals{registry: []string{"cccccccc-cccc-cccc-cccc-cccccccccccc"}}, "live"),
-		Entry("store-seen local is quiet without a probe",
-			testSignals{
-				seen:      []string{"cccccccc-cccc-cccc-cccc-cccccccccccc"},
-				seenLocal: []string{"cccccccc-cccc-cccc-cccc-cccccccccccc"},
-			}, "quiet"),
-		Entry("store has not seen it, so it is indeterminate",
-			testSignals{}, "indeterminate"),
+		Entry("completed", ops.TaskListItem{
+			Name: "Done", Status: "completed",
+			ModifiedDate:    "2026-01-01T00:00:00Z",
+			ClaudeSessionID: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+		}),
+		Entry("unbound", ops.TaskListItem{
+			Name: "Unbound", Status: "in_progress",
+			ModifiedDate: "2026-01-01T00:00:00Z",
+		}),
+		Entry("non-UUID session id", ops.TaskListItem{
+			Name: "Malformed", Status: "in_progress",
+			ModifiedDate:    "2026-01-01T00:00:00Z",
+			ClaudeSessionID: "not-a-uuid",
+		}),
 	)
+
+	It("calls the row-state source and maps its answer", func() {
+		const sessionID = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+		rowStates := &refreshRowStates{responses: map[string]wrapperapi.RowState{
+			"task/Task": {
+				State:       "live",
+				SessionType: "interactive",
+				Pane:        "8",
+			},
+		}}
+		b := &board{
+			clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			signals:   stubSignals{},
+			sessions:  stubProbe{},
+			rowStates: rowStates,
+		}
+		held := []taskSnapshotRow{{
+			item: ops.TaskListItem{
+				Name: "Task", Status: "in_progress",
+				ModifiedDate: "2026-01-01T00:00:00Z", ClaudeSessionID: sessionID,
+			},
+		}}
+
+		rows, err := b.refreshTaskRows(context.Background(), refreshVault, held)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0].sessionState).To(HaveValue(Equal("live")))
+		Expect(rows[0].sessionType).To(HaveValue(Equal("interactive")))
+		Expect(rows[0].jumpPane).To(HaveValue(Equal("8")))
+		Expect(rowStates.callCount()).To(Equal(1))
+		Expect(rowStates.calls[0]).To(Equal([3]string{
+			refreshVault.VaultName, "task", "Task",
+		}))
+	})
+
+	It("sets unknown when the row-state source fails", func() {
+		const sessionID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		rowStates := &refreshRowStates{err: context.DeadlineExceeded}
+		b := &board{
+			clock:     libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(time.Time{}) }),
+			signals:   stubSignals{},
+			sessions:  stubProbe{},
+			rowStates: rowStates,
+		}
+		held := []taskSnapshotRow{{
+			item: ops.TaskListItem{
+				Name: "Task", Status: "in_progress",
+				ModifiedDate: "2026-01-01T00:00:00Z", ClaudeSessionID: sessionID,
+			},
+		}}
+
+		rows, err := b.refreshTaskRows(context.Background(), refreshVault, held)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0].sessionState).To(HaveValue(Equal("unknown")))
+	})
 })
 
 // strptr returns a pointer to s, for the nullable task fields.

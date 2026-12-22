@@ -19,7 +19,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
-	"github.com/bborbe/vault-ui/pkg/session"
 )
 
 // benchItemCount is the fixture size. It is well above the two thousand items
@@ -231,12 +230,6 @@ func (benchProbe) TranscriptMtime(
 	return nil
 }
 
-func (benchProbe) SessionEvidence(
-	_ context.Context, _ string,
-) (session.Evidence, bool) {
-	return session.Evidence{}, false
-}
-
 func (benchProbe) Generation() uint64 { return 1 }
 
 // benchIndex is the fixture's IndexRevisions: a fixed revision that bounds
@@ -286,10 +279,6 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 	bd := benchBoard(b)
 	vault := benchVault
 
-	registryIDs := bd.signals.RegistrySessionIDs(ctx)
-	liveIDsUnknown := !bd.signals.LiveIDsKnown()
-	resumeIDs := bd.signals.ResumeSessionIDs(ctx)
-
 	// vault_list is the vault-cli list walk the rebuild starts with.
 	b.Run("vault_list", func(b *testing.B) {
 		op := bd.ops.List(vault)
@@ -327,27 +316,6 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			for _, item := range items {
 				benchSink.names = bd.uncompletedBlockers(bd.taskStatuses(vault.VaultName), item.BlockedBy)
-			}
-		}
-	})
-
-	// session_classification is the classifier for every item, with the params
-	// built exactly as buildTaskRows builds them.
-	b.Run("session_classification", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
-			for _, item := range items {
-				state := session.ClassifySessionState(ctx, session.ClassifyParams{
-					SessionID:          item.ClaudeSessionID,
-					Now:                bd.clock.Now().UTC(),
-					LiveWindow:         session.DefaultLiveWindow,
-					ResumeSessionIDs:   resumeIDs,
-					RegistrySessionIDs: registryIDs,
-					LiveIDsUnknown:     liveIDsUnknown,
-					TranscriptMtime:    bd.transcriptProbe(),
-				})
-				benchSink.state = sessionStatePtr(state)
 			}
 		}
 	})

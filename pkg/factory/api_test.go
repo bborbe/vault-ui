@@ -75,7 +75,7 @@ func newTestAPIHandlerWithManager(
 	readiness := vaultui.NewReadiness()
 	readiness.SetReady()
 	return factory.CreateAPIHandler(
-		loader, configPath, stubWrapperClient{}, factory.CreatePaneResolver(stubWrapperClient{}),
+		loader, configPath, stubWrapperClient{},
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
 		hub,
 		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),
@@ -101,7 +101,7 @@ func newTestAPIHandlerWithQueue(
 	readiness := vaultui.NewReadiness()
 	readiness.SetReady()
 	return factory.CreateAPIHandler(
-		loader, configPath, stubWrapperClient{}, factory.CreatePaneResolver(stubWrapperClient{}),
+		loader, configPath, stubWrapperClient{},
 		launchregistry.NewRegistry(), sessionlock.NewRegistry(), readiness, manager,
 		hub,
 		factory.CreateSessionSnapshot(factory.CreateSessionState(), stubWrapperClient{}),

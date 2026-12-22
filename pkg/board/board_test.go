@@ -28,9 +28,9 @@ import (
 	"github.com/bborbe/vault-ui/pkg/heartbeat"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 var baseTime = time.Date(2026, time.October, 4, 12, 0, 0, 0, time.UTC)
@@ -206,7 +206,6 @@ type fakeProbe struct {
 	mu         sync.Mutex
 	mtime      *libtime.DateTime
 	mtimes     map[string]*libtime.DateTime
-	evidence   map[string]session.Evidence
 	generation uint64
 	// transcriptCalls counts TranscriptMtime calls, so a spec can prove a path
 	// never probed a transcript.
@@ -224,20 +223,6 @@ func (f *fakeProbe) TranscriptMtime(
 		return f.mtimes[sessionID]
 	}
 	return f.mtime
-}
-
-func (f *fakeProbe) SessionEvidence(
-	_ context.Context,
-	sessionID string,
-) (session.Evidence, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.evidence != nil {
-		if ev, ok := f.evidence[sessionID]; ok {
-			return ev, true
-		}
-	}
-	return session.Evidence{}, false
 }
 
 func (f *fakeProbe) Generation() uint64 {
@@ -361,17 +346,16 @@ func item(name string, mutate ...func(*ops.TaskListItem)) ops.TaskListItem {
 }
 
 type harness struct {
-	sessionTypes session.Types
-	board        board.Board
-	list         *fakeList
-	show         *fakeShow
-	cache        fakeCache
-	signals      fakeSignals
-	sessions     *fakeProbe
-	index        *fakeIndex
-	source       *vaultapi.Source
-	counter      *listCounter
-	launch       launchregistry.Registry
+	board    board.Board
+	list     *fakeList
+	show     *fakeShow
+	cache    fakeCache
+	signals  fakeSignals
+	sessions *fakeProbe
+	index    *fakeIndex
+	source   *vaultapi.Source
+	counter  *listCounter
+	launch   launchregistry.Registry
 	// vaults overrides the configured set build hands the board, so a test can
 	// exercise a vault whose display Name and VaultName differ.
 	vaults []board.Vault
@@ -380,6 +364,8 @@ type harness struct {
 	// flaggedStates is the claude-wrapper verdict lookup; nil leaves every
 	// flagged_state null.
 	flaggedStates flaggedstate.Lookup
+	// rowStates is the claude-wrapper per-row session-state source.
+	rowStates *fakeRowStates
 	// realOps, when set, backs the board's Ops with the real
 	// vaultapi.NewListOperation over the harness source, so the build path's
 	// TaskListItem overlay runs. The fake list bypasses it.
@@ -406,15 +392,16 @@ func newHarness(entries ...ops.TaskListItem) *harness {
 	}
 	launch := launchregistry.NewRegistry()
 	h := &harness{
-		list:     list,
-		show:     show,
-		cache:    cache,
-		signals:  signals,
-		sessions: &fakeProbe{},
-		index:    &fakeIndex{},
-		counter:  counter,
-		launch:   launch,
-		vaults:   []board.Vault{vault},
+		list:      list,
+		show:      show,
+		cache:     cache,
+		signals:   signals,
+		sessions:  &fakeProbe{},
+		index:     &fakeIndex{},
+		counter:   counter,
+		launch:    launch,
+		vaults:    []board.Vault{vault},
+		rowStates: &fakeRowStates{},
 	}
 	h.build()
 	return h
@@ -447,17 +434,90 @@ func pageWithFrontmatter(
 // with its Open Questions pre-parsed off the body and its Content dropped, so a
 // test proves the board reads the questions from the entry, never the body.
 
-// fakeSessionTypes answers each asked live session's type from a fixed map.
-type fakeSessionTypes map[string]string
+// rowStateCall is one recorded RowState lookup.
+type rowStateCall struct {
+	vault string
+	kind  string
+	name  string
+}
 
-func (f fakeSessionTypes) ResolveTypes(_ context.Context, ids []string) map[string]string {
-	types := map[string]string{}
-	for _, id := range ids {
-		if value, ok := f[id]; ok {
-			types[id] = value
+// fakeRowStates is the board's RowStateSource double. It records every call,
+// answers from responses keyed kind+"/"+name, and otherwise returns
+// defaultState (or "no session").
+type fakeRowStates struct {
+	mu           sync.Mutex
+	calls        []rowStateCall
+	responses    map[string]wrapperapi.RowState
+	err          error
+	defaultState string
+	block        chan struct{}
+	inFlight     int
+	maxInFlight  int
+}
+
+func (f *fakeRowStates) RowState(
+	ctx context.Context, vault, kind, name string,
+) (wrapperapi.RowState, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, rowStateCall{vault: vault, kind: kind, name: name})
+	f.inFlight++
+	if f.inFlight > f.maxInFlight {
+		f.maxInFlight = f.inFlight
+	}
+	block := f.block
+	err := f.err
+	state, ok := f.responses[kind+"/"+name]
+	defaultState := f.defaultState
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.inFlight--
+		f.mu.Unlock()
+	}()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return wrapperapi.RowState{}, ctx.Err()
 		}
 	}
-	return types
+	if err != nil {
+		return wrapperapi.RowState{}, err
+	}
+	if ok {
+		return state, nil
+	}
+	if defaultState == "" {
+		defaultState = "no session"
+	}
+	return wrapperapi.RowState{Vault: vault, Kind: kind, Name: name, State: defaultState}, nil
+}
+
+func (f *fakeRowStates) callsCopy() []rowStateCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]rowStateCall(nil), f.calls...)
+}
+
+func (f *fakeRowStates) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func (f *fakeRowStates) setResponse(kind, name string, state wrapperapi.RowState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.responses == nil {
+		f.responses = map[string]wrapperapi.RowState{}
+	}
+	f.responses[kind+"/"+name] = state
+}
+
+func (f *fakeRowStates) maxConcurrency() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.maxInFlight
 }
 
 // build (re)constructs the board from the current fakes, so a test can mutate a
@@ -474,13 +534,17 @@ func (h *harness) build() {
 			opsDep = blockingOpsProvider{inner: opsDep, blocked: h.blockedOps, release: h.releaseOps}
 		}
 	}
+	var rowStates board.RowStateSource
+	if h.rowStates != nil {
+		rowStates = h.rowStates
+	}
 	h.board = board.New(board.Deps{
 		Vaults:        fakeVaults{vaults: h.vaults},
 		Ops:           opsDep,
 		Launch:        h.launch,
 		Clock:         libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
 		Signals:       h.signals,
-		SessionTypes:  h.sessionTypes,
+		RowStates:     rowStates,
 		Sessions:      h.sessions,
 		Index:         indexDep,
 		Source:        h.source,
@@ -954,65 +1018,114 @@ var _ = Describe("ListTasks", func() {
 		Expect(responses[0].Blocked).To(BeTrue())
 	})
 
-	It("classifies a session from the registry", func() {
+	It("renders the wrapper's per-row state verbatim and passes the vault-cli name", func() {
+		const sessionID = "11111111-1111-1111-1111-111111111111"
+		h := newHarness(item("Live", func(i *ops.TaskListItem) {
+			i.ClaudeSessionID = sessionID
+		}))
+		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{
+			State:       "live",
+			SessionType: "interactive",
+			Pane:        "7",
+		})
+		h.build()
+
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).NotTo(BeNil())
+		Expect(*responses[0].SessionState).To(Equal("live"))
+		Expect(responses[0].SessionType).To(HaveValue(Equal("interactive")))
+		Expect(responses[0].JumpPane).To(HaveValue(Equal("7")))
+		Expect(responses[0].SessionReason).To(BeNil())
+		Expect(responses[0].Location).To(BeNil())
+
+		calls := h.rowStates.callsCopy()
+		Expect(calls).To(HaveLen(1))
+		Expect(calls[0]).To(Equal(rowStateCall{vault: vault.VaultName, kind: "task", name: "Live"}))
+	})
+
+	It("maps an empty wrapper session_type and pane to null", func() {
+		const sessionID = "22222222-2222-2222-2222-222222222222"
+		h := newHarness(item("Headless", func(i *ops.TaskListItem) {
+			i.ClaudeSessionID = sessionID
+		}))
+		h.rowStates.setResponse("task", "Headless", wrapperapi.RowState{State: "live"})
+		h.build()
+
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(*responses[0].SessionState).To(Equal("live"))
+		Expect(responses[0].SessionType).To(BeNil())
+		Expect(responses[0].JumpPane).To(BeNil())
+	})
+
+	It("sets session_state to unknown when the wrapper call fails", func() {
+		const sessionID = "22222222-2222-2222-2222-222222222222"
+		h := newHarness(item("Broken", func(i *ops.TaskListItem) {
+			i.ClaudeSessionID = sessionID
+		}))
+		h.rowStates.err = errors.New("wrapper down")
+		h.build()
+
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("unknown")))
+		Expect(responses[0].SessionType).To(BeNil())
+		Expect(responses[0].JumpPane).To(BeNil())
+	})
+
+	It("gives a non-UUID session id no session without calling the wrapper", func() {
+		h := newHarness(item("Malformed", func(i *ops.TaskListItem) {
+			i.ClaudeSessionID = "not-a-uuid"
+		}))
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
+		Expect(h.rowStates.callCount()).To(Equal(0))
+	})
+
+	It("gives a finished-status row no session without calling the wrapper", func() {
+		const sessionID = "22222222-2222-2222-2222-222222222222"
+		h := newHarness(item("Done", func(i *ops.TaskListItem) {
+			i.Status = "completed"
+			i.ClaudeSessionID = sessionID
+			i.CompletedDate = baseTime.Format(time.RFC3339)
+		}))
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
+		Expect(h.rowStates.callCount()).To(Equal(0))
+	})
+
+	It("gives a row with an empty name no session without calling the wrapper", func() {
+		h := newHarness(item("", func(i *ops.TaskListItem) {
+			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
+		}))
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
+		Expect(h.rowStates.callCount()).To(Equal(0))
+	})
+
+	It("leaves session_state null when no row-state source is wired", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "11111111-1111-1111-1111-111111111111"
 		}))
-		h.signals.registry = []heartbeat.Session{
-			{ID: "11111111-1111-1111-1111-111111111111"},
-		}
-		service := board.New(board.Deps{
-			Vaults:   fakeVaults{vaults: []board.Vault{vault}},
-			Ops:      fakeOps{list: *h.list, show: *h.show},
-			Launch:   h.launch,
-			Clock:    libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return libtime.DateTime(baseTime) }),
-			Signals:  h.signals,
-			Sessions: h.sessions,
-			Index:    h.index,
-		})
-		responses, err := service.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("live"))
-	})
-
-	It("classifies a store-seen local session with a fresh transcript as quiet", func() {
-		h := newHarness(item("Killed", func(i *ops.TaskListItem) {
-			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
-		}))
-		// A fresh transcript would read live on recency alone; the store has seen
-		// this id, says it ran on this host, and reports it not live, which is
-		// authoritative.
-		h.sessions = &fakeProbe{mtime: libtime.DateTime(baseTime).UTC().Ptr()}
-		h.signals.seen = []string{"22222222-2222-2222-2222-222222222222"}
-		h.signals.seenLocal = []string{"22222222-2222-2222-2222-222222222222"}
+		h.rowStates = nil
 		h.build()
-
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("quiet"))
+		Expect(responses[0].SessionState).To(BeNil())
 	})
 
-	It("classifies a store-seen session without a local location as indeterminate despite a fresh transcript", func() {
-		h := newHarness(item("Pod", func(i *ops.TaskListItem) {
-			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
-		}))
-		// A pod or absent-location row cannot be resumed locally, so neither a
-		// fresh nor a stale transcript on this host may enable Resume.
-		h.sessions = &fakeProbe{mtime: libtime.DateTime(baseTime).UTC().Ptr()}
-		h.signals.seen = []string{"22222222-2222-2222-2222-222222222222"}
-		h.build()
-
-		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("indeterminate"))
-	})
-
-	It("classifies from the injected session probe, not the filesystem", func() {
+	It("still derives activity_date from the injected transcript probe", func() {
 		h := newHarness(item("Probed", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
 		}))
@@ -1022,8 +1135,6 @@ var _ = Describe("ListTasks", func() {
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("live"))
 		Expect(responses[0].ActivityDate).NotTo(BeNil())
 	})
 
@@ -1035,8 +1146,6 @@ var _ = Describe("ListTasks", func() {
 		h.build()
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("indeterminate"))
 		Expect(responses[0].ActivityDate).To(BeNil())
 	})
 
@@ -1047,9 +1156,7 @@ var _ = Describe("ListTasks", func() {
 			}),
 			item("Human"),
 		)
-		h.signals.registry = []heartbeat.Session{
-			{ID: "11111111-1111-1111-1111-111111111111"},
-		}
+		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.build()
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{
 			UpcomingHours: 8, SessionLive: true,
@@ -1165,19 +1272,24 @@ var _ = Describe("ListTasks snapshot", func() {
 		h := newHarness(item("Probed", func(i *ops.TaskListItem) {
 			i.ClaudeSessionID = "22222222-2222-2222-2222-222222222222"
 		}))
-		h.sessionTypes = fakeSessionTypes{"22222222-2222-2222-2222-222222222222": session.TypeInteractive}
+		h.rowStates.setResponse("task", "Probed", wrapperapi.RowState{State: "closing"})
 		h.build()
 
 		first, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(first).To(HaveLen(1))
 		Expect(first[0].SessionState).NotTo(BeNil())
-		Expect(*first[0].SessionState).To(Equal("indeterminate"))
+		Expect(*first[0].SessionState).To(Equal("closing"))
 		Expect(h.counter.get()).To(Equal(1))
 
-		// The session snapshot refreshes: a transcript now exists. The read that
-		// moves the generation serves the held rows and refreshes behind it.
-		h.sessions.setMtime(libtime.DateTime(baseTime).UTC().Ptr())
+		// The session snapshot refreshes and the wrapper now reports live. The
+		// read that moves the generation serves the held rows and refreshes
+		// behind it.
+		h.rowStates.setResponse("task", "Probed", wrapperapi.RowState{
+			State:       "live",
+			SessionType: "interactive",
+			Pane:        "7",
+		})
 		h.sessions.bumpGeneration()
 
 		Eventually(func() string {
@@ -1191,15 +1303,10 @@ var _ = Describe("ListTasks snapshot", func() {
 		}).Should(Equal("live"))
 		refreshed, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(refreshed[0].SessionType).To(HaveValue(Equal(session.TypeInteractive)))
+		Expect(refreshed[0].SessionType).To(HaveValue(Equal("interactive")))
+		Expect(refreshed[0].JumpPane).To(HaveValue(Equal("7")))
 
 		// The session-derived field moved, but the vault was NOT listed again.
-		// A session refresh re-derives only the session-dependent fields
-		// against the rows already held; the vault list, the blockers and the
-		// Open Questions sections are page-derived and cannot have changed, so
-		// re-listing here would repeat work that nothing invalidated. That
-		// repeat is what this assertion pins out — it is the cost the split
-		// invalidation exists to remove.
 		Expect(h.counter.get()).To(Equal(1))
 	})
 
@@ -1386,20 +1493,17 @@ var _ = Describe("ListGoals", func() {
 
 	It("keeps only live goals when SessionLive is set", func() {
 		const (
-			liveID  = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-			quietID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+			liveID   = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+			closedID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 		)
-		stale := libtime.DateTime(baseTime.Add(-time.Hour))
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{
 			{Name: "Live", Status: "in_progress", ClaudeSessionID: liveID},
-			{Name: "Quiet", Status: "in_progress", ClaudeSessionID: quietID},
+			{Name: "Closed", Status: "in_progress", ClaudeSessionID: closedID},
 			{Name: "None", Status: "in_progress"},
 		}
-		h.signals.registry = []heartbeat.Session{{ID: liveID}}
-		h.sessions = &fakeProbe{
-			mtimes: map[string]*libtime.DateTime{quietID: &stale},
-		}
+		h.rowStates.setResponse("goal", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStates.setResponse("goal", "Closed", wrapperapi.RowState{State: "closing"})
 		h.build()
 
 		live, err := h.board.ListGoals(context.Background(), board.GoalQuery{
@@ -1421,7 +1525,6 @@ var _ = Describe("goal session id", func() {
 		retiredID = "22222222-2222-2222-2222-222222222222"
 	)
 
-	stale := libtime.DateTime(baseTime.Add(-time.Hour))
 	fresh := libtime.DateTime(baseTime)
 
 	goalItem := func(sessionID string) ops.TaskListItem {
@@ -1441,53 +1544,48 @@ var _ = Describe("goal session id", func() {
 		return responses[0]
 	}
 
-	DescribeTable("classifies the goal's claude_session_id",
-		func(
-			sessionID string,
-			registry []heartbeat.Session,
-			mtimes map[string]*libtime.DateTime,
-			expected string,
-		) {
+	DescribeTable("renders the wrapper's state verbatim for the goal row",
+		func(state string) {
 			h := newHarness()
 			h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
-			h.signals.registry = registry
-			h.sessions = &fakeProbe{mtimes: mtimes}
+			h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{
+				State:       state,
+				SessionType: "headless",
+				Pane:        "9",
+			})
 			h.build()
 
 			response := listGoal(h)
-			if expected == "" {
-				Expect(response.SessionState).To(BeNil())
-				return
-			}
-			Expect(response.SessionState).NotTo(BeNil())
-			Expect(*response.SessionState).To(Equal(expected))
+			Expect(response.SessionState).To(HaveValue(Equal(state)))
+			Expect(response.SessionType).To(HaveValue(Equal("headless")))
+			Expect(response.JumpPane).To(HaveValue(Equal("9")))
+			calls := h.rowStates.callsCopy()
+			Expect(calls).To(HaveLen(1))
+			Expect(calls[0]).To(Equal(rowStateCall{
+				vault: vault.VaultName, kind: "goal", name: "Goal",
+			}))
 		},
-		Entry("live when the store lists the id", sessionID,
-			[]heartbeat.Session{{ID: sessionID}}, nil, "live"),
-		Entry("live when the transcript is fresh", sessionID, nil,
-			map[string]*libtime.DateTime{sessionID: &fresh}, "live"),
-		Entry("quiet when the transcript is stale", sessionID, nil,
-			map[string]*libtime.DateTime{sessionID: &stale}, "quiet"),
-		Entry("indeterminate when no evidence answers", sessionID, nil, nil, "indeterminate"),
-		Entry("none when the page records no id", "", nil, nil, ""),
+		Entry("no session", "no session"),
+		Entry("starting", "starting"),
+		Entry("live", "live"),
+		Entry("closing", "closing"),
+		Entry("unknown", "unknown"),
 	)
 
-	It("serializes the none state as null when no id is set", func() {
+	It("gives a goal with no session id the literal no session without a wrapper call", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem("")}
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).To(BeNil())
+		Expect(response.SessionState).To(HaveValue(Equal("no session")))
+		Expect(h.rowStates.callCount()).To(Equal(0))
 		encoded, err := json.Marshal(response)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(encoded)).To(ContainSubstring(`"session_state":null`))
+		Expect(string(encoded)).To(ContainSubstring(`"session_state":"no session"`))
 	})
 
 	It("ignores the retired manager_session_id", func() {
-		// `manager_session_id` is gone. A page that has not been migrated yet
-		// reads as none rather than falling back — the fleet-wide migration is
-		// what guarantees every page carries the surviving field.
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{{
 			Name:   "Goal",
@@ -1497,66 +1595,46 @@ var _ = Describe("goal session id", func() {
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).To(BeNil())
+		Expect(response.SessionState).To(HaveValue(Equal("no session")))
+		Expect(h.rowStates.callCount()).To(Equal(0))
 	})
 
-	It("classifies a malformed id as indeterminate, never live or quiet", func() {
+	It("gives a malformed id no session and never calls the wrapper", func() {
 		const malformed = "not-a-uuid"
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(malformed)}
-		// A fresh transcript would make an unvalidated id read live; the UUID
-		// guard must win and suppress Resume instead.
 		h.sessions = &fakeProbe{
 			mtimes: map[string]*libtime.DateTime{malformed: &fresh},
 		}
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).NotTo(BeNil())
-		Expect(*response.SessionState).To(Equal("indeterminate"))
+		Expect(response.SessionState).To(HaveValue(Equal("no session")))
 		Expect(response.Location).To(BeNil())
+		Expect(h.rowStates.callCount()).To(Equal(0))
 	})
 
-	It("keeps an armed goal indeterminate when the attention store is unreachable", func() {
+	It("sets unknown when the wrapper call fails", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
-		h.signals.unknown = true
-		h.sessions = &fakeProbe{
-			mtimes: map[string]*libtime.DateTime{sessionID: &stale},
-		}
+		h.rowStates.err = errors.New("wrapper down")
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).NotTo(BeNil())
-		Expect(*response.SessionState).To(Equal("indeterminate"))
+		Expect(response.SessionState).To(HaveValue(Equal("unknown")))
+		Expect(response.SessionType).To(BeNil())
+		Expect(response.JumpPane).To(BeNil())
 	})
 
-	It("takes the location from the id when the store knows it", func() {
+	It("leaves location null even when the wrapper reports live", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
+		h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
 		h.signals.registry = []heartbeat.Session{{ID: sessionID, Location: "pod"}}
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).NotTo(BeNil())
-		Expect(*response.SessionState).To(Equal("live"))
-		Expect(response.Location).NotTo(BeNil())
-		Expect(*response.Location).To(Equal("pod"))
-	})
-
-	It("leaves the location null when the id is live but absent from the store", func() {
-		h := newHarness()
-		h.list.items["23 Goals"] = []ops.TaskListItem{goalItem(sessionID)}
-		// Live by transcript recency, not in the store, so RegistryLocation is
-		// empty — the state is live but there is no pane to jump to.
-		h.sessions = &fakeProbe{
-			mtimes: map[string]*libtime.DateTime{sessionID: &fresh},
-		}
-		h.build()
-
-		response := listGoal(h)
-		Expect(response.SessionState).NotTo(BeNil())
-		Expect(*response.SessionState).To(Equal("live"))
+		Expect(response.SessionState).To(HaveValue(Equal("live")))
 		Expect(response.Location).To(BeNil())
 	})
 
@@ -1568,17 +1646,14 @@ var _ = Describe("goal session id", func() {
 			ClaudeSessionID: sessionID,
 			ModifiedDate:    "2026-10-04T11:00:00Z",
 		}}
-		h.signals.registry = []heartbeat.Session{{ID: sessionID}}
-		// The transcript is newer than the page's modified date, so activity_date
-		// follows it to 12:00 — the page's id is the one that counts now.
+		h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{State: "live"})
 		h.sessions = &fakeProbe{
 			mtimes: map[string]*libtime.DateTime{sessionID: &fresh},
 		}
 		h.build()
 
 		response := listGoal(h)
-		Expect(response.SessionState).NotTo(BeNil())
-		Expect(*response.SessionState).To(Equal("live"))
+		Expect(response.SessionState).To(HaveValue(Equal("live")))
 		Expect(response.ClaudeSessionID).NotTo(BeNil())
 		Expect(*response.ClaudeSessionID).To(Equal(sessionID))
 		Expect(response.ActivityDate).NotTo(BeNil())
@@ -1586,41 +1661,43 @@ var _ = Describe("goal session id", func() {
 	})
 
 	It("probes a shared goal session once, not once per row", func() {
-		const sessionID = "77777777-7777-7777-7777-777777777777"
-		fresh := libtime.DateTime(baseTime.Add(time.Hour))
+		const sharedID = "77777777-7777-7777-7777-777777777777"
+		freshLater := libtime.DateTime(baseTime.Add(time.Hour))
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{
-			{Name: "One", Status: "in_progress", ClaudeSessionID: sessionID},
-			{Name: "Two", Status: "in_progress", ClaudeSessionID: sessionID},
+			{Name: "One", Status: "in_progress", ClaudeSessionID: sharedID},
+			{Name: "Two", Status: "in_progress", ClaudeSessionID: sharedID},
 		}
-		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{sessionID: &fresh}}
+		h.rowStates.defaultState = "live"
+		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{sharedID: &freshLater}}
 		h.build()
 
 		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(2))
-		// The session badge and the activity date ask the same question twice per
-		// row; the per-vault memo collapses both rows and both fields to one lookup.
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(1))
+		Expect(h.rowStates.callCount()).To(Equal(2))
 	})
 
-	It("does not probe a completed goal", func() {
-		const sessionID = "88888888-8888-8888-8888-888888888888"
-		fresh := libtime.DateTime(baseTime.Add(time.Hour))
+	It("does not probe a completed goal and gives it no session", func() {
+		const doneID = "88888888-8888-8888-8888-888888888888"
+		freshLater := libtime.DateTime(baseTime.Add(time.Hour))
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{
 			{
 				Name: "Done", Status: "completed", CompletedDate: "2026-10-04",
-				ClaudeSessionID: sessionID,
+				ClaudeSessionID: doneID,
 			},
 		}
-		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{sessionID: &fresh}}
+		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{doneID: &freshLater}}
 		h.build()
 
 		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(0))
+		Expect(h.rowStates.callCount()).To(Equal(0))
 	})
 })
 
@@ -1718,39 +1795,45 @@ var _ = Describe("ListTopics", func() {
 		Expect(byID).To(Equal(map[string]bool{"Flagged": true, "Plain": false}))
 	})
 
-	It("classifies a topic as live when the store lists its id", func() {
+	It("renders the wrapper's state for a topic row and passes kind topic", func() {
 		const managerID = "33333333-3333-3333-3333-333333333333"
 		h := newHarness()
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Armed", Status: "in_progress", ClaudeSessionID: managerID},
 		}
-		h.signals.registry = []heartbeat.Session{{ID: managerID}}
+		h.rowStates.setResponse("topic", "Armed", wrapperapi.RowState{
+			State:       "live",
+			SessionType: "interactive",
+			Pane:        "3",
+		})
 		h.build()
 
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("live"))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("live")))
+		Expect(responses[0].SessionType).To(HaveValue(Equal("interactive")))
+		Expect(responses[0].JumpPane).To(HaveValue(Equal("3")))
+		calls := h.rowStates.callsCopy()
+		Expect(calls).To(HaveLen(1))
+		Expect(calls[0]).To(Equal(rowStateCall{
+			vault: vault.VaultName, kind: "topic", name: "Armed",
+		}))
 	})
 
-	It("classifies a topic as quiet when its transcript is stale", func() {
+	It("renders the wrapper's closing state for a topic", func() {
 		const managerID = "44444444-4444-4444-4444-444444444444"
-		stale := libtime.DateTime(baseTime.Add(-time.Hour))
 		h := newHarness()
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Armed", Status: "in_progress", ClaudeSessionID: managerID},
 		}
-		h.sessions = &fakeProbe{
-			mtimes: map[string]*libtime.DateTime{managerID: &stale},
-		}
+		h.rowStates.setResponse("topic", "Armed", wrapperapi.RowState{State: "closing"})
 		h.build()
 
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("quiet"))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("closing")))
 	})
 
 	It("probes a shared topic session once, not once per row", func() {
@@ -1761,14 +1844,14 @@ var _ = Describe("ListTopics", func() {
 			{Name: "One", Status: "in_progress", ClaudeSessionID: managerID},
 			{Name: "Two", Status: "in_progress", ClaudeSessionID: managerID},
 		}
+		h.rowStates.defaultState = "live"
 		h.sessions = &fakeProbe{mtimes: map[string]*libtime.DateTime{managerID: &fresh}}
 		h.build()
 
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(2))
-		// The session badge and the activity date ask the same question twice per
-		// row; the per-vault memo collapses both rows and both fields to one lookup.
+		// The per-vault memo collapses both rows and both fields to one lookup.
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(1))
 	})
 
@@ -1791,7 +1874,7 @@ var _ = Describe("ListTopics", func() {
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(0))
 	})
 
-	It("serializes a topic with no session id as session_state null", func() {
+	It("serializes a topic with no session id as the literal no session", func() {
 		h := newHarness()
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Plain", Status: "in_progress"},
@@ -1799,16 +1882,15 @@ var _ = Describe("ListTopics", func() {
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(BeNil())
+		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
+		Expect(h.rowStates.callCount()).To(Equal(0))
 
 		encoded, err := json.Marshal(responses)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(encoded)).To(ContainSubstring(`"session_state":null`))
+		Expect(string(encoded)).To(ContainSubstring(`"session_state":"no session"`))
 	})
 
 	It("ignores the retired manager_session_id on a topic", func() {
-		// topics.go:80 reads ClaudeSessionID and nothing else — there is no fallback
-		// to the retired key, so a page the migration has not reached yet reads none.
 		const retiredID = "66666666-6666-6666-6666-666666666666"
 		h := newHarness()
 		h.list.items["23 Topics"] = []ops.TaskListItem{
@@ -1820,27 +1902,23 @@ var _ = Describe("ListTopics", func() {
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).To(BeNil())
+		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
+		Expect(h.rowStates.callCount()).To(Equal(0))
 	})
 
-	It("keeps a topic indeterminate when the store is unreachable", func() {
+	It("sets a topic unknown when the wrapper call fails", func() {
 		const managerID = "55555555-5555-5555-5555-555555555555"
-		stale := libtime.DateTime(baseTime.Add(-time.Hour))
 		h := newHarness()
 		h.list.items["23 Topics"] = []ops.TaskListItem{
 			{Name: "Armed", Status: "in_progress", ClaudeSessionID: managerID},
 		}
-		h.signals.unknown = true
-		h.sessions = &fakeProbe{
-			mtimes: map[string]*libtime.DateTime{managerID: &stale},
-		}
+		h.rowStates.err = errors.New("wrapper down")
 		h.build()
 
 		responses, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("indeterminate"))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("unknown")))
 	})
 
 	It("serves the topic payload field set", func() {
@@ -2039,6 +2117,8 @@ var _ = Describe("ListTopics", func() {
 			{Name: "Quiet", Status: "in_progress", ClaudeSessionID: quietID},
 			{Name: "None", Status: "in_progress"},
 		}
+		h.rowStates.setResponse("topic", "Live", wrapperapi.RowState{State: "live"})
+		h.rowStates.setResponse("topic", "Quiet", wrapperapi.RowState{State: "closing"})
 		h.signals.registry = []heartbeat.Session{{ID: liveID}}
 		h.sessions = &fakeProbe{
 			mtimes: map[string]*libtime.DateTime{quietID: &stale},
@@ -2412,58 +2492,25 @@ var _ = Describe("ListTasks jira", func() {
 
 })
 
-var _ = Describe("live badge location", func() {
+var _ = Describe("session state fields", func() {
 	const liveID = "11111111-1111-1111-1111-111111111111"
 
-	It("renders a live task's store location as a pointer", func() {
+	It("leaves location null even when the wrapper reports live", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
+		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.signals.registry = []heartbeat.Session{{ID: liveID, Location: "local"}}
 		h.build()
 
 		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("live"))
-		Expect(responses[0].Location).NotTo(BeNil())
-		Expect(*responses[0].Location).To(Equal("local"))
-	})
-
-	It("renders a live task with an empty store location as nil", func() {
-		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
-		h.signals.registry = []heartbeat.Session{{ID: liveID, Location: ""}}
-		h.build()
-
-		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("live"))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("live")))
 		Expect(responses[0].Location).To(BeNil())
 	})
 
-	It("renders a task with no session id as nil", func() {
-		h := newHarness(item("Human"))
-
-		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].Location).To(BeNil())
-	})
-
-	It("carries the location key on the task-list body", func() {
+	It("renders location null in the body for a live task", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
-		h.signals.registry = []heartbeat.Session{{ID: liveID, Location: "local"}}
-		h.build()
-
-		body, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(body.Identity)).To(ContainSubstring(`"location":"local"`))
-	})
-
-	It("renders location null in the body for a live task with no location", func() {
-		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
-		h.signals.registry = []heartbeat.Session{{ID: liveID}}
+		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.build()
 
 		body, err := h.board.ListTasksBody(context.Background(), board.TaskQuery{UpcomingHours: 8})
@@ -2471,89 +2518,88 @@ var _ = Describe("live badge location", func() {
 		Expect(string(body.Identity)).To(ContainSubstring(`"location":null`))
 	})
 
-	It("carries the session type on live tasks, goals and topics only", func() {
+	It("carries session_type and jump_pane from the wrapper on tasks, goals and topics", func() {
 		live := item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID })
 		h := newHarness(live, item("Human"))
 		h.list.items["23 Goals"] = []ops.TaskListItem{live, item("Human")}
 		h.list.items["23 Topics"] = []ops.TaskListItem{live, item("Human")}
-		h.signals.registry = []heartbeat.Session{{ID: liveID}}
-		h.sessionTypes = fakeSessionTypes{liveID: session.TypeHeadless}
+		for _, kind := range []string{"task", "goal", "topic"} {
+			h.rowStates.setResponse(kind, "Live", wrapperapi.RowState{
+				State:       "live",
+				SessionType: "headless",
+				Pane:        "5",
+			})
+		}
 		h.build()
 
-		got := map[string]*string{}
+		type fields struct {
+			sessionType *string
+			jumpPane    *string
+		}
+		got := map[string]fields{}
 		tasks, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		for _, response := range tasks {
-			got["task "+response.ID] = response.SessionType
+			got["task "+response.ID] = fields{response.SessionType, response.JumpPane}
 		}
 		goals, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		for _, response := range goals {
-			got["goal "+response.ID] = response.SessionType
+			got["goal "+response.ID] = fields{response.SessionType, response.JumpPane}
 		}
 		topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		for _, response := range topics {
-			got["topic "+response.ID] = response.SessionType
+			got["topic "+response.ID] = fields{response.SessionType, response.JumpPane}
 		}
 		Expect(got).To(HaveLen(6))
 		for _, kind := range []string{"task", "goal", "topic"} {
-			Expect(got[kind+" Live"]).To(HaveValue(Equal(session.TypeHeadless)), kind)
-			Expect(got[kind+" Human"]).To(BeNil(), kind)
+			Expect(got[kind+" Live"].sessionType).To(HaveValue(Equal("headless")), kind)
+			Expect(got[kind+" Live"].jumpPane).To(HaveValue(Equal("5")), kind)
+			Expect(got[kind+" Human"].sessionType).To(BeNil(), kind)
+			Expect(got[kind+" Human"].jumpPane).To(BeNil(), kind)
 		}
 	})
 
-	It("precomputes the task location: a warm read pays no signal read", func() {
+	It("makes no additional wrapper call on a warm task read", func() {
 		h := newHarness(item("Live", func(i *ops.TaskListItem) { i.ClaudeSessionID = liveID }))
-		h.signals.registry = []heartbeat.Session{{ID: liveID, Location: "local"}}
+		h.rowStates.setResponse("task", "Live", wrapperapi.RowState{State: "live"})
 		h.build()
 
 		_, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		after := h.signals.locationCalls.get()
-		Expect(after).To(BeNumerically(">", 0))
+		after := h.rowStates.callCount()
+		Expect(after).To(Equal(1))
 
 		_, err = h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
-		// The location is carried on the snapshot row, so a warm task request pays
-		// no signal read for it.
-		Expect(h.signals.locationCalls.get()).To(Equal(after))
+		Expect(h.rowStates.callCount()).To(Equal(after))
 	})
 
-	It("renders a live goal's store location as a pointer and in its JSON", func() {
+	It("renders a live goal's wrapper session_type and pane in JSON", func() {
 		h := newHarness()
 		h.list.items["23 Goals"] = []ops.TaskListItem{{
 			Name: "Goal", Status: "in_progress", ClaudeSessionID: liveID,
 		}}
-		h.signals.registry = []heartbeat.Session{{ID: liveID, Location: "pod"}}
+		h.rowStates.setResponse("goal", "Goal", wrapperapi.RowState{
+			State:       "live",
+			SessionType: "interactive",
+			Pane:        "4",
+		})
 		h.build()
 
 		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("live"))
-		Expect(responses[0].Location).NotTo(BeNil())
-		Expect(*responses[0].Location).To(Equal("pod"))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("live")))
+		Expect(responses[0].SessionType).To(HaveValue(Equal("interactive")))
+		Expect(responses[0].JumpPane).To(HaveValue(Equal("4")))
+		Expect(responses[0].Location).To(BeNil())
 
 		encoded, err := json.Marshal(responses[0])
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(encoded)).To(ContainSubstring(`"location":"pod"`))
-	})
-
-	It("renders a live goal with an empty store location as nil", func() {
-		h := newHarness()
-		h.list.items["23 Goals"] = []ops.TaskListItem{{
-			Name: "Goal", Status: "in_progress", ClaudeSessionID: liveID,
-		}}
-		h.signals.registry = []heartbeat.Session{{ID: liveID}}
-		h.build()
-
-		responses, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(responses).To(HaveLen(1))
-		Expect(*responses[0].SessionState).To(Equal("live"))
-		Expect(responses[0].Location).To(BeNil())
+		Expect(string(encoded)).To(ContainSubstring(`"session_type":"interactive"`))
+		Expect(string(encoded)).To(ContainSubstring(`"jump_pane":"4"`))
 	})
 })
 
@@ -2975,7 +3021,7 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 		Expect(h.sessions.transcriptCalls.get()).To(Equal(2))
 	})
 
-	It("still classifies a finished row live from the in-memory live set", func() {
+	It("gives a finished row no session and makes no wrapper call", func() {
 		h := newHarness(
 			item("Done", func(i *ops.TaskListItem) {
 				i.Status = "completed"
@@ -2993,8 +3039,8 @@ var _ = Describe("finished rows skip the transcript probe", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(responses).To(HaveLen(1))
-		Expect(responses[0].SessionState).NotTo(BeNil())
-		Expect(*responses[0].SessionState).To(Equal("live"))
+		Expect(responses[0].SessionState).To(HaveValue(Equal("no session")))
 		Expect(h.sessions.transcriptCalls.get()).To(BeZero())
+		Expect(h.rowStates.callCount()).To(BeZero())
 	})
 })

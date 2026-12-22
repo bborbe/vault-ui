@@ -676,7 +676,7 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   }
   const running = (card as { running?: boolean }).running === true;
   const runningSet = (card as { running_set?: boolean }).running_set === true;
-  const raw = (card as { session_state?: string }).session_state || "none";
+  const raw = (card as { session_state?: string }).session_state || "no session";
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
   const activityDate = (card as { activity_date?: string }).activity_date;
   const age = formatActivityAge(activityDate, now);
@@ -690,7 +690,7 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   const blockers = ((card as { blockers?: string[] }).blockers ?? []) as string[];
 
   const live = raw === "live";
-  if (starting || startedMarker) {
+  if (starting || startedMarker || raw === "starting") {
     const elapsed = startingElapsed(startedMarker, now);
     return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", mismatch: false };
   }
@@ -712,10 +712,8 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
     return { key: "blocked", label: "Blocked", tone: "idle", mismatch: false };
   }
 
-  const quiet = raw === "quiet";
-  const transcriptMissing = raw === "transcript_missing";
   const waiting = Boolean(hold) || (flagged && flagged.known !== false && flagged.state === "waiting");
-  const unknownState = raw !== "none" && !quiet && !transcriptMissing;
+  const unknownState = raw === "closing" || raw === "unknown";
   const idleLabel = `◐ Inactive${age ? ` · last active ${age} ago` : ""}`;
   const waitingLabel = `◷ Waiting for event${age ? ` · ${age}` : ""}`;
 
@@ -724,8 +722,6 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
     let base: OperationalStatus;
     if (waiting) {
       base = { key: "waiting", label: waitingLabel, tone: "wait", mismatch: true };
-    } else if (transcriptMissing) {
-      base = { key: "transcript-missing", label: "Transcript missing", tone: "bad", mismatch: true };
     } else if (unknownState) {
       base = { key: "unknown", label: "Session unknown", tone: "idle", mismatch: true };
     } else {
@@ -735,12 +731,6 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
   }
   if (waiting) {
     return { key: "waiting", label: waitingLabel, tone: "wait", mismatch: false };
-  }
-  if (transcriptMissing) {
-    return { key: "transcript-missing", label: "Transcript missing", tone: "bad", mismatch: false };
-  }
-  if (quiet) {
-    return { key: "idle", label: idleLabel, tone: "idle", mismatch: false };
   }
   if (unknownState || sessionID) {
     return { key: "unknown", label: "Session unknown", tone: "idle", mismatch: false };

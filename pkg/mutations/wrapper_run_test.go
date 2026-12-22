@@ -99,6 +99,12 @@ func (c *recordingWrapperClient) Liveness(context.Context) ([]wrapperapi.Livenes
 	return nil, nil
 }
 
+func (c *recordingWrapperClient) RowState(
+	context.Context, string, string, string,
+) (wrapperapi.RowState, error) {
+	return wrapperapi.RowState{}, nil
+}
+
 // newWrapperHarness builds the standard harness with the real wrapper session
 // adapter backed by the given recording client.
 func newWrapperHarness(

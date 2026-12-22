@@ -79,6 +79,12 @@ func (c *stubWrapperClient) Liveness(context.Context) ([]wrapperapi.Liveness, er
 	return nil, nil
 }
 
+func (c *stubWrapperClient) RowState(
+	context.Context, string, string, string,
+) (wrapperapi.RowState, error) {
+	return wrapperapi.RowState{}, nil
+}
+
 // writeExecutable writes an executable file to dir.
 func writeExecutable(t *testing.T, dir, name string) string {
 	t.Helper()

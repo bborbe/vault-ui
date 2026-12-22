@@ -73,25 +73,22 @@ type TaskResponse struct {
 	// stopped after a full page reload, not only in the browser that pressed Stop.
 	Stopped      bool    `json:"stopped"`
 	ActivityDate *string `json:"activity_date"`
+	// SessionState is claude-wrapper's per-row answer verbatim: one of
+	// `no session`, `starting`, `live`, `closing` or `unknown` (null only when
+	// no wrapper source is wired).
 	SessionState *string `json:"session_state"`
-	// SessionReason names the specific reason a non-live card is not resumable
-	// (e.g. "pod", "location_unknown", "transcript_missing"); null when none
-	// applies.
+	// SessionReason is retained for wire compatibility; the state now comes from
+	// claude-wrapper's per-row endpoint, so it is always null.
 	SessionReason *string `json:"session_reason"`
-	// Location is the location the attention store reports for the card's live
-	// session (e.g. "local", "pod"), so the wall's live badge can say where the
-	// session runs. It is Go-only (see the package doc) — the superseded Python
-	// backend cannot emit it — and null unless the session is live and the store
-	// carried a non-empty location.
+	// Location is retained for wire compatibility; the state now comes from
+	// claude-wrapper's per-row endpoint, so it is always null.
 	Location *string `json:"location"`
-	// JumpPane is the WezTerm pane the card's live session resolves to, so the
-	// card can offer a jump only when one exists. It is Go-only (see the package
-	// doc) and null unless the session is live and exactly one pane's title
-	// matches its registry name — the same rule the jump endpoint applies.
+	// JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
+	// the card (interactive live sessions only), null when empty.
 	JumpPane *string `json:"jump_pane"`
-	// SessionType is the live session's real type, "headless" or "interactive".
-	// It is not Mode, which only says how the next Start should open the row. It
-	// is Go-only and null unless the session is live and the type is known.
+	// SessionType is claude-wrapper's per-row session type: "headless",
+	// "interactive" or null when empty. It is not Mode, which only says how the
+	// next Start should open the row.
 	SessionType *string `json:"session_type"`
 	// Jira is the task page's own `jira:` frontmatter value, carried verbatim —
 	// in the vaults it is as often a bare key as a full browse URL. It is Go-only
@@ -165,10 +162,11 @@ type GoalResponse struct {
 	// and Deferred are never both true.
 	Deferred     bool    `json:"deferred"`
 	ActivityDate *string `json:"activity_date"`
+	// SessionState is claude-wrapper's per-row answer verbatim, on the same
+	// terms as TaskResponse.SessionState.
 	SessionState *string `json:"session_state"`
-	// SessionReason names the specific reason a non-live card is not resumable
-	// (e.g. "pod", "location_unknown", "transcript_missing"); null when none
-	// applies.
+	// SessionReason is retained for wire compatibility and is always null, on
+	// the same terms as TaskResponse.SessionReason.
 	SessionReason *string `json:"session_reason"`
 	// Flag is the same picked-for-today marker a task carries. The key is always
 	// emitted (no omitempty), so a cleared flag reads back as "flag": false
@@ -177,15 +175,14 @@ type GoalResponse struct {
 	// Stopped is true while the goal page's Stop mark is in force, on the same
 	// terms as TaskResponse.Stopped.
 	Stopped bool `json:"stopped"`
-	// Location is the location the attention store reports for the goal's live
-	// session, on the same terms as TaskResponse.Location.
+	// Location is retained for wire compatibility and is always null, on the
+	// same terms as TaskResponse.Location.
 	Location *string `json:"location"`
-	// JumpPane is the WezTerm pane the goal's live session resolves to, on the
-	// same terms as TaskResponse.JumpPane: Go-only, null when no pane resolves,
-	// so the card offers a jump only when one exists.
+	// JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
+	// the goal, on the same terms as TaskResponse.JumpPane.
 	JumpPane *string `json:"jump_pane"`
-	// SessionType is the goal's live session type, on the same terms as
-	// TaskResponse.SessionType.
+	// SessionType is claude-wrapper's per-row session type for the goal, on the
+	// same terms as TaskResponse.SessionType.
 	SessionType *string `json:"session_type"`
 	// Mode is the goal page's own `mode:` frontmatter value, carried verbatim
 	// and null when the page carries none, on the same terms as
@@ -222,28 +219,25 @@ type TopicResponse struct {
 	// GoalResponse.Phase: always emitted, null when the topic carries none, and
 	// the board's column discriminator for the Topics view.
 	Phase *string `json:"phase"`
-	// SessionState classifies the topic's manager session id on the same terms
-	// as GoalResponse.SessionState: always emitted, null when the topic page
-	// records no manager id.
+	// SessionState is claude-wrapper's per-row answer verbatim, on the same
+	// terms as GoalResponse.SessionState.
 	SessionState *string `json:"session_state"`
-	// SessionReason names the specific reason a non-live card is not resumable
-	// (e.g. "pod", "location_unknown", "transcript_missing"); null when none
-	// applies.
+	// SessionReason is retained for wire compatibility and is always null, on
+	// the same terms as GoalResponse.SessionReason.
 	SessionReason *string `json:"session_reason"`
 	// ClaudeSessionID is the topic page's own `claude_session_id` frontmatter
 	// value, on the same terms as GoalResponse.ClaudeSessionID: always emitted,
 	// null when the page records none. It is the id the card's Resume button
 	// hands to `claude --resume`.
 	ClaudeSessionID *string `json:"claude_session_id"`
-	// Location is the location the attention store reports for the topic's live
-	// session, on the same terms as GoalResponse.Location, so the live badge
-	// reads the same on a topic card as on a goal card.
+	// Location is retained for wire compatibility and is always null, on the
+	// same terms as GoalResponse.Location.
 	Location *string `json:"location"`
-	// JumpPane is the WezTerm pane the topic's live session resolves to, on the
-	// same terms as TaskResponse.JumpPane: Go-only, null when no pane resolves.
+	// JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
+	// the topic, on the same terms as TaskResponse.JumpPane.
 	JumpPane *string `json:"jump_pane"`
-	// SessionType is the topic's live session type, on the same terms as
-	// TaskResponse.SessionType.
+	// SessionType is claude-wrapper's per-row session type for the topic, on the
+	// same terms as TaskResponse.SessionType.
 	SessionType *string `json:"session_type"`
 	// ClaudeSessionStarted is the durable launch marker a Start writes and the
 	// take-over clears, on the same terms as

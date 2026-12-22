@@ -47,6 +47,12 @@ func (stubWrapperClient) Liveness(context.Context) ([]wrapperapi.Liveness, error
 	return nil, nil
 }
 
+func (stubWrapperClient) RowState(
+	context.Context, string, string, string,
+) (wrapperapi.RowState, error) {
+	return wrapperapi.RowState{}, nil
+}
+
 func (stubWrapperClient) Terminate(
 	context.Context, string, string,
 ) (wrapperapi.Terminate, error) {

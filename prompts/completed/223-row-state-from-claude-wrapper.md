@@ -1,7 +1,12 @@
 ---
-status: approved
+status: completed
+summary: Board now renders claude-wrapper's per-row row-state answer verbatim for tasks/goals/topics, with the five-state vocabulary in the frontend and updated tests; make dist, go test ./pkg/... and frontend npm test all pass (make precommit remains blocked only by the pre-existing hideGit ownership guard).
+execution_id: vault-ui-remove-session-decisions-exec-223-row-state-from-claude-wrapper
+dark-factory-version: v0.201.6
 created: "2026-12-22T14:15:00Z"
 queued: "2026-12-22T14:56:21Z"
+started: "2026-12-22T15:19:01Z"
+completed: "2026-12-22T15:30:54Z"
 branch: feat/remove-session-decisions
 ---
 

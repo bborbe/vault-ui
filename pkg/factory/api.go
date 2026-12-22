@@ -31,7 +31,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/openable"
 	"github.com/bborbe/vault-ui/pkg/pageview"
-	"github.com/bborbe/vault-ui/pkg/pane"
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/reconcile"
 	"github.com/bborbe/vault-ui/pkg/session"
@@ -98,12 +97,6 @@ func (p opsProvider) List(vault board.Vault) ops.ListOperation {
 // wrapperapi.DefaultBaseURL.
 func CreateWrapperClient() wrapperapi.Client {
 	return wrapperapi.NewClient(wrapperapi.ConfigFromEnv(), nil)
-}
-
-// CreatePaneResolver returns the pane resolver: a live session id is resolved
-// through claude-wrapper's pane endpoint.
-func CreatePaneResolver(client wrapperapi.Client) pane.Resolver {
-	return pane.NewWrapperResolver(client)
 }
 
 // CreateHeartbeatStore returns the attention-controller session-heartbeat store
@@ -188,7 +181,6 @@ func CreateAPIHandler(
 	loader config.Loader,
 	configPath string,
 	client wrapperapi.Client,
-	paneResolver pane.Resolver,
 	launches launchregistry.Registry,
 	locks sessionlock.Registry,
 	readiness vaultui.Readiness,
@@ -214,15 +206,10 @@ func CreateAPIHandler(
 		Signals:  sessionSnapshot,
 		Sessions: sessionSnapshot,
 		Index:    vaultSource,
-		// The pane resolver is wired here, not just into the mutation service: the
-		// board uses it to stamp each live card's jump_pane. Left nil, the field is
-		// always null, the frontend renders no jump control on any card, and every
-		// test still passes — so this line is what makes the feature real.
-		Panes: paneResolver,
-		// Left nil, every live card's session_type is null and the board cannot
-		// tell a headless session from an interactive one.
-		SessionTypes: session.NewWrapperTypes(client),
-		Source:       vaultSource,
+		// claude-wrapper is the single source of each card's session state,
+		// session type and pane; the board reads the per-row endpoint verbatim.
+		RowStates: client,
+		Source:    vaultSource,
 		// Left nil, every card reads not stopped and every test still passes —
 		// this line is what makes a stopped-but-live card show after a reload.
 		StandDown:     standdown.NewOrder(),

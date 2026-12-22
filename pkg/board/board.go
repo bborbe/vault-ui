@@ -14,6 +14,7 @@ package board
 
 import (
 	"context"
+	"time"
 
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
@@ -24,9 +25,9 @@ import (
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // DefaultUpcomingHours is the default "upcoming" window in hours.
@@ -103,10 +104,6 @@ type SessionSignals interface {
 // that a new session snapshot is available.
 type SessionProbe interface {
 	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
-	// SessionEvidence returns the wrapper's typed resume evidence for the
-	// session when the wrapper answered for it. The bool is false when no
-	// evidence is available; the classifier then keeps its probe-only rules.
-	SessionEvidence(ctx context.Context, sessionID string) (session.Evidence, bool)
 	Generation() uint64
 }
 
@@ -119,12 +116,11 @@ type rowSessionIDRegistrar interface {
 	SetRowSessionIDs(ctx context.Context, source string, sessionIDs []string)
 }
 
-// PanesResolver resolves live session ids to WezTerm pane ids in one batch.
-// pkg/pane.Resolver satisfies it.
-type PanesResolver interface {
-	// ResolveAll returns the pane id each session id resolves to, keyed by the
-	// caller's own id. An id that resolves to nothing is absent from the map.
-	ResolveAll(ctx context.Context, sessionIDs []string) map[string]string
+// RowStateSource reads claude-wrapper's per-row session state. A nil value
+// leaves every card's session_state, session_type and jump_pane null (tests
+// only). Production wires the wrapperapi.Client in pkg/factory/api.go.
+type RowStateSource interface {
+	RowState(ctx context.Context, vault, kind, name string) (wrapperapi.RowState, error)
 }
 
 // Deps are the board's injected dependencies.
@@ -140,15 +136,9 @@ type Deps struct {
 	// Index reports the page revision the task-list store rebuilds on, per
 	// vault. It is the store's rebuild input. The vault-api Source satisfies it.
 	Index IndexRevisions
-	// Panes resolves the pane of each live session so a card can offer a jump
-	// only when one exists. A nil value means no panes: every card carries a null
-	// jump_pane, and the feature is inert. Production wires it in
-	// pkg/factory/api.go; leaving it nil there ships the feature silently dead.
-	Panes PanesResolver
-	// SessionTypes tells whether a live session is headless or interactive. A nil
-	// value means every card carries a null session_type (tests, or the feature
-	// off). Production wires it in pkg/factory/api.go.
-	SessionTypes session.Types
+	// RowStates answers each card's session state from claude-wrapper's per-row
+	// endpoint. A nil value leaves every card's session fields null (tests only).
+	RowStates RowStateSource
 	// Source supplies the vault-api task items the board derives jira, mode and
 	// Open Questions from — the fields its list rows do not carry. A nil value
 	// means those fields are empty (tests only).
@@ -229,32 +219,35 @@ type board struct {
 	signals       SessionSignals
 	sessions      SessionProbe
 	index         IndexRevisions
-	panes         PanesResolver
-	sessionTypes  session.Types
-	source        *vaultapi.Source
-	holds         openable.Lookup
-	flaggedStates flaggedstate.Lookup
-	stand         standdown.Order
-	snapshot      *taskSnapshotStore
-	bodies        *taskBodyCache
+	rowStates     RowStateSource
+	rowStateSlots chan struct{}
+	// rowStateTimeout bounds one per-row call; zero uses rowStateTimeout.
+	rowStateTimeout time.Duration
+	source          *vaultapi.Source
+	holds           openable.Lookup
+	flaggedStates   flaggedstate.Lookup
+	stand           standdown.Order
+	snapshot        *taskSnapshotStore
+	bodies          *taskBodyCache
 }
 
 // New returns a Board backed by the given dependencies.
 func New(deps Deps) Board {
 	b := &board{
-		vaults:        deps.Vaults,
-		ops:           deps.Ops,
-		launch:        deps.Launch,
-		clock:         deps.Clock,
-		signals:       deps.Signals,
-		sessions:      deps.Sessions,
-		index:         deps.Index,
-		panes:         deps.Panes,
-		sessionTypes:  deps.SessionTypes,
-		source:        deps.Source,
-		holds:         deps.Holds,
-		flaggedStates: deps.FlaggedStates,
-		stand:         deps.StandDown,
+		vaults:          deps.Vaults,
+		ops:             deps.Ops,
+		launch:          deps.Launch,
+		clock:           deps.Clock,
+		signals:         deps.Signals,
+		sessions:        deps.Sessions,
+		index:           deps.Index,
+		rowStates:       deps.RowStates,
+		rowStateSlots:   make(chan struct{}, rowStateConcurrency),
+		rowStateTimeout: rowStateTimeout,
+		source:          deps.Source,
+		holds:           deps.Holds,
+		flaggedStates:   deps.FlaggedStates,
+		stand:           deps.StandDown,
 	}
 	b.snapshot = newTaskSnapshotStore(taskSnapshotParams{
 		Build:       b.buildTaskRows,
@@ -283,18 +276,6 @@ func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
 		}
 	}
 	return b.sessions.TranscriptMtime
-}
-
-// evidenceProbe returns the resume-evidence probe the board classifies with. A
-// nil Sessions dependency answers "no evidence", so a board built without a
-// snapshot still works and the classifier keeps its probe-only rules.
-func (b *board) evidenceProbe() func(context.Context, string) (session.Evidence, bool) {
-	if b.sessions == nil {
-		return func(context.Context, string) (session.Evidence, bool) {
-			return session.Evidence{}, false
-		}
-	}
-	return b.sessions.SessionEvidence
 }
 
 // registerRowSessionIDs hands the deduplicated, non-finished row session ids

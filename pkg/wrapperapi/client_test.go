@@ -281,6 +281,78 @@ var _ = Describe("Client", func() {
 	})
 })
 
+var _ = Describe("RowState", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	DescribeTable("requests the row-state endpoint and decodes the answer",
+		func(kind, expectedQuery string) {
+			var (
+				method string
+				target string
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method = r.Method
+				target = r.URL.RequestURI()
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"vault":"Personal","kind":"` + kind + `",` +
+					`"name":"My Task","session_id":"s1","state":"live",` +
+					`"session_type":"interactive","pane":"7","detail":""}`))
+			}))
+			defer srv.Close()
+
+			answer, err := wrapperapi.NewClient(srv.URL, nil).RowState(
+				ctx, "Personal", kind, "My Task",
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(method).To(Equal(http.MethodGet))
+			Expect(target).To(Equal("/api/1.0/row-state?" + expectedQuery))
+			Expect(answer.Vault).To(Equal("Personal"))
+			Expect(answer.Kind).To(Equal(kind))
+			Expect(answer.Name).To(Equal("My Task"))
+			Expect(answer.SessionID).To(Equal("s1"))
+			Expect(answer.State).To(Equal("live"))
+			Expect(answer.SessionType).To(Equal("interactive"))
+			Expect(answer.Pane).To(Equal("7"))
+			Expect(answer.Detail).To(Equal(""))
+		},
+		Entry("task", "task", "kind=task&name=My+Task&vault=Personal"),
+		Entry("goal", "goal", "kind=goal&name=My+Task&vault=Personal"),
+		Entry("topic", "topic", "kind=topic&name=My+Task&vault=Personal"),
+	)
+
+	DescribeTable("decodes each state string verbatim",
+		func(state string) {
+			body := `{"vault":"Personal","kind":"task","name":"T","state":"` + state + `"}`
+			srv := server(http.StatusOK, body, nil)
+			defer srv.Close()
+
+			answer, err := wrapperapi.NewClient(srv.URL, nil).RowState(
+				ctx, "Personal", "task", "T",
+			)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(answer.State).To(Equal(state))
+		},
+		Entry("no session", "no session"),
+		Entry("starting", "starting"),
+		Entry("live", "live"),
+		Entry("closing", "closing"),
+		Entry("unknown", "unknown"),
+	)
+
+	It("returns an error for a non-2xx answer", func() {
+		srv := server(http.StatusBadRequest, `{"error":{"code":"Bad Request","message":"bad kind"}}`, nil)
+		defer srv.Close()
+
+		_, err := wrapperapi.NewClient(srv.URL, nil).RowState(ctx, "Personal", "bogus", "T")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("400"))
+	})
+})
+
 var _ = Describe("ConfigFromEnv", func() {
 	It("returns the default when CLAUDE_WRAPPER_URL is unset", func() {
 		GinkgoT().Setenv("CLAUDE_WRAPPER_URL", "")

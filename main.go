@@ -70,7 +70,6 @@ func execute(ctx context.Context) error {
 	configPath := factory.CreateVaultUIConfigPath(homeDir)
 
 	wrapperClient := factory.CreateWrapperClient()
-	paneResolver := factory.CreatePaneResolver(wrapperClient)
 	launches := launchregistry.NewRegistry()
 	// One session-lock registry for the process: the API's set_task_session and
 	// the cleanup sweep's re-bind write must share it to share the critical
@@ -99,7 +98,7 @@ func execute(ctx context.Context) error {
 		return errors.Wrap(ctx, err, "root frontend dist")
 	}
 	apiHandler := factory.CreateAPIHandler(
-		loader, configPath, wrapperClient, paneResolver, launches, locks, readiness,
+		loader, configPath, wrapperClient, launches, locks, readiness,
 		manager, hub, sessionSnapshot, writeQueue, vaultSource, holds, flaggedStates, dist,
 	)
 

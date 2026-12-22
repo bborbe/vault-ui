@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- refactor: **the board reads each card's session state, session type and pane verbatim from claude-wrapper's per-row `GET /api/1.0/row-state` endpoint instead of classifying from the attention store, transcript probes and liveness sets.** `pkg/wrapperapi` adds `RowState` and `Client.RowState`; `pkg/board` wires a `RowStateSource` and sets `session_state` to the wrapper's `no session`/`starting`/`live`/`closing`/`unknown`, `unknown` on a failed call, and the literal `no session` for a gated row, dropping the old batch pane/type stamping and `SessionReason`/`Location` derivation; the frontend card renders the same five-state vocabulary (`starting` in the starting branch, `closing`/`unknown` in Session unknown, retiring `quiet`, `transcript_missing` and `indeterminate`). Change set: `pkg/wrapperapi/client.go`, `pkg/board/rowstate.go`, `pkg/board/board.go`, `pkg/board/tasks.go`, `pkg/board/goals.go`, `pkg/board/topics.go`, `pkg/factory/api.go`, `main.go`, `pkg/api/api.go`, `frontend/src/model.ts`, `frontend/src/components/Card.tsx`, `frontend/src/types.ts`, their tests, `CHANGELOG.md`.
 - test: the ownership guard's clean-tree specs skip with an explicit message when git metadata is masked (dark-factory `hideGit`), while the planted-match, read-only and excluded-path specs keep running against temporary git fixtures. Change set: `ownership_grep_guard_test.go`, `CHANGELOG.md`.
 
 ## v0.167.1

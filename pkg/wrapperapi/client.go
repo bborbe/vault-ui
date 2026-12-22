@@ -149,6 +149,24 @@ type Liveness struct {
 	Name      string `json:"name,omitempty"`
 }
 
+// RowState is claude-wrapper's per-row session-state answer for one board card.
+// State is one of `no session`, `starting`, `live`, `closing` or `unknown`;
+// SessionType is `headless`, `interactive` or ""; Pane is a WezTerm pane id or
+// "" (interactive live sessions only).
+type RowState struct {
+	Vault       string `json:"vault"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	SessionID   string `json:"session_id"`
+	State       string `json:"state"`
+	SessionType string `json:"session_type"`
+	Pane        string `json:"pane"`
+	Detail      string `json:"detail"`
+}
+
+// rowStatePath is the wrapper's per-row session-state endpoint.
+const rowStatePath = "/api/1.0/row-state"
+
 // ResumeEvidence is claude-wrapper's typed per-session resume evidence, as
 // POST /api/1.0/activity answers it when the request opts in with
 // include_resume_evidence.
@@ -230,6 +248,11 @@ type Client interface {
 	SendMessage(ctx context.Context, sessionID, text string) error
 	// Liveness reads GET /api/1.0/liveness.
 	Liveness(ctx context.Context) ([]Liveness, error)
+	// RowState reads GET /api/1.0/row-state for one card. kind is `task`, `goal`
+	// or `topic`; name is the page title without `.md`; vault is the vault-cli
+	// vault name. A malformed request is a 400 error; an unknown vault answers
+	// 200 with state `unknown`.
+	RowState(ctx context.Context, vault, kind, name string) (RowState, error)
 }
 
 // ConfigFromEnv reads CLAUDE_WRAPPER_URL, defaulting to DefaultBaseURL.
@@ -393,6 +416,21 @@ func (c *httpClient) Liveness(ctx context.Context) ([]Liveness, error) {
 		return nil, err
 	}
 	return liveness, nil
+}
+
+// RowState performs one GET of a card's session state.
+func (c *httpClient) RowState(
+	ctx context.Context, vault, kind, name string,
+) (RowState, error) {
+	values := url.Values{}
+	values.Set("vault", vault)
+	values.Set("kind", kind)
+	values.Set("name", name)
+	var state RowState
+	if err := c.do(ctx, http.MethodGet, rowStatePath+"?"+values.Encode(), &state); err != nil {
+		return RowState{}, err
+	}
+	return state, nil
 }
 
 // Terminate performs one POST of a targeted session termination.

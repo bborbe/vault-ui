@@ -19,6 +19,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot"
 	"github.com/bborbe/vault-ui/pkg/sessionsnapshot/mocks"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // The generated fake must keep satisfying the interface it was generated from.
@@ -332,7 +333,7 @@ var _ = Describe("SessionSnapshot", func() {
 
 	// AC5: the demand gate did not move the live-id read onto the read path.
 	It("does no live-id read on the board read path (AC5)", func() {
-		service := newSnapshotBoard(snapshot)
+		service := newSnapshotBoard(snapshot, &mutableRowStates{state: "live"})
 
 		_, err := service.ListTasks(ctx, board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
@@ -466,7 +467,7 @@ var _ = Describe("SessionSnapshot", func() {
 	// AC5 (container proxy): a refresh re-reads the live set, and a board built
 	// on the snapshot stops classifying an ended session as live.
 	Describe("re-reading the live set", func() {
-		It("serves the new ids after a second refresh and flips the board", func() {
+		It("serves the new ids after a second refresh and re-reads the board's wrapper answer", func() {
 			staleMtime := libtime.DateTime(baseTime.Add(-3 * time.Hour)).UTC()
 			probe.value = staleMtime.Ptr()
 			registry.sessions = []heartbeat.Session{{ID: liveSessionID}}
@@ -474,12 +475,15 @@ var _ = Describe("SessionSnapshot", func() {
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 			Expect(snapshot.Generation()).To(Equal(uint64(1)))
 
-			service := newSnapshotBoard(snapshot)
+			rowStates := &mutableRowStates{state: "live"}
+			service := newSnapshotBoard(snapshot, rowStates)
 			Expect(classifyFirstTask(ctx, service)).To(Equal("live"))
 
-			// The session ends: it leaves the registry and the live set.
+			// The session ends: it leaves the registry and the live set, and the
+			// wrapper now reports the row closing.
 			registry.sessions = []heartbeat.Session{}
 			liveIDs.ids = nil
+			rowStates.setState("closing")
 			Expect(snapshot.RefreshOnce(ctx)).To(Succeed())
 
 			Expect(snapshot.RegistrySessionIDs(ctx)).To(BeEmpty())
@@ -490,22 +494,48 @@ var _ = Describe("SessionSnapshot", func() {
 			// than on the one that started it.
 			Eventually(func() string {
 				return classifyFirstTask(ctx, service)
-			}).Should(Equal("quiet"))
+			}).Should(Equal("closing"))
 		})
 	})
 })
 
+// mutableRowStates is a RowStateSource whose answer a spec can flip.
+type mutableRowStates struct {
+	mu    sync.Mutex
+	state string
+}
+
+func (m *mutableRowStates) RowState(
+	_ context.Context, vault, kind, name string,
+) (wrapperapi.RowState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return wrapperapi.RowState{
+		Vault: vault, Kind: kind, Name: name, State: m.state,
+	}, nil
+}
+
+func (m *mutableRowStates) setState(state string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state = state
+}
+
 // newSnapshotBoard builds a board whose session-derived fields come from the
-// given snapshot, so a spec can observe the classification the board renders.
-func newSnapshotBoard(snapshot sessionsnapshot.Snapshot) board.Board {
+// given snapshot and whose per-row session state comes from the wrapper source,
+// so a spec can observe the state the board renders.
+func newSnapshotBoard(
+	snapshot sessionsnapshot.Snapshot, rowStates board.RowStateSource,
+) board.Board {
 	return board.New(board.Deps{
-		Vaults:   staticVaults{},
-		Ops:      staticOps{},
-		Launch:   launchregistry.NewRegistry(),
-		Clock:    fixedClock(),
-		Signals:  snapshot,
-		Sessions: snapshot,
-		Index:    staticIndex{},
+		Vaults:    staticVaults{},
+		Ops:       staticOps{},
+		Launch:    launchregistry.NewRegistry(),
+		Clock:     fixedClock(),
+		Signals:   snapshot,
+		Sessions:  snapshot,
+		Index:     staticIndex{},
+		RowStates: rowStates,
 	})
 }
 

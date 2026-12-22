@@ -83,32 +83,31 @@ export interface TaskResponse {
    */
   stopped: boolean;
   activity_date?: string;
+  /**
+   * SessionState is claude-wrapper's per-row answer verbatim: one of
+   * `no session`, `starting`, `live`, `closing` or `unknown` (null only when
+   * no wrapper source is wired).
+   */
   session_state?: string;
   /**
-   * SessionReason names the specific reason a non-live card is not resumable
-   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
-   * applies.
+   * SessionReason is retained for wire compatibility; the state now comes from
+   * claude-wrapper's per-row endpoint, so it is always null.
    */
   session_reason?: string;
   /**
-   * Location is the location the attention store reports for the card's live
-   * session (e.g. "local", "pod"), so the wall's live badge can say where the
-   * session runs. It is Go-only (see the package doc) — the superseded Python
-   * backend cannot emit it — and null unless the session is live and the store
-   * carried a non-empty location.
+   * Location is retained for wire compatibility; the state now comes from
+   * claude-wrapper's per-row endpoint, so it is always null.
    */
   location?: string;
   /**
-   * JumpPane is the WezTerm pane the card's live session resolves to, so the
-   * card can offer a jump only when one exists. It is Go-only (see the package
-   * doc) and null unless the session is live and exactly one pane's title
-   * matches its registry name — the same rule the jump endpoint applies.
+   * JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
+   * the card (interactive live sessions only), null when empty.
    */
   jump_pane?: string;
   /**
-   * SessionType is the live session's real type, "headless" or "interactive".
-   * It is not Mode, which only says how the next Start should open the row. It
-   * is Go-only and null unless the session is live and the type is known.
+   * SessionType is claude-wrapper's per-row session type: "headless",
+   * "interactive" or null when empty. It is not Mode, which only says how the
+   * next Start should open the row.
    */
   session_type?: string;
   /**
@@ -204,11 +203,14 @@ export interface GoalResponse {
    */
   deferred: boolean;
   activity_date?: string;
+  /**
+   * SessionState is claude-wrapper's per-row answer verbatim, on the same
+   * terms as TaskResponse.SessionState.
+   */
   session_state?: string;
   /**
-   * SessionReason names the specific reason a non-live card is not resumable
-   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
-   * applies.
+   * SessionReason is retained for wire compatibility and is always null, on
+   * the same terms as TaskResponse.SessionReason.
    */
   session_reason?: string;
   /**
@@ -223,19 +225,18 @@ export interface GoalResponse {
    */
   stopped: boolean;
   /**
-   * Location is the location the attention store reports for the goal's live
-   * session, on the same terms as TaskResponse.Location.
+   * Location is retained for wire compatibility and is always null, on the
+   * same terms as TaskResponse.Location.
    */
   location?: string;
   /**
-   * JumpPane is the WezTerm pane the goal's live session resolves to, on the
-   * same terms as TaskResponse.JumpPane: Go-only, null when no pane resolves,
-   * so the card offers a jump only when one exists.
+   * JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
+   * the goal, on the same terms as TaskResponse.JumpPane.
    */
   jump_pane?: string;
   /**
-   * SessionType is the goal's live session type, on the same terms as
-   * TaskResponse.SessionType.
+   * SessionType is claude-wrapper's per-row session type for the goal, on the
+   * same terms as TaskResponse.SessionType.
    */
   session_type?: string;
   /**
@@ -289,15 +290,13 @@ export interface TopicResponse {
    */
   phase?: string;
   /**
-   * SessionState classifies the topic's manager session id on the same terms
-   * as GoalResponse.SessionState: always emitted, null when the topic page
-   * records no manager id.
+   * SessionState is claude-wrapper's per-row answer verbatim, on the same
+   * terms as GoalResponse.SessionState.
    */
   session_state?: string;
   /**
-   * SessionReason names the specific reason a non-live card is not resumable
-   * (e.g. "pod", "location_unknown", "transcript_missing"); null when none
-   * applies.
+   * SessionReason is retained for wire compatibility and is always null, on
+   * the same terms as GoalResponse.SessionReason.
    */
   session_reason?: string;
   /**
@@ -308,19 +307,18 @@ export interface TopicResponse {
    */
   claude_session_id?: string;
   /**
-   * Location is the location the attention store reports for the topic's live
-   * session, on the same terms as GoalResponse.Location, so the live badge
-   * reads the same on a topic card as on a goal card.
+   * Location is retained for wire compatibility and is always null, on the
+   * same terms as GoalResponse.Location.
    */
   location?: string;
   /**
-   * JumpPane is the WezTerm pane the topic's live session resolves to, on the
-   * same terms as TaskResponse.JumpPane: Go-only, null when no pane resolves.
+   * JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
+   * the topic, on the same terms as TaskResponse.JumpPane.
    */
   jump_pane?: string;
   /**
-   * SessionType is the topic's live session type, on the same terms as
-   * TaskResponse.SessionType.
+   * SessionType is claude-wrapper's per-row session type for the topic, on the
+   * same terms as TaskResponse.SessionType.
    */
   session_type?: string;
   /**
@@ -566,6 +564,16 @@ export interface UpdateRunningRequest {
   running?: boolean;
 }
 /**
+ * UpdateModeRequest is the body of PATCH /api/{tasks,goals,topics}/{id}/mode:
+ * the page's wanted mode — "headless" or "interactive". Kind names the entity
+ * family the route addresses; the handler fills it from the route, and an empty
+ * Kind means "task".
+ */
+export interface UpdateModeRequest {
+  kind: string;
+  mode: string;
+}
+/**
  * UpdatePhaseRequest is the body of PATCH /api/tasks/{id}/phase. Answers is a
  * Go-only field carrying the operator's answers to the task's Open Questions
  * section; it is recorded only by the todo → planning move, which is the
@@ -663,6 +671,15 @@ export interface RunningUpdateResponse {
   task_id: string;
   running: boolean;
   running_set: boolean;
+}
+/**
+ * ModeUpdateResponse is the success payload of the mode route: the wanted mode
+ * the queued write will put on the page.
+ */
+export interface ModeUpdateResponse {
+  status: string;
+  task_id: string;
+  mode: string;
 }
 /**
  * GoalCommandResponse is the success payload of POST /api/goals/{id}/execute-command.

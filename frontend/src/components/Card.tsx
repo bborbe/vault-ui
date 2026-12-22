@@ -130,7 +130,7 @@ export default function Card({
   const marker = markerInfo ? <FlaggedStateMarker marker={markerInfo} /> : null;
   const running = (card as { running?: boolean }).running === true;
   const runningSet = (card as { running_set?: boolean }).running_set === true;
-  const rawState = (card as { session_state?: string }).session_state || "none";
+  const rawState = (card as { session_state?: string }).session_state || "no session";
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
 
@@ -191,11 +191,11 @@ export default function Card({
       : [];
   const popoverRows: [string, string][] = [
     ["Requested", wantedLabel],
-    ["Observed", rawState === "none" ? "none" : rawState],
+    ["Observed", rawState],
     ["Last activity", activityDate || "—"],
     ["Mode", mode || "—"],
     ["Wait reason", hold ? holdDetail(hold) : "—"],
-    ["Transcript", sessionID ? (rawState === "transcript_missing" ? "missing" : "present") : "none"],
+    ["Transcript", sessionID ? "present" : "none"],
   ];
 
   return (
