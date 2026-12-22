@@ -65,18 +65,12 @@ type IndexRevisions interface {
 	Revision(vaultName string) uint64
 }
 
-// sessionGenerationSource reports a value that advances when a new session
-// snapshot is available. sessionsnapshot.Snapshot satisfies it.
-type sessionGenerationSource interface {
-	Generation() uint64
-}
-
 // generationSource reports the session generation for one vault. The store
 // compares it per key.
 //
 // Only part of that value is genuinely per vault. The vault-api source's session
 // revision is per vault, so a session-only source change in one vault refreshes
-// that vault's rows and leaves the others' alone. The session snapshot's own
+// that vault's rows and leaves the others' alone. The session revision's own
 // generation is global — one snapshot serves every vault — so its refresh moves
 // every vault's value and refreshes every selected vault. That is the snapshot's
 // real granularity; the interface's vault argument does not make it per vault.
@@ -84,28 +78,15 @@ type generationSource interface {
 	Generation(vaultName string) uint64
 }
 
-// taskGenerations is the store's session generation: the session snapshot's
-// refresh count combined with the vault-api source's per-vault session
-// revision. Both counters only ever advance, so their sum advances whenever
-// either does, which is all the store's equality check needs. A nil source
-// leaves the session snapshot's generation alone (tests); a nil sessions
-// leaves the source's revision alone.
-//
-// The sum is per vault only through the source's half. The session snapshot's
-// refresh count is one number for every vault, so a snapshot refresh moves every
-// vault's generation and refreshes every selected vault; only a session-only
-// source change is confined to the vault it happened in.
+// taskGenerations is the store's session generation: the vault-api source's
+// per-vault session revision. A nil source leaves the revision at zero (tests).
 type taskGenerations struct {
-	sessions sessionGenerationSource
-	source   *vaultapi.Source
+	source *vaultapi.Source
 }
 
 // Generation implements generationSource.
 func (g taskGenerations) Generation(vaultName string) uint64 {
 	var total uint64
-	if g.sessions != nil {
-		total += g.sessions.Generation()
-	}
 	if g.source != nil {
 		total += g.source.SessionRevision(vaultName)
 	}
@@ -231,11 +212,11 @@ func newTaskSnapshotStore(params taskSnapshotParams) *taskSnapshotStore {
 //
 // A page revision move rebuilds them from the vault. A session-generation move
 // re-derives only the session-dependent fields against the rows already held,
-// because those are the whole of what a session snapshot can change: the vault
+// because those are the whole of what a session revision can change: the vault
 // list, the blockers and the Open Questions sections are page-derived and do not
 // move with it. A session-only change in the vault-api source is per vault, so
 // it refreshes that vault's rows and leaves every other vault's alone; the
-// session snapshot's own refresh is global, so it refreshes every selected
+// session revision's own refresh is global, so it refreshes every selected
 // vault. A move of both at once rebuilds in full, so neither the page-derived
 // nor the session-derived fields are published from before their move.
 //

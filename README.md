@@ -84,13 +84,11 @@ Lists tasks from one or more vaults.
 | `assignee` | no | Comma-separated assignee names to keep. An empty value matches unassigned tasks. |
 | `goal` | no | Comma-separated goal names; keeps tasks declaring any of them. |
 | `upcoming_hours` | no | Width of the "upcoming" window for deferred tasks, 0–168 hours (default 8). A task deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
-| `session_live` | no | `true` keeps only tasks whose `session_state` is `live` — a Claude session the board can prove is running right now. Default `false`. |
+| `session_live` | no | `true` keeps only tasks whose `session_state` is `live` — a Claude session claude-wrapper reports running right now. Default `false`. |
 
-Each task carries `session_state`: `live` when the harness's session registry
-lists the session or its transcript was written within the last five minutes or
-a matching `claude` process is alive; `indeterminate` when a session id is set
-but no transcript can be found; `quiet` when a transcript exists but is stale
-and no process matches; and `null` for a task with no `claude_session_id`.
+Each task carries `session_state`, read verbatim from claude-wrapper's per-row
+session-state endpoint: `no session`, `starting`, `live`, `closing` or
+`unknown`.
 
 Each task also carries `open_questions`: the items of its `Open Questions`
 section in section order, each `{index, text}`. A task with no such section
@@ -122,14 +120,11 @@ Lists goals from one or more vaults.
 | `status` | no | Comma-separated statuses to keep. Omit to keep every status. |
 | `assignee` | no | Comma-separated assignee names to keep. An empty value matches unassigned goals. |
 | `upcoming_hours` | no | Width of the "upcoming" window for deferred goals, 0–168 hours (default 8). A goal deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
-| `session_live` | no | `true` keeps only goals whose `session_state` is `live` — a Claude session the board can prove is running right now. Default `false`. |
+| `session_live` | no | `true` keeps only goals whose `session_state` is `live` — a Claude session claude-wrapper reports running right now. Default `false`. |
 
-Each goal carries `session_state`, derived from its `claude_session_id`: `live`
-when that session is provably running, `indeterminate` when the id is set but
-its state cannot be proven, `quiet` when it is provably not running, and `null`
-when the page records
-neither. It uses the same four outcomes and signal order as the task paragraph
-above.
+Each goal carries `session_state`, read verbatim from claude-wrapper's per-row
+session-state endpoint: `no session`, `starting`, `live`, `closing` or
+`unknown`.
 
 Each goal also carries `running`: the goal page's own `running:` frontmatter
 value — what the page says should run — always present (no `omitempty`), and
@@ -183,18 +178,16 @@ Lists a vault's topics.
 | Parameter | Required | Description |
 |---|---|---|
 | `vault` | no | Vault name; repeatable, or comma-separated. Omit for every configured vault. |
-| `session_live` | no | `true` keeps only topics whose `session_state` is `live` — a Claude session the board can prove is running right now. Default `false`. |
+| `session_live` | no | `true` keeps only topics whose `session_state` is `live` — a Claude session claude-wrapper reports running right now. Default `false`. |
 
 Every topic is returned, completed ones included — the endpoint always passes
 `--all` to `vault-cli topic list`, whose bare form filters to `in_progress`.
 Each topic carries the status read from that topic's own file, and a vault with
 no topics folder contributes an empty list rather than an error.
 
-Each topic also carries `session_state`: `live` when the manager session the
-page records in `claude_session_id` is provably running, `indeterminate` when
-the id is set but its state cannot be proven, `quiet` when it is provably not
-running, and `null` when the page records no `claude_session_id`. It uses the
-same four outcomes and signal order as the task paragraph above.
+Each topic also carries `session_state`, read verbatim from claude-wrapper's
+per-row session-state endpoint: `no session`, `starting`, `live`, `closing` or
+`unknown`.
 
 Each topic also carries `running`: the topic page's own `running:` frontmatter
 value — what the page says should run — always present (no `omitempty`), and
@@ -209,7 +202,7 @@ the page carries a `running` key at all, so a reader can tell an explicit
     "title": "Manager Layer",
     "status": "in_progress",
     "phase": "execution",
-    "session_state": null,
+    "session_state": "no session",
     "flag": false,
     "vault": "personal",
     "obsidian_url": "obsidian://open?vault=personal&file=23%20Topics/Manager%20Layer.md",

@@ -2,8 +2,8 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package dailynote builds the three operations that write a daily note —
-// WorkOn, Defer and Complete — against vault-api's daily-note route.
+// Package dailynote builds the two operations that write a daily note —
+// Defer and Complete — against vault-api's daily-note route.
 //
 // The operations are vault-ui's ports of vault-cli's ops: they compute the page
 // they want, and the storage they are handed turns that page into the single
@@ -31,7 +31,6 @@ type Deps struct {
 	DailyDir           string
 	CurrentDateTime    libtime.CurrentDateTime
 	UUIDGenerator      func() string
-	SessionAdapter     vaultuiops.SessionAdapter
 	InteractionCounter ops.InteractionCounter
 	GoalComplete       ops.GoalCompleteOperation
 	Writer             vaultapi.Writer
@@ -39,10 +38,9 @@ type Deps struct {
 	VaultName          string
 }
 
-// Ops are the three daily-note-writing operations, ready to be placed in the
+// Ops are the daily-note-writing operations, ready to be placed in the
 // vault-ui op set.
 type Ops struct {
-	WorkOn   ops.WorkOnOperation
 	Defer    ops.DeferOperation
 	Complete ops.CompleteOperation
 }
@@ -54,10 +52,6 @@ func NewOps(deps Deps) Ops {
 		deps.Reader, deps.Writer, deps.VaultPath, deps.DailyDir, deps.VaultName,
 	)
 	return Ops{
-		WorkOn: vaultuiops.NewTaskWorkOn(
-			deps.TaskStorage, store, deps.GoalStorage, deps.CurrentDateTime,
-			deps.UUIDGenerator, deps.SessionAdapter, nil,
-		),
 		Defer: vaultuiops.NewTaskDefer(deps.TaskStorage, store, deps.CurrentDateTime),
 		Complete: vaultuiops.NewTaskComplete(
 			deps.TaskStorage, store, deps.CurrentDateTime,

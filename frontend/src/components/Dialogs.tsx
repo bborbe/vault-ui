@@ -20,8 +20,7 @@ export interface ApproveResult {
   answers: { index: number; answer: string }[];
 }
 
-// SessionModal shows the hand-off command a Start, Resume or take-over
-// produced. It is not a question: it only has to be dismissible.
+// SessionModal shows the hand-off command a Start or Resume produced. It is not a question: it only has to be dismissible.
 export function SessionModal({
   session,
   onClose,

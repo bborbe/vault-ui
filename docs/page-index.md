@@ -28,15 +28,15 @@ same `*domain.Page` pointers read-only.
 
 The board holds one immutable **task-list snapshot** per page-index key — the
 same key, a vault root plus its tasks folder. It is a second published snapshot,
-derived from the page snapshot and the session snapshot; it is never a field on
+derived from the page snapshot and the vault-api source's session revision; it is never a field on
 `domain.Page` and is never mutated after publication. `GET /api/tasks` serves it.
 `GET /api/assignees` no longer does: it reads vault-api's vault-scoped
 `GET /api/v1/assignees`, whose index includes completed and aborted rows the
 filtered task poll does not hold, and merges the pending-write overlay.
 
 - **Rebuild triggers.** A key's task-list snapshot is rebuilt when the page
-  index's revision for that key moves (a publication or a mark) or when a new
-  session snapshot is available (the session refresh). A rebuild that started
+  index's revision for that key moves (a publication or a mark) or when the
+  vault-api source's per-vault session revision moves. A rebuild that started
   before an invalidation does not clear it: the build records the revision and
   the generation it saw at build start, so a racing invalidation leaves the entry
   dirty and the next read rebuilds.
@@ -61,20 +61,16 @@ filtered task poll does not hold, and merges the pending-write overlay.
   carry and re-runs the same in-memory cache lookups the full build's blocker
   read makes, so it adds no vault list, no page scan and no process spawn: the
   patch's I/O stays bounded by the changed set.
-- **Session-derived fields.** A page-only patch reuses the classified session
-  state and the activity date from the rows already published: those come from
-  the session snapshot, and a page-only patch is taken only when the session
-  generation has not moved, so they are already the current generation's. When
-  the session generation moved too, the patch is followed by the session refresh
-  (see *Bounded or full*), which re-derives them against the patched rows. The
-  session-started marker is the exception — it derives from the launch registry
-  and the status cache, both in memory and both moved by the write that marked
-  the page, so the patch recomputes it for the changed row at no I/O rather than
-  republishing a marker the write just superseded.
+- **Session-derived fields.** A page-only patch reuses the wrapper-answered
+  session state, session type, pane and the activity date from the rows already
+  published: a page-only patch is taken only when the session revision has not
+  moved, so they are already current. When the session revision moved too, the
+  patch is followed by the session refresh (see *Bounded or full*), which
+  re-derives them against the patched rows.
 - **Bounded or full.** A rebuild that cannot bound the changed set — a
   folder-level mark (the eight synchronous sites keep theirs), a forced reload, or
   a revision the key has since advanced past — still rebuilds in full. A move of
-  the page revision and the session generation at once is bounded when the changed
+  the page revision and the session revision at once is bounded when the changed
   set is: the key takes the row patch and then the session refresh, so neither the
   page-derived nor the session-derived fields are published stale. A both-moved
   key whose changed set is unbounded still rebuilds in full.
@@ -91,10 +87,10 @@ filtered task poll does not hold, and merges the pending-write overlay.
   fresh process starts empty and builds on demand.
 - **One accepted cost.** A rebuild's own page read can resolve a pending write
   mark, which moves the revision, so a write can cost one extra rebuild on the
-  next read. The extra build lists an unchanged folder and classifies from the
-  cached session snapshot.
-- **No new timer.** The task-list snapshot owns no timer; the only timer this
-  change adds is the session refresh at ≥ 60 s.
+  next read. The extra build lists an unchanged folder and re-derives the
+  wrapper-answered session fields.
+- **No new timer.** The task-list snapshot owns no timer; it rebuilds only when
+  the page revision or the source's session revision moves.
 
 ## Task-list body cache
 
@@ -159,23 +155,21 @@ the identity JSON and its gzip-compressed form. Both are built once and reused.
   queue consumer, after the file is written and immediately before their
   `Publish*Updated` frame, so a client that re-fetches on the frame never sees
   stale data; a read in the in-flight window returns the pre-write value, which
-  the board's overlay hides. The eight synchronous sites — `Run*`, `TakeOver*`
-  and both `execute-command` routes — keep the folder-level mark of their
-  vault's tasks and goals keys, before they return, including paths that write
-  before failing. `JumpTask` and `ReloadConfig` write nothing and mark nothing.
+  the board's overlay hides. The synchronous `execute-command` routes keep the
+  folder-level mark of their vault's tasks and goals keys, before they return,
+  including paths that write before failing. `JumpTask` and `ReloadConfig`
+  write nothing and mark nothing.
 - The write-visibility rule now runs the whole chain: a synchronous or queued
   write marks the page-index key before its `Publish*Updated` frame, the mark
   moves the key's revision, and the next read of that key's task-list snapshot
   rebuilds; the rebuild's vault-cli list walk resolves the pending page mark
   before reading. A watcher event's page read likewise moves the revision before
   its frame is broadcast. No stronger bound than that is claimed.
-- The page-derived task-list fields keep the bounds above. The session-derived
-  fields — `session_state` and the activity date — carry the **session-refresh
-  bound** instead: they come from the session snapshot, which is refreshed at a
-  60 s cadence (`SessionRefreshInterval`) but only when the snapshot has been read
-  since the previous refresh, so on a board that is being read they can lag
-  reality by at most one refresh plus one rebuild, and an idle board refreshes
-  nothing at all. This is the one place the bounds above no longer apply.
+- The session-derived fields — `session_state`, `session_type`, `jump_pane` and
+  the activity date — are read from claude-wrapper on each build (per-row
+  row-state and the batched activity endpoint), so they carry the rebuild bound
+  above rather than a separate snapshot-refresh bound. A session-only move in
+  vault-api's source still takes the bounded refresh path.
 - The first read after a mark resolves it before serving: a per-file mark
   re-reads exactly the marked files, a folder-level mark runs one stat-diff, and
   every concurrent reader waits on that same work — a reader of a key with a

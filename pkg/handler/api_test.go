@@ -136,7 +136,7 @@ func newRouterWithMutations(fake *fakeBoard, m mutations.Service) http.Handler {
 		"style.css":  {Data: []byte("body{}")},
 	}
 	return handler.CreateHTTPRouter(
-		fake, m, staticFS, events.NewHub(), newStubPageService(), nil, nil,
+		fake, m, staticFS, events.NewHub(), newStubPageService(), nil,
 	)
 }
 

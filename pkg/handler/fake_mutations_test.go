@@ -15,16 +15,10 @@ import (
 // route has a function field so a test can assert on the exact arguments the
 // handler passed; a nil field panics, surfacing an unexpected call.
 type fakeMutations struct {
-	runTask            func(context.Context, string, string) (api.SessionResponse, error)
 	jumpTask           func(context.Context, string, string, bool) error
 	jumpGoal           func(context.Context, string, string, bool) error
 	jumpTopic          func(context.Context, string, string, bool) error
-	takeOverTask       func(context.Context, string, string) (api.SessionResponse, error)
 	resumeTaskCommand  func(context.Context, string, string) (api.SessionResponse, error)
-	runGoal            func(context.Context, string, string) (api.SessionResponse, error)
-	takeOverGoal       func(context.Context, string, string) (api.SessionResponse, error)
-	runTopic           func(context.Context, string, string) (api.SessionResponse, error)
-	takeOverTopic      func(context.Context, string, string) (api.SessionResponse, error)
 	executeTaskCommand func(
 		context.Context, string, string, api.ExecuteCommandRequest,
 	) (api.SessionResponse, error)
@@ -70,12 +64,6 @@ type fakeMutations struct {
 
 var _ mutations.Service = (*fakeMutations)(nil)
 
-func (f *fakeMutations) RunTask(
-	ctx context.Context, vault, taskID string,
-) (api.SessionResponse, error) {
-	return f.runTask(ctx, vault, taskID)
-}
-
 func (f *fakeMutations) JumpTask(
 	ctx context.Context, vault, taskID string, sameOrigin bool,
 ) error {
@@ -94,40 +82,10 @@ func (f *fakeMutations) JumpTopic(
 	return f.jumpTopic(ctx, vault, topicID, sameOrigin)
 }
 
-func (f *fakeMutations) TakeOverTask(
-	ctx context.Context, vault, taskID string,
-) (api.SessionResponse, error) {
-	return f.takeOverTask(ctx, vault, taskID)
-}
-
 func (f *fakeMutations) ResumeTaskCommand(
 	ctx context.Context, vault, taskID string,
 ) (api.SessionResponse, error) {
 	return f.resumeTaskCommand(ctx, vault, taskID)
-}
-
-func (f *fakeMutations) RunGoal(
-	ctx context.Context, vault, goalID string,
-) (api.SessionResponse, error) {
-	return f.runGoal(ctx, vault, goalID)
-}
-
-func (f *fakeMutations) TakeOverGoal(
-	ctx context.Context, vault, goalID string,
-) (api.SessionResponse, error) {
-	return f.takeOverGoal(ctx, vault, goalID)
-}
-
-func (f *fakeMutations) RunTopic(
-	ctx context.Context, vault, topicID string,
-) (api.SessionResponse, error) {
-	return f.runTopic(ctx, vault, topicID)
-}
-
-func (f *fakeMutations) TakeOverTopic(
-	ctx context.Context, vault, topicID string,
-) (api.SessionResponse, error) {
-	return f.takeOverTopic(ctx, vault, topicID)
 }
 
 func (f *fakeMutations) ExecuteTaskCommand(

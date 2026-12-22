@@ -98,3 +98,43 @@ func reconcileNow(resp http.ResponseWriter, req *http.Request) (bool, bool) {
 	}
 	return body.Now, true
 }
+
+// NewForceStopHandler returns the POST /api/{tasks,goals,topics}/{id}/force-stop
+// handler: the operator's second press on Force Close. It calls claude-wrapper's
+// reconcile endpoint with the one-shot now flag set, which force-closes the
+// row's session mid-turn, and answers exactly as the reconcile handler does.
+func NewForceStopHandler(client reconcile.Client, kind, idVar string) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		// A force close runs the wrapper's close path, so this one response's
+		// deadline is lifted past the client's own timeout, as the reconcile
+		// handler does.
+		_ = http.NewResponseController(resp).SetWriteDeadline(
+			time.Now().Add(reconcile.DefaultTimeout + 10*time.Second))
+		if !sameOrigin(req) {
+			writeDetail(resp, http.StatusForbidden, "cross-origin force-stop request rejected")
+			return
+		}
+		vault, ok := requireVault(resp, req)
+		if !ok {
+			return
+		}
+		name := pathVar(req, idVar)
+		if name == "" || strings.HasPrefix(name, "-") {
+			writeDetail(resp, http.StatusBadRequest, "Invalid id")
+			return
+		}
+		result, err := client.Reconcile(req.Context(), vault, kind, name, true)
+		if err != nil {
+			var unavailable *reconcile.UnavailableError
+			if stderrors.As(err, &unavailable) {
+				glog.Warningf("force-stop %s %q in %q: %v", kind, name, vault, err)
+				writeDetail(resp, http.StatusBadGateway, unavailable.Error())
+				return
+			}
+			glog.Errorf("force-stop %s %q in %q: %v", kind, name, vault, err)
+			writeDetail(resp, http.StatusInternalServerError, "Internal error")
+			return
+		}
+		writeJSON(resp, http.StatusOK, result)
+	})
+}

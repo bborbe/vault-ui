@@ -396,12 +396,9 @@ vaults on the next read.
   never move when another vault changes, and a vault whose items disappear
   advances once.
 - `board.IndexRevisions` is widened to `Revision(vaultName string)`, and the
-  store's session-generation input is now `taskGenerations`: the session
-  snapshot's refresh count plus the source's per-vault session revision. Both
-  counters only advance, so their sum advances whenever either does. Only the
-  source's half is per vault: the session snapshot's refresh count is one number
-  for every vault, so a session-snapshot refresh still moves every vault's
-  generation and refreshes every selected vault.
+  store's session-generation input is `taskGenerations`: the source's per-vault
+  session revision. It is per vault, so a session-only change in one vault
+  refreshes that vault's rows and leaves the others' alone.
 - A session-only move therefore takes the store's existing `refreshOnly` path
   instead of a full rebuild. `refreshTaskRows` re-reads each row's
   `updated_at` and `claude_session_id` from the source before classifying, with

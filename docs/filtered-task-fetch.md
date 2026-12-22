@@ -91,9 +91,6 @@ Per-caller field mapping:
 - `pkg/vaultapi/source.go` `hashVaults` hashes the whole `Task` (the page hash
   masks `updated_at` and `claude_session_id`; the session hash carries `title`,
   `updated_at`, `claude_session_id`).
-- `pkg/factory/cleanup.go` `cleanupVaultOps.ListTasks` requests only
-  `title,status,assignee,claude_session_id` — exactly the fields `cleanup.Item`
-  is built from.
 
 `task_type`, `stage` and `cluster` are on vault-api's `TaskItem` and on
 vault-ui's `Task` struct but nothing in vault-ui reads them, so they are

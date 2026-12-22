@@ -24,7 +24,6 @@ import (
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
-	vaultuiopsmocks "github.com/bborbe/vault-ui/pkg/vaultuiops/mocks"
 )
 
 const (
@@ -98,10 +97,6 @@ func snapshotVault(dir string) map[string]string {
 func createOpSet(vaultDir string) vaultui.OpSet {
 	vault := mustVault(vaultDir)
 
-	adapter := &vaultuiopsmocks.SessionAdapter{}
-	adapter.StartSessionReturns(uuid.NewString(), nil)
-	adapter.ResumeSessionReturns(nil)
-	adapter.SendMessageReturns(nil)
 	counter := &mocks.InteractionCounter{}
 	counter.CountReturns(0)
 	publisher := ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory())
@@ -110,7 +105,6 @@ func createOpSet(vaultDir string) vaultui.OpSet {
 		"private-personal",
 		libtime.NewCurrentDateTime(),
 		publisher,
-		adapter,
 		counter,
 		uuid.NewString,
 		newDiskWriter(vault),
@@ -387,7 +381,6 @@ var _ = Describe("CreateOpSet", func() {
 		Expect(set.Show).NotTo(BeNil())
 		Expect(set.SetField).NotTo(BeNil())
 		Expect(set.ClearField).NotTo(BeNil())
-		Expect(set.WorkOn).NotTo(BeNil())
 		Expect(set.Approve).NotTo(BeNil())
 		Expect(set.GoalApprove).NotTo(BeNil())
 		Expect(set.TopicApprove).NotTo(BeNil())
@@ -397,7 +390,6 @@ var _ = Describe("CreateOpSet", func() {
 		Expect(set.GoalSet).NotTo(BeNil())
 		Expect(set.GoalShow).NotTo(BeNil())
 		Expect(set.GoalClear).NotTo(BeNil())
-		Expect(set.GoalWorkOn).NotTo(BeNil())
 		Expect(set.GoalDefer).NotTo(BeNil())
 		Expect(set.GoalComplete).NotTo(BeNil())
 		Expect(set.TopicShow).NotTo(BeNil())
@@ -479,58 +471,6 @@ var _ = Describe("CreateOpSet", func() {
 			Expect(frontmatterValue(vaultDir, taskFile, "priority")).To(BeEmpty())
 		})
 
-		It("work-on sets the task session field", func() {
-			vaultDir := tempVault()
-			set := createOpSet(vaultDir)
-
-			result, err := set.WorkOn.Execute(
-				ctx, vaultDir, "Task A", "alice", "test", false, vaultDir,
-				mustVault(vaultDir),
-			)
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Success).To(BeTrue())
-			Expect(frontmatterValue(vaultDir, taskFile, "claude_session_id")).
-				NotTo(BeEmpty())
-		})
-
-		It("threads the resolved launcher to the session adapter", func() {
-			vaultDir := tempVault()
-			writeFile(vaultDir, "Tasks/Launcher Task.md",
-				"---\nstatus: in_progress\npage_type: task\nlauncher: cc-private-claude\n---\n"+
-					"# Launcher Task\n\nA task.\n")
-
-			vault := mustVault(vaultDir)
-			adapter := &vaultuiopsmocks.SessionAdapter{}
-			adapter.StartSessionReturns(uuid.NewString(), nil)
-			adapter.SendMessageReturns(nil)
-			counter := &mocks.InteractionCounter{}
-			counter.CountReturns(0)
-			set := factory.CreateOpSet(
-				vault,
-				"private-personal",
-				libtime.NewCurrentDateTime(),
-				ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
-				adapter,
-				counter,
-				uuid.NewString,
-				newDiskWriter(vault),
-				diskPageReader{vaultDir},
-				nil,
-			)
-
-			result, err := set.WorkOn.Execute(
-				ctx, vaultDir, "Launcher Task", "alice", "test", false, vaultDir, vault,
-			)
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Success).To(BeTrue())
-			Expect(adapter.StartSessionCallCount()).To(Equal(1))
-			_, _, _, role, launcher := adapter.StartSessionArgsForCall(0)
-			Expect(role).To(Equal("agent"))
-			Expect(launcher).To(Equal("cc-private-claude"))
-		})
-
 		It("defer sets the task defer_date", func() {
 			vaultDir := tempVault()
 			set := createOpSet(vaultDir)
@@ -550,20 +490,6 @@ var _ = Describe("CreateOpSet", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(frontmatterValue(vaultDir, taskFile, "status")).To(Equal("completed"))
-		})
-
-		It("goal work-on sets the goal session field", func() {
-			vaultDir := tempVault()
-			set := createOpSet(vaultDir)
-
-			_, err := set.GoalWorkOn.Execute(
-				ctx, vaultDir, "Goal A", "alice", "test", false, vaultDir,
-				mustVault(vaultDir),
-			)
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(frontmatterValue(vaultDir, goalFile, "claude_session_id")).
-				NotTo(BeEmpty())
 		})
 
 		It("goal defer sets the goal defer_date", func() {

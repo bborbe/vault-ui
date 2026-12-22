@@ -15,7 +15,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/pageview"
 	"github.com/bborbe/vault-ui/pkg/reconcile"
-	"github.com/bborbe/vault-ui/pkg/stop"
 )
 
 // CreateHTTPRouter builds the :8000 API router: the read routes under /api/,
@@ -29,7 +28,6 @@ func CreateHTTPRouter(
 	staticFS fs.FS,
 	hub *events.Hub,
 	pages pageview.Service,
-	stopper stop.Client,
 	reconciler reconcile.Client,
 ) http.Handler {
 	router := mux.NewRouter()
@@ -43,26 +41,14 @@ func CreateHTTPRouter(
 	router.Methods(http.MethodGet).Path("/api/topics").Handler(NewTopicsHandler(b))
 	router.Methods(http.MethodGet).Path("/api/topics/{topic_id}").Handler(NewTopicDetailHandler(b))
 
-	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/run").
-		Handler(NewRunTaskHandler(m))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/jump").
 		Handler(NewJumpTaskHandler(m))
-	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/take-over").
-		Handler(NewTakeOverTaskHandler(m))
 	router.Methods(http.MethodGet).Path("/api/tasks/{task_id}/resume-command").
 		Handler(NewResumeTaskCommandHandler(m))
-	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/run").
-		Handler(NewRunGoalHandler(m))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/jump").
 		Handler(NewJumpGoalHandler(m))
-	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/take-over").
-		Handler(NewTakeOverGoalHandler(m))
-	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/run").
-		Handler(NewRunTopicHandler(m))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/jump").
 		Handler(NewJumpTopicHandler(m))
-	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/take-over").
-		Handler(NewTakeOverTopicHandler(m))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/execute-command").
 		Handler(NewExecuteTaskCommandHandler(m))
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/assign-to-me").
@@ -119,18 +105,12 @@ func CreateHTTPRouter(
 		Handler(NewReconcileHandler(reconciler, "goal", "goal_id"))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/reconcile").
 		Handler(NewReconcileHandler(reconciler, "topic", "topic_id"))
-	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/stop").
-		Handler(NewStopHandler(stopper, "task", "task_id"))
-	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/stop").
-		Handler(NewStopHandler(stopper, "goal", "goal_id"))
-	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/stop").
-		Handler(NewStopHandler(stopper, "topic", "topic_id"))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/force-stop").
-		Handler(NewForceStopHandler(stopper, "task", "task_id"))
+		Handler(NewForceStopHandler(reconciler, "task", "task_id"))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/force-stop").
-		Handler(NewForceStopHandler(stopper, "goal", "goal_id"))
+		Handler(NewForceStopHandler(reconciler, "goal", "goal_id"))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/force-stop").
-		Handler(NewForceStopHandler(stopper, "topic", "topic_id"))
+		Handler(NewForceStopHandler(reconciler, "topic", "topic_id"))
 	router.Methods(http.MethodPost).Path("/api/config/reload").Handler(NewConfigReloadHandler(m))
 
 	router.Methods(http.MethodGet).Path("/api/events").

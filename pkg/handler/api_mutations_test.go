@@ -39,26 +39,14 @@ var _ = Describe("Mutation handlers", func() {
 				Expect(recorder.Code).To(Equal(http.StatusUnprocessableEntity))
 				Expect(recorder.Body.String()).To(ContainSubstring(`["query","vault"]`))
 			},
-			Entry("run task", handler.NewRunTaskHandler(&fakeMutations{}),
-				http.MethodPost, "/api/tasks/TaskOne/run"),
 			Entry("jump task", handler.NewJumpTaskHandler(&fakeMutations{}),
 				http.MethodPost, "/api/tasks/TaskOne/jump"),
 			Entry("jump goal", handler.NewJumpGoalHandler(&fakeMutations{}),
 				http.MethodPost, "/api/goals/GoalOne/jump"),
 			Entry("jump topic", handler.NewJumpTopicHandler(&fakeMutations{}),
 				http.MethodPost, "/api/topics/TopicOne/jump"),
-			Entry("take-over task", handler.NewTakeOverTaskHandler(&fakeMutations{}),
-				http.MethodPost, "/api/tasks/TaskOne/take-over"),
 			Entry("resume task command", handler.NewResumeTaskCommandHandler(&fakeMutations{}),
 				http.MethodGet, "/api/tasks/TaskOne/resume-command"),
-			Entry("run goal", handler.NewRunGoalHandler(&fakeMutations{}),
-				http.MethodPost, "/api/goals/GoalOne/run"),
-			Entry("take-over goal", handler.NewTakeOverGoalHandler(&fakeMutations{}),
-				http.MethodPost, "/api/goals/GoalOne/take-over"),
-			Entry("run topic", handler.NewRunTopicHandler(&fakeMutations{}),
-				http.MethodPost, "/api/topics/TopicOne/run"),
-			Entry("take-over topic", handler.NewTakeOverTopicHandler(&fakeMutations{}),
-				http.MethodPost, "/api/topics/TopicOne/take-over"),
 			Entry("execute task command", handler.NewExecuteTaskCommandHandler(&fakeMutations{}),
 				http.MethodPost, "/api/tasks/TaskOne/execute-command"),
 			Entry("assign task", handler.NewAssignTaskHandler(&fakeMutations{}),
@@ -335,36 +323,6 @@ var _ = Describe("Mutation handler success paths", func() {
 			recorder := doRequest(handler, method, target, body)
 			Expect(recorder.Code).To(Equal(want))
 		},
-		Entry("run task", handler.NewRunTaskHandler(&fakeMutations{
-			runTask: func(context.Context, string, string) (api.SessionResponse, error) {
-				return emptySession, nil
-			},
-		}), http.MethodPost, "/api/tasks/TaskOne/run?vault=personal", "", http.StatusOK),
-		Entry("take-over task", handler.NewTakeOverTaskHandler(&fakeMutations{
-			takeOverTask: func(context.Context, string, string) (api.SessionResponse, error) {
-				return emptySession, nil
-			},
-		}), http.MethodPost, "/api/tasks/TaskOne/take-over?vault=personal", "", http.StatusOK),
-		Entry("run goal", handler.NewRunGoalHandler(&fakeMutations{
-			runGoal: func(context.Context, string, string) (api.SessionResponse, error) {
-				return emptySession, nil
-			},
-		}), http.MethodPost, "/api/goals/GoalOne/run?vault=personal", "", http.StatusOK),
-		Entry("take-over goal", handler.NewTakeOverGoalHandler(&fakeMutations{
-			takeOverGoal: func(context.Context, string, string) (api.SessionResponse, error) {
-				return emptySession, nil
-			},
-		}), http.MethodPost, "/api/goals/GoalOne/take-over?vault=personal", "", http.StatusOK),
-		Entry("run topic", handler.NewRunTopicHandler(&fakeMutations{
-			runTopic: func(context.Context, string, string) (api.SessionResponse, error) {
-				return emptySession, nil
-			},
-		}), http.MethodPost, "/api/topics/TopicOne/run?vault=personal", "", http.StatusOK),
-		Entry("take-over topic", handler.NewTakeOverTopicHandler(&fakeMutations{
-			takeOverTopic: func(context.Context, string, string) (api.SessionResponse, error) {
-				return emptySession, nil
-			},
-		}), http.MethodPost, "/api/topics/TopicOne/take-over?vault=personal", "", http.StatusOK),
 		Entry("execute task command", handler.NewExecuteTaskCommandHandler(&fakeMutations{
 			executeTaskCommand: func(
 				context.Context, string, string, api.ExecuteCommandRequest,

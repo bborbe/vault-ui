@@ -11,11 +11,9 @@ import (
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/google/uuid"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
-	"github.com/bborbe/vault-ui/pkg/session"
 )
 
 // fallbackGoalsFolder mirrors the Python "23 Goals" fallback.
@@ -35,19 +33,9 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 	now := b.clock.Now().UTC().Time()
 	cutoff := now.Add(time.Duration(query.UpcomingHours) * time.Hour)
 
-	registryIDs := b.signals.RegistrySessionIDs(ctx)
-	seenIDs := b.signals.SeenSessionIDs(ctx)
-	seenLocalIDs := b.signals.SeenLocalSessionIDs(ctx)
-	seenLocations := b.signals.SeenLocations(ctx)
-	liveIDsUnknown := !b.signals.LiveIDsKnown()
-	resumeIDs := b.signals.ResumeSessionIDs(ctx)
-
 	responses := make([]api.GoalResponse, 0, len(selected))
 	for _, vault := range selected {
-		rows, rowErr := b.goalsForVault(
-			ctx, vault, statusFilter, assigneeFilter, now, cutoff,
-			registryIDs, seenIDs, resumeIDs, seenLocalIDs, seenLocations, liveIDsUnknown,
-		)
+		rows, rowErr := b.goalsForVault(ctx, vault, statusFilter, assigneeFilter, now, cutoff)
 		if rowErr != nil {
 			return nil, rowErr
 		}
@@ -57,7 +45,7 @@ func (b *board) ListGoals(ctx context.Context, query GoalQuery) ([]api.GoalRespo
 	if query.SessionLive {
 		live := make([]api.GoalResponse, 0, len(responses))
 		for _, response := range responses {
-			if response.SessionState != nil && *response.SessionState == string(session.SessionStateLive) {
+			if response.SessionState != nil && *response.SessionState == "live" {
 				live = append(live, response)
 			}
 		}
@@ -77,10 +65,6 @@ func (b *board) goalsForVault(
 	vault Vault,
 	statusFilter, assigneeFilter []string,
 	now, cutoff time.Time,
-	registryIDs, seenIDs, resumeIDs []string,
-	seenLocalIDs map[string]struct{},
-	seenLocations map[string]string,
-	liveIDsUnknown bool,
 ) ([]api.GoalResponse, error) {
 	items, err := b.ops.List(vault).Execute(
 		ctx, vault.Path, vault.Name, vault.GoalsFolder, nil, true, "", "",
@@ -88,7 +72,6 @@ func (b *board) goalsForVault(
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
 	}
-	b.registerRowSessionIDs(ctx, "goals:"+vault.VaultName, openRowSessionIDs(items))
 
 	rows := make([]goalRow, 0, len(items))
 	for _, item := range items {
@@ -130,20 +113,18 @@ func (b *board) goalsForVault(
 	// once per goal.
 	statuses := b.taskStatuses(vault.VaultName)
 
-	// One transcript memo per vault: the goal builder classifies each row, and
+	// One transcript memo per vault: the goal builder derives each row, and
 	// rows can share a session, so the memo keeps the vault to one lookup per
 	// distinct session instead of one per row per field.
 	transcripts := &transcriptMemo{
-		probe:    b.transcriptProbe(),
-		evidence: b.evidenceProbe(),
-		values:   map[string]*libtime.DateTime{},
+		probe:  b.transcriptProbe(),
+		values: map[string]*libtime.DateTime{},
 	}
 
 	responses := make([]api.GoalResponse, 0, len(rows))
 	for _, row := range rows {
 		response := b.goalResponse(
 			ctx, vault, row, goalsFolder,
-			registryIDs, seenIDs, resumeIDs, seenLocalIDs, seenLocations, liveIDsUnknown,
 			statuses, transcripts,
 			pageFieldsByGoal[row.item.Name],
 		)
@@ -155,73 +136,7 @@ func (b *board) goalsForVault(
 		}
 		responses = append(responses, response)
 	}
-	b.attachGoalJumpPanes(ctx, responses)
-	b.attachGoalSessionTypes(ctx, responses)
 	return responses, nil
-}
-
-// attachGoalJumpPanes resolves the panes of the live goal rows in one batch and
-// stamps each live row's JumpPane, mirroring attachJumpPanes on the task path.
-// A nil Panes dependency leaves every row's JumpPane nil, which is the
-// feature-inert configuration. Only live rows are resolved: a headless manager
-// is live but has no terminal.
-func (b *board) attachGoalJumpPanes(ctx context.Context, responses []api.GoalResponse) {
-	if b.panes == nil {
-		return
-	}
-	seen := make(map[string]bool, len(responses))
-	sessionIDs := make([]string, 0, len(responses))
-	for i := range responses {
-		sessionID := goalSessionID(responses[i])
-		if !goalRowLive(responses[i]) || sessionID == "" || seen[sessionID] {
-			continue
-		}
-		seen[sessionID] = true
-		sessionIDs = append(sessionIDs, sessionID)
-	}
-	if len(sessionIDs) == 0 {
-		return
-	}
-	panes := b.panes.ResolveAll(ctx, sessionIDs)
-	for i := range responses {
-		if !goalRowLive(responses[i]) {
-			continue
-		}
-		if paneID, ok := panes[goalSessionID(responses[i])]; ok {
-			value := paneID
-			responses[i].JumpPane = &value
-		}
-	}
-}
-
-// attachGoalSessionTypes stamps each live goal's session type, mirroring
-// attachSessionTypes on the task path.
-func (b *board) attachGoalSessionTypes(ctx context.Context, responses []api.GoalResponse) {
-	sessionIDs := make([]string, 0, len(responses))
-	for i := range responses {
-		if goalRowLive(responses[i]) {
-			sessionIDs = append(sessionIDs, goalSessionID(responses[i]))
-		}
-	}
-	types := b.resolveSessionTypes(ctx, sessionIDs)
-	for i := range responses {
-		if goalRowLive(responses[i]) {
-			responses[i].SessionType = strPtr(types[goalSessionID(responses[i])])
-		}
-	}
-}
-
-// goalRowLive reports whether the response's classified session state is live.
-func goalRowLive(response api.GoalResponse) bool {
-	return response.SessionState != nil && *response.SessionState == string(session.SessionStateLive)
-}
-
-// goalSessionID returns the response's claude session id, or "" when absent.
-func goalSessionID(response api.GoalResponse) string {
-	if response.ClaudeSessionID == nil {
-		return ""
-	}
-	return *response.ClaudeSessionID
 }
 
 // goalPageFieldsByGoal returns each goal's `mode:` and `jira:` values from the
@@ -257,10 +172,6 @@ func (b *board) goalResponse(
 	vault Vault,
 	row goalRow,
 	goalsFolder string,
-	registryIDs, seenIDs, resumeIDs []string,
-	seenLocalIDs map[string]struct{},
-	seenLocations map[string]string,
-	liveIDsUnknown bool,
 	statuses map[string]string,
 	transcripts *transcriptMemo,
 	fields pageKeyFields,
@@ -273,42 +184,15 @@ func (b *board) goalResponse(
 	}
 
 	// Select one probe per row exactly as deriveTaskRow does: a finished or
-	// unbound goal classifies from the in-memory live sets alone and costs no
-	// wrapper call.
+	// unbound goal costs no wrapper call.
 	var probe activity.TranscriptMtimeGetter = transcripts.TranscriptMtime
 	if finishedStatuses[item.Status] || item.ClaudeSessionID == "" {
 		probe = noTranscriptProbe
 	}
 
-	var evidence *session.Evidence
-	if !finishedStatuses[item.Status] && uuid.Validate(item.ClaudeSessionID) == nil {
-		if ev, ok := transcripts.SessionEvidence(ctx, item.ClaudeSessionID); ok {
-			evidence = &ev
-		}
-	}
-	params := session.ClassifyParams{
-		Now:                 b.clock.Now().UTC(),
-		LiveWindow:          session.DefaultLiveWindow,
-		ResumeSessionIDs:    resumeIDs,
-		RegistrySessionIDs:  registryIDs,
-		SeenSessionIDs:      seenIDs,
-		SeenLocalSessionIDs: seenLocalIDs,
-		SeenLocations:       seenLocations,
-		LiveIDsUnknown:      liveIDsUnknown,
-		TranscriptMtime:     probe,
-		Evidence:            evidence,
-	}
-
-	// A goal page records the session serving it in `claude_session_id`, the same field a
-	// task uses for the session working it — one id to classify rather than two to
-	// combine. It goes through
-	// classifySessionID, not ClassifySession directly, so a malformed (non-UUID) id
-	// reads indeterminate instead of being probed.
-	ownState, ownReason := classifySessionID(ctx, item.ClaudeSessionID, params)
-	var location *string
-	if ownState == session.SessionStateLive {
-		location = liveLocationPtr(ownState, b.signals.RegistryLocation(ctx, item.ClaudeSessionID))
-	}
+	rowState := b.resolveRowState(
+		ctx, vault, holdKindGoal, item.Name, item.ClaudeSessionID, item.Status,
+	)
 
 	return api.GoalResponse{
 		ID:                   item.Name,
@@ -337,33 +221,14 @@ func (b *board) goalResponse(
 			parseDateTime(item.ModifiedDate),
 			item.ClaudeSessionID,
 		)),
-		SessionState:  sessionStatePtr(ownState),
-		SessionReason: sessionReasonPtr(ownReason),
-		Location:      location,
-		Mode:          fields.mode,
-		Jira:          fields.jira,
-		Running:       fields.running,
-		RunningSet:    fields.runningSet,
+		SessionState: rowState.sessionState,
+		SessionType:  rowState.sessionType,
+		JumpPane:     rowState.jumpPane,
+		Mode:         fields.mode,
+		Jira:         fields.jira,
+		Running:      fields.running,
+		RunningSet:   fields.runningSet,
 	}
-}
-
-// classifySessionID classifies the session id a goal or a topic page records in
-// `claude_session_id`. An empty id is none. A malformed (non-UUID) id cannot be
-// proven dead, so it is indeterminate rather than probed: the card suppresses
-// Resume instead of offering it.
-func classifySessionID(
-	ctx context.Context,
-	sessionID string,
-	params session.ClassifyParams,
-) (session.SessionState, session.Reason) {
-	if sessionID == "" {
-		return session.SessionStateNone, session.ReasonNone
-	}
-	if err := uuid.Validate(sessionID); err != nil {
-		return session.SessionStateIndeterminate, session.ReasonMalformedID
-	}
-	params.SessionID = sessionID
-	return session.ClassifySession(ctx, params)
 }
 
 // goalsFolderName returns the vault's first Goals folder name as vault-api

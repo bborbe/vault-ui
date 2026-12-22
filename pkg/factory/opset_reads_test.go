@@ -19,7 +19,6 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
-	vaultuiopsmocks "github.com/bborbe/vault-ui/pkg/vaultuiops/mocks"
 )
 
 // sentinelReader answers every page read with a name the disk does not carry, so
@@ -76,7 +75,6 @@ func TestOpSetReadsUseClient(t *testing.T) {
 		"private-personal",
 		libtime.NewCurrentDateTime(),
 		ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
-		&vaultuiopsmocks.SessionAdapter{},
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
 		newDiskWriter(vault),
