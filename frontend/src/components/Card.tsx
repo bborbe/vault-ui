@@ -30,7 +30,7 @@ export interface CardActions {
   onAssigneeFilter: (assignee: string) => void;
   onDetail: (kind: CardKind, card: CardModel) => void;
   onBlocker: (kind: CardKind, name: string) => void;
-  onTakeOver: (kind: CardKind, card: CardModel) => void;
+  onSetMode: (kind: CardKind, card: CardModel, mode: "headless" | "interactive") => void;
 }
 
 // Card renders one board card in a fixed region order — title → context →
@@ -161,13 +161,11 @@ export default function Card({
   // Hidden-by-default metadata: low-value values render only when the operator
   // picks Show Metadata in the card menu.
   const wantedLabel = !runningSet ? "not set" : running ? "running" : "stopped";
-  // Live and Starting are the take-over control: a click ends the running turn
-  // and resumes it, after a confirm. Every other status opens the details.
-  const takesOver = op.key === "live" || op.key === "starting";
   const wantedKey = !runningSet ? "unset" : running ? "running" : "stopped";
   // A session that runs or is being launched can only be stopped, even when the
   // page never asked for it or already asks for a stop.
-  const stops = running || takesOver;
+  const sessionLive = op.key === "live" || op.key === "starting";
+  const stops = running || sessionLive;
   const showAssignee = assignee !== "";
   // A live card shows what its session really is; the page's mode only says how
   // the next Start opens the row, and the two can differ.
@@ -271,16 +269,20 @@ export default function Card({
           </button>
         )}
         {shownType && (
-          <span
-            className={`mode-badge${sessionType ? ` session-type session-type-${sessionType}` : ""}`}
+          <button
+            type="button"
+            className={`mode-badge mode-control${sessionType ? ` session-type session-type-${sessionType}` : ""}`}
             title={
               sessionType === "headless"
-                ? "This session runs headless: it has no terminal to jump to"
+                ? "This session runs headless: click to switch it to interactive"
                 : detached
-                  ? "This session is interactive, but no terminal tab shows it, so there is nothing to jump to. Click Live to take it over"
+                  ? "This session is interactive, but no terminal tab shows it. Click to switch it to headless"
                   : sessionType
-                    ? "This session runs in a terminal tab: Jump brings you there"
-                    : modeTitle(mode)
+                    ? "This session runs in a terminal tab: click to switch it to headless"
+                    : `${modeTitle(mode)} — click to switch to ${shownType === "headless" ? "interactive" : "headless"}`
+            }
+            onClick={() =>
+              actions.onSetMode(kind, card, shownType === "headless" ? "interactive" : "headless")
             }
           >
             {(shownType === "headless" || shownType === "interactive") && (
@@ -288,7 +290,7 @@ export default function Card({
             )}
             {modeLabel(shownType)}
             {detached && " · no tab"}
-          </span>
+          </button>
         )}
         {dates.map((date) => (
           <span key={date.text} className={`date-chip date-chip-${date.tone}`}>
@@ -412,23 +414,18 @@ export default function Card({
           data-operational-status
           data-status-key={op.key}
           data-tone={op.tone}
-          aria-expanded={takesOver ? undefined : statusOpen}
+          aria-expanded={statusOpen}
           aria-controls={statusOpen ? popoverId : undefined}
           aria-describedby={statusOpen ? popoverId : undefined}
           title={
             op.key === "live"
-              ? `Session is live${activityDate ? `, last active ${formatActivityAge(activityDate, now)} ago` : ""} — click to take over and resume (ends the running turn; in-flight work is lost)`
+              ? `Session is live${activityDate ? `, last active ${formatActivityAge(activityDate, now)} ago` : ""} — click for session details`
               : op.key === "starting"
-                ? "Launch turn in flight — click to take over and resume (ends the running launch turn; in-flight work is lost)"
+                ? "Launch turn in flight — click for session details"
                 : "Session details"
           }
           ref={statusRef}
           onClick={(event) => {
-            if (takesOver) {
-              setStatusPos(null);
-              actions.onTakeOver(kind, card);
-              return;
-            }
             if (statusOpen) {
               setStatusPos(null);
               return;

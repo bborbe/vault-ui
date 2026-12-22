@@ -13,7 +13,7 @@ const actions: CardActions = {
   onAssigneeFilter: vi.fn(),
   onDetail: vi.fn(),
   onBlocker: vi.fn(),
-  onTakeOver: vi.fn(),
+  onSetMode: vi.fn(),
 };
 
 // makeCards builds `n` task cards that all land in the Todo column, so a single

@@ -174,6 +174,9 @@ type Service interface {
 	UpdateRunning(
 		ctx context.Context, vault, itemID string, req api.UpdateRunningRequest,
 	) (api.RunningUpdateResponse, error)
+	UpdateMode(
+		ctx context.Context, vault, itemID string, req api.UpdateModeRequest,
+	) (api.ModeUpdateResponse, error)
 	UpdateGoalStatus(
 		ctx context.Context, vault, goalID string, req api.UpdateStatusRequest,
 	) (api.StatusUpdateResponse, error)

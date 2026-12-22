@@ -241,6 +241,25 @@ export function updateRunning(
   });
 }
 
+// ModeUpdateResponse is the 202 body of the mode route: the page's wanted mode
+// as the queued write will put it.
+export interface ModeUpdateResponse {
+  status: string;
+  task_id: string;
+  mode: string;
+}
+
+export function updateMode(
+  kind: "tasks" | "goals" | "topics",
+  id: string,
+  vault: string,
+  mode: "headless" | "interactive",
+) {
+  return sendJSON<ModeUpdateResponse>("PATCH", sessionURL(kind, id, "mode", vault), {
+    mode,
+  });
+}
+
 // ReconcileResponse is claude-wrapper's answer to the session-toggle nudge,
 // proxied by the vault-ui reconcile routes. result is `opened`, `closed`,
 // `noop` or `refused:<token>`. forced is true when the request carried the

@@ -107,6 +107,12 @@ func CreateHTTPRouter(
 		Handler(NewRunningHandler(m, "goal"))
 	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/running").
 		Handler(NewRunningHandler(m, "topic"))
+	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/mode").
+		Handler(NewModeHandler(m, "task"))
+	router.Methods(http.MethodPatch).Path("/api/goals/{goal_id}/mode").
+		Handler(NewModeHandler(m, "goal"))
+	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/mode").
+		Handler(NewModeHandler(m, "topic"))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/reconcile").
 		Handler(NewReconcileHandler(reconciler, "task", "task_id"))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/reconcile").

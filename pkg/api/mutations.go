@@ -27,6 +27,15 @@ type UpdateRunningRequest struct {
 	Running *bool  `json:"running"`
 }
 
+// UpdateModeRequest is the body of PATCH /api/{tasks,goals,topics}/{id}/mode:
+// the page's wanted mode — "headless" or "interactive". Kind names the entity
+// family the route addresses; the handler fills it from the route, and an empty
+// Kind means "task".
+type UpdateModeRequest struct {
+	Kind string `json:"kind"`
+	Mode string `json:"mode"`
+}
+
 // UpdatePhaseRequest is the body of PATCH /api/tasks/{id}/phase. Answers is a
 // Go-only field carrying the operator's answers to the task's Open Questions
 // section; it is recorded only by the todo → planning move, which is the
@@ -114,6 +123,14 @@ type RunningUpdateResponse struct {
 	TaskID     string `json:"task_id"`
 	Running    bool   `json:"running"`
 	RunningSet bool   `json:"running_set"`
+}
+
+// ModeUpdateResponse is the success payload of the mode route: the wanted mode
+// the queued write will put on the page.
+type ModeUpdateResponse struct {
+	Status string `json:"status"`
+	TaskID string `json:"task_id"`
+	Mode   string `json:"mode"`
 }
 
 // GoalCommandResponse is the success payload of POST /api/goals/{id}/execute-command.

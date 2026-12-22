@@ -80,7 +80,8 @@ describe("App", () => {
     let state = "live";
     let running = false;
     let failRunning = false;
-    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7" }];
+    let mode = "headless";
+    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7", mode }];
     let calls: string[];
 
     beforeEach(() => {
@@ -88,6 +89,7 @@ describe("App", () => {
       state = "live";
       running = false;
       failRunning = false;
+      mode = "headless";
       vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -99,6 +101,7 @@ describe("App", () => {
           }
           let body: unknown = {};
           if (path.includes("/running")) body = JSON.parse(String(init?.body));
+          else if (path.includes("/mode")) body = JSON.parse(String(init?.body));
           else if (path.includes("/reconcile")) body = { result: "noop" };
           else if (path.startsWith("/api/tasks")) body = row();
           else if (path.startsWith("/api/vaults")) body = [{ name: "private-personal", source: true }];
@@ -166,14 +169,22 @@ describe("App", () => {
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
     });
 
-    it("takes over from the Live status, only once confirmed", async () => {
+    it("switches the mode from the card's mode control: writes mode, then reconciles", async () => {
+      state = "quiet";
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "headless" }));
+      await waitFor(() => expect(calls).toHaveLength(2));
+      expect(calls[0]).toMatch(/^PATCH .*\/mode/);
+      expect(calls[0]).toContain(`{"mode":"interactive"}`);
+      expect(calls[1]).toMatch(/^POST .*\/reconcile/);
+      expect(calls.some((call) => call.includes("/take-over"))).toBe(false);
+    });
+
+    it("opens the session details from the Live status and never takes over", async () => {
       render(<App />);
       fireEvent.click(await screen.findByTitle(/Session is live/));
-      const confirm = await screen.findByRole("button", { name: "End & Resume" });
+      expect(document.querySelectorAll(".operational-popover")).toHaveLength(1);
       expect(calls).toEqual([]);
-      fireEvent.click(confirm);
-      await waitFor(() => expect(calls).toHaveLength(1));
-      expect(calls[0]).toMatch(/^POST .*\/take-over/);
     });
 
     it("shows and hides a card's metadata from its menu, without a request", async () => {

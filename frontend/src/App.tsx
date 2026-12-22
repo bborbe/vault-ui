@@ -11,7 +11,6 @@ import {
   ReasonModal,
   type ReasonResult,
   SessionModal,
-  TakeOverModal,
   TopicModal,
   Toasts,
   type ToastMessage,
@@ -101,6 +100,8 @@ function reconcileToast(result: api.ReconcileResponse): string {
       return result.detail || "Session opened";
     case "closed":
       return result.detail || "Session closed";
+    case "switched":
+      return result.detail || "Session switched";
     default:
       return result.detail || "Nothing to do";
   }
@@ -655,32 +656,36 @@ export default function App() {
   );
 
 
-  const takeOver = useCallback(
-    async (viewKind: CardKind, card: CardModel) => {
+  // setMode is the card's mode control: it writes only the page's `mode` field
+  // (the wanted mode, through vault-api) and then nudges claude-wrapper's
+  // reconcile endpoint. The fleet switches a live session to the wanted mode;
+  // the board decides nothing.
+  const setMode = useCallback(
+    async (viewKind: CardKind, card: CardModel, next: "headless" | "interactive") => {
       const id = (card as { id: string }).id;
       if (id.startsWith("-")) {
         addToast("Invalid id", true);
         return;
       }
-      const confirmed = await ask<boolean>({ type: "takeover" });
-      if (!confirmed) return;
+      const route = routeFor(viewKind);
       try {
-        const data = await api.takeOverSession(routeFor(viewKind), writeID(card), vaultOf(card));
-        setSession(data);
-        addToast(
-          data.terminated === false
-            ? "No running process found — resume with the command below"
-            : "Running process terminated — resume with the command below",
-        );
-        optimistic(viewKind, card, { claude_session_started: null });
-        void loadRef.current();
+        const result = await api.updateMode(route, writeID(card), vaultOf(card), next);
+        optimistic(viewKind, card, { mode: result.mode });
       } catch (err) {
         addToast(api.errorText(err), true);
-        optimistic(viewKind, card, { claude_session_started: null });
+        return;
+      }
+      try {
+        const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card));
+        const refused = reconciled.result.startsWith("refused:");
+        addToast(reconcileToast(reconciled), refused);
+      } catch (err) {
+        addToast(api.errorText(err), true);
+      } finally {
         void loadRef.current();
       }
     },
-    [addToast, ask, optimistic],
+    [addToast, optimistic],
   );
 
   const jump = useCallback(
@@ -992,9 +997,9 @@ export default function App() {
       onAssigneeFilter: filterByAssignee,
       onDetail: (viewKind, card) => void openTopic(viewKind, card),
       onBlocker: navigateToBlocker,
-      onTakeOver: (viewKind, card) => void takeOver(viewKind, card),
+      onSetMode: (viewKind, card, mode) => void setMode(viewKind, card, mode),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, takeOver, toggleFlag, toggleSession],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, setMode, toggleFlag, toggleSession],
   );
 
   const noSource =
@@ -1094,7 +1099,6 @@ export default function App() {
         />
       )}
 
-      {dialog?.type === "takeover" && <TakeOverModal onResolve={(confirmed) => resolveDialog(confirmed)} />}
       {dialog?.type === "force_close" && (
         <ForceCloseModal title={dialog.title} onResolve={(confirmed) => resolveDialog(confirmed)} />
       )}

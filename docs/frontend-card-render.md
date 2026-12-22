@@ -119,6 +119,11 @@ detached from every tab, which has nothing to jump to. While no session is live,
 the outlined pill is the page's `mode`: how the next Start opens the row. The two
 can differ, because the page's `mode` does not follow a session.
 
+The pill is the **mode control**: a click writes the opposite `mode` (`headless`
+↔ `interactive`) through vault-api (`PATCH /api/{tasks,goals,topics}/{id}/mode`)
+and then nudges claude-wrapper's reconcile endpoint. The fleet switches a live
+session to the wanted mode (keeping its session id); the board decides nothing.
+
 `session_type` comes from claude-wrapper's session list (`session.NewWrapperTypes`):
 a live session the wrapper runs itself is headless, any other is interactive, and
 the field is null when the list cannot be read.
@@ -132,9 +137,12 @@ against grey status text and a blue Start.
 - **Start / Stop** — one button on every open card, always enabled. Stop while a
   session is live or starting, whatever the page says, and while the page's
   `running` is `true`; else Start. Stop always writes `running: false`.
-- **Take over** — a click on the `live` or `starting` status, confirmed first.
+- **Mode** — a click on the mode pill writes `mode` (the opposite of the shown
+  mode) through vault-api and nudges the reconcile; the fleet switches a live
+  session, or the next Start opens in the wanted mode. There is no board-ordered
+  take-over.
 - **Jump** — beside the button, on a live card with a pane.
-- **Details** — a click on any other status opens the diagnostic popover:
+- **Details** — a click on the status opens the diagnostic popover:
   Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
   rendered into `document.body`, so the scrolling column cannot clip it, and
   follows its button on scroll.

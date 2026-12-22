@@ -12,7 +12,7 @@ const actions: CardActions = {
   onAssigneeFilter: vi.fn(),
   onDetail: vi.fn(),
   onBlocker: vi.fn(),
-  onTakeOver: vi.fn(),
+  onSetMode: vi.fn(),
 };
 
 function makeCard(overrides: Record<string, unknown> = {}): TaskResponse {
@@ -493,13 +493,26 @@ describe("Card session safety controls", () => {
     },
   );
 
-  it.each(states)("takes over from the Live and Starting status only: %s", (state, fields) => {
-    const onTakeOver = vi.fn();
-    const { container } = renderCard(makeCard(fields), { actions: { ...actions, onTakeOver } });
+  it("opens the status details on a click and never takes over", () => {
+    const onSetMode = vi.fn();
+    const { container } = renderCard(
+      makeCard({ session_state: "live", running: true, running_set: true, mode: "headless" }),
+      { actions: { ...actions, onSetMode } },
+    );
     fireEvent.click(container.querySelector("[data-operational-status]") as HTMLElement);
-    const takesOver = state === "live" || state === "starting";
-    expect(onTakeOver).toHaveBeenCalledTimes(takesOver ? 1 : 0);
-    expect(document.querySelectorAll(".operational-popover")).toHaveLength(takesOver ? 0 : 1);
+    expect(document.querySelectorAll(".operational-popover")).toHaveLength(1);
+    expect(onSetMode).not.toHaveBeenCalled();
+  });
+
+  it("switches the wanted mode from the mode control", () => {
+    const onSetMode = vi.fn();
+    const { container } = renderCard(
+      makeCard({ session_state: "live", running: true, running_set: true, mode: "headless" }),
+      { actions: { ...actions, onSetMode } },
+    );
+    fireEvent.click(container.querySelector(".mode-control") as HTMLElement);
+    expect(onSetMode).toHaveBeenCalledTimes(1);
+    expect(onSetMode.mock.calls[0][2]).toBe("interactive");
   });
 
   it("names the blocker and the mismatch on a live card", () => {

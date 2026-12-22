@@ -38,6 +38,9 @@ type fakeMutations struct {
 	updateRunning func(
 		context.Context, string, string, api.UpdateRunningRequest,
 	) (api.RunningUpdateResponse, error)
+	updateMode func(
+		context.Context, string, string, api.UpdateModeRequest,
+	) (api.ModeUpdateResponse, error)
 	updateGoalStatus func(
 		context.Context, string, string, api.UpdateStatusRequest,
 	) (api.StatusUpdateResponse, error)
@@ -155,6 +158,12 @@ func (f *fakeMutations) UpdateRunning(
 	ctx context.Context, vault, itemID string, req api.UpdateRunningRequest,
 ) (api.RunningUpdateResponse, error) {
 	return f.updateRunning(ctx, vault, itemID, req)
+}
+
+func (f *fakeMutations) UpdateMode(
+	ctx context.Context, vault, itemID string, req api.UpdateModeRequest,
+) (api.ModeUpdateResponse, error) {
+	return f.updateMode(ctx, vault, itemID, req)
 }
 
 func (f *fakeMutations) UpdateGoalStatus(
