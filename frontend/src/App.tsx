@@ -20,6 +20,7 @@ import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
 import { addWaiting, fail, LINGER_MS, prune, settle, type SyncEntry } from "./syncLog";
 import { caughtUp, expirePending } from "./pendingWrites";
+import { waitForRunningFalse } from "./forceCloseWait";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
 import { cardKey, cardTitle, isInboxPhase, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, routeFor, writeID } from "./model";
 import type { BoardState } from "./state";
@@ -620,8 +621,12 @@ export default function App() {
   // `running: false` is written first, because a page still asking for a run has
   // its session reopened by the next tick, and then the reconcile nudge carries
   // the one-shot `now` flag: the fleet force-closes the session mid-turn and
-  // vault-ui decides nothing about sessions. A failed write must not keep a
-  // runaway session alive, so the nudge is sent either way and the toast says so.
+  // vault-ui decides nothing about sessions. The running route answers 202
+  // before the vault file is rewritten, so the page is read back until it shows
+  // `running: false` before the nudge is sent; a nudge sent before the write
+  // lands reads the page as `running: true` and answers noop ("already live").
+  // A failed or unconfirmed write must not keep a runaway session alive, so the
+  // nudge is sent either way and the toast says so.
   const forceClose = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const confirmed = await ask<boolean>({ type: "force_close", title: cardTitle(card) });
@@ -634,6 +639,13 @@ export default function App() {
       } catch (err) {
         writeError = api.errorText(err);
       }
+      let landed = false;
+      if (writeError === "") {
+        const status = (card as { status?: string }).status;
+        landed = await waitForRunningFalse((signal) =>
+          api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
+        );
+      }
       try {
         const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card), { now: true });
         if (reconciled.result.startsWith("refused:")) {
@@ -643,6 +655,8 @@ export default function App() {
           );
         } else if (writeError !== "") {
           addToast(`Session closed, but the page still asks for a run and may reopen it: ${writeError}`, true);
+        } else if (!landed) {
+          addToast("Session closed, but the page still asks for a run and may reopen it: the page write did not land in time", true);
         } else {
           addToast("Session closed");
         }
