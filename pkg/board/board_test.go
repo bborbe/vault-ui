@@ -1860,6 +1860,7 @@ var _ = Describe("ListTopics", func() {
 			"completed_date",
 			"defer_date",
 			"deferred",
+			"detachable",
 			"flag",
 			"flagged_state",
 			"hold_reason",
@@ -2436,6 +2437,7 @@ var _ = Describe("session state fields", func() {
 				State:       "live",
 				SessionType: "headless",
 				Pane:        "5",
+				Dtach:       true,
 			})
 		}
 		h.build()
@@ -2443,27 +2445,30 @@ var _ = Describe("session state fields", func() {
 		type fields struct {
 			sessionType *string
 			jumpPane    *string
+			detachable  bool
 		}
 		got := map[string]fields{}
 		tasks, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		for _, response := range tasks {
-			got["task "+response.ID] = fields{response.SessionType, response.JumpPane}
+			got["task "+response.ID] = fields{response.SessionType, response.JumpPane, response.Detachable}
 		}
 		goals, err := h.board.ListGoals(context.Background(), board.GoalQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		for _, response := range goals {
-			got["goal "+response.ID] = fields{response.SessionType, response.JumpPane}
+			got["goal "+response.ID] = fields{response.SessionType, response.JumpPane, response.Detachable}
 		}
 		topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{UpcomingHours: 8})
 		Expect(err).NotTo(HaveOccurred())
 		for _, response := range topics {
-			got["topic "+response.ID] = fields{response.SessionType, response.JumpPane}
+			got["topic "+response.ID] = fields{response.SessionType, response.JumpPane, response.Detachable}
 		}
 		Expect(got).To(HaveLen(6))
 		for _, kind := range []string{"task", "goal", "topic"} {
 			Expect(got[kind+" Live"].sessionType).To(HaveValue(Equal("headless")), kind)
 			Expect(got[kind+" Live"].jumpPane).To(HaveValue(Equal("5")), kind)
+			Expect(got[kind+" Live"].detachable).To(BeTrue(), kind)
+			Expect(got[kind+" Human"].detachable).To(BeFalse(), kind)
 			Expect(got[kind+" Human"].sessionType).To(BeNil(), kind)
 			Expect(got[kind+" Human"].jumpPane).To(BeNil(), kind)
 		}

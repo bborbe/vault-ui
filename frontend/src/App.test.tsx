@@ -82,7 +82,8 @@ describe("App", () => {
     let running = false;
     let failRunning = false;
     let mode = "headless";
-    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7", mode }];
+    let detachable = false;
+    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7", mode, detachable }];
     let calls: string[];
 
     beforeEach(() => {
@@ -91,6 +92,7 @@ describe("App", () => {
       running = false;
       failRunning = false;
       mode = "headless";
+      detachable = false;
       vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -424,6 +426,15 @@ describe("App", () => {
       await pick("Hide Metadata");
       expect(document.querySelector(".metadata-extra")).toBeNull();
       expect(calls).toEqual([]);
+    });
+
+    it("detaches the tab and says that the session keeps running", async () => {
+      detachable = true;
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Detach" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]).toMatch(/^POST .*\/detach/);
+      expect(await screen.findByText(/session keeps running/)).toBeTruthy();
     });
 
     it("jumps to the pane", async () => {

@@ -15,6 +15,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/pageview"
 	"github.com/bborbe/vault-ui/pkg/reconcile"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // CreateHTTPRouter builds the :8000 API router: the read routes under /api/,
@@ -55,6 +56,15 @@ func CreateHTTPRouter(
 		Handler(NewJumpGoalHandler(m))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/jump").
 		Handler(NewJumpTopicHandler(m))
+	for _, kind := range []string{"task", "goal", "topic"} {
+		for _, action := range []wrapperapi.SessionTabAction{
+			wrapperapi.SessionTabAttach, wrapperapi.SessionTabDetach,
+		} {
+			router.Methods(http.MethodPost).
+				Path("/api/" + kind + "s/{" + kind + "_id}/" + string(action)).
+				Handler(NewSessionTabHandler(m, kind, action))
+		}
+	}
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/execute-command").
 		Handler(NewExecuteTaskCommandHandler(m))
 	router.Methods(http.MethodPatch).Path("/api/tasks/{task_id}/assign-to-me").

@@ -730,6 +730,23 @@ export default function App() {
     [addToast],
   );
 
+  const sessionTab = useCallback(
+    async (viewKind: CardKind, card: CardModel, action: "attach" | "detach") => {
+      const id = (card as { id: string }).id;
+      if (id.startsWith("-")) {
+        addToast("Invalid id", true);
+        return;
+      }
+      try {
+        await api.sessionTab(routeFor(viewKind), id, action, vaultOf(card));
+        addToast(action === "attach" ? "Terminal tab opened" : "Tab closed â the session keeps running");
+      } catch (err) {
+        addToast(api.errorText(err), true);
+      }
+    },
+    [addToast],
+  );
+
   const toggleFlag = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const current = Boolean((card as { flag?: boolean }).flag);
@@ -1017,6 +1034,7 @@ export default function App() {
     () => ({
       onToggleSession: (viewKind, card, run) => void toggleSession(viewKind, card, run),
       onJump: (viewKind, card) => void jump(viewKind, card),
+      onSessionTab: (viewKind, card, action) => void sessionTab(viewKind, card, action),
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
       onAssign: (viewKind, card) => void assign(viewKind, card),
@@ -1025,7 +1043,7 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onSetMode: (viewKind, card, mode) => void setMode(viewKind, card, mode),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, setMode, toggleFlag, toggleSession],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, sessionTab, setMode, toggleFlag, toggleSession],
   );
 
   const noSource =

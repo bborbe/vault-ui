@@ -32,6 +32,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/vaultapiread"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/vaultuiops"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 const (
@@ -60,6 +61,20 @@ func (j *fakeJump) Jump(_ context.Context, sessionID string) error {
 	return j.err
 }
 
+// fakeSessionTabs records the last tab request.
+type fakeSessionTabs struct {
+	sessionID string
+	action    wrapperapi.SessionTabAction
+	err       error
+}
+
+func (f *fakeSessionTabs) SessionTab(
+	_ context.Context, sessionID string, action wrapperapi.SessionTabAction,
+) error {
+	f.sessionID, f.action = sessionID, action
+	return f.err
+}
+
 type harness struct {
 	dir       string
 	writer    *recordingWriter
@@ -68,6 +83,7 @@ type harness struct {
 	refresher *mocks.Refresher
 	launch    launchregistry.Registry
 	jump      *fakeJump
+	tabs      *fakeSessionTabs
 	config    vaultconfig.Config
 	cfgPtr    *vaultconfig.Config
 	queue     queue.Queue
@@ -161,20 +177,22 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 	publisher := &mocks.EventPublisher{}
 	refresher := &mocks.Refresher{}
 	jump := &fakeJump{}
+	tabs := &fakeSessionTabs{}
 
 	cfgPtr := &cfg
 	writeQueue := startWriteQueue()
 	writer := newRecordingWriter(vault)
 	service := mutations.New(mutations.Deps{
-		Config:    configProvider{cfg: cfgPtr},
-		Ops:       opsFactory(vault, writer),
-		Launch:    launch,
-		Locks:     sessionlock.NewRegistry(),
-		Publisher: publisher,
-		Refresher: refresher,
-		Queue:     writeQueue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Jump:      jump,
+		Config:      configProvider{cfg: cfgPtr},
+		Ops:         opsFactory(vault, writer),
+		Launch:      launch,
+		Locks:       sessionlock.NewRegistry(),
+		Publisher:   publisher,
+		Refresher:   refresher,
+		Queue:       writeQueue,
+		Clock:       libtime.NewCurrentDateTime(),
+		Jump:        jump,
+		SessionTabs: tabs,
 		WatcherNames: func(context.Context) []string {
 			return []string{"personal"}
 		},
@@ -187,6 +205,7 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 		refresher: refresher,
 		launch:    launch,
 		jump:      jump,
+		tabs:      tabs,
 		config:    cfg,
 		cfgPtr:    cfgPtr,
 		queue:     writeQueue,

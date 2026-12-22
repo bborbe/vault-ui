@@ -47,6 +47,7 @@ type rowStateFields struct {
 	sessionState *string
 	sessionType  *string
 	jumpPane     *string
+	detachable   bool
 	stale        bool
 }
 
@@ -228,6 +229,7 @@ func (c *RowStateCache) applySuccess(
 			sessionState: stringPtr(answer.State),
 			sessionType:  strPtr(answer.SessionType),
 			jumpPane:     strPtr(answer.Pane),
+			detachable:   answer.Dtach,
 			stale:        false,
 		}
 		previous, existed := c.answers[key]
@@ -332,16 +334,19 @@ type responseRowState struct {
 	sessionState      *string
 	sessionType       *string
 	jumpPane          *string
+	detachable        bool
 	sessionStateStale *bool
 }
 
 // cachedRowStateFields returns the response row's cached session fields.
 func (b *board) cachedRowStateFields(vault Vault, kind, name string) responseRowState {
 	sessionState, sessionType, jumpPane, stale := b.sessionStateFields(vault, kind, name)
+	fields, _ := b.cachedRowState(vault, kind, name)
 	return responseRowState{
 		sessionState:      sessionState,
 		sessionType:       sessionType,
 		jumpPane:          jumpPane,
+		detachable:        fields.detachable,
 		sessionStateStale: stale,
 	}
 }

@@ -108,6 +108,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				SessionState:         rowState.sessionState,
 				SessionType:          rowState.sessionType,
 				JumpPane:             rowState.jumpPane,
+				Detachable:           rowState.detachable,
 				SessionStateStale:    rowState.sessionStateStale,
 				ClaudeSessionID:      strPtr(item.ClaudeSessionID),
 				ClaudeSessionStarted: pageFieldsByTopic[item.Name].started,

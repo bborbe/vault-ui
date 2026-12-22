@@ -24,6 +24,7 @@ export interface CardActions {
   /** run is the wanted state the button writes: true for Start, false for Stop. */
   onToggleSession: (kind: CardKind, card: CardModel, run: boolean) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
+  onSessionTab: (kind: CardKind, card: CardModel, action: "attach" | "detach") => void;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
   onAssign: (kind: CardKind, card: CardModel) => void;
@@ -133,6 +134,7 @@ export default function Card({
   const rawState = (card as { session_state?: string }).session_state || "no session";
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
+  const detachable = (card as { detachable?: boolean }).detachable === true;
 
   const jira = jiraBadge((card as { title: string }).title, (card as { jira?: string }).jira);
   const pageUrl = pageUrlFromObsidianUrl(obsidianUrl);
@@ -482,6 +484,28 @@ export default function Card({
             >
               <Icon name="arrow-up-right" />
               Jump
+            </button>
+          )}
+          {sessionType !== "" && jumpPane && detachable && (
+            <button
+              type="button"
+              className="session-tab-btn detach-btn"
+              title="Close this session's terminal tab. The session keeps running."
+              onClick={() => actions.onSessionTab(kind, card, "detach")}
+            >
+              <Icon name="unlink" />
+              Detach
+            </button>
+          )}
+          {detached && (
+            <button
+              type="button"
+              className="session-tab-btn attach-btn"
+              title="Open a new terminal tab on this running session"
+              onClick={() => actions.onSessionTab(kind, card, "attach")}
+            >
+              <Icon name="terminal" />
+              Reattach
             </button>
           )}
         </div>

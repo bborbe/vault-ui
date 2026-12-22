@@ -6,6 +6,7 @@ import type { TaskResponse } from "../types";
 const actions: CardActions = {
   onToggleSession: vi.fn(),
   onJump: vi.fn(),
+  onSessionTab: vi.fn(),
   onFlag: vi.fn(),
   onMenu: vi.fn(),
   onAssign: vi.fn(),
@@ -582,6 +583,24 @@ describe("Card session safety controls", () => {
       makeCard({ claude_session_id: sessionID, session_state: "live" }),
     );
     expect(noPane.container.querySelector(".jump-btn")).toBeNull();
+  });
+
+  it("offers Detach only on a dtach session with a tab, Reattach only without one", () => {
+    const live = { claude_session_id: sessionID, session_state: "live" };
+    const cases: [string, Record<string, unknown>, string[]][] = [
+      ["tab, dtach", { session_type: "interactive", jump_pane: "7", detachable: true }, ["Jump", "Detach"]],
+      ["tab, no dtach", { session_type: "interactive", jump_pane: "7" }, ["Jump"]],
+      ["no tab", { session_type: "interactive", detachable: true }, ["Reattach"]],
+      ["headless", { session_type: "headless" }, []],
+    ];
+    for (const [name, fields, want] of cases) {
+      const { container, unmount } = renderCard(makeCard({ ...live, ...fields }));
+      const got = [...container.querySelectorAll(".jump-btn, .session-tab-btn")].map((b) => b.textContent);
+      expect(got, name).toEqual(want);
+      unmount();
+    }
+    const idle = renderCard(makeCard({ session_state: "no session", detachable: true }));
+    expect(idle.container.querySelector(".jump-btn, .session-tab-btn")).toBeNull();
   });
 
   it("renders no session control on a terminal card", () => {

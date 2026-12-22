@@ -62,6 +62,7 @@ type taskRow struct {
 	sessionReason     *string
 	location          *string
 	jumpPane          *string
+	detachable        bool
 	sessionType       *string
 	jira              *string
 	mode              *string
@@ -147,6 +148,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.sessionReason = row.sessionReason
 			visibleTask.location = row.location
 			visibleTask.jumpPane = row.jumpPane
+			visibleTask.detachable = row.detachable
 			visibleTask.sessionType = row.sessionType
 			visibleTask.jira = row.jira
 			visibleTask.mode = row.mode
@@ -159,6 +161,8 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 				response.SessionStateStale = b.sessionStateFields(
 				vault, holdKindTask, item.Name,
 			)
+			rowState, _ := b.cachedRowState(vault, holdKindTask, item.Name)
+			response.Detachable = rowState.detachable
 			response.HoldReason = b.holdFor(vault, holdKindTask, item.Name)
 			if response.Flag {
 				response.FlaggedState = b.flaggedStateFor(
@@ -497,6 +501,7 @@ func (b *board) deriveTaskRow(
 		sessionState: rowState.sessionState,
 		sessionType:  rowState.sessionType,
 		jumpPane:     rowState.jumpPane,
+		detachable:   rowState.detachable,
 		activityDate: activity.ComputeActivityDateWith(
 			ctx,
 			probe,
@@ -604,6 +609,7 @@ func (b *board) refreshTaskRows(
 		refreshed[i].sessionState = rowState.sessionState
 		refreshed[i].sessionType = rowState.sessionType
 		refreshed[i].jumpPane = rowState.jumpPane
+		refreshed[i].detachable = rowState.detachable
 		refreshed[i].activityDate = activity.ComputeActivityDateWith(
 			ctx,
 			probe,
@@ -962,6 +968,7 @@ func (b *board) taskResponse(
 		SessionReason:        row.sessionReason,
 		Location:             row.location,
 		JumpPane:             row.jumpPane,
+		Detachable:           row.detachable,
 		SessionType:          row.sessionType,
 		Jira:                 row.jira,
 		Mode:                 row.mode,

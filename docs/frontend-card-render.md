@@ -120,7 +120,7 @@ still says why it waits.
 A live or closing card always shows what its session really is, in a filled pill from the
 response's `session_type`: **headless** (claude-wrapper runs it, no terminal) or
 **interactive** (a terminal; blue). `interactive · no tab` is a terminal session
-detached from every tab, which has nothing to jump to. While no session is live,
+detached from every tab, which has nothing to jump to and offers Reattach. While no session is live,
 the outlined pill is the page's `mode`: how the next Start opens the row. The two
 can differ, because the page's `mode` does not follow a session.
 
@@ -214,7 +214,7 @@ an explicit `running: false` or the legacy `stopped`/`stop_date` pair. An absent
   link, the banners and the error state.
 - `e2e/` — the parity oracle. The Go/Playwright suite asserts the class hooks
   (`.task-card`, `.goal-card`, `.topic-card`, `.task-title-link`, `.menu-btn`,
-  `.session-toggle`, `.jump-btn`, `[data-status-key]`) and the behaviour behind them. A
+  `.session-toggle`, `.jump-btn`, `.session-tab-btn`, `[data-status-key]`) and the behaviour behind them. A
   card change is verified by running `make e2e`; Vitest alone is not proof that
   the page renders.
 

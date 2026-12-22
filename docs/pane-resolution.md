@@ -54,3 +54,19 @@ call and no per-row decision. The attention store, the session snapshot, the
 classifier and their timers are gone. The list build's transcript probe for
 `activity_date` comes from claude-wrapper's batched `POST /api/1.0/activity`
 endpoint.
+
+## Opening and closing the tab
+
+`POST /api/{tasks,goals,topics}/{id}/attach` and `…/detach` open or close the tab of
+the session the card's page records, and leave the session running. They are
+addressed by session id and forwarded to claude-wrapper's
+`POST /api/1.0/sessions/{id}/{attach,detach}`, which owns every decision.
+
+- `204` — done.
+- `409` — claude-wrapper declined and changed nothing; the detail is its reason
+  (session ended, not held by dtach, open in another terminal, no tab), or the card
+  records no session.
+- `403` cross-origin, `404` unknown page, `502` any other failure, including a
+  claude-wrapper too old to know the routes.
+
+List rows carry `detachable`: `true` when dtach holds the live session.

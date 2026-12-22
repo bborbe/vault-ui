@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: a card can close its session's terminal tab (**Detach**) and open a new one on a running session that has none (**Reattach**), without ending the session. Detach shows only when claude-wrapper reports that dtach holds the session (`detachable` on every task, goal and topic row). New routes `POST /api/{tasks,goals,topics}/{id}/{attach,detach}` forward to claude-wrapper, whose reason is shown when it declines. Needs a claude-wrapper with the attach and detach routes
+
 ## v0.168.1
 
 - fix: **the card renders `closing` as a live-style session and stops treating a recorded session id as `Session unknown`.** `frontend/src/model.ts` `operationalStatus` gives `closing` its own `● Closing…` key with tone `live`, keeps the stop-requested mismatch, treats `no session` (with or without `claude_session_id`) as Ready/idle, shows `Session unknown` only for `unknown`, words an `unknown` session with `running: true` as `Should be running · state unknown`, and adds the `Session state stale` exception for a stale wrapper answer unless a mismatch wins; `frontend/src/components/Card.tsx` and `Menu.tsx` treat `closing` as live for Stop, Jump, `session_type`, the live tooltip and Force Close, and suppress the `not-absent` hold; `frontend/src/api.ts` `fetchRunning` reads `GET /api/{tasks,goals,topics}/{id}/running?vault=…` directly (404 resolves undefined) and drops the list-route lookup and its `status` argument, with the three `frontend/src/App.tsx` call sites updated; tests, `docs/frontend-card-render.md` and `CHANGELOG.md` updated.

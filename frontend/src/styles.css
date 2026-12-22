@@ -818,7 +818,8 @@ a.obsidian-handoff:hover {
     background: #15803d;        /* green-700 */
 }
 
-.jump-btn:focus-visible {
+.jump-btn:focus-visible,
+.session-tab-btn:focus-visible {
     outline: 2px solid #bbf7d0; /* green-200 */
     outline-offset: 1px;
 }
@@ -1043,7 +1044,8 @@ a.obsidian-handoff:hover {
     outline-offset: -2px;
 }
 
-.card-status-actions .jump-btn:hover {
+.card-status-actions .jump-btn:hover,
+.card-status-actions .session-tab-btn:hover {
     background: var(--ui-surface-hover);
     border-color: var(--ui-blue);
     color: var(--ui-text);
@@ -2442,7 +2444,8 @@ a.obsidian-handoff:hover {
     align-items: center;
 }
 
-.card-status-actions .jump-btn {
+.card-status-actions .jump-btn,
+.card-status-actions .session-tab-btn {
     display: inline-flex;
     align-items: center;
     background: transparent;
