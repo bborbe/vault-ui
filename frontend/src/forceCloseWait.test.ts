@@ -62,7 +62,7 @@ describe("waitForRunningFalse", () => {
     );
     expect(landed).toBe(false);
     expect(clock.now()).toBe(1000);
-    expect(reads).toBe(6);
+    expect(reads).toBe(5);
   });
 
   it("keeps polling through a failed read and still sees the write land", async () => {
@@ -96,5 +96,22 @@ describe("waitForRunningFalse", () => {
       { now: clock.now, sleep: clock.sleep, intervalMs: 200, timeoutMs: 400 },
     );
     expect(landed).toBe(false);
+  });
+
+  it("aborts a stalled read at the bound instead of waiting forever", async () => {
+    const started = Date.now();
+    let sawAbort = false;
+    const landed = await waitForRunningFalse(
+      (signal) =>
+        new Promise<RunningRead | undefined>(() => {
+          signal.addEventListener("abort", () => {
+            sawAbort = true;
+          });
+        }),
+      { timeoutMs: 80, intervalMs: 20 },
+    );
+    expect(landed).toBe(false);
+    expect(sawAbort).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

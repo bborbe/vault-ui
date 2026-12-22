@@ -154,6 +154,7 @@ describe("App", () => {
 
     it("waits for the page to show running false before nudging the reconcile", async () => {
       const events: string[] = [];
+      const readURLs: string[] = [];
       let patchSeen = false;
       let readsAfterWrite = 0;
       vi.stubGlobal(
@@ -177,6 +178,7 @@ describe("App", () => {
           if (path.startsWith("/api/tasks")) {
             if (patchSeen) {
               readsAfterWrite++;
+              readURLs.push(path);
               const seen = readsAfterWrite >= 3;
               events.push(seen ? "read:false" : "read:true");
               return Promise.resolve({
@@ -202,6 +204,8 @@ describe("App", () => {
       expect(events[0]).toBe("patch");
       expect(events.indexOf("read:false")).toBeGreaterThan(0);
       expect(events.indexOf("reconcile")).toBeGreaterThan(events.indexOf("read:false"));
+      expect(readURLs.length).toBeGreaterThan(0);
+      expect(readURLs[0]).toContain("status=in_progress");
       expect(await screen.findByText("Session closed")).toBeInTheDocument();
     });
 

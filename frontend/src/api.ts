@@ -250,27 +250,29 @@ export interface RunningRead {
   running_set: boolean;
 }
 
-// RUNNING_READ_STATUSES are the statuses the read-back asks for so the row is
-// never filtered out by the tasks route's default status set, which omits
-// backlog and aborted.
-const RUNNING_READ_STATUSES = ["next", "in_progress", "backlog", "hold", "completed"];
+// RUNNING_READ_STATUSES are the statuses the read-back asks for when the row's
+// own status is not known, so the row is never filtered out by the tasks
+// route's default status set, which omits backlog and aborted.
+const RUNNING_READ_STATUSES = ["next", "in_progress", "backlog", "hold", "completed", "aborted"];
 
 // fetchRunning reads one row back from the board's list route — the same read
 // the cards render — so a queued `running` write can be seen landing on the
 // page before the reconcile nudge is sent. The id is the write id (the vault
-// file's name); an absent row answers undefined. The topics route ignores
-// status filters and returns every topic; tasks and goals filter by status
-// unless each one is asked for.
+// file's name); an absent row answers undefined. status is the row's own
+// status: the tasks route filters by status unless asked, and its default set
+// omits backlog and aborted, so the row's status is asked for explicitly. The
+// topics route ignores status filters and returns every topic.
 export async function fetchRunning(
   kind: "tasks" | "goals" | "topics",
   id: string,
   vault: string,
+  status?: string,
   signal?: AbortSignal,
 ): Promise<RunningRead | undefined> {
   const params = new URLSearchParams();
   params.set("vault", vault);
   if (kind !== "topics") {
-    for (const status of RUNNING_READ_STATUSES) params.append("status", status);
+    for (const value of status ? [status] : RUNNING_READ_STATUSES) params.append("status", value);
   }
   const base = kind === "goals" ? GOALS_URL : kind === "topics" ? TOPICS_URL : TASKS_URL;
   const list = await getJSON<Card[]>(`${base}?${params.toString()}`, signal);

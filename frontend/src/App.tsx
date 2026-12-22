@@ -641,8 +641,9 @@ export default function App() {
       }
       let landed = false;
       if (writeError === "") {
-        landed = await waitForRunningFalse(() =>
-          api.fetchRunning(route, writeID(card), vaultOf(card)),
+        const status = (card as { status?: string }).status;
+        landed = await waitForRunningFalse((signal) =>
+          api.fetchRunning(route, writeID(card), vaultOf(card), status, signal),
         );
       }
       try {
