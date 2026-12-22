@@ -528,10 +528,21 @@ func ogFolderNote(folder string) string {
 	return " (writes state/" + folder + ")"
 }
 
-func ogRepoRoot() string {
+func ogRepoRoot() (string, error) {
 	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	return strings.TrimSpace(string(out))
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse --show-toplevel: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func ogRepoRootOrSkip() string {
+	root, err := ogRepoRoot()
+	if err != nil {
+		ginkgo.Skip("git metadata unavailable (hideGit masks .git in the dark-factory container); " +
+			"the ownership guard's clean-tree specs run on host and CI")
+	}
+	return root
 }
 
 func ogNewGitFixture() string {
@@ -555,7 +566,7 @@ func ogTrackAll(root string) {
 var _ = ginkgo.Describe("ownership grep guard", func() {
 	ginkgo.It("passes on the clean tree", func() {
 		for _, guard := range ogGuards {
-			violations, err := ogScanRepo(ogRepoRoot(), guard)
+			violations, err := ogScanRepo(ogRepoRootOrSkip(), guard)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(violations).To(gomega.BeEmpty(), ogFormatViolations(violations))
 		}
@@ -606,7 +617,7 @@ var _ = ginkgo.Describe("ownership grep guard", func() {
 	})
 
 	ginkgo.It("sees the canonical zeros, so the clean pass is not vacuous", func() {
-		root := ogRepoRoot()
+		root := ogRepoRootOrSkip()
 		pfHits, err := ogGrep(root, ogPatternPF)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(pfHits).To(gomega.BeEmpty())

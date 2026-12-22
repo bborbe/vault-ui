@@ -14,6 +14,7 @@ package board
 
 import (
 	"context"
+	"time"
 
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
@@ -24,9 +25,9 @@ import (
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
-	"github.com/bborbe/vault-ui/pkg/session"
 	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // DefaultUpcomingHours is the default "upcoming" window in hours.
@@ -67,88 +68,29 @@ type OpsProvider interface {
 	List(vault Vault) ops.ListOperation
 }
 
-// SessionSignals supplies the per-request liveness signals that are not
-// derivable from the vault: the live session ids from the attention store, the
-// ids that store has seen (live or not), and the live `--resume`/`--session-id`
-// process ids.
-type SessionSignals interface {
-	RegistrySessionIDs(ctx context.Context) []string
-	// SeenSessionIDs returns every id the last store read carried, live or not —
-	// the store's answer about a session it has seen, not the live set. An id
-	// here that is absent from RegistrySessionIDs is one the store reports not
-	// live.
-	SeenSessionIDs(ctx context.Context) []string
-	// SeenLocalSessionIDs returns the store-seen ids whose row carried location
-	// `local` — sessions that ran on this host. One of them that is in neither
-	// live set is provably dead and resumable here, so the classifier reads it
-	// quiet; a `pod` row is deliberately absent and keeps indeterminate.
-	SeenLocalSessionIDs(ctx context.Context) map[string]struct{}
-	// SeenLocations returns every store-seen id mapped to the location its row
-	// carried ("local", "pod", or empty when absent). It refines the reason a
-	// store-seen non-local row reports. Never nil.
-	SeenLocations(ctx context.Context) map[string]string
-	// RegistryLocation returns the location the live set carries for sessionID,
-	// or "" when the session is not in it or its location is empty.
-	RegistryLocation(ctx context.Context, sessionID string) string
-	// LiveIDsKnown reports whether RegistrySessionIDs is authoritative. It is
-	// false when the attention store could not be reached, which the board
-	// passes to the classifier as "cannot tell" rather than "nothing is live".
-	LiveIDsKnown() bool
-	ResumeSessionIDs(ctx context.Context) []string
-}
-
-// SessionProbe supplies the cached session-derived fields the board renders.
-// pkg/sessionsnapshot.Snapshot satisfies it. Generation reports how many
-// refreshes have been published, which the task-list snapshot reads to detect
-// that a new session snapshot is available.
-type SessionProbe interface {
-	TranscriptMtime(ctx context.Context, sessionID string) *libtime.DateTime
-	// SessionEvidence returns the wrapper's typed resume evidence for the
-	// session when the wrapper answered for it. The bool is false when no
-	// evidence is available; the classifier then keeps its probe-only rules.
-	SessionEvidence(ctx context.Context, sessionID string) (session.Evidence, bool)
-	Generation() uint64
-}
-
-// rowSessionIDRegistrar is the optional SessionProbe capability that lets the
-// board hand its deduplicated row session ids to the snapshot, so the next
-// refresh prefetches them in one batch instead of one request per session.
-// pkg/sessionsnapshot.Snapshot satisfies it; a test probe that does not
-// implement it leaves the prefetch set unchanged.
-type rowSessionIDRegistrar interface {
-	SetRowSessionIDs(ctx context.Context, source string, sessionIDs []string)
-}
-
-// PanesResolver resolves live session ids to WezTerm pane ids in one batch.
-// pkg/pane.Resolver satisfies it.
-type PanesResolver interface {
-	// ResolveAll returns the pane id each session id resolves to, keyed by the
-	// caller's own id. An id that resolves to nothing is absent from the map.
-	ResolveAll(ctx context.Context, sessionIDs []string) map[string]string
+// RowStateSource reads claude-wrapper's per-row session state. A nil value
+// leaves every card's session_state, session_type and jump_pane null (tests
+// only). Production wires the wrapperapi.Client in pkg/factory/api.go.
+type RowStateSource interface {
+	RowState(ctx context.Context, vault, kind, name string) (wrapperapi.RowState, error)
 }
 
 // Deps are the board's injected dependencies.
 type Deps struct {
-	Vaults  VaultsProvider
-	Ops     OpsProvider
-	Launch  launchregistry.Registry
-	Clock   libtime.CurrentDateTimeGetter
-	Signals SessionSignals
-	// Sessions supplies the session-derived fields the board renders. A nil
-	// value means the board probes directly (tests only).
-	Sessions SessionProbe
+	Vaults VaultsProvider
+	Ops    OpsProvider
+	Launch launchregistry.Registry
+	Clock  libtime.CurrentDateTimeGetter
+	// TranscriptProbe answers each session's transcript mtime for the activity
+	// date. Production wires claude-wrapper's activity batch through
+	// activity.LazyGetter; a nil value means "no transcript signal" (tests only).
+	TranscriptProbe activity.TranscriptMtimeGetter
 	// Index reports the page revision the task-list store rebuilds on, per
 	// vault. It is the store's rebuild input. The vault-api Source satisfies it.
 	Index IndexRevisions
-	// Panes resolves the pane of each live session so a card can offer a jump
-	// only when one exists. A nil value means no panes: every card carries a null
-	// jump_pane, and the feature is inert. Production wires it in
-	// pkg/factory/api.go; leaving it nil there ships the feature silently dead.
-	Panes PanesResolver
-	// SessionTypes tells whether a live session is headless or interactive. A nil
-	// value means every card carries a null session_type (tests, or the feature
-	// off). Production wires it in pkg/factory/api.go.
-	SessionTypes session.Types
+	// RowStates answers each card's session state from claude-wrapper's per-row
+	// endpoint. A nil value leaves every card's session fields null (tests only).
+	RowStates RowStateSource
 	// Source supplies the vault-api task items the board derives jira, mode and
 	// Open Questions from — the fields its list rows do not carry. A nil value
 	// means those fields are empty (tests only).
@@ -226,41 +168,42 @@ type board struct {
 	ops           OpsProvider
 	launch        launchregistry.Registry
 	clock         libtime.CurrentDateTimeGetter
-	signals       SessionSignals
-	sessions      SessionProbe
+	transcript    activity.TranscriptMtimeGetter
 	index         IndexRevisions
-	panes         PanesResolver
-	sessionTypes  session.Types
-	source        *vaultapi.Source
-	holds         openable.Lookup
-	flaggedStates flaggedstate.Lookup
-	stand         standdown.Order
-	snapshot      *taskSnapshotStore
-	bodies        *taskBodyCache
+	rowStates     RowStateSource
+	rowStateSlots chan struct{}
+	// rowStateTimeout bounds one per-row call; zero uses rowStateTimeout.
+	rowStateTimeout time.Duration
+	source          *vaultapi.Source
+	holds           openable.Lookup
+	flaggedStates   flaggedstate.Lookup
+	stand           standdown.Order
+	snapshot        *taskSnapshotStore
+	bodies          *taskBodyCache
 }
 
 // New returns a Board backed by the given dependencies.
 func New(deps Deps) Board {
 	b := &board{
-		vaults:        deps.Vaults,
-		ops:           deps.Ops,
-		launch:        deps.Launch,
-		clock:         deps.Clock,
-		signals:       deps.Signals,
-		sessions:      deps.Sessions,
-		index:         deps.Index,
-		panes:         deps.Panes,
-		sessionTypes:  deps.SessionTypes,
-		source:        deps.Source,
-		holds:         deps.Holds,
-		flaggedStates: deps.FlaggedStates,
-		stand:         deps.StandDown,
+		vaults:          deps.Vaults,
+		ops:             deps.Ops,
+		launch:          deps.Launch,
+		clock:           deps.Clock,
+		transcript:      deps.TranscriptProbe,
+		index:           deps.Index,
+		rowStates:       deps.RowStates,
+		rowStateSlots:   make(chan struct{}, rowStateConcurrency),
+		rowStateTimeout: rowStateTimeout,
+		source:          deps.Source,
+		holds:           deps.Holds,
+		flaggedStates:   deps.FlaggedStates,
+		stand:           deps.StandDown,
 	}
 	b.snapshot = newTaskSnapshotStore(taskSnapshotParams{
 		Build:       b.buildTaskRows,
 		Refresh:     b.refreshTaskRows,
 		Revisions:   deps.Index,
-		Generations: taskGenerations{sessions: deps.Sessions, source: deps.Source},
+		Generations: taskGenerations{source: deps.Source},
 		OnPublish:   deps.OnPublish,
 	})
 	b.bodies = newTaskBodyCache(taskBodyParams{
@@ -273,41 +216,16 @@ func New(deps Deps) Board {
 	return b
 }
 
-// transcriptProbe returns the transcript probe the board classifies with. A nil
-// Sessions dependency answers nil — "no transcript signal" — so a board built
-// without a snapshot still works and no request reaches for a deleted default.
+// transcriptProbe returns the transcript probe the board computes activity
+// dates with. A nil dependency answers nil — "no transcript signal" — so a board
+// built without one still works.
 func (b *board) transcriptProbe() activity.TranscriptMtimeGetter {
-	if b.sessions == nil {
+	if b.transcript == nil {
 		return func(context.Context, string) *libtime.DateTime {
 			return nil
 		}
 	}
-	return b.sessions.TranscriptMtime
-}
-
-// evidenceProbe returns the resume-evidence probe the board classifies with. A
-// nil Sessions dependency answers "no evidence", so a board built without a
-// snapshot still works and the classifier keeps its probe-only rules.
-func (b *board) evidenceProbe() func(context.Context, string) (session.Evidence, bool) {
-	if b.sessions == nil {
-		return func(context.Context, string) (session.Evidence, bool) {
-			return session.Evidence{}, false
-		}
-	}
-	return b.sessions.SessionEvidence
-}
-
-// registerRowSessionIDs hands the deduplicated, non-finished row session ids
-// for source to the session snapshot, so its next refresh prefetches them in
-// one batch instead of one request per session. A nil Sessions dependency or a
-// probe that does not implement rowSessionIDRegistrar (test probes) is left
-// alone.
-func (b *board) registerRowSessionIDs(ctx context.Context, source string, ids []string) {
-	registrar, ok := b.sessions.(rowSessionIDRegistrar)
-	if !ok {
-		return
-	}
-	registrar.SetRowSessionIDs(ctx, source, ids)
+	return b.transcript
 }
 
 // TaskQuery is the parsed query for GET /api/tasks. Raw values keep the

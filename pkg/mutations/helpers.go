@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // shellQuote reproduces Python's shlex.quote for the strings the resume command
@@ -55,10 +54,4 @@ func expandTilde(path string) string {
 		}
 	}
 	return path
-}
-
-// sessionStartedMarker is the ISO-8601 UTC instant written to
-// claude_session_started when a launch begins.
-func sessionStartedMarker() string {
-	return time.Now().UTC().Format(time.RFC3339Nano)
 }

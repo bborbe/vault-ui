@@ -72,12 +72,18 @@ vet: dist
 test-ownership-guard: dist
 	go test -count=1 -run TestSuite . -args -ginkgo.focus "ownership grep guard"
 
+# The session-state grep guard walks the tree itself and never shells out to
+# git, so it runs with hideGit active. -count=1 bypasses the test cache.
+.PHONY: lint-session-state
+lint-session-state: dist
+	go test -count=1 -run TestSuite . -args -ginkgo.focus "session-state grep guard" -ginkgo.fail-on-empty
+
 .PHONY: test
 test: dist test-ownership-guard
 	go test -race ./...
 
 .PHONY: precommit
-precommit: format vet test test-frontend
+precommit: format vet test lint-session-state test-frontend
 
 .PHONY: run
 run: build

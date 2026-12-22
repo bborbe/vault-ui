@@ -34,7 +34,7 @@ var _ = Describe("reconcile routes", func() {
 			&fakeBoard{}, &fakeMutations{},
 			fstest.MapFS{"index.html": {Data: []byte("<html></html>")}},
 			events.NewHub(), newStubPageService(),
-			nil, reconcile.NewClient(baseURL, nil),
+			reconcile.NewClient(baseURL, nil),
 		)
 	}
 	post := func(router http.Handler, target string) *httptest.ResponseRecorder {
@@ -145,5 +145,47 @@ var _ = Describe("reconcile routes", func() {
 			reconcile.NewClient(wrapper.URL, nil), "task", "task_id",
 		).ServeHTTP(recorder, request)
 		Expect(recorder.Code).To(Equal(http.StatusBadRequest))
+	})
+
+	Describe("force-stop routes", func() {
+		DescribeTable("posts the row with now true and returns the wrapper answer verbatim with 200",
+			func(path, kind, name string) {
+				wrapperBody = `{"vault":"v","kind":"` + kind + `","name":"` + name + `","running":false,"running_set":true,"session_id":"s1","action":"close","result":"closed","detail":"forced","forced":true}`
+				recorder := post(newRouter(wrapper.URL), path+"?vault=v")
+				Expect(recorder.Code).To(Equal(http.StatusOK))
+				Expect(received).To(Equal(map[string]any{
+					"vault": "v", "kind": kind, "name": name, "now": true,
+				}))
+				var got reconcile.Response
+				Expect(json.Unmarshal(recorder.Body.Bytes(), &got)).To(Succeed())
+				Expect(got.Result).To(Equal("closed"))
+				Expect(got.Forced).To(BeTrue())
+			},
+			Entry("task", "/api/tasks/My%20Task/force-stop", "task", "My Task"),
+			Entry("goal", "/api/goals/My%20Goal/force-stop", "goal", "My Goal"),
+			Entry("topic", "/api/topics/My%20Topic/force-stop", "topic", "My Topic"),
+		)
+
+		It("answers 502 when the wrapper is unreachable", func() {
+			url := wrapper.URL
+			wrapper.Close()
+			recorder := post(newRouter(url), "/api/tasks/T/force-stop?vault=v")
+			Expect(recorder.Code).To(Equal(http.StatusBadGateway))
+			Expect(decodeDetail(recorder.Body)).To(ContainSubstring("claude-wrapper unreachable"))
+		})
+
+		It("rejects a cross-origin request with 403", func() {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/api/tasks/T/force-stop?vault=v", nil)
+			request.Header.Set("Origin", "http://evil.example")
+			newRouter(wrapper.URL).ServeHTTP(recorder, request)
+			Expect(recorder.Code).To(Equal(http.StatusForbidden))
+			Expect(received).To(BeNil())
+		})
+
+		It("requires the vault query parameter", func() {
+			recorder := post(newRouter(wrapper.URL), "/api/tasks/T/force-stop")
+			Expect(recorder.Code).To(Equal(http.StatusUnprocessableEntity))
+		})
 	})
 })
