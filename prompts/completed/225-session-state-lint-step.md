@@ -1,7 +1,12 @@
 ---
-status: approved
+status: completed
+summary: Added the session-state grep guard (tree-walking, git-free, with planted-violation specs) and wired lint-session-state into make precommit.
+execution_id: vault-ui-remove-session-decisions-exec-225-session-state-lint-step
+dark-factory-version: v0.201.6
 created: "2026-12-22T14:25:00Z"
 queued: "2026-12-22T14:56:21Z"
+started: "2026-12-22T15:50:46Z"
+completed: "2026-12-22T15:56:38Z"
 branch: feat/remove-session-decisions
 task: a02406c2-8aec-4569-9c19-59ba2f4aa997
 ---
