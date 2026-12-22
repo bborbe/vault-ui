@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import Card, { type CardActions } from "./Card";
 import type { TaskResponse } from "../types";
@@ -6,7 +6,7 @@ import type { TaskResponse } from "../types";
 const actions: CardActions = {
   onToggleSession: vi.fn(),
   onJump: vi.fn(),
-  onSessionTab: vi.fn(),
+  onSessionTab: vi.fn().mockResolvedValue(true),
   onFlag: vi.fn(),
   onMenu: vi.fn(),
   onAssign: vi.fn(),
@@ -591,6 +591,7 @@ describe("Card session safety controls", () => {
       ["tab, dtach", { session_type: "interactive", jump_pane: "7", detachable: true }, ["Jump", "Detach"]],
       ["tab, no dtach", { session_type: "interactive", jump_pane: "7" }, ["Jump"]],
       ["no tab", { session_type: "interactive", detachable: true }, ["Reattach"]],
+      ["no tab, no dtach", { session_type: "interactive" }, []],
       ["headless", { session_type: "headless" }, []],
     ];
     for (const [name, fields, want] of cases) {
@@ -599,8 +600,35 @@ describe("Card session safety controls", () => {
       expect(got, name).toEqual(want);
       unmount();
     }
+    const done = renderCard(makeCard({ ...live, status: "completed", session_type: "interactive", detachable: true }));
+    expect(done.container.querySelector(".session-tab-btn")).toBeNull();
+    done.unmount();
     const idle = renderCard(makeCard({ session_state: "no session", detachable: true }));
     expect(idle.container.querySelector(".jump-btn, .session-tab-btn")).toBeNull();
+  });
+
+  it("holds the button after a click until the row changes, and frees it on a failure", async () => {
+    const fields = { claude_session_id: sessionID, session_state: "live", session_type: "interactive", detachable: true };
+    const onSessionTab = vi.fn().mockResolvedValue(true);
+    const view = (jumpPane?: string) => (
+      <Card kind="task" card={makeCard({ ...fields, jump_pane: jumpPane })} actions={{ ...actions, onSessionTab }}
+        now={new Date()} starting={new Set()} activeAssignees={[]} />
+    );
+    const { rerender, container } = render(view("7"));
+    const button = () => container.querySelector(".session-tab-btn") as HTMLButtonElement;
+    fireEvent.click(button());
+    fireEvent.click(button());
+    await waitFor(() => expect(button().disabled).toBe(true));
+    expect(onSessionTab).toHaveBeenCalledTimes(1);
+    expect(onSessionTab.mock.calls[0][2]).toBe("detach");
+    rerender(view());
+    await waitFor(() => expect(button().disabled).toBe(false));
+    expect(button().textContent).toBe("Reattach");
+
+    onSessionTab.mockResolvedValue(false);
+    fireEvent.click(button());
+    await waitFor(() => expect(onSessionTab).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(button().disabled).toBe(false));
   });
 
   it("renders no session control on a terminal card", () => {

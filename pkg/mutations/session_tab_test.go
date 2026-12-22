@@ -54,11 +54,21 @@ var _ = Describe("SessionTab", func() {
 		Expect(h.tabs.sessionID).To(BeEmpty())
 	})
 
+	It("never follows a substring match to another task", func() {
+		Expect(httpStatus(call("task", taskTwoID[:len(taskTwoID)-1], wrapperapi.SessionTabDetach))).To(Equal(404))
+		Expect(h.tabs.sessionID).To(BeEmpty())
+	})
+
 	It("shows the wrapper's reason for a refusal and answers 502 for a failure", func() {
 		h.tabs.err = &wrapperapi.RefusedError{Reason: "the session is not running any more"}
 		err := call("task", taskTwoID, wrapperapi.SessionTabAttach)
 		Expect(httpStatus(err)).To(Equal(409))
 		Expect(err.Error()).To(ContainSubstring("not running any more"))
+
+		h.tabs.err = &wrapperapi.FailedError{Reason: "the tab is closed, but it ended"}
+		err = call("task", taskTwoID, wrapperapi.SessionTabDetach)
+		Expect(httpStatus(err)).To(Equal(502))
+		Expect(err.Error()).To(ContainSubstring("the tab is closed, but it ended"))
 
 		h.tabs.err = errors.New("boom")
 		Expect(httpStatus(call("task", taskTwoID, wrapperapi.SessionTabAttach))).To(Equal(502))

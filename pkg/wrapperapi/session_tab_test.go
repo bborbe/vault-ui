@@ -45,6 +45,13 @@ var _ = Describe("Client SessionTab", func() {
 		Expect(refused).To(BeTrue())
 	})
 
+	It("reports a named failure with its reason, apart from a refusal", func() {
+		_, err := call(502, `{"error":{"message":"detach-failed: the tab is closed: it ended"}}`, wrapperapi.SessionTabDetach)
+		reason, failed := wrapperapi.IsFailed(err)
+		Expect(failed).To(BeTrue())
+		Expect(reason).To(Equal("the tab is closed: it ended"))
+	})
+
 	It("does not read a wrapper without the route, or a failure, as a refusal", func() {
 		for status, body := range map[int]string{
 			404: `{"error":{"message":"unknown action: attach"}}`,

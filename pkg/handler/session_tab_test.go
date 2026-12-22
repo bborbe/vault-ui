@@ -5,22 +5,24 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"testing/fstest"
 
-	"github.com/gorilla/mux"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/vault-ui/pkg/events"
 	"github.com/bborbe/vault-ui/pkg/handler"
 	"github.com/bborbe/vault-ui/pkg/mutations"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
-var _ = Describe("NewSessionTabHandler", func() {
+var _ = Describe("session tab routes", func() {
 	serve := func(m mutations.Service, kind string, action wrapperapi.SessionTabAction) *httptest.ResponseRecorder {
-		router := mux.NewRouter()
-		router.Path("/x/{" + kind + "_id}").Handler(handler.NewSessionTabHandler(m, kind, action))
+		router := handler.CreateHTTPRouter(nil, m, fstest.MapFS{}, events.NewHub(), nil, nil)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/x/My%20Page?vault=personal", nil))
+		router.ServeHTTP(rec, httptest.NewRequest(
+			http.MethodPost, fmt.Sprintf("/api/%ss/My%%20Page/%s?vault=personal", kind, action), nil,
+		))
 		return rec
 	}
 

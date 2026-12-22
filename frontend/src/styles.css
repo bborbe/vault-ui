@@ -824,6 +824,11 @@ a.obsidian-handoff:hover {
     outline-offset: 1px;
 }
 
+.session-tab-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 .menu-btn {
     position: absolute;
     top: 0.25rem;

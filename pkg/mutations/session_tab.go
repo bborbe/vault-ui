@@ -38,6 +38,10 @@ func (s *service) SessionTab(
 		if reason, refused := wrapperapi.IsRefused(err); refused {
 			return newHTTPError(409, reason)
 		}
+		if reason, failed := wrapperapi.IsFailed(err); failed {
+			glog.Warningf("[SessionTab] %s session %s failed: %s", action, sessionID, reason)
+			return newHTTPError(502, string(action)+" failed: "+reason)
+		}
 		glog.Warningf("[SessionTab] %s session %s failed: %v", action, sessionID, err)
 		return newHTTPError(502, "claude-wrapper could not "+string(action)+" the session")
 	}
@@ -75,6 +79,11 @@ func (s *service) cardSessionID(ctx context.Context, vault, kind, id string) (st
 	default:
 		task, err := s.opsForVault(resolved).Show.Execute(ctx, resolved.Path, resolved.Name, id)
 		if err != nil {
+			return "", newHTTPError(404, taskNotFound(id))
+		}
+		// vault-cli falls back to a substring match. Closing a tab must not follow it
+		// to another task than the card shows.
+		if task.Name != id {
 			return "", newHTTPError(404, taskNotFound(id))
 		}
 		return task.ClaudeSessionID, nil

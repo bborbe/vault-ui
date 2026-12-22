@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 
 // IconName names one glyph of the board's single icon family.
 type IconName =
-    | "unlink"
-| "play"
+  | "unlink"
+  | "play"
   | "stop"
   | "pause"
   | "flag"

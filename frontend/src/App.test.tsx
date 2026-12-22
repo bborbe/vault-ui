@@ -83,7 +83,8 @@ describe("App", () => {
     let failRunning = false;
     let mode = "headless";
     let detachable = false;
-    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7", mode, detachable }];
+    let jumpPane: string | undefined = "7";
+    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: jumpPane, session_type: jumpPane ? undefined : "interactive", mode, detachable }];
     let calls: string[];
 
     beforeEach(() => {
@@ -93,6 +94,7 @@ describe("App", () => {
       failRunning = false;
       mode = "headless";
       detachable = false;
+      jumpPane = "7";
       vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -428,13 +430,20 @@ describe("App", () => {
       expect(calls).toEqual([]);
     });
 
-    it("detaches the tab and says that the session keeps running", async () => {
+    it("detaches and reattaches the session of the shown page", async () => {
       detachable = true;
-      render(<App />);
+      const { unmount } = render(<App />);
       fireEvent.click(await screen.findByRole("button", { name: "Detach" }));
-      await waitFor(() => expect(calls).toHaveLength(1));
-      expect(calls[0]).toMatch(/^POST .*\/detach/);
-      expect(await screen.findByText(/session keeps running/)).toBeTruthy();
+      expect(await screen.findByText("Tab closed. The session keeps running.")).toBeTruthy();
+      expect(calls).toEqual([expect.stringMatching(/^POST \/api\/tasks\/[^/]+\/detach$/)]);
+      unmount();
+
+      calls = [];
+      jumpPane = undefined;
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Reattach" }));
+      expect(await screen.findByText("The session is open in a terminal tab")).toBeTruthy();
+      expect(calls).toEqual([expect.stringMatching(/^POST \/api\/tasks\/[^/]+\/attach$/)]);
     });
 
     it("jumps to the pane", async () => {

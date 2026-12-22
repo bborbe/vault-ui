@@ -12,9 +12,11 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// SessionTabTimeout bounds one attach or detach. claude-wrapper waits up to 5 s
-// for the tab to connect or to close before it answers.
-const SessionTabTimeout = 20 * time.Second
+// SessionTabTimeout bounds one attach or detach. claude-wrapper finishes what it
+// started even when the caller leaves, and on a busy WezTerm its bounded steps add
+// up to most of a minute; giving up earlier would report a failure for a tab that
+// then opens or closes.
+const SessionTabTimeout = 60 * time.Second
 
 // SessionTabAction is what to do with a running session's WezTerm tab.
 type SessionTabAction string
@@ -44,6 +46,24 @@ func IsRefused(err error) (string, bool) {
 	return "", false
 }
 
+// FailedError is an attach or detach that went wrong in claude-wrapper. Unlike a
+// refusal it may have changed something, which Reason says.
+type FailedError struct {
+	Reason string
+}
+
+// Error implements error.
+func (e *FailedError) Error() string { return e.Reason }
+
+// IsFailed unwraps err and returns the wrapper's reason for a failure it named.
+func IsFailed(err error) (string, bool) {
+	var failed *FailedError
+	if stderrors.As(err, &failed) {
+		return failed.Reason, true
+	}
+	return "", false
+}
+
 // SessionTab performs one attach or detach.
 func (c *httpClient) SessionTab(
 	ctx context.Context, sessionID string, action SessionTabAction,
@@ -69,6 +89,10 @@ func (c *httpClient) SessionTab(
 		if reason := refusalReason(body); reason != "" {
 			return errors.Wrapf(ctx, &RefusedError{Reason: reason}, "%s session %s", action, sessionID)
 		}
+	case http.StatusBadGateway:
+		if _, reason, found := splitToken(body); found {
+			return errors.Wrapf(ctx, &FailedError{Reason: reason}, "%s session %s", action, sessionID)
+		}
 	}
 	return statusError(ctx, path, response.StatusCode, body)
 }
@@ -77,11 +101,7 @@ func (c *httpClient) SessionTab(
 // "" for a body that is no refusal — a wrapper too old to know the route answers
 // 404 too, and that must not read as "the session is gone".
 func refusalReason(body []byte) string {
-	var payload errorEnvelope
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return ""
-	}
-	token, reason, found := strings.Cut(payload.Error.Message, ": ")
+	token, reason, found := splitToken(body)
 	if !found {
 		return ""
 	}
@@ -90,4 +110,13 @@ func refusalReason(body []byte) string {
 		return reason
 	}
 	return ""
+}
+
+// splitToken splits the wrapper's `<token>: <reason>` error message.
+func splitToken(body []byte) (string, string, bool) {
+	var payload errorEnvelope
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", "", false
+	}
+	return strings.Cut(payload.Error.Message, ": ")
 }

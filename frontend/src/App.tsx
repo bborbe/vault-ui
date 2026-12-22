@@ -730,18 +730,26 @@ export default function App() {
     [addToast],
   );
 
+  // sessionTab reports whether claude-wrapper opened or closed the tab, so the card
+  // can hold its buttons until the board shows the new state.
   const sessionTab = useCallback(
     async (viewKind: CardKind, card: CardModel, action: "attach" | "detach") => {
-      const id = (card as { id: string }).id;
+      const id = writeID(card);
       if (id.startsWith("-")) {
         addToast("Invalid id", true);
-        return;
+        return false;
       }
       try {
         await api.sessionTab(routeFor(viewKind), id, action, vaultOf(card));
-        addToast(action === "attach" ? "Terminal tab opened" : "Tab closed â the session keeps running");
+        addToast(
+          action === "attach"
+            ? "The session is open in a terminal tab"
+            : "Tab closed. The session keeps running.",
+        );
+        return true;
       } catch (err) {
         addToast(api.errorText(err), true);
+        return false;
       }
     },
     [addToast],
@@ -1034,7 +1042,7 @@ export default function App() {
     () => ({
       onToggleSession: (viewKind, card, run) => void toggleSession(viewKind, card, run),
       onJump: (viewKind, card) => void jump(viewKind, card),
-      onSessionTab: (viewKind, card, action) => void sessionTab(viewKind, card, action),
+      onSessionTab: sessionTab,
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
       onAssign: (viewKind, card) => void assign(viewKind, card),

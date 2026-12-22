@@ -24,7 +24,7 @@ export interface CardActions {
   /** run is the wanted state the button writes: true for Start, false for Stop. */
   onToggleSession: (kind: CardKind, card: CardModel, run: boolean) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
-  onSessionTab: (kind: CardKind, card: CardModel, action: "attach" | "detach") => void;
+  onSessionTab: (kind: CardKind, card: CardModel, action: "attach" | "detach") => Promise<boolean>;
   onFlag: (kind: CardKind, card: CardModel) => void;
   onMenu: (kind: CardKind, card: CardModel, anchor: HTMLElement) => void;
   onAssign: (kind: CardKind, card: CardModel) => void;
@@ -65,6 +65,7 @@ export default function Card({
   onDragEnd?: () => void;
 }) {
   const [statusPos, setStatusPos] = useState<PopoverPosition | null>(null);
+  const [tabPending, setTabPending] = useState(false);
   const statusOpen = statusPos !== null;
   const statusRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +109,20 @@ export default function Card({
       document.removeEventListener("mousedown", onPress);
     };
   }, [statusOpen]);
+
+  // The board learns of an opened or closed tab a few seconds after the click.
+  // Until then the button on screen describes the past, so it stays disabled.
+  const shownPane = (card as { jump_pane?: string }).jump_pane;
+  useEffect(() => setTabPending(false), [shownPane]);
+  useEffect(() => {
+    if (!tabPending) return;
+    const timer = window.setTimeout(() => setTabPending(false), TAB_PENDING_MS);
+    return () => window.clearTimeout(timer);
+  }, [tabPending]);
+  const moveTab = async (action: "attach" | "detach") => {
+    setTabPending(true);
+    if (!(await actions.onSessionTab(kind, card, action))) setTabPending(false);
+  };
 
   const config = CARD_CONFIG[kind];
   const id = (card as { id: string }).id;
@@ -177,6 +192,7 @@ export default function Card({
       : "";
   const shownType = sessionType || mode;
   const detached = sessionType === "interactive" && !jumpPane;
+  const sessionShown = op.key === "live" || op.key === "closing";
   // The flag button is a control (present on every card so the operator can
   // flag); the *flag indicator* (`.flagged` + the flag badge) is what stays
   // hidden on an unflagged card.
@@ -486,23 +502,25 @@ export default function Card({
               Jump
             </button>
           )}
-          {sessionType !== "" && jumpPane && detachable && (
+          {sessionShown && jumpPane && detachable && (
             <button
               type="button"
               className="session-tab-btn detach-btn"
               title="Close this session's terminal tab. The session keeps running."
-              onClick={() => actions.onSessionTab(kind, card, "detach")}
+              disabled={tabPending}
+              onClick={() => void moveTab("detach")}
             >
               <Icon name="unlink" />
               Detach
             </button>
           )}
-          {detached && (
+          {sessionShown && detached && detachable && (
             <button
               type="button"
               className="session-tab-btn attach-btn"
               title="Open a new terminal tab on this running session"
-              onClick={() => actions.onSessionTab(kind, card, "attach")}
+              disabled={tabPending}
+              onClick={() => void moveTab("attach")}
             >
               <Icon name="terminal" />
               Reattach
@@ -522,6 +540,10 @@ interface PopoverPosition {
   bottom?: number;
   maxHeight: number;
 }
+
+// TAB_PENDING_MS bounds how long Detach and Reattach stay disabled after a click:
+// longer than claude-wrapper's answer plus the board's refresh.
+const TAB_PENDING_MS = 60_000;
 
 const POPOVER_WIDTH = 320;
 const POPOVER_ROOM = 170;

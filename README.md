@@ -86,8 +86,10 @@ Lists tasks from one or more vaults.
 | `upcoming_hours` | no | Width of the "upcoming" window for deferred tasks, 0–168 hours (default 8). A task deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
 | `session_live` | no | `true` keeps only tasks whose `session_state` is `live` — a Claude session claude-wrapper reports running right now. Default `false`. |
 
-Each task carries `session_state`, `session_type` and `jump_pane`, read verbatim
-from claude-wrapper's batch row-state endpoint (`POST /api/1.0/row-states`). The
+Each task carries `session_state`, `session_type`, `jump_pane` and `detachable`
+(dtach holds the live session, so its tab can be closed without ending it), read
+verbatim from claude-wrapper's batch row-state endpoint
+(`POST /api/1.0/row-states`). The
 board keeps the last answer in a cache refreshed off the request path; a row
 with no cached answer yet carries `null` session fields, never a vault-ui
 literal. `session_state` is one of `no session`, `starting`, `live`, `closing`
@@ -127,8 +129,8 @@ Lists goals from one or more vaults.
 | `upcoming_hours` | no | Width of the "upcoming" window for deferred goals, 0–168 hours (default 8). A goal deferred inside it is marked `upcoming`; one deferred beyond it is marked `deferred` rather than hidden. |
 | `session_live` | no | `true` keeps only goals whose `session_state` is `live` — a Claude session claude-wrapper reports running right now. Default `false`. |
 
-Each goal carries `session_state`, `session_type`, `jump_pane` and
-`session_state_stale`, read from the same cached claude-wrapper batch answer as
+Each goal carries `session_state`, `session_type`, `jump_pane`,
+`detachable` and `session_state_stale`, read from the same cached claude-wrapper batch answer as
 tasks: `no session`, `starting`, `live`, `closing` or `unknown` verbatim, `null`
 when the cache has no answer yet, and `session_state_stale` `true` while the
 last answer is stale.
@@ -192,8 +194,8 @@ Every topic is returned, completed ones included — the endpoint always passes
 Each topic carries the status read from that topic's own file, and a vault with
 no topics folder contributes an empty list rather than an error.
 
-Each topic also carries `session_state`, `session_type`, `jump_pane` and
-`session_state_stale`, read from the same cached claude-wrapper batch answer as
+Each topic also carries `session_state`, `session_type`, `jump_pane`,
+`detachable` and `session_state_stale`, read from the same cached claude-wrapper batch answer as
 tasks: `no session`, `starting`, `live`, `closing` or `unknown` verbatim, `null`
 when the cache has no answer yet, and `session_state_stale` `true` while the
 last answer is stale.
@@ -287,6 +289,13 @@ the vault returns `404`, never `500`. `GET` only.
 Serves the SPA shell (`index.html`), so the React client router renders the page
 from `GET /api/pages/{vault}/{path}`. The route serves `GET` only — every other
 verb returns `405`.
+
+### `POST /api/{tasks,goals,topics}/{id}/attach` and `/detach`
+
+Open or close the terminal tab of the session the page records; the session keeps
+running. Requires `vault`. `204` on success, `409` with claude-wrapper's reason
+when it declined and changed nothing, `502` when it failed. See
+[docs/pane-resolution.md](docs/pane-resolution.md).
 
 ### `GET /open`
 
