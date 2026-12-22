@@ -128,6 +128,14 @@ export function priorityValue(priority: unknown): number {
 
 export type SortKey = "default" | "priority" | "modified";
 
+// localDay is the calendar day on the operator's clock as YYYY-MM-DD. The UTC day
+// lags or leads it for some hours around midnight, which would call yesterday
+// "today".
+function localDay(value: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+}
+
 // urgencyTier buckets a task against today, using the same rules the old board
 // did: 0 = overdue, 1 = due today, 2 = planned for today or earlier,
 // 3 = nothing applicable. It drives the card's border class.
@@ -135,7 +143,7 @@ export function urgencyTier(
   card: { due_date?: string; planned_date?: string },
   now: Date,
 ): number {
-  const today = now.toISOString().slice(0, 10);
+  const today = localDay(now);
   const valid = (value?: string) =>
     value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
   const due = valid(card.due_date);
@@ -169,7 +177,7 @@ function shortDate(value: string, today: string): string {
 // the dates by the same rules as urgencyTier, so the chip and the card's edge
 // always agree.
 export function dateChips(card: { due_date?: string; planned_date?: string }, now: Date): DateChip[] {
-  const today = now.toISOString().slice(0, 10);
+  const today = localDay(now);
   const valid = (value?: string) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null);
   const due = valid(card.due_date);
   const planned = valid(card.planned_date);
@@ -531,13 +539,12 @@ export function formatDeferBadge(deferDate: string | null | undefined, now: Date
   const d = new Date(deferDate);
   if (Number.isNaN(d.getTime())) return deferDate.slice(0, 10);
   const pad = (n: number) => String(n).padStart(2, "0");
-  const day = (value: Date) => `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
   if (sameDay) return `Until ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return `Until ${shortDate(day(d), day(now))}`;
+  return `Until ${shortDate(localDay(d), localDay(now))}`;
 }
 
 // startingElapsed is the "Starting…" badge's elapsed clock, from the durable
