@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ## Unreleased
 
 - fix: **the sync badge no longer sticks on `waiting` when a write's `row_changed` arrives after the overlay's 30 s TTL.** `frontend/src/App.tsx` dropped the `expired` entry on that frame without settling its badge row, and the 60 s linger settles only from that entry, so the row stayed until a page reload. An agreeing late frame now ends the row with the entry; a disagreeing one keeps the entry so the linger ends it. Tests: `frontend/src/App.test.tsx`. Docs: `docs/optimistic-writes.md`.
+
+## v0.167.2
+
 - fix: **Start/Stop and mode clicks wait for the queued page write to land before nudging the reconcile, bounded to 60 s because a mode write was measured taking ~48 s.** `frontend/src/pageWriteWait.ts` (renamed from `forceCloseWait.ts`) generalises the read-back into `waitForPageWrite(read, matcher, options)` with `runningIs` / `modeIs` matchers, `waitForRunning` and `waitForMode` using `PAGE_WRITE_WAIT_MS = 60000` (the 8 s Force stop bound would have expired before the 16:03 write landed and nudged against the old value), while Force stop keeps `waitForRunningFalse` at `FORCE_CLOSE_WAIT_MS = 8000`; `frontend/src/api.ts` `fetchRunning` returns the row's `mode` as well; `frontend/src/App.tsx` `toggleSession` and `setMode` wait for the written field before calling `api.reconcileSession`, and `forceClose` keeps its 8 s wait. Tests: `frontend/src/pageWriteWait.test.ts`, `frontend/src/App.test.tsx`. Docs: `docs/frontend-card-render.md`. Task: 8a71a08f-52f4-4bc1-be37-a055506dac2c
 
 ## v0.167.1
