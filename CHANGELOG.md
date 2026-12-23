@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.169.4
 
 - fix: **the red "vault-api unavailable" banner appears only when the event stream has been down for 35 s; a 10 s amber "vault-api slow or reconnecting" banner covers shorter outages and failed loads.** `Source.Unavailable`/`Degraded` (`pkg/vaultapi/source.go`) track separate outage and stream-down windows (`unavailableGrace`, `degradedGrace`); a failed load with a connected stream never turns red, while a booting vault-api and a source that never loaded are red at once. `EventStream.watchOutage` publishes one `board` wake-up per level change, `GET /api/source-status` adds `degraded`, and `frontend/src/App.tsx` shows the amber banner and re-reads the banner state on a `board` wake-up while a write is pending.
 - fix: **a board write no longer re-reads all lists from vault-api, so a slow post-write load can no longer raise the unavailable banner; the stream row carries the change.** `pkg/mutations` drops `Refresher` and its post-write `Refresh`, `Source.poll` replays row changes applied while a load was in flight over the stale rows (dropping the record on failure), and `EventStream.resync` reads its cursor before the load so a change published in between is not skipped as a duplicate. Docs: `docs/event-stream.md`, `docs/optimistic-writes.md`.
