@@ -2,9 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the board no longer shows outdated session states when claude-wrapper is slow.** The board asked for the state of every page that ever had a session (about 21,800 rows, to show about 500) under the client's 5 s default timeout, so on a loaded host every refresh failed and every card kept its last state. It now asks only for rows a view can show (completed pages outside the Done window are left out), and the request has its own 20 s (`wrapperapi.RowStatesTimeout`) inside a 60 s overall limit. One failed batch no longer discards the answers of the others: only its own rows are marked stale. Tests: `pkg/board/rowstate_internal_test.go`, `pkg/wrapperapi/client_test.go`. Docs: `docs/pane-resolution.md`. Task: a02406c2-8aec-4569-9c19-59ba2f4aa997
+- fix: **the card no longer shows `◌ Starting…` from a click-pending flag of the board's own; a starting state comes only from claude-wrapper's per-row answer.** `frontend/src/App.tsx` dropped the `starting` set and `markStarting` (`toggleSession` and `writeFlag`/`toggleFlag` no longer mark a row starting on a Start click), `frontend/src/components/Card.tsx` and `Board.tsx` dropped the `starting` prop, and `frontend/src/model.ts` `operationalStatus` takes no `starting` argument and no longer lets the page's `claude_session_started` marker override the wrapper's state (the marker only supplies the elapsed clock). Tests: `frontend/src/model.test.ts`, `frontend/src/App.test.tsx`, `frontend/src/components/Card.test.tsx`, `frontend/src/components/Board.test.tsx`. Docs: `docs/frontend-card-render.md`. Task: a02406c2-8aec-4569-9c19-59ba2f4aa997
+
 ## v0.169.1
 
-- fix: **the card no longer shows `◌ Starting…` from a click-pending flag of the board's own; a starting state comes only from claude-wrapper's per-row answer.** `frontend/src/App.tsx` dropped the `starting` set and `markStarting` (`toggleSession` and `writeFlag`/`toggleFlag` no longer mark a row starting on a Start click), `frontend/src/components/Card.tsx` and `Board.tsx` dropped the `starting` prop, and `frontend/src/model.ts` `operationalStatus` takes no `starting` argument and no longer lets the page's `claude_session_started` marker override the wrapper's state (the marker only supplies the elapsed clock). Tests: `frontend/src/model.test.ts`, `frontend/src/App.test.tsx`, `frontend/src/components/Card.test.tsx`, `frontend/src/components/Board.test.tsx`. Docs: `docs/frontend-card-render.md`. Task: a02406c2-8aec-4569-9c19-59ba2f4aa997
 - docs: name the new code and vault folders in docs and scenarios
 
 ## v0.169.0
