@@ -6,6 +6,7 @@ package board
 
 import (
 	"context"
+	stderrors "errors"
 	"reflect"
 	"sort"
 	"sync"
@@ -23,8 +24,9 @@ import (
 const rowStateMaxBatchRows = 2000
 
 // rowStateBatchTimeout is the one overall limit a whole Update may take across
-// every batch.
-const rowStateBatchTimeout = 10 * time.Second
+// every batch. It leaves room for more than one batch to use its own
+// wrapperapi.RowStatesTimeout.
+const rowStateBatchTimeout = 3 * wrapperapi.RowStatesTimeout
 
 // rowStateRefreshInterval is the period between background refreshes.
 const rowStateRefreshInterval = 3 * time.Second
@@ -57,8 +59,9 @@ type rowStateGroup struct {
 }
 
 // RowStateCache holds claude-wrapper's last answer for every observed row. It
-// is refreshed off the request path through the batch endpoint, keeping the last
-// answer and marking it stale when a refresh fails.
+// is refreshed off the request path through the batch endpoint. Each batch stands
+// alone: the rows of a failed batch keep their last answer, marked stale, and the
+// rows of every other batch update.
 type RowStateCache struct {
 	source    RowStateBatchSource
 	onPublish func()
@@ -66,7 +69,7 @@ type RowStateCache struct {
 	mu       sync.RWMutex
 	observed map[rowStateGroup]map[string]struct{}
 	answers  map[RowStateKey]rowStateFields
-	// lastObserved is the observed set of the last successful update, so a row
+	// lastObserved is the observed set of the last update, so a row
 	// removed from the observed set counts as a change on that update.
 	lastObserved map[RowStateKey]struct{}
 	generation   uint64
@@ -116,23 +119,19 @@ func (c *RowStateCache) Generation() uint64 {
 }
 
 // Update refreshes every observed row through the batch source under one
-// overall timeout. On success it stores each answer and clears stale; on error
-// it keeps the previous answers and marks them stale. It calls OnPublish once
-// when the generation changed.
+// overall timeout. It stores each batch's answers and clears stale; the rows of
+// a failed batch keep their previous answers, marked stale. It calls OnPublish
+// once when the generation changed and returns the failed batches' errors.
 func (c *RowStateCache) Update(ctx context.Context) error {
 	if c.source == nil {
 		return nil
 	}
 	snapshot := c.snapshotObserved()
-	if len(snapshot) == 0 {
-		c.applySuccess(snapshot, nil)
-		return nil
-	}
 	answers, err := c.fetchAll(ctx, snapshot)
+	c.apply(snapshot, answers)
 	if err != nil {
-		return c.applyError(ctx, err)
+		return errors.Wrapf(ctx, err, "update row states")
 	}
-	c.applySuccess(snapshot, answers)
 	return nil
 }
 
@@ -158,26 +157,31 @@ func (c *RowStateCache) snapshotObserved() []RowStateKey {
 	return keys
 }
 
-// fetchAll splits snapshot into batches and pairs the answers with the request
-// under one overall timeout.
+// fetchAll splits snapshot into batches and returns the answers of every batch
+// that succeeded, with the joined errors of those that did not. A row without
+// an entry got no answer.
 func (c *RowStateCache) fetchAll(
 	ctx context.Context, snapshot []RowStateKey,
-) ([]wrapperapi.RowState, error) {
+) (map[RowStateKey]wrapperapi.RowState, error) {
 	batchCtx, cancel := context.WithTimeout(ctx, rowStateBatchTimeout)
 	defer cancel()
-	answers := make([]wrapperapi.RowState, 0, len(snapshot))
+	answers := make(map[RowStateKey]wrapperapi.RowState, len(snapshot))
+	var errs []error
 	for start := 0; start < len(snapshot); start += rowStateMaxBatchRows {
-		end := start + rowStateMaxBatchRows
-		if end > len(snapshot) {
-			end = len(snapshot)
-		}
-		result, err := c.fetchBatch(batchCtx, snapshot[start:end])
+		batch := snapshot[start:min(start+rowStateMaxBatchRows, len(snapshot))]
+		result, err := c.fetchBatch(batchCtx, batch)
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
+			if batchCtx.Err() != nil {
+				break
+			}
+			continue
 		}
-		answers = append(answers, result...)
+		for i, key := range batch {
+			answers[key] = result[i]
+		}
 	}
-	return answers, nil
+	return answers, stderrors.Join(errs...)
 }
 
 // fetchBatch asks the source for one batch and checks the answer's length.
@@ -204,11 +208,13 @@ func (c *RowStateCache) fetchBatch(
 	return result, nil
 }
 
-// applySuccess stores the answers and advances the generation only when a row's
-// answer or stale flag changed, a row moved from absent to answered, or a
-// removed observed row was pruned.
-func (c *RowStateCache) applySuccess(
-	snapshot []RowStateKey, answers []wrapperapi.RowState,
+// apply stores the answers and marks every snapshot row without one stale,
+// keeping its previous answer; a row that never had one stays absent. It
+// advances the generation, and publishes once, only when a row's answer or stale
+// flag changed, a row moved from absent to answered, or a removed observed row
+// was pruned.
+func (c *RowStateCache) apply(
+	snapshot []RowStateKey, answers map[RowStateKey]wrapperapi.RowState,
 ) {
 	snapshotSet := make(map[RowStateKey]struct{}, len(snapshot))
 	for _, key := range snapshot {
@@ -223,16 +229,21 @@ func (c *RowStateCache) applySuccess(
 			delete(c.answers, key)
 		}
 	}
-	for i, key := range snapshot {
-		answer := answers[i]
-		next := rowStateFields{
-			sessionState: stringPtr(answer.State),
-			sessionType:  strPtr(answer.SessionType),
-			jumpPane:     strPtr(answer.Pane),
-			detachable:   answer.Dtach,
-			stale:        false,
-		}
+	for _, key := range snapshot {
 		previous, existed := c.answers[key]
+		next := previous
+		if answer, ok := answers[key]; ok {
+			next = rowStateFields{
+				sessionState: stringPtr(answer.State),
+				sessionType:  strPtr(answer.SessionType),
+				jumpPane:     strPtr(answer.Pane),
+				detachable:   answer.Dtach,
+			}
+		} else if existed {
+			next.stale = true
+		} else {
+			continue
+		}
 		if !existed || !reflect.DeepEqual(previous, next) {
 			changed = true
 		}
@@ -247,35 +258,6 @@ func (c *RowStateCache) applySuccess(
 	if changed && c.onPublish != nil {
 		c.onPublish()
 	}
-}
-
-// applyError keeps the previous answers and marks every observed row that has
-// one stale. A row with no prior answer stays absent. It advances the generation
-// and publishes once when a stale flag changed, and returns the wrapped error.
-func (c *RowStateCache) applyError(ctx context.Context, err error) error {
-	c.mu.Lock()
-	changed := false
-	for group, names := range c.observed {
-		for name := range names {
-			key := RowStateKey{Vault: group.vault, Kind: group.kind, Name: name}
-			fields, ok := c.answers[key]
-			if !ok || fields.stale {
-				continue
-			}
-			fields.stale = true
-			c.answers[key] = fields
-			changed = true
-		}
-	}
-	if changed {
-		c.generation++
-	}
-	c.mu.Unlock()
-
-	if changed && c.onPublish != nil {
-		c.onPublish()
-	}
-	return errors.Wrapf(ctx, err, "update row states")
 }
 
 // Run updates immediately and then every rowStateRefreshInterval until ctx is
@@ -351,15 +333,24 @@ func (b *board) cachedRowStateFields(vault Vault, kind, name string) responseRow
 	}
 }
 
-// observeTaskRows records the observed task rows for the vault, including any
-// aborted rows fetched for the request.
-func (b *board) observeTaskRows(vault Vault, rows []taskSnapshotRow) {
+// showable reports whether some board view can show the row at now. A completed
+// row outside the Done window is hidden from every view, and those rows are the
+// vaults' whole history: observing them asked claude-wrapper for some 21,000
+// states to show about 500.
+func showable(item ops.TaskListItem, now time.Time) bool {
+	return item.Status != "completed" || completedInWindow(item.CompletedDate, now)
+}
+
+// observeTaskRows records the showable task rows for the vault, including any
+// aborted rows fetched for the request. The request's own filters play no part,
+// so one client's filter never prunes the rows another client shows.
+func (b *board) observeTaskRows(vault Vault, rows []taskSnapshotRow, now time.Time) {
 	if b.rowStates == nil {
 		return
 	}
 	keys := make([]RowStateKey, 0, len(rows))
 	for _, row := range rows {
-		if row.item.ClaudeSessionID == "" || row.item.Name == "" {
+		if row.item.ClaudeSessionID == "" || row.item.Name == "" || !showable(row.item, now) {
 			continue
 		}
 		keys = append(keys, RowStateKey{
@@ -371,14 +362,16 @@ func (b *board) observeTaskRows(vault Vault, rows []taskSnapshotRow) {
 	b.rowStates.Observe(vault.VaultName, holdKindTask, keys)
 }
 
-// observeRowStateItems records the observed rows for a goal or topic list.
-func (b *board) observeRowStateItems(vault Vault, kind string, items []ops.TaskListItem) {
+// observeRowStateItems records the showable rows for a goal or topic list.
+func (b *board) observeRowStateItems(
+	vault Vault, kind string, items []ops.TaskListItem, now time.Time,
+) {
 	if b.rowStates == nil {
 		return
 	}
 	keys := make([]RowStateKey, 0, len(items))
 	for _, item := range items {
-		if item.ClaudeSessionID == "" || item.Name == "" {
+		if item.ClaudeSessionID == "" || item.Name == "" || !showable(item, now) {
 			continue
 		}
 		keys = append(keys, RowStateKey{

@@ -43,12 +43,14 @@ state directly from vault-api.
 ## Session state freshness
 
 The board owns a thread-safe row-state cache refreshed off the request path.
-Each per-vault build or list observes the complete row set for that vault and
-kind (only rows with a non-empty `claude_session_id`), and a timer calls
+Each per-vault build or list observes every row of that vault and kind that some
+view can show (rows with a non-empty `claude_session_id`, without completed rows
+outside the Done window), whatever the request filters, and a timer calls
 claude-wrapper's batch `POST /api/1.0/row-states` every 3 seconds under one
-overall 10-second timeout, in batches of at most 2,000 rows. A failed refresh
-keeps the last answer and marks it stale (`session_state_stale: true`) instead of
-turning it into `unknown` or "not live"; a row the wrapper has never answered
+overall 60-second timeout, in batches of at most 2,000 rows that may take
+20 seconds each. Each batch stands alone: the rows of a
+failed batch keep their last answer, marked stale (`session_state_stale: true`)
+instead of turned into `unknown` or "not live", and all other rows update. A row the wrapper has never answered
 has `null` session fields. The request path reads the cache and makes no wrapper
 call and no per-row decision. The attention store, the session snapshot, the
 classifier and their timers are gone. The list build's transcript probe for

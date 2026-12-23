@@ -7,6 +7,7 @@ package board
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -30,6 +31,8 @@ type fakeBatchSource struct {
 	err     error
 	block   chan struct{}
 	short   bool
+	// errOn fails a call that names this row; every other call answers.
+	errOn string
 	// deadline records the deadline of the context handed to the last call.
 	deadline time.Time
 }
@@ -42,6 +45,11 @@ func (f *fakeBatchSource) RowStates(
 	block := f.block
 	err := f.err
 	short := f.short
+	for _, query := range rows {
+		if f.errOn != "" && query.Name == f.errOn {
+			err = stderrors.New("batch of " + f.errOn + " failed")
+		}
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		f.deadline = deadline
 	}
@@ -205,6 +213,49 @@ var _ = Describe("RowStateCache", func() {
 		Expect(fields.stale).To(BeTrue())
 	})
 
+	It("updates the other batches when one batch fails", func() {
+		source := &fakeBatchSource{}
+		publishes := 0
+		cache := NewRowStateCache(source, func() { publishes++ })
+		names := make([]string, 0, 2*rowStateMaxBatchRows+1)
+		for i := 0; i <= 2*rowStateMaxBatchRows; i++ {
+			names = append(names, fmt.Sprintf("Row%05d", i))
+		}
+		first, middle, last := names[0], names[rowStateMaxBatchRows], names[2*rowStateMaxBatchRows]
+		cache.Observe("V", "task", keys("V", "task", names...))
+		Expect(cache.Update(ctx)).To(Succeed())
+
+		for _, name := range []string{first, middle, last} {
+			source.setAnswer("V", "task", name, wrapperapi.RowState{State: "closing"})
+		}
+		source.errOn = middle
+		err := cache.Update(ctx)
+		Expect(err).To(MatchError(ContainSubstring("batch of " + middle + " failed")))
+		Expect(source.callCount()).To(Equal(6))
+		Expect(publishes).To(Equal(2))
+
+		for _, name := range []string{first, last} {
+			fields, ok := cache.Lookup("V", "task", name)
+			Expect(ok).To(BeTrue(), name)
+			Expect(fields.sessionState).To(HaveValue(Equal("closing")), name)
+			Expect(fields.stale).To(BeFalse(), name)
+		}
+		failed, ok := cache.Lookup("V", "task", middle)
+		Expect(ok).To(BeTrue())
+		Expect(failed.sessionState).To(HaveValue(Equal("live")))
+		Expect(failed.stale).To(BeTrue())
+
+		source.errOn = ""
+		Expect(cache.Update(ctx)).To(Succeed())
+		recovered, _ := cache.Lookup("V", "task", middle)
+		Expect(recovered.sessionState).To(HaveValue(Equal("closing")))
+		Expect(recovered.stale).To(BeFalse())
+	})
+
+	It("lets one batch use its whole request timeout within the overall limit", func() {
+		Expect(rowStateBatchTimeout).To(BeNumerically(">=", 2*wrapperapi.RowStatesTimeout))
+	})
+
 	It("leaves a row with no prior answer absent on error", func() {
 		source := &fakeBatchSource{}
 		source.setErr(stderrors.New("wrapper down"))
@@ -341,6 +392,38 @@ var _ = Describe("board row-state observation", func() {
 		Expect(cache.snapshotObserved()).To(ConsistOf(RowStateKey{
 			Vault: "V1", Kind: "task", Name: "WithSession",
 		}))
+	})
+
+	It("leaves out completed rows no view can show, whatever the request filters", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		rows := func(kind string) []ops.TaskListItem {
+			return []ops.TaskListItem{
+				{Name: kind + "Open", Status: "in_progress", ClaudeSessionID: sessionID},
+				{Name: kind + "Today", Status: "completed", CompletedDate: "2026-10-04", ClaudeSessionID: sessionID},
+				{Name: kind + "LastWeek", Status: "completed", CompletedDate: "2026-09-27", ClaudeSessionID: sessionID},
+				{Name: kind + "Undated", Status: "completed", ClaudeSessionID: sessionID},
+			}
+		}
+		service := internalTestBoard(map[string][]ops.TaskListItem{
+			"Tasks": rows("Task"), "Goals": rows("Goal"), "Topics": rows("Topic"),
+		}, cache, nil)
+
+		_, err := service.ListTasks(context.Background(), TaskQuery{
+			Statuses: []string{"hold"}, UpcomingHours: 8,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = service.ListGoals(context.Background(), GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = service.ListTopics(context.Background(), TopicQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.snapshotObserved()).To(ConsistOf(
+			RowStateKey{Vault: "V1", Kind: "task", Name: "TaskOpen"},
+			RowStateKey{Vault: "V1", Kind: "task", Name: "TaskToday"},
+			RowStateKey{Vault: "V1", Kind: "goal", Name: "GoalOpen"},
+			RowStateKey{Vault: "V1", Kind: "goal", Name: "GoalToday"},
+			RowStateKey{Vault: "V1", Kind: "topic", Name: "TopicOpen"},
+			RowStateKey{Vault: "V1", Kind: "topic", Name: "TopicToday"},
+		))
 	})
 
 	It("does not prune a task observation when a goal or topic list runs", func() {
