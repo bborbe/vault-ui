@@ -25,7 +25,7 @@ import (
 var _ = Describe("row_changed forwarding", func() {
 	It("reaches the SSE handler with the same bytes", func() {
 		hub := events.NewHub()
-		server := httptest.NewServer(handler.NewEventsHandler(hub, time.Hour))
+		server := httptest.NewServer(handler.NewEventsHandler(hub, time.Hour, nil))
 		defer server.Close()
 
 		resp, err := http.Get(server.URL)

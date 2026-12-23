@@ -17,6 +17,15 @@ import (
 // short enough that a dead peer is noticed rather than lingering.
 const DefaultEventsHeartbeat = 15 * time.Second
 
+// RowStatePoller is told when a board client's event stream opens and closes,
+// and asked to refresh row states after a Start / Stop / mode click. A nil
+// value leaves the row-state poller unwired (tests).
+type RowStatePoller interface {
+	ClientConnected()
+	ClientDisconnected()
+	RequestRefresh()
+}
+
 // NewEventsHandler serves the board's live updates as Server-Sent Events.
 //
 // SSE rather than WebSocket: the page never streams data back, SSE rides plain
@@ -24,8 +33,11 @@ const DefaultEventsHeartbeat = 15 * time.Second
 // "read the board again" — so the page keeps one code path that builds the
 // model from the JSON endpoints. The hub's typed events (`write_failed`) are
 // written with their JSON payload, because a refused write changes nothing a
-// re-read could reveal.
-func NewEventsHandler(hub *events.Hub, heartbeat time.Duration) http.Handler {
+// re-read could reveal. An open stream is what tells the row-state poller a
+// board is watching; the last stream closing drops its polled set.
+func NewEventsHandler(
+	hub *events.Hub, heartbeat time.Duration, poller RowStatePoller,
+) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		flusher, ok := resp.(http.Flusher)
 		if !ok {
@@ -42,6 +54,10 @@ func NewEventsHandler(hub *events.Hub, heartbeat time.Duration) http.Handler {
 		// unsupported writer (the test recorder) simply keeps its own deadline.
 		_ = http.NewResponseController(resp).SetWriteDeadline(time.Time{})
 		resp.WriteHeader(http.StatusOK)
+		if poller != nil {
+			poller.ClientConnected()
+			defer poller.ClientDisconnected()
+		}
 
 		// The first event tells the client the stream is live, so it does not
 		// wait for a change before trusting the connection.

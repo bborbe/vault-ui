@@ -123,6 +123,14 @@ func newHarness() *harness { return newHarnessWith(nil) }
 
 // newHarnessWith builds a harness, applying mutate to the vault before wiring.
 func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
+	return newHarnessWithRowStates(mutate, nil)
+}
+
+// newHarnessWithRowStates builds a harness wired to rowStates, so a spec can
+// observe the refresh a Start / Stop / mode click requests.
+func newHarnessWithRowStates(
+	mutate func(*vaultconfig.Vault), rowStates mutations.RowStateRefresher,
+) *harness {
 	dir := GinkgoT().TempDir()
 	tasksDir := filepath.Join(dir, "24 Tasks")
 	goalsDir := filepath.Join(dir, "23 Goals")
@@ -193,6 +201,7 @@ func newHarnessWith(mutate func(*vaultconfig.Vault)) *harness {
 		Clock:       libtime.NewCurrentDateTime(),
 		Jump:        jump,
 		SessionTabs: tabs,
+		RowStates:   rowStates,
 		WatcherNames: func(context.Context) []string {
 			return []string{"personal"}
 		},

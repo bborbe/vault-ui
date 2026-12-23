@@ -22,7 +22,7 @@ import (
 
 var _ = Describe("session tab routes", func() {
 	serve := func(m mutations.Service, kind string, action wrapperapi.SessionTabAction) *httptest.ResponseRecorder {
-		router := handler.CreateHTTPRouter(nil, m, fstest.MapFS{}, events.NewHub(), nil, nil)
+		router := handler.CreateHTTPRouter(nil, m, fstest.MapFS{}, events.NewHub(), nil, nil, nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(
 			http.MethodPost, fmt.Sprintf("/api/%ss/My%%20Page/%s?vault=personal", kind, action), nil,

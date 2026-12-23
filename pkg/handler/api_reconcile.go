@@ -26,8 +26,11 @@ import (
 // card's Force stop sends; the wrapper then force-closes the row's session
 // mid-turn. The wrapper's answer is returned verbatim with a 200 — a refusal is
 // a wrapper verdict inside that body, not an HTTP error. A wrapper that cannot
-// be reached answers 502.
-func NewReconcileHandler(client reconcile.Client, kind, idVar string) http.Handler {
+// be reached answers 502. poller, when set, is asked to refresh the row states
+// at once, so the card shows the wrapper's answer without a poll-interval wait.
+func NewReconcileHandler(
+	client reconcile.Client, kind, idVar string, poller RowStatePoller,
+) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		// The reconcile can run a guarded close (the wrapper bounds one stop at 4
 		// minutes) or open a session, so this one response's deadline is lifted past
@@ -62,6 +65,9 @@ func NewReconcileHandler(client reconcile.Client, kind, idVar string) http.Handl
 			glog.Errorf("reconcile %s %q in %q: %v", kind, name, vault, err)
 			writeDetail(resp, http.StatusInternalServerError, "Internal error")
 			return
+		}
+		if poller != nil {
+			poller.RequestRefresh()
 		}
 		writeJSON(resp, http.StatusOK, result)
 	})
@@ -103,7 +109,9 @@ func reconcileNow(resp http.ResponseWriter, req *http.Request) (bool, bool) {
 // handler: the operator's second press on Force Close. It calls claude-wrapper's
 // reconcile endpoint with the one-shot now flag set, which force-closes the
 // row's session mid-turn, and answers exactly as the reconcile handler does.
-func NewForceStopHandler(client reconcile.Client, kind, idVar string) http.Handler {
+func NewForceStopHandler(
+	client reconcile.Client, kind, idVar string, poller RowStatePoller,
+) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		// A force close runs the wrapper's close path, so this one response's
 		// deadline is lifted past the client's own timeout, as the reconcile
@@ -134,6 +142,9 @@ func NewForceStopHandler(client reconcile.Client, kind, idVar string) http.Handl
 			glog.Errorf("force-stop %s %q in %q: %v", kind, name, vault, err)
 			writeDetail(resp, http.StatusInternalServerError, "Internal error")
 			return
+		}
+		if poller != nil {
+			poller.RequestRefresh()
 		}
 		writeJSON(resp, http.StatusOK, result)
 	})

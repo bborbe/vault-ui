@@ -73,7 +73,7 @@ func (b *board) goalsForVault(
 		return nil, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
 	}
 
-	b.observeRowStateItems(vault, holdKindGoal, items, now)
+	b.observeRowStateItems(ctx, vault, holdKindGoal, items, now)
 
 	rows := make([]goalRow, 0, len(items))
 	for _, item := range items {

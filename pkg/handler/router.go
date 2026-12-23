@@ -30,6 +30,7 @@ func CreateHTTPRouter(
 	hub *events.Hub,
 	pages pageview.Service,
 	reconciler reconcile.Client,
+	poller RowStatePoller,
 ) http.Handler {
 	router := mux.NewRouter()
 	router.SkipClean(true)
@@ -116,21 +117,21 @@ func CreateHTTPRouter(
 	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/mode").
 		Handler(NewModeHandler(m, "topic"))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/reconcile").
-		Handler(NewReconcileHandler(reconciler, "task", "task_id"))
+		Handler(NewReconcileHandler(reconciler, "task", "task_id", poller))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/reconcile").
-		Handler(NewReconcileHandler(reconciler, "goal", "goal_id"))
+		Handler(NewReconcileHandler(reconciler, "goal", "goal_id", poller))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/reconcile").
-		Handler(NewReconcileHandler(reconciler, "topic", "topic_id"))
+		Handler(NewReconcileHandler(reconciler, "topic", "topic_id", poller))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/force-stop").
-		Handler(NewForceStopHandler(reconciler, "task", "task_id"))
+		Handler(NewForceStopHandler(reconciler, "task", "task_id", poller))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/force-stop").
-		Handler(NewForceStopHandler(reconciler, "goal", "goal_id"))
+		Handler(NewForceStopHandler(reconciler, "goal", "goal_id", poller))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/force-stop").
-		Handler(NewForceStopHandler(reconciler, "topic", "topic_id"))
+		Handler(NewForceStopHandler(reconciler, "topic", "topic_id", poller))
 	router.Methods(http.MethodPost).Path("/api/config/reload").Handler(NewConfigReloadHandler(m))
 
 	router.Methods(http.MethodGet).Path("/api/events").
-		Handler(NewEventsHandler(hub, DefaultEventsHeartbeat))
+		Handler(NewEventsHandler(hub, DefaultEventsHeartbeat, poller))
 
 	router.Methods(http.MethodGet).Path("/api/pages/{vault}/{path:.+}").
 		Handler(NewPageContentHandler(pages))

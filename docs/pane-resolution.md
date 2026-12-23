@@ -7,10 +7,11 @@ pane, and `POST /api/1.0/sessions/{id}/jump` activates it. vault-ui runs no
 `wezterm` subprocess and reads no registry directory of its own.
 
 The board keeps no per-request pane work: claude-wrapper's batch row-state
-answer is refreshed off the request path on a short timer (every 3 seconds, with
-a 60-second overall limit), and a list read renders the cached pane verbatim. A
-click jumps by session id, and the running read-back route reads the page's own
-state directly from vault-api.
+answer is refreshed off the request path on a short timer while a board client
+is connected (every 15 seconds, with a 60-second overall limit), and a list read
+renders the cached pane verbatim. With no board client connected the poller
+makes no request. A click jumps by session id, and the running read-back route
+reads the page's own state directly from vault-api.
 
 ## When a pane is resolved
 
@@ -47,10 +48,16 @@ Each per-vault build or list observes every row of that vault and kind that some
 view can show (rows with a non-empty `claude_session_id`, without completed rows
 outside the Done window), whatever the request filters. Aborted tasks are the
 exception: they are observed only by a list that asks for them, so a list without
-them drops their session fields until the next one that does. A timer calls
-claude-wrapper's batch `POST /api/1.0/row-states` every 3 seconds under one
+them drops their session fields until the next one that does. The poller runs
+only while a board client's `/api/events` stream is connected: it calls
+claude-wrapper's batch `POST /api/1.0/row-states` every 15 seconds under one
 overall 60-second timeout, in batches of at most 2,000 rows that may take
-20 seconds each. Each batch stands alone: the rows of a
+20 seconds each. When the last client disconnects the polled set and cached
+answers are dropped, so an unwatched board makes no request; the first read
+after a client connects fetches before answering, bounded to a short wait so an
+unanswered row stays absent or stale, never current; and a Start, Stop or mode
+click (its write and its reconcile nudge) refreshes at once instead of waiting
+for the interval. Each batch stands alone: the rows of a
 failed batch keep their last answer, marked stale (`session_state_stale: true`)
 instead of turned into `unknown` or "not live", and all other rows update. A row the wrapper has never answered
 has `null` session fields. The request path reads the cache and makes no wrapper

@@ -122,6 +122,7 @@ func CreateMutationService(
 	refresher mutations.Refresher,
 	pending mutations.PendingRecorder,
 	source *vaultapi.Source,
+	rowStates mutations.RowStateRefresher,
 ) mutations.Service {
 	return mutations.New(mutations.Deps{
 		Config: &mutationConfigProvider{loader: loader, configPath: configPath},
@@ -134,6 +135,7 @@ func CreateMutationService(
 		Refresher:   refresher,
 		Pending:     pending,
 		Queue:       writeQueue,
+		RowStates:   rowStates,
 		Clock:       libtime.NewCurrentDateTime(),
 		Jump:        pane.NewWrapperJumper(client),
 		SessionTabs: client,
