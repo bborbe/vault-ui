@@ -2041,7 +2041,8 @@ a.obsidian-handoff:hover {
 }
 
 /* Finished, held and deferred cards are not today's work, so none of them takes
-   the yellow border or a deadline edge: a left edge of their own instead. */
+   the full yellow border or a deadline edge: a left edge of their own instead.
+   A flagged deferred card is the exception, see below. */
 .task-card.recently-completed,
 .task-card.on-hold,
 .task-card.upcoming,
@@ -2056,6 +2057,12 @@ a.obsidian-handoff:hover {
 
 .task-card.on-hold {
     border-left-color: var(--ui-violet);
+}
+
+/* A deferred card that is flagged keeps the flag's box, dimmed like the rest of
+   the card. Held and finished cards keep their own edge. */
+.task-card.flagged:is(.upcoming, .deferred):not(.on-hold, .recently-completed) {
+    border: 2px solid color-mix(in srgb, var(--ui-amber) 45%, var(--ui-surface));
 }
 
 /* A parked card is dimmed except for what says why (HOLD, the defer date), its
