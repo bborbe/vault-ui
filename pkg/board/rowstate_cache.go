@@ -342,8 +342,9 @@ func showable(item ops.TaskListItem, now time.Time) bool {
 }
 
 // observeTaskRows records the showable task rows for the vault, including any
-// aborted rows fetched for the request. The request's own filters play no part,
-// so one client's filter never prunes the rows another client shows.
+// aborted rows fetched for the request. The request's filters play no other part:
+// only aborted rows depend on them, so a list without the aborted status prunes
+// the aborted rows another client shows until that client's next list.
 func (b *board) observeTaskRows(vault Vault, rows []taskSnapshotRow, now time.Time) {
 	if b.rowStates == nil {
 		return

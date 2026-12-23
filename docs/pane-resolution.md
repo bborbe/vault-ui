@@ -8,7 +8,7 @@ pane, and `POST /api/1.0/sessions/{id}/jump` activates it. vault-ui runs no
 
 The board keeps no per-request pane work: claude-wrapper's batch row-state
 answer is refreshed off the request path on a short timer (every 3 seconds, with
-a 10-second overall limit), and a list read renders the cached pane verbatim. A
+a 60-second overall limit), and a list read renders the cached pane verbatim. A
 click jumps by session id, and the running read-back route reads the page's own
 state directly from vault-api.
 
@@ -45,7 +45,9 @@ state directly from vault-api.
 The board owns a thread-safe row-state cache refreshed off the request path.
 Each per-vault build or list observes every row of that vault and kind that some
 view can show (rows with a non-empty `claude_session_id`, without completed rows
-outside the Done window), whatever the request filters, and a timer calls
+outside the Done window), whatever the request filters. Aborted tasks are the
+exception: they are observed only by a list that asks for them, so a list without
+them drops their session fields until the next one that does. A timer calls
 claude-wrapper's batch `POST /api/1.0/row-states` every 3 seconds under one
 overall 60-second timeout, in batches of at most 2,000 rows that may take
 20 seconds each. Each batch stands alone: the rows of a
