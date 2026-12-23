@@ -688,10 +688,11 @@ export interface OperationalStatus {
   mismatch: boolean;
 }
 
-// operationalStatus derives the one status a card shows. `starting` is the
-// App's launch-in-flight set (a Start clicked this session before the page
-// carries claude_session_started).
-export function operationalStatus(card: Card, now: Date, starting = false): OperationalStatus {
+// operationalStatus derives the one status a card shows. A starting state comes
+// only from claude-wrapper's per-row `starting` answer or the page's
+// claude_session_started marker, never from a click-pending flag of the board's
+// own.
+export function operationalStatus(card: Card, now: Date): OperationalStatus {
   const status = (card as { status?: string }).status;
   if (isTerminal(status)) {
     return { key: "done", label: "✓ Done", tone: "done", mismatch: false };
@@ -720,7 +721,7 @@ export function operationalStatus(card: Card, now: Date, starting = false): Oper
 
   const live = raw === "live";
   const closing = raw === "closing";
-  if (starting || startedMarker || raw === "starting") {
+  if (startedMarker || raw === "starting") {
     const elapsed = startingElapsed(startedMarker, now);
     return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", mismatch: false };
   }

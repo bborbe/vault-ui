@@ -43,7 +43,6 @@ function renderCard(card: TaskResponse, props: Record<string, unknown> = {}) {
       card={card}
       actions={actions}
       now={new Date()}
-      starting={new Set()}
       activeAssignees={[]}
       {...props}
     />,
@@ -425,8 +424,7 @@ describe("Card semantic classes and controls", () => {
         card={makeCard()}
         actions={{ ...actions, onToggleSession }}
         now={new Date()}
-        starting={new Set()}
-        activeAssignees={[]}
+          activeAssignees={[]}
       />,
     );
     (container.querySelector(".session-toggle") as HTMLButtonElement).click();
@@ -601,8 +599,7 @@ describe("Card session safety controls", () => {
         card={makeCard({ claude_session_id: sessionID, session_state: "live", jump_pane: "pane-1" })}
         actions={{ ...actions, onJump }}
         now={new Date()}
-        starting={new Set()}
-        activeAssignees={[]}
+          activeAssignees={[]}
       />,
     );
     const jump = live.container.querySelector(".jump-btn") as HTMLButtonElement;
@@ -643,7 +640,7 @@ describe("Card session safety controls", () => {
     const onSessionTab = vi.fn().mockResolvedValue(true);
     const view = (jumpPane?: string) => (
       <Card kind="task" card={makeCard({ ...fields, jump_pane: jumpPane })} actions={{ ...actions, onSessionTab }}
-        now={new Date()} starting={new Set()} activeAssignees={[]} />
+        now={new Date()} activeAssignees={[]} />
     );
     const { rerender, container } = render(view("7"));
     const button = () => container.querySelector(".session-tab-btn") as HTMLButtonElement;

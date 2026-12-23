@@ -49,7 +49,6 @@ export default function Card({
   card,
   actions,
   now,
-  starting,
   activeAssignees,
   showMetadata = false,
   onDragStart,
@@ -59,7 +58,6 @@ export default function Card({
   card: CardModel;
   actions: CardActions;
   now: Date;
-  starting: Set<string>;
   activeAssignees: string[];
   /** Set from the card menu; reveals the metadata hidden by default. */
   showMetadata?: boolean;
@@ -156,7 +154,7 @@ export default function Card({
   const jira = jiraBadge((card as { title: string }).title, (card as { jira?: string }).jira);
   const pageUrl = pageUrlFromObsidianUrl(obsidianUrl);
 
-  const op = operationalStatus(card, now, starting.has(id));
+  const op = operationalStatus(card, now);
   const tier = kind === "task" ? urgencyTier(card as { due_date?: string; planned_date?: string }, now) : null;
   const classes = [
     "task-card",

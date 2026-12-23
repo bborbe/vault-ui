@@ -47,7 +47,7 @@ function renderBoard(cards: TaskResponse[]) {
       sort="default"
       actions={actions}
       now={new Date("2026-12-11T12:00:00Z")}
-      starting={new Set()} metadataOpen={new Set()}
+      metadataOpen={new Set()}
       activeAssignees={[]}
       onDropPhase={vi.fn()}
     />,
