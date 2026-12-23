@@ -179,7 +179,7 @@ describe("Card operational status", () => {
 
   it("renders Starting while a launch is in flight", () => {
     const { container } = renderCard(
-      makeCard({ claude_session_started: "2026-12-21T10:00:00Z" }),
+      makeCard({ session_state: "starting", claude_session_started: "2026-12-21T10:00:00Z" }),
     );
     const status = container.querySelector("[data-operational-status]");
     expect(status?.getAttribute("data-status-key")).toBe("starting");
@@ -424,7 +424,7 @@ describe("Card semantic classes and controls", () => {
         card={makeCard()}
         actions={{ ...actions, onToggleSession }}
         now={new Date()}
-          activeAssignees={[]}
+        activeAssignees={[]}
       />,
     );
     (container.querySelector(".session-toggle") as HTMLButtonElement).click();
@@ -522,7 +522,7 @@ describe("Card session safety controls", () => {
     ["closing", { claude_session_id: sessionID, session_state: "closing" }],
     ["unknown", { claude_session_id: sessionID, session_state: "unknown" }],
     ["starting state", { claude_session_id: sessionID, session_state: "starting" }],
-    ["starting", { claude_session_started: "2026-12-21T10:00:00Z" }],
+    ["starting", { session_state: "starting", claude_session_started: "2026-12-21T10:00:00Z" }],
     ["blocked", { blockers: ["API migration"] }],
     ["broken", { flagged_state: { state: "broken", known: true } }],
     ["needs input", { flagged_state: { state: "waiting-on-operator", known: true } }],
@@ -599,7 +599,7 @@ describe("Card session safety controls", () => {
         card={makeCard({ claude_session_id: sessionID, session_state: "live", jump_pane: "pane-1" })}
         actions={{ ...actions, onJump }}
         now={new Date()}
-          activeAssignees={[]}
+        activeAssignees={[]}
       />,
     );
     const jump = live.container.querySelector(".jump-btn") as HTMLButtonElement;

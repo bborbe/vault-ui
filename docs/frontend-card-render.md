@@ -93,7 +93,7 @@ Precedence, first match wins:
 | Key | When |
 | --- | --- |
 | `done` | `completed` / `aborted` |
-| `starting` | launch marker, `starting` session state, or a start sent from this board |
+| `starting` | claude-wrapper's `starting` session state only; the page's launch marker adds the elapsed clock |
 | `live` | live session (`● Live`) |
 | `closing` | closing session (`● Closing…`), a live-style status |
 | `broken` | flagged verdict `broken` |

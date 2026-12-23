@@ -404,6 +404,9 @@ describe("App", () => {
       );
       render(<App />);
       fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+      await waitFor(() => expect(events).toContain("read:false"), { timeout: 3000 });
+      // The launch is under way, but only claude-wrapper may say so.
+      expect(screen.queryByText(/Starting/)).toBeNull();
       await waitFor(() => expect(events).toContain("reconcile"), { timeout: 3000 });
       expect(events[0]).toBe("patch");
       expect(events.indexOf("read:true")).toBeGreaterThan(0);

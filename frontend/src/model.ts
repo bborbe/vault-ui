@@ -689,9 +689,9 @@ export interface OperationalStatus {
 }
 
 // operationalStatus derives the one status a card shows. A starting state comes
-// only from claude-wrapper's per-row `starting` answer or the page's
-// claude_session_started marker, never from a click-pending flag of the board's
-// own.
+// only from claude-wrapper's per-row `starting` answer, never from a
+// click-pending flag of the board's own or the page's claude_session_started
+// marker, which only supplies the elapsed clock.
 export function operationalStatus(card: Card, now: Date): OperationalStatus {
   const status = (card as { status?: string }).status;
   if (isTerminal(status)) {
@@ -721,7 +721,7 @@ export function operationalStatus(card: Card, now: Date): OperationalStatus {
 
   const live = raw === "live";
   const closing = raw === "closing";
-  if (startedMarker || raw === "starting") {
+  if (raw === "starting") {
     const elapsed = startingElapsed(startedMarker, now);
     return { key: "starting", label: `◌ Starting…${elapsed}`, tone: "idle", mismatch: false };
   }

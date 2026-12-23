@@ -687,8 +687,22 @@ describe("operationalStatus", () => {
   });
 
   it("derives Starting while a launch is in flight and Done on terminal cards", () => {
-    expect(operationalStatus(card({ claude_session_started: "2026-12-21T11:59:00Z" }), now).key).toBe("starting");
+    const started = { claude_session_started: "2026-12-21T11:59:00Z" };
+    expect(operationalStatus(card({ ...started, session_state: "starting" }), now)).toMatchObject({
+      key: "starting",
+      label: "◌ Starting… 1:00",
+    });
     expect(operationalStatus(card({ status: "completed", session_state: "live" }), now).key).toBe("done");
+  });
+
+  it.each([
+    ["no session", "ready"],
+    ["live", "live"],
+    ["closing", "closing"],
+    ["unknown", "unknown"],
+  ])("never lets the page's launch marker replace the wrapper's %s", (session_state, key) => {
+    const started = { claude_session_started: "2026-12-21T11:59:00Z" };
+    expect(operationalStatus(card({ ...started, session_state }), now).key).toBe(key);
   });
 
   it("keeps the precedence order across combined signals", () => {
@@ -696,7 +710,7 @@ describe("operationalStatus", () => {
     expect(
       operationalStatus(
         card({
-          claude_session_started: "2026-12-21T11:59:00Z",
+          session_state: "starting",
           flagged_state: { state: "broken", known: true },
           blockers: ["API migration"],
         }),
