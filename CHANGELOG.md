@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.170.0
 
 - fix: **a silent event stream now counts as dropped: a connection that delivers no line for 45 s (three missed 15 s keepalives) is cancelled and reconnects, and the same limit covers the wait for the response headers.** `EventStream` gains `idleLimit` (default `streamIdleLimit`), pauses the watchdog while a frame is applied so a slow resync load is not silence, and names the silence in the drop log. Tests: `pkg/vaultapi/eventstream_internal_test.go`. Docs: `docs/event-stream.md`.
 - fix: **the pending-write overlay no longer expires entries while the source is in an outage, and restarts every entry's TTL from the recovery.** `Overlay.SetOutage` (called by `Source.setOutageLocked`, so `Source.mu` is always taken before `Overlay.mu`) suppresses expiry at every site until the outage ends; `NewSource` passes its injected clock to the overlay. `Source.PendingWrites` and `Overlay.PendingWrites` report the unconfirmed overlay entries (pending field differs from the raw cached row, missing row skipped) without consuming them, and `board.PendingWrites` translates the vault-cli name to the display name the cards carry. Tests: `pkg/vaultapi/overlay_internal_test.go`, `pkg/vaultapi/source_internal_test.go`, `pkg/board/read_your_writes_test.go`.
