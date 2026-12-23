@@ -112,7 +112,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			rows = slices.Clone(rows)
 			rows = append(rows, abortedRows...)
 		}
-		b.observeTaskRows(vault, rows)
+		b.observeTaskRows(ctx, vault, rows)
 		for _, row := range rows {
 			// A warm snapshot serves rows built before a recorded write, so lay
 			// the pending overlay over the row before filtering and rendering.

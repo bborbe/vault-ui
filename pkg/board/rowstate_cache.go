@@ -152,9 +152,9 @@ func NewRowStateCacheWithOptions(
 // Observe replaces the observed row set for (vault, kind) with keys. Another
 // vault's or another kind's observed set is never touched. When a board client
 // is connected and this group has no answer from the current connect epoch, it
-// fetches before returning, so the first answer after a connect is never a
-// pre-connect cached state.
-func (c *RowStateCache) Observe(vault, kind string, keys []RowStateKey) {
+// fetches under ctx before returning, so the first answer after a connect is
+// never a pre-connect cached state.
+func (c *RowStateCache) Observe(ctx context.Context, vault, kind string, keys []RowStateKey) {
 	group := rowStateGroup{vault: vault, kind: kind}
 	set := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
@@ -170,7 +170,7 @@ func (c *RowStateCache) Observe(vault, kind string, keys []RowStateKey) {
 		c.observed[group] = set
 	}
 	c.mu.Unlock()
-	c.refreshIfGroupStale(context.Background(), group)
+	c.refreshIfGroupStale(ctx, group)
 }
 
 // ClientConnected records one board client's event stream opening. The first
@@ -567,7 +567,7 @@ func (b *board) cachedRowStateFields(vault Vault, kind, name string) responseRow
 
 // observeTaskRows records the observed task rows for the vault, including any
 // aborted rows fetched for the request.
-func (b *board) observeTaskRows(vault Vault, rows []taskSnapshotRow) {
+func (b *board) observeTaskRows(ctx context.Context, vault Vault, rows []taskSnapshotRow) {
 	if b.rowStates == nil {
 		return
 	}
@@ -582,11 +582,13 @@ func (b *board) observeTaskRows(vault Vault, rows []taskSnapshotRow) {
 			Name:  row.item.Name,
 		})
 	}
-	b.rowStates.Observe(vault.VaultName, holdKindTask, keys)
+	b.rowStates.Observe(ctx, vault.VaultName, holdKindTask, keys)
 }
 
 // observeRowStateItems records the observed rows for a goal or topic list.
-func (b *board) observeRowStateItems(vault Vault, kind string, items []ops.TaskListItem) {
+func (b *board) observeRowStateItems(
+	ctx context.Context, vault Vault, kind string, items []ops.TaskListItem,
+) {
 	if b.rowStates == nil {
 		return
 	}
@@ -601,5 +603,5 @@ func (b *board) observeRowStateItems(vault Vault, kind string, items []ops.TaskL
 			Name:  item.Name,
 		})
 	}
-	b.rowStates.Observe(vault.VaultName, kind, keys)
+	b.rowStates.Observe(ctx, vault.VaultName, kind, keys)
 }

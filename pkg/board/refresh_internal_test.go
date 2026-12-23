@@ -208,7 +208,7 @@ var _ = Describe("refreshTaskRows", func() {
 			source := &fakeBatchSource{}
 			cache := NewRowStateCache(source, nil)
 			if row.ClaudeSessionID != "" {
-				cache.Observe(refreshVault.VaultName, "task", keys(
+				cache.Observe(context.Background(), refreshVault.VaultName, "task", keys(
 					refreshVault.VaultName, "task", row.Name,
 				))
 				Expect(cache.Update(context.Background())).To(Succeed())
@@ -256,7 +256,7 @@ var _ = Describe("refreshTaskRows", func() {
 			Pane:        "8",
 		})
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(refreshVault.VaultName, "task", keys(
+		cache.Observe(context.Background(), refreshVault.VaultName, "task", keys(
 			refreshVault.VaultName, "task", "Task",
 		))
 		Expect(cache.Update(context.Background())).To(Succeed())
@@ -284,7 +284,7 @@ var _ = Describe("refreshTaskRows", func() {
 	It("does not prune an aborted observation", func() {
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(refreshVault.VaultName, "task", keys(
+		cache.Observe(context.Background(), refreshVault.VaultName, "task", keys(
 			refreshVault.VaultName, "task", "Open", "Aborted",
 		))
 		Expect(cache.Update(context.Background())).To(Succeed())
@@ -312,7 +312,7 @@ var _ = Describe("refreshTaskRows", func() {
 		const sessionID = "ffffffff-ffff-ffff-ffff-ffffffffffff"
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(refreshVault.VaultName, "task", keys(
+		cache.Observe(context.Background(), refreshVault.VaultName, "task", keys(
 			refreshVault.VaultName, "task", "Task",
 		))
 		Expect(cache.Update(context.Background())).To(Succeed())

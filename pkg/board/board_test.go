@@ -446,17 +446,17 @@ func (h *harness) seedRowStates() {
 		for i := range taskKeys {
 			taskKeys[i].Vault, taskKeys[i].Kind = v.VaultName, "task"
 		}
-		h.rowStates.Observe(v.VaultName, "task", taskKeys)
+		h.rowStates.Observe(context.Background(), v.VaultName, "task", taskKeys)
 		goalKeys := keysFor(v.GoalsFolder)
 		for i := range goalKeys {
 			goalKeys[i].Vault, goalKeys[i].Kind = v.VaultName, "goal"
 		}
-		h.rowStates.Observe(v.VaultName, "goal", goalKeys)
+		h.rowStates.Observe(context.Background(), v.VaultName, "goal", goalKeys)
 		topicKeys := keysFor(v.TopicsFolder)
 		for i := range topicKeys {
 			topicKeys[i].Vault, topicKeys[i].Kind = v.VaultName, "topic"
 		}
-		h.rowStates.Observe(v.VaultName, "topic", topicKeys)
+		h.rowStates.Observe(context.Background(), v.VaultName, "topic", topicKeys)
 	}
 	_ = h.rowStates.Update(context.Background())
 }

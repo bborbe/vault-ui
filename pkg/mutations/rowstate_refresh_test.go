@@ -77,7 +77,7 @@ var _ = Describe("row-state refresh on clicks", func() {
 		}()
 
 		cache.ClientConnected()
-		cache.Observe("Personal", "task", []board.RowStateKey{{
+		cache.Observe(ctx, "Personal", "task", []board.RowStateKey{{
 			Vault: "Personal", Kind: "task", Name: taskOneID,
 		}})
 		Eventually(source.callCount).Should(Equal(1))

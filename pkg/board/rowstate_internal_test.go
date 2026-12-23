@@ -169,7 +169,7 @@ var _ = Describe("RowStateCache", func() {
 	It("fetches many observed rows in one batch call", func() {
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe("V", "task", keys("V", "task", "A", "B", "C", "D", "E"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A", "B", "C", "D", "E"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(source.callCount()).To(Equal(1))
@@ -189,7 +189,7 @@ var _ = Describe("RowStateCache", func() {
 		for i := 0; i <= rowStateMaxBatchRows; i++ {
 			names = append(names, "Row"+string(rune('a'+i%26))+string(rune('0'+i%10))+time.Duration(i).String())
 		}
-		cache.Observe("V", "task", keys("V", "task", names...))
+		cache.Observe(ctx, "V", "task", keys("V", "task", names...))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		calls := source.callsCopy()
@@ -201,7 +201,7 @@ var _ = Describe("RowStateCache", func() {
 	It("bounds the whole update with one overall timeout", func() {
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(source.deadline).NotTo(BeZero())
@@ -214,7 +214,7 @@ var _ = Describe("RowStateCache", func() {
 		source := &fakeBatchSource{}
 		source.setShort(true)
 		cache := NewRowStateCache(source, nil)
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(HaveOccurred())
 		_, ok := cache.Lookup("V", "task", "A")
@@ -227,7 +227,7 @@ var _ = Describe("RowStateCache", func() {
 			State: "live", SessionType: "interactive", Pane: "7",
 		})
 		cache := NewRowStateCache(source, nil)
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 		Expect(cache.Update(ctx)).To(Succeed())
 
 		source.setErr(stderrors.New("wrapper down"))
@@ -244,7 +244,7 @@ var _ = Describe("RowStateCache", func() {
 		source := &fakeBatchSource{}
 		source.setErr(stderrors.New("wrapper down"))
 		cache := NewRowStateCache(source, nil)
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(HaveOccurred())
 		_, ok := cache.Lookup("V", "task", "A")
@@ -255,7 +255,7 @@ var _ = Describe("RowStateCache", func() {
 		publishes := 0
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, func() { publishes++ })
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(publishes).To(Equal(1))
@@ -275,16 +275,16 @@ var _ = Describe("RowStateCache", func() {
 		publishes := 0
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, func() { publishes++ })
-		cache.Observe("V", "task", keys("V", "task", "A", "B"))
-		cache.Observe("V", "goal", keys("V", "goal", "G"))
-		cache.Observe("W", "task", keys("W", "task", "W1"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A", "B"))
+		cache.Observe(ctx, "V", "goal", keys("V", "goal", "G"))
+		cache.Observe(ctx, "W", "task", keys("W", "task", "W1"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(publishes).To(Equal(1))
 
 		// Replacing the goal set removes G and adds H; the task and other-vault
 		// observations are untouched.
-		cache.Observe("V", "goal", keys("V", "goal", "H"))
+		cache.Observe(ctx, "V", "goal", keys("V", "goal", "H"))
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(publishes).To(Equal(2))
 		last := source.callsCopy()[1]
@@ -316,6 +316,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 	}
 
 	It("makes no requests while no board client is connected and drops the polled set", func() {
+		ctx := context.Background()
 		source := &fakeBatchSource{}
 		ticker := newFakeRowStateTicker()
 		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
@@ -329,7 +330,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		}()
 
 		cache.ClientConnected()
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 		Eventually(source.callCount).Should(Equal(1))
 		ticker.advance(interval, interval)
 		Eventually(source.callCount).Should(Equal(2))
@@ -350,7 +351,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		now := time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC)
 		source := &fakeBatchSource{now: func() time.Time { return now }}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 		source.setAnswer("V", "task", "A", wrapperapi.RowState{State: "live"})
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(source.callCount()).To(Equal(1))
@@ -359,7 +360,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		cache.ClientConnected()
 		now = now.Add(time.Minute)
 		source.setAnswer("V", "task", "A", wrapperapi.RowState{State: "starting"})
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 
 		fields, ok := cache.Lookup("V", "task", "A")
 		Expect(ok).To(BeTrue())
@@ -370,11 +371,12 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 
 		// A second Observe in the same connect epoch serves the fresh answer
 		// without another fetch.
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 		Expect(source.callCount()).To(Equal(2))
 	})
 
 	It("refreshes immediately when asked, before the interval elapses", func() {
+		ctx := context.Background()
 		source := &fakeBatchSource{}
 		ticker := newFakeRowStateTicker()
 		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
@@ -388,7 +390,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		}()
 
 		cache.ClientConnected()
-		cache.Observe("V", "task", keys("V", "task", "A"))
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
 		Eventually(source.callCount).Should(Equal(1))
 
 		cache.RequestRefresh()
