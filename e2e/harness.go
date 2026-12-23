@@ -312,15 +312,16 @@ func stubItemFor(dir, name string) stubItem {
 	title := strings.TrimSuffix(name, ".md")
 	_, runningSet := front["running"]
 	return stubItem{
-		ID:        title,
-		Title:     title,
-		Path:      filepath.ToSlash(filepath.Join(dir, name)),
-		Status:    front["status"],
-		Phase:     front["phase"],
-		Assignee:  front["assignee"],
-		Role:      front["role"],
-		Vault:     "fixture",
-		DeferDate: front["defer_date"],
+		ID:            title,
+		Title:         title,
+		Path:          filepath.ToSlash(filepath.Join(dir, name)),
+		Status:        front["status"],
+		Phase:         front["phase"],
+		Assignee:      front["assignee"],
+		Role:          front["role"],
+		Vault:         "fixture",
+		DeferDate:     front["defer_date"],
+		CompletedDate: front["completed_date"],
 		// The board joins claude-wrapper's flagged-state verdicts to a flagged
 		// row only. The stub's list item must carry the same flag the real
 		// vault-api emits, or the marker specs could not fail.
@@ -791,6 +792,8 @@ type stubItem struct {
 	// the stub silently dropped the field and the deferred-visibility specs
 	// could not fail.
 	DeferDate string `json:"defer_date,omitempty"`
+	// CompletedDate decides whether a completed row is recent enough to show.
+	CompletedDate string `json:"completed_date,omitempty"`
 	// Flag mirrors the vault-api's `flag` projection. The board only joins a
 	// wrapper verdict to a flagged row, so without it the flagged-state marker
 	// specs could not fail.
