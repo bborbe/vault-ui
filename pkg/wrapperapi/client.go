@@ -32,6 +32,12 @@ const DefaultBaseURL = "http://localhost:18090"
 // DefaultTimeout bounds one request. The wrapper is a local endpoint.
 const DefaultTimeout = 5 * time.Second
 
+// RowStatesTimeout bounds one batch row-state request. The wrapper builds the
+// answer from fleet-wide reads (process table, vault index, session registry)
+// plus work per row, so a board's few hundred rows can take several seconds on a
+// loaded host, longer than DefaultTimeout.
+const RowStatesTimeout = 20 * time.Second
+
 // ReasonNoPane is the symbolic reason a 404 carries when the session has no
 // pane, as reported by IsNotFound.
 const ReasonNoPane = "no-pane"
@@ -194,13 +200,18 @@ func NewClient(baseURL string, client *http.Client) Client {
 	// An attach waits for the new tab to connect, longer than a state read may take.
 	slow := *client
 	slow.Timeout = SessionTabTimeout
-	return &httpClient{baseURL: strings.TrimRight(baseURL, "/"), client: client, slow: &slow}
+	batch := *client
+	batch.Timeout = RowStatesTimeout
+	return &httpClient{
+		baseURL: strings.TrimRight(baseURL, "/"), client: client, slow: &slow, batch: &batch,
+	}
 }
 
 type httpClient struct {
 	baseURL string
 	client  *http.Client
 	slow    *http.Client
+	batch   *http.Client
 }
 
 // BaseURL is the configured origin.
@@ -302,8 +313,8 @@ func (c *httpClient) RowStates(
 		return nil, nil
 	}
 	var body rowStatesResponse
-	if err := c.post(
-		ctx, rowStatesPath, rowStatesRequest{Rows: rows}, &body,
+	if err := c.postWith(
+		ctx, c.batch, rowStatesPath, rowStatesRequest{Rows: rows}, &body,
 	); err != nil {
 		return nil, err
 	}
@@ -314,6 +325,13 @@ func (c *httpClient) RowStates(
 // into out. The wrapper's fleet routes refuse a non-JSON content type, so the
 // header is set here rather than left to a caller to remember.
 func (c *httpClient) post(ctx context.Context, path string, payload any, out any) error {
+	return c.postWith(ctx, c.client, path, payload, out)
+}
+
+// postWith is post through client, for a route that needs its own timeout.
+func (c *httpClient) postWith(
+	ctx context.Context, client *http.Client, path string, payload any, out any,
+) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "marshal %s body", path)
@@ -324,7 +342,7 @@ func (c *httpClient) post(ctx context.Context, path string, payload any, out any
 		return errors.Wrapf(ctx, err, "build request %s", path)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	return c.decode(ctx, path, request, out)
+	return c.decode(ctx, client, path, request, out)
 }
 
 // sessionPath builds a session endpoint path with the id escaped as one
@@ -349,18 +367,19 @@ func (c *httpClient) do(ctx context.Context, method, path string, out any) error
 	if err != nil {
 		return errors.Wrapf(ctx, err, "build request %s", path)
 	}
-	return c.decode(ctx, path, request, out)
+	return c.decode(ctx, c.client, path, request, out)
 }
 
 // decode sends a prepared request and decodes its JSON reply into out, mapping
 // a 404 onto a *NotFoundError and any other non-2xx onto a plain error.
 func (c *httpClient) decode(
 	ctx context.Context,
+	client *http.Client,
 	path string,
 	request *http.Request,
 	out any,
 ) error {
-	response, err := c.client.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "%s %s", request.Method, path)
 	}

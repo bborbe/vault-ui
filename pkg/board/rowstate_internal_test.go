@@ -7,6 +7,7 @@ package board
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -30,6 +31,8 @@ type fakeBatchSource struct {
 	err     error
 	block   chan struct{}
 	short   bool
+	// errOn fails a call that names this row; every other call answers.
+	errOn string
 	// deadline records the deadline of the context handed to the last call.
 	deadline time.Time
 	// now, when set, timestamps each call; calledAt records one time per call.
@@ -48,6 +51,11 @@ func (f *fakeBatchSource) RowStates(
 	block := f.block
 	err := f.err
 	short := f.short
+	for _, query := range rows {
+		if f.errOn != "" && query.Name == f.errOn {
+			err = stderrors.New("batch of " + f.errOn + " failed")
+		}
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		f.deadline = deadline
 	}
@@ -169,7 +177,7 @@ var _ = Describe("RowStateCache", func() {
 	It("fetches many observed rows in one batch call", func() {
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A", "B", "C", "D", "E"))
+		cache.Observe("V", "task", keys("V", "task", "A", "B", "C", "D", "E"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(source.callCount()).To(Equal(1))
@@ -189,7 +197,7 @@ var _ = Describe("RowStateCache", func() {
 		for i := 0; i <= rowStateMaxBatchRows; i++ {
 			names = append(names, "Row"+string(rune('a'+i%26))+string(rune('0'+i%10))+time.Duration(i).String())
 		}
-		cache.Observe(ctx, "V", "task", keys("V", "task", names...))
+		cache.Observe("V", "task", keys("V", "task", names...))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		calls := source.callsCopy()
@@ -201,7 +209,7 @@ var _ = Describe("RowStateCache", func() {
 	It("bounds the whole update with one overall timeout", func() {
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(source.deadline).NotTo(BeZero())
@@ -214,7 +222,7 @@ var _ = Describe("RowStateCache", func() {
 		source := &fakeBatchSource{}
 		source.setShort(true)
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(HaveOccurred())
 		_, ok := cache.Lookup("V", "task", "A")
@@ -227,7 +235,7 @@ var _ = Describe("RowStateCache", func() {
 			State: "live", SessionType: "interactive", Pane: "7",
 		})
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		Expect(cache.Update(ctx)).To(Succeed())
 
 		source.setErr(stderrors.New("wrapper down"))
@@ -240,11 +248,54 @@ var _ = Describe("RowStateCache", func() {
 		Expect(fields.stale).To(BeTrue())
 	})
 
+	It("updates the other batches when one batch fails", func() {
+		source := &fakeBatchSource{}
+		publishes := 0
+		cache := NewRowStateCache(source, func() { publishes++ })
+		names := make([]string, 0, 2*rowStateMaxBatchRows+1)
+		for i := 0; i <= 2*rowStateMaxBatchRows; i++ {
+			names = append(names, fmt.Sprintf("Row%05d", i))
+		}
+		first, middle, last := names[0], names[rowStateMaxBatchRows], names[2*rowStateMaxBatchRows]
+		cache.Observe("V", "task", keys("V", "task", names...))
+		Expect(cache.Update(ctx)).To(Succeed())
+
+		for _, name := range []string{first, middle, last} {
+			source.setAnswer("V", "task", name, wrapperapi.RowState{State: "closing"})
+		}
+		source.errOn = middle
+		err := cache.Update(ctx)
+		Expect(err).To(MatchError(ContainSubstring("batch of " + middle + " failed")))
+		Expect(source.callCount()).To(Equal(6))
+		Expect(publishes).To(Equal(2))
+
+		for _, name := range []string{first, last} {
+			fields, ok := cache.Lookup("V", "task", name)
+			Expect(ok).To(BeTrue(), name)
+			Expect(fields.sessionState).To(HaveValue(Equal("closing")), name)
+			Expect(fields.stale).To(BeFalse(), name)
+		}
+		failed, ok := cache.Lookup("V", "task", middle)
+		Expect(ok).To(BeTrue())
+		Expect(failed.sessionState).To(HaveValue(Equal("live")))
+		Expect(failed.stale).To(BeTrue())
+
+		source.errOn = ""
+		Expect(cache.Update(ctx)).To(Succeed())
+		recovered, _ := cache.Lookup("V", "task", middle)
+		Expect(recovered.sessionState).To(HaveValue(Equal("closing")))
+		Expect(recovered.stale).To(BeFalse())
+	})
+
+	It("lets one batch use its whole request timeout within the overall limit", func() {
+		Expect(rowStateBatchTimeout).To(BeNumerically(">=", 2*wrapperapi.RowStatesTimeout))
+	})
+
 	It("leaves a row with no prior answer absent on error", func() {
 		source := &fakeBatchSource{}
 		source.setErr(stderrors.New("wrapper down"))
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(HaveOccurred())
 		_, ok := cache.Lookup("V", "task", "A")
@@ -255,7 +306,7 @@ var _ = Describe("RowStateCache", func() {
 		publishes := 0
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, func() { publishes++ })
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(publishes).To(Equal(1))
@@ -275,16 +326,16 @@ var _ = Describe("RowStateCache", func() {
 		publishes := 0
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, func() { publishes++ })
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A", "B"))
-		cache.Observe(ctx, "V", "goal", keys("V", "goal", "G"))
-		cache.Observe(ctx, "W", "task", keys("W", "task", "W1"))
+		cache.Observe("V", "task", keys("V", "task", "A", "B"))
+		cache.Observe("V", "goal", keys("V", "goal", "G"))
+		cache.Observe("W", "task", keys("W", "task", "W1"))
 
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(publishes).To(Equal(1))
 
 		// Replacing the goal set removes G and adds H; the task and other-vault
 		// observations are untouched.
-		cache.Observe(ctx, "V", "goal", keys("V", "goal", "H"))
+		cache.Observe("V", "goal", keys("V", "goal", "H"))
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(publishes).To(Equal(2))
 		last := source.callsCopy()[1]
@@ -316,7 +367,6 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 	}
 
 	It("makes no requests while no board client is connected and drops the polled set", func() {
-		ctx := context.Background()
 		source := &fakeBatchSource{}
 		ticker := newFakeRowStateTicker()
 		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
@@ -330,7 +380,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		}()
 
 		cache.ClientConnected()
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		Eventually(source.callCount).Should(Equal(1))
 		ticker.advance(interval, interval)
 		Eventually(source.callCount).Should(Equal(2))
@@ -351,7 +401,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		now := time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC)
 		source := &fakeBatchSource{now: func() time.Time { return now }}
 		cache := NewRowStateCache(source, nil)
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		source.setAnswer("V", "task", "A", wrapperapi.RowState{State: "live"})
 		Expect(cache.Update(ctx)).To(Succeed())
 		Expect(source.callCount()).To(Equal(1))
@@ -360,7 +410,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		cache.ClientConnected()
 		now = now.Add(time.Minute)
 		source.setAnswer("V", "task", "A", wrapperapi.RowState{State: "starting"})
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 
 		fields, ok := cache.Lookup("V", "task", "A")
 		Expect(ok).To(BeTrue())
@@ -371,12 +421,11 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 
 		// A second Observe in the same connect epoch serves the fresh answer
 		// without another fetch.
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		Expect(source.callCount()).To(Equal(2))
 	})
 
 	It("refreshes immediately when asked, before the interval elapses", func() {
-		ctx := context.Background()
 		source := &fakeBatchSource{}
 		ticker := newFakeRowStateTicker()
 		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
@@ -390,7 +439,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		}()
 
 		cache.ClientConnected()
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		Eventually(source.callCount).Should(Equal(1))
 
 		cache.RequestRefresh()
@@ -403,16 +452,15 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
 			ObserveTimeout: 50 * time.Millisecond,
 		})
-		ctx := context.Background()
 		cache.ClientConnected()
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		Expect(source.callCount()).To(Equal(1))
 		_, ok := cache.Lookup("V", "task", "A")
 		Expect(ok).To(BeFalse())
 
 		// The failed attempt counts for this epoch, so the next request does not
 		// wait on another fetch.
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		Expect(source.callCount()).To(Equal(1))
 		close(source.block)
 	})
@@ -421,7 +469,7 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		source := &fakeBatchSource{block: make(chan struct{})}
 		cache := NewRowStateCache(source, nil)
 		ctx := context.Background()
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		cache.ClientConnected()
 
 		done := make(chan error, 1)
@@ -443,9 +491,8 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 	It("marks cached answers stale when a refresh is requested", func() {
 		source := &fakeBatchSource{}
 		cache := NewRowStateCache(source, nil)
-		ctx := context.Background()
 		cache.ClientConnected()
-		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.Observe("V", "task", keys("V", "task", "A"))
 		fields, ok := cache.Lookup("V", "task", "A")
 		Expect(ok).To(BeTrue())
 		Expect(fields.stale).To(BeFalse())
@@ -532,6 +579,38 @@ var _ = Describe("board row-state observation", func() {
 		Expect(cache.snapshotObserved()).To(ConsistOf(RowStateKey{
 			Vault: "V1", Kind: "task", Name: "WithSession",
 		}))
+	})
+
+	It("leaves out completed rows no view can show, whatever the request filters", func() {
+		cache := NewRowStateCache(&fakeBatchSource{}, nil)
+		rows := func(kind string) []ops.TaskListItem {
+			return []ops.TaskListItem{
+				{Name: kind + "Open", Status: "in_progress", ClaudeSessionID: sessionID},
+				{Name: kind + "Today", Status: "completed", CompletedDate: "2026-10-04", ClaudeSessionID: sessionID},
+				{Name: kind + "LastWeek", Status: "completed", CompletedDate: "2026-09-27", ClaudeSessionID: sessionID},
+				{Name: kind + "Undated", Status: "completed", ClaudeSessionID: sessionID},
+			}
+		}
+		service := internalTestBoard(map[string][]ops.TaskListItem{
+			"Tasks": rows("Task"), "Goals": rows("Goal"), "Topics": rows("Topic"),
+		}, cache, nil)
+
+		_, err := service.ListTasks(context.Background(), TaskQuery{
+			Statuses: []string{"hold"}, UpcomingHours: 8,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = service.ListGoals(context.Background(), GoalQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = service.ListTopics(context.Background(), TopicQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.snapshotObserved()).To(ConsistOf(
+			RowStateKey{Vault: "V1", Kind: "task", Name: "TaskOpen"},
+			RowStateKey{Vault: "V1", Kind: "task", Name: "TaskToday"},
+			RowStateKey{Vault: "V1", Kind: "goal", Name: "GoalOpen"},
+			RowStateKey{Vault: "V1", Kind: "goal", Name: "GoalToday"},
+			RowStateKey{Vault: "V1", Kind: "topic", Name: "TopicOpen"},
+			RowStateKey{Vault: "V1", Kind: "topic", Name: "TopicToday"},
+		))
 	})
 
 	It("does not prune a task observation when a goal or topic list runs", func() {

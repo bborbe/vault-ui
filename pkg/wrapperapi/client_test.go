@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -375,6 +376,23 @@ var _ = Describe("RowStates", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("/api/1.0/row-states"))
 		Expect(err.Error()).To(ContainSubstring("400"))
+	})
+
+	It("waits longer than the client's own timeout, which still bounds other reads", func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(200 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"rows":[{"name":"T","state":"live"}]}`))
+		}))
+		defer srv.Close()
+		client := wrapperapi.NewClient(srv.URL, &http.Client{Timeout: 50 * time.Millisecond})
+
+		answers, err := client.RowStates(ctx,
+			[]wrapperapi.RowStateQuery{{Vault: "Personal", Kind: "task", Name: "T"}},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(answers).To(HaveLen(1))
+		_, err = client.Session(ctx, "s1")
+		Expect(err).To(HaveOccurred())
 	})
 
 	It("makes no request for an empty row list", func() {

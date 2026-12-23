@@ -104,7 +104,7 @@ func paneHandler(
 	readiness.SetReady()
 
 	cache := factory.CreateRowStateCache(client, nil)
-	cache.Observe(context.Background(), "Personal", "task", []board.RowStateKey{{
+	cache.Observe("Personal", "task", []board.RowStateKey{{
 		Vault: "Personal", Kind: "task", Name: "LiveTask",
 	}})
 	_ = cache.Update(context.Background())
