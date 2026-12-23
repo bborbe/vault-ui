@@ -51,7 +51,7 @@ every card: **title → context → exception → status**.
 | due or planned date | a chip with the date in words (`dateChips` in `model.ts`): `Overdue 2 days` red, `Due today` orange, `Planned today` blue, an earlier planned date outlined in blue, a later date outlined in grey. None on a finished card |
 | overdue / due today / planned for today or earlier | also a red / orange / blue left edge, the most urgent one; the left edge means nothing else on an open, active card |
 | flag | a yellow border around the whole card and a yellow flag, whoever set it; no date uses yellow. The operator's flag also makes the row wanted running, see § The flag and running |
-| deferred | `Until Tue 22 Dec` (or `Until 18:00` today) and a grey edge, the rest dimmed; flagged, it keeps its yellow flag but not the yellow border. A session that still runs keeps its status row bright |
+| deferred | `Until Tue 22 Dec` (or `Until 18:00` today) and a grey edge, the rest dimmed; flagged, it keeps its yellow flag and a dimmed yellow border (45% amber) in place of the grey edge. A session that still runs keeps its status row bright |
 | hold | the HOLD badge and a violet edge, the rest dimmed; a flagged held card keeps its yellow flag but not the yellow border |
 
 ### Flagged state marker
@@ -224,7 +224,7 @@ on the same card, so a read between the two never shows the page's old state.
 Tokens live in `frontend/src/styles.css` (`--ui-*`). Surfaces are neutral; red is
 overdue, broken or the Stop button, orange is due today, amber is the flag, a mismatch or attention, green is live or
 completed, violet is waiting or on hold, blue is selection and controls. A yellow border around the
-whole card is the flag. A deadline is a left accent; a completed, on-hold or deferred card keeps its own.
+whole card is the flag. A deadline is a left accent; a completed, on-hold or deferred card keeps its own, except that a flagged deferred card shows the yellow border dimmed.
 Control glyphs are inline SVG from one set (`Icon.tsx`), shared by the cards and the header, whose filters and buttons use the same tokens and shape. No card kind
 renders a `.status-badge`: the column is the phase.
 
