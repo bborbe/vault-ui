@@ -128,11 +128,11 @@ Now edit `~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist` so that
 ```xml
 <key>ProgramArguments</key>
 <array>
-    <string>$HOME/code/go/bin/vault-ui</string>
+    <string>&lt;HOME&gt;/code/go/bin/vault-ui</string>
 </array>
 ```
 
-The value is written out in full (`/Users/YOUR_USER/…`, substituting your own user)
+The value is written out in full (`<HOME>/code/go/bin/vault-ui`, substituting your own home directory)
 rather than as `~`: launchd does not tilde-expand `ProgramArguments`, so an absolute
 path is required here — the only place in this document where `~` will not do.
 
