@@ -26,6 +26,12 @@ const rowStateMaxBatchRows = 2000
 // every batch.
 const rowStateBatchTimeout = 10 * time.Second
 
+// rowStateObserveTimeout bounds the wait a request-path Observe spends on the
+// fresh fetch it triggers after a connect or click, so a slow or down wrapper
+// cannot hold a board request for the batch timeout. A timed-out fetch counts
+// as an attempt: the answer stays absent or stale, never current.
+const rowStateObserveTimeout = 2 * time.Second
+
 // rowStateRefreshInterval is the period between background refreshes while a
 // board client is connected. It was 3 s, which cost claude-wrapper about a
 // fifth of a core in ServeBatch with a board open; 15 s cuts the call rate five
@@ -82,6 +88,9 @@ type RowStateCacheOptions struct {
 	// Interval is the period between background refreshes while a board client
 	// is connected; non-positive falls back to rowStateRefreshInterval.
 	Interval time.Duration
+	// ObserveTimeout bounds the request-path fetch after a connect or click;
+	// non-positive falls back to rowStateObserveTimeout.
+	ObserveTimeout time.Duration
 	// NewTicker returns the timer the poller waits on; nil uses time.NewTicker.
 	NewTicker func(time.Duration) RowStateTicker
 }
@@ -92,14 +101,17 @@ type RowStateCacheOptions struct {
 // client is connected, drops the observed set when the last client leaves, and
 // fetches at once on a client connect or a Start / Stop / mode click.
 type RowStateCache struct {
-	source    RowStateBatchSource
-	onPublish func()
-	interval  time.Duration
-	newTicker func(time.Duration) RowStateTicker
+	source         RowStateBatchSource
+	onPublish      func()
+	interval       time.Duration
+	observeTimeout time.Duration
+	newTicker      func(time.Duration) RowStateTicker
 
-	// updateMu serializes refreshes so a connect-triggered fetch and the
-	// background ticker never issue the same batch twice.
-	updateMu sync.Mutex
+	// updateLock serializes refreshes so a connect-triggered fetch and the
+	// background ticker never issue the same batch twice. It is a one-slot
+	// channel so a waiting request can give up on its own context deadline
+	// instead of queuing behind a slow fetch.
+	updateLock chan struct{}
 
 	mu      sync.RWMutex
 	clients int
@@ -130,6 +142,10 @@ func NewRowStateCacheWithOptions(
 	if interval <= 0 {
 		interval = rowStateRefreshInterval
 	}
+	observeTimeout := options.ObserveTimeout
+	if observeTimeout <= 0 {
+		observeTimeout = rowStateObserveTimeout
+	}
 	newTicker := options.NewTicker
 	if newTicker == nil {
 		newTicker = func(period time.Duration) RowStateTicker {
@@ -137,15 +153,17 @@ func NewRowStateCacheWithOptions(
 		}
 	}
 	return &RowStateCache{
-		source:       source,
-		onPublish:    onPublish,
-		interval:     interval,
-		newTicker:    newTicker,
-		observed:     map[rowStateGroup]map[string]struct{}{},
-		answers:      map[RowStateKey]rowStateFields{},
-		lastObserved: map[RowStateKey]struct{}{},
-		groupEpoch:   map[rowStateGroup]uint64{},
-		wake:         make(chan struct{}, 1),
+		source:         source,
+		onPublish:      onPublish,
+		interval:       interval,
+		observeTimeout: observeTimeout,
+		newTicker:      newTicker,
+		updateLock:     make(chan struct{}, 1),
+		observed:       map[rowStateGroup]map[string]struct{}{},
+		answers:        map[RowStateKey]rowStateFields{},
+		lastObserved:   map[RowStateKey]struct{}{},
+		groupEpoch:     map[rowStateGroup]uint64{},
+		wake:           make(chan struct{}, 1),
 	}
 }
 
@@ -170,21 +188,34 @@ func (c *RowStateCache) Observe(ctx context.Context, vault, kind string, keys []
 		c.observed[group] = set
 	}
 	c.mu.Unlock()
-	c.refreshIfGroupStale(ctx, group)
+	observeCtx, cancel := context.WithTimeout(ctx, c.observeTimeout)
+	defer cancel()
+	c.refreshIfGroupStale(observeCtx, group)
 }
 
 // ClientConnected records one board client's event stream opening. The first
 // client clears the pre-connect answers and every connect advances the epoch so
-// the client's first answer comes from a fetch made after it connected.
+// the client's first answer comes from a fetch made after it connected. A
+// later client marks the cached answers stale until the fresh fetch lands, so
+// a pre-connect state is never presented as current.
 func (c *RowStateCache) ClientConnected() {
 	c.mu.Lock()
 	c.clients++
 	c.epoch++
+	changed := false
 	if c.clients == 1 {
 		c.answers = map[RowStateKey]rowStateFields{}
 		c.lastObserved = map[RowStateKey]struct{}{}
+	} else {
+		changed = c.markStaleLocked()
+		if changed {
+			c.generation++
+		}
 	}
 	c.mu.Unlock()
+	if changed && c.onPublish != nil {
+		c.onPublish()
+	}
 	c.signalWake()
 }
 
@@ -208,12 +239,36 @@ func (c *RowStateCache) ClientDisconnected() {
 // RequestRefresh asks the poller to fetch now instead of waiting for the next
 // interval — a Start, Stop or mode click changes a row's session state and the
 // board must show the wrapper's answer without a tick delay. It advances the
-// epoch so the next board answer waits for that fresh fetch. It never blocks.
+// epoch so the next board answer waits for that fresh fetch, and marks the
+// previous answers stale so a pre-click state is never presented as current.
+// It never blocks.
 func (c *RowStateCache) RequestRefresh() {
 	c.mu.Lock()
 	c.epoch++
+	changed := c.markStaleLocked()
+	if changed {
+		c.generation++
+	}
 	c.mu.Unlock()
+	if changed && c.onPublish != nil {
+		c.onPublish()
+	}
 	c.signalWake()
+}
+
+// markStaleLocked marks every cached answer stale and reports whether any
+// changed. The caller holds c.mu.
+func (c *RowStateCache) markStaleLocked() bool {
+	changed := false
+	for key, fields := range c.answers {
+		if fields.stale {
+			continue
+		}
+		fields.stale = true
+		c.answers[key] = fields
+		changed = true
+	}
+	return changed
 }
 
 // signalWake wakes Run for a pending connect or click refresh.
@@ -245,12 +300,27 @@ func (c *RowStateCache) Generation() uint64 {
 // it keeps the previous answers and marks them stale. It calls OnPublish once
 // when the generation changed.
 func (c *RowStateCache) Update(ctx context.Context) error {
-	c.updateMu.Lock()
-	defer c.updateMu.Unlock()
+	if err := c.lockUpdate(ctx); err != nil {
+		return errors.Wrapf(ctx, err, "lock row-state update")
+	}
+	defer c.unlockUpdate()
 	return c.update(ctx)
 }
 
-// update performs one fetch and applies its answer. The caller holds updateMu.
+// lockUpdate takes the refresh lock, giving up when ctx ends so a request-path
+// wait is bounded by its own deadline.
+func (c *RowStateCache) lockUpdate(ctx context.Context) error {
+	select {
+	case c.updateLock <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *RowStateCache) unlockUpdate() { <-c.updateLock }
+
+// update performs one fetch and applies its answer. The caller holds updateLock.
 func (c *RowStateCache) update(ctx context.Context) error {
 	if c.source == nil {
 		return nil
@@ -263,7 +333,7 @@ func (c *RowStateCache) update(ctx context.Context) error {
 	}
 	answers, err := c.fetchAll(ctx, snapshot)
 	if err != nil {
-		return c.applyError(ctx, err)
+		return c.applyError(ctx, err, snapshot, fetchEpoch)
 	}
 	c.applySuccess(snapshot, answers, fetchEpoch)
 	return nil
@@ -348,18 +418,21 @@ func (c *RowStateCache) fetchBatch(
 // answer or stale flag changed, a row moved from absent to answered, or a
 // removed observed row was pruned. It records each fetched group's epoch as
 // fetchEpoch, so a connect during the fetch leaves the group stale for the next
-// answer.
+// answer. A fetch that started before a connect or click, or whose group the
+// last client dropped while it ran, stores nothing.
 func (c *RowStateCache) applySuccess(
 	snapshot []RowStateKey, answers []wrapperapi.RowState, fetchEpoch uint64,
 ) {
 	snapshotSet := make(map[RowStateKey]struct{}, len(snapshot))
-	coveredGroups := make(map[rowStateGroup]struct{})
 	for _, key := range snapshot {
 		snapshotSet[key] = struct{}{}
-		coveredGroups[rowStateGroup{vault: key.Vault, kind: key.Kind}] = struct{}{}
 	}
 
 	c.mu.Lock()
+	if fetchEpoch < c.epoch {
+		c.mu.Unlock()
+		return
+	}
 	changed := false
 	for key := range c.lastObserved {
 		if _, ok := snapshotSet[key]; !ok {
@@ -367,7 +440,13 @@ func (c *RowStateCache) applySuccess(
 			delete(c.answers, key)
 		}
 	}
+	activeSet := make(map[RowStateKey]struct{}, len(snapshot))
+	activeGroups := make(map[rowStateGroup]struct{})
 	for i, key := range snapshot {
+		group := rowStateGroup{vault: key.Vault, kind: key.Kind}
+		if _, observed := c.observed[group]; !observed {
+			continue
+		}
 		answer := answers[i]
 		next := rowStateFields{
 			sessionState: stringPtr(answer.State),
@@ -381,9 +460,11 @@ func (c *RowStateCache) applySuccess(
 			changed = true
 		}
 		c.answers[key] = next
+		activeSet[key] = struct{}{}
+		activeGroups[group] = struct{}{}
 	}
-	c.lastObserved = snapshotSet
-	for group := range coveredGroups {
+	c.lastObserved = activeSet
+	for group := range activeGroups {
 		c.groupEpoch[group] = fetchEpoch
 	}
 	if changed {
@@ -397,9 +478,14 @@ func (c *RowStateCache) applySuccess(
 }
 
 // applyError keeps the previous answers and marks every observed row that has
-// one stale. A row with no prior answer stays absent. It advances the generation
-// and publishes once when a stale flag changed, and returns the wrapped error.
-func (c *RowStateCache) applyError(ctx context.Context, err error) error {
+// one stale. A row with no prior answer stays absent. It records the failed
+// attempt under fetchEpoch for every still-observed group, so a slow or down
+// wrapper does not make every later request block on another fetch in the same
+// epoch; the next interval tick still retries. It advances the generation and
+// publishes once when a stale flag changed, and returns the wrapped error.
+func (c *RowStateCache) applyError(
+	ctx context.Context, err error, snapshot []RowStateKey, fetchEpoch uint64,
+) error {
 	c.mu.Lock()
 	changed := false
 	for group, names := range c.observed {
@@ -412,6 +498,14 @@ func (c *RowStateCache) applyError(ctx context.Context, err error) error {
 			fields.stale = true
 			c.answers[key] = fields
 			changed = true
+		}
+	}
+	if fetchEpoch >= c.epoch {
+		for _, key := range snapshot {
+			group := rowStateGroup{vault: key.Vault, kind: key.Kind}
+			if _, observed := c.observed[group]; observed {
+				c.groupEpoch[group] = fetchEpoch
+			}
 		}
 	}
 	if changed {
@@ -447,8 +541,10 @@ func (c *RowStateCache) Run(ctx context.Context) error {
 // refreshNow performs one fetch of every observed row while a board client is
 // connected. It logs a failed refresh and leaves the answers stale.
 func (c *RowStateCache) refreshNow(ctx context.Context) {
-	c.updateMu.Lock()
-	defer c.updateMu.Unlock()
+	if err := c.lockUpdate(ctx); err != nil {
+		return
+	}
+	defer c.unlockUpdate()
 	if !c.hasClients() {
 		return
 	}
@@ -460,8 +556,13 @@ func (c *RowStateCache) refreshNow(ctx context.Context) {
 // refreshIfStale fetches when any observed group has no answer from the
 // current connect epoch.
 func (c *RowStateCache) refreshIfStale(ctx context.Context) {
-	c.updateMu.Lock()
-	defer c.updateMu.Unlock()
+	if !c.hasClients() || !c.hasStaleGroup() {
+		return
+	}
+	if err := c.lockUpdate(ctx); err != nil {
+		return
+	}
+	defer c.unlockUpdate()
 	if !c.hasClients() || !c.hasStaleGroup() {
 		return
 	}
@@ -472,10 +573,17 @@ func (c *RowStateCache) refreshIfStale(ctx context.Context) {
 
 // refreshIfGroupStale fetches when group has no answer from the current
 // connect epoch. Observe calls it on the request path so the first answer after
-// a client connects is never a pre-connect cached state.
+// a client connects is never a pre-connect cached state. The staleness check
+// runs before taking the refresh lock, so a normal request never waits behind
+// an in-flight background fetch, and the lock wait is bounded by ctx.
 func (c *RowStateCache) refreshIfGroupStale(ctx context.Context, group rowStateGroup) {
-	c.updateMu.Lock()
-	defer c.updateMu.Unlock()
+	if !c.hasClients() || !c.groupIsStale(group) {
+		return
+	}
+	if err := c.lockUpdate(ctx); err != nil {
+		return
+	}
+	defer c.unlockUpdate()
 	if !c.hasClients() || !c.groupIsStale(group) {
 		return
 	}

@@ -103,13 +103,16 @@ func (s *service) UpdateMode(
 		}
 		return nil
 	}
+	written := func(ctx context.Context) {
+		target.written(ctx)
+		if s.deps.RowStates != nil {
+			s.deps.RowStates.RequestRefresh()
+		}
+	}
 	if err := s.enqueueWrite(
-		ctx, resolved, kind, itemID, write, target.written,
+		ctx, resolved, kind, itemID, write, written,
 	); err != nil {
 		return api.ModeUpdateResponse{}, err
-	}
-	if s.deps.RowStates != nil {
-		s.deps.RowStates.RequestRefresh()
 	}
 	return api.ModeUpdateResponse{
 		Status: "success", TaskID: itemID, Mode: req.Mode,

@@ -397,6 +397,64 @@ var _ = Describe("RowStateCache polling lifecycle", func() {
 		Eventually(source.callCount).Should(Equal(2))
 		Expect(len(ticker.ticks)).To(Equal(0))
 	})
+
+	It("bounds the request-path fetch and counts a failed attempt", func() {
+		source := &fakeBatchSource{block: make(chan struct{})}
+		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
+			ObserveTimeout: 50 * time.Millisecond,
+		})
+		ctx := context.Background()
+		cache.ClientConnected()
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		Expect(source.callCount()).To(Equal(1))
+		_, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeFalse())
+
+		// The failed attempt counts for this epoch, so the next request does not
+		// wait on another fetch.
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		Expect(source.callCount()).To(Equal(1))
+		close(source.block)
+	})
+
+	It("discards a fetch that completes after the last client disconnected", func() {
+		source := &fakeBatchSource{block: make(chan struct{})}
+		cache := NewRowStateCache(source, nil)
+		ctx := context.Background()
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		cache.ClientConnected()
+
+		done := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			done <- cache.Update(ctx)
+		}()
+		Eventually(source.callCount).Should(Equal(1))
+
+		cache.ClientDisconnected()
+		close(source.block)
+		Expect(<-done).To(Succeed())
+
+		_, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeFalse())
+		Expect(cache.Generation()).To(Equal(uint64(0)))
+	})
+
+	It("marks cached answers stale when a refresh is requested", func() {
+		source := &fakeBatchSource{}
+		cache := NewRowStateCache(source, nil)
+		ctx := context.Background()
+		cache.ClientConnected()
+		cache.Observe(ctx, "V", "task", keys("V", "task", "A"))
+		fields, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeTrue())
+		Expect(fields.stale).To(BeFalse())
+
+		cache.RequestRefresh()
+		fields, ok = cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeTrue())
+		Expect(fields.stale).To(BeTrue())
+	})
 })
 
 // internalVaults is a minimal VaultsProvider for the cache's board-level specs.

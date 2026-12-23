@@ -108,13 +108,16 @@ func (s *service) UpdateRunning(
 		}
 		return nil
 	}
+	written := func(ctx context.Context) {
+		target.written(ctx)
+		if s.deps.RowStates != nil {
+			s.deps.RowStates.RequestRefresh()
+		}
+	}
 	if err := s.enqueueWrite(
-		ctx, resolved, kind, itemID, write, target.written,
+		ctx, resolved, kind, itemID, write, written,
 	); err != nil {
 		return api.RunningUpdateResponse{}, err
-	}
-	if s.deps.RowStates != nil {
-		s.deps.RowStates.RequestRefresh()
 	}
 	return api.RunningUpdateResponse{
 		Status: "success", TaskID: itemID, Running: running, RunningSet: true,
