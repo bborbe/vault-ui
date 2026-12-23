@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- docs: name the new code and vault folders in docs and scenarios
+
 ## v0.169.0
 
 - feat: **the operator's flag now means "this should run": an operator-flagged card counts as wanted running, and its button reads "Unflag and stop".** Task, goal and topic responses carry `flag_set_by`; `wantedRunning()` in `frontend/src/model.ts` is the one rule (flag set by `operator` or `legacy`, or `running: true`; never on a completed or aborted row). Flagging shows the card as running and nudges the fleet once the page write landed; unflagging changes only the flag. "Unflag and stop" is one request and one vault-api `PATCH {"flag": false, "running": false}`, then the guarded nudge; a refused write restores the card and sends no nudge. Clicks that follow each other before the page is written settle on the last one: pending writes are keyed by file, and the running read-back says `write_pending` while a write to the row is queued, so a nudge follows its own write. An operator-flagged card on hold or deferred shows no `Should be running` line. Agent-flagged cards keep Start / Stop, and Force Close never clears the flag. Needs a vault-api that writes `running: true` with the flag. Docs: `docs/frontend-card-render.md`.

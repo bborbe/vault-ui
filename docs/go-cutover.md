@@ -26,8 +26,8 @@ moves the Go backend or the static tree past what parity last covered, the claim
 longer covers what you are deploying — re-run `make parity` (in the container; see
 § Known limits).
 
-The executable blocks assume the repo is at `~/Documents/workspaces/vault-ui` and the Go
-binary at `~/Documents/workspaces/go/bin/vault-ui`; substitute your own paths if your
+The executable blocks assume the repo is at `$HOME/code/vault-ui` and the Go
+binary at `$HOME/code/go/bin/vault-ui`; substitute your own paths if your
 checkout differs.
 
 ## What changes
@@ -66,7 +66,7 @@ not find it and will exit at startup. Check and migrate before cutting over:
 ```bash
 mkdir -p ~/.config/vault-ui
 if [ ! -f ~/.config/vault-ui/config.yaml ] && [ ! -f ~/config.yaml ]; then
-  cp ~/Documents/workspaces/vault-ui/config.yaml ~/.config/vault-ui/config.yaml \
+  cp $HOME/code/vault-ui/config.yaml ~/.config/vault-ui/config.yaml \
     || echo "STOP — no config found in any location; locate it before continuing"
 fi
 # Harden whichever file the Go binary will actually resolve: XDG first, else ~/config.yaml.
@@ -91,7 +91,7 @@ not running.
 ## 1. Build the Go binary
 
 ```bash
-cd ~/Documents/workspaces/vault-ui
+cd $HOME/code/vault-ui
 git checkout master
 git pull
 make build
@@ -103,13 +103,13 @@ has verified. Check `git status` first:
 `git checkout` carries uncommitted work across the switch rather than discarding it, so
 a dirty tree does not lose edits, it produces a master build containing them.
 
-`make build` writes to `~/Documents/workspaces/go/bin/vault-ui`. Confirm it is a real,
+`make build` writes to `$HOME/code/go/bin/vault-ui`. Confirm it is a real,
 runnable executable — `file` alone reports the format regardless of the mode bits, so
 check the exec bit too:
 
 ```bash
-file ~/Documents/workspaces/go/bin/vault-ui     # → Mach-O 64-bit executable arm64
-test -x ~/Documents/workspaces/go/bin/vault-ui && echo "executable"
+file $HOME/code/go/bin/vault-ui     # → Mach-O 64-bit executable arm64
+test -x $HOME/code/go/bin/vault-ui && echo "executable"
 ```
 
 ## 2. Back up the LaunchAgent, then repoint it
@@ -128,7 +128,7 @@ Now edit `~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist` so that
 ```xml
 <key>ProgramArguments</key>
 <array>
-    <string>/Users/YOUR_USER/Documents/workspaces/go/bin/vault-ui</string>
+    <string>$HOME/code/go/bin/vault-ui</string>
 </array>
 ```
 
@@ -232,7 +232,7 @@ Run this after a fresh `git fetch origin`. The command compares two refs, so the
 you happen to be on does not change the result — only a stale `origin/master` can.
 
 ```bash
-cd ~/Documents/workspaces/vault-ui
+cd $HOME/code/vault-ui
 git fetch origin
 # The baseline is the release at which parity was last re-established — currently
 # v0.100.0, which made the card's jump control follow pane availability (the list
@@ -250,7 +250,7 @@ working rather than a false alarm — a stale baseline and a real regression loo
 so read the commits behind the diff before deciding which you have:
 
 ```bash
-cd ~/Documents/workspaces/vault-ui
+cd $HOME/code/vault-ui
 BASELINE=v0.100.0
 git log --oneline "$BASELINE"..origin/master -- src/vault_ui/static/
 ```
@@ -284,7 +284,7 @@ cp ~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist.bak \
 # `uv run --directory …` form it invokes uv directly and never touches the installed
 # tool, so there is nothing to reinstall.
 if grep -q 'local/bin/vault-ui' ~/Library/LaunchAgents/com.github.bborbe.vault-ui.plist; then
-  cd ~/Documents/workspaces/vault-ui
+  cd $HOME/code/vault-ui
   uv tool install --force --no-cache .
 fi
 
@@ -346,7 +346,7 @@ prior invocation and has no further use.
   failure that looks like a harness bug and is not one. Prepend it:
 
   ```bash
-  docker run --rm -v ~/Documents/workspaces/vault-ui:/workspace \
+  docker run --rm -v $HOME/code/vault-ui:/workspace \
     -v ~/.cache/uv:/home/node/.cache/uv -w /workspace --entrypoint bash \
     bborbe/claude-yolo:v0.15.1 -c "export PATH=/usr/local/go/bin:\$PATH; make parity"
   ```

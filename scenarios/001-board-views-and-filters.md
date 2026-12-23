@@ -10,7 +10,7 @@ Validates that the board's Tasks / Goals / Topics views render the right cards, 
 
 ## Setup
 
-- [ ] Repo checked out, `make build` run — the binary is at `~/Documents/workspaces/go/bin/vault-ui`
+- [ ] Repo checked out, `make build` run — the binary is at `$HOME/code/go/bin/vault-ui`
 - [ ] A vault with at least two tasks in different statuses, at least one goal, and at least one topic — so every view has something to render and the status filter can actually discriminate
 - [ ] Start the server with `make run`, then open `http://127.0.0.1:8000`
 - [ ] Browser console open — a render-time exception in the poll loop reports itself as a connection problem, so the console is the only place the difference is visible
