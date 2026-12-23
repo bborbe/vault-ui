@@ -96,7 +96,7 @@ This rule is the decision record, and this spec implements none of it. The one-l
 ## Reproduction protocol
 
 **Config.** The local board as deployed by launchd: label
-`com.github.bborbe.vault-ui`, binary `~/Documents/workspaces/go/bin/vault-ui`,
+`com.github.bborbe.vault-ui`, binary `$HOME/code/go/bin/vault-ui`,
 serving on `127.0.0.1:8000`, admin and metrics on `127.0.0.1:9090`, ten vaults
 configured in `config.yaml`. Deployed version at the time of measurement:
 **v0.96.1**.
