@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [040-page-view]
+summary: Added NewPageHandler serving the rendered HTML document at /v/{vault}/page/{path}, swapped the route registration ahead of the static catch-all while keeping /open, updated route tests, README and CHANGELOG.
+execution_id: ac247e68-677e-58f6-92f4-ed02fb88330b-exec-187-spec-040-page-route-and-open
+dark-factory-version: dev
 created: "2026-12-23T20:30:00Z"
 queued: "2026-12-23T20:35:25Z"
+started: "2026-12-23T23:38:50Z"
+completed: "2026-12-23T23:45:59Z"
 branch: test/spec-040-order-v2run1h
 task: d15d89a0-94ca-5479-8866-b9c69feb7b1c
 ---
