@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.169.3
 
 - fix: **the row-state poller runs only while a board client is connected, drops the observed set when the last client leaves, and refreshes at once on a connect or a Start / Stop / mode click.** `pkg/board/rowstate_cache.go` gains client presence (`ClientConnected`, `ClientDisconnected`, `RequestRefresh`), keeps the connected refresh interval at 15 s (was 3 s), makes the first read after a connect fetch before answering, and never calls `POST /api/1.0/row-states` with no client connected; `pkg/handler/events.go` reports the `/api/events` stream's open and close, `pkg/handler/api_reconcile.go` and `pkg/mutations/{running,mode}.go` request the immediate refresh, and `pkg/factory` wires the cache to both. Tests: `pkg/board/rowstate_internal_test.go`, `pkg/mutations/rowstate_refresh_test.go`, `pkg/handler/events_test.go`. Docs: `docs/pane-resolution.md`.
 
