@@ -33,7 +33,8 @@ The load logs each request URL at Info (`vault-api poll tasks: GET ...`), so the
 filters and each load are observable from the operator's log.
 
 If either query fails the load returns before swapping the cache: the previous
-load's rows for **both** queries keep serving and `Unavailable()` reports true.
+load's rows for **both** queries keep serving and the failure starts an outage,
+which the board reports as described in `docs/event-stream.md` § Failure modes.
 A half-swapped set is never published.
 
 ## Baselines

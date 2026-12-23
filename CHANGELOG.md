@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the red "vault-api unavailable" banner appears only when the event stream has been down for 35 s; a 10 s amber "vault-api slow or reconnecting" banner covers shorter outages and failed loads.** `Source.Unavailable`/`Degraded` (`pkg/vaultapi/source.go`) track separate outage and stream-down windows (`unavailableGrace`, `degradedGrace`); a failed load with a connected stream never turns red, while a booting vault-api and a source that never loaded are red at once. `EventStream.watchOutage` publishes one `board` wake-up per level change, `GET /api/source-status` adds `degraded`, and `frontend/src/App.tsx` shows the amber banner and re-reads the banner state on a `board` wake-up while a write is pending.
+- fix: **a board write no longer re-reads all lists from vault-api, so a slow post-write load can no longer raise the unavailable banner; the stream row carries the change.** `pkg/mutations` drops `Refresher` and its post-write `Refresh`, `Source.poll` replays row changes applied while a load was in flight over the stale rows (dropping the record on failure), and `EventStream.resync` reads its cursor before the load so a change published in between is not skipped as a duplicate. Docs: `docs/event-stream.md`, `docs/optimistic-writes.md`.
+
 ## v0.169.3
 
 - fix: **the row-state poller runs only while a board client is connected, drops the observed set when the last client leaves, and refreshes at once on a connect or a Start / Stop / mode click.** `pkg/board/rowstate_cache.go` gains client presence (`ClientConnected`, `ClientDisconnected`, `RequestRefresh`), keeps the connected refresh interval at 15 s (was 3 s), makes the first read after a connect fetch before answering, and never calls `POST /api/1.0/row-states` with no client connected; `pkg/handler/events.go` reports the `/api/events` stream's open and close, `pkg/handler/api_reconcile.go` and `pkg/mutations/{running,mode}.go` request the immediate refresh, and `pkg/factory` wires the cache to both. Tests: `pkg/board/rowstate_internal_test.go`, `pkg/mutations/rowstate_refresh_test.go`, `pkg/handler/events_test.go`. Docs: `docs/pane-resolution.md`.

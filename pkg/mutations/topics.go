@@ -42,13 +42,12 @@ func (s *service) JumpTopic(ctx context.Context, vault, topicID string, sameOrig
 	return s.jumpToSession(ctx, topic.ClaudeSessionID)
 }
 
-// topicWritten is taskWritten and goalWritten for a publishing topic route:
-// status cache, per-file page-index dirty mark, then the topic update frame.
+// topicWritten is taskWritten and goalWritten for a publishing topic route: it
+// publishes the topic update frame.
 func (s *service) topicWritten(
 	vault vaultconfig.Vault, topicID string,
 ) func(context.Context) {
 	return func(ctx context.Context) {
-		s.refreshSource(ctx)
 		s.deps.Publisher.PublishTopicUpdated(ctx, vault.Name, topicID)
 	}
 }

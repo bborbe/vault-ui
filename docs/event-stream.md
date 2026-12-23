@@ -59,6 +59,11 @@ Delivery is in sequence order on one connection.
   page revision advances so the next task-list read rebuilds. A task that leaves
   the polled set (an `aborted` row, or a completion outside the 8 h lookback) is
   dropped, mirroring what the next full load would produce.
+- **Slow load.** A full load fetches without holding the cache lock. A row
+  change applied while the load is in flight is recorded and, after the swap, is
+  applied again over the load's stale rows in order (including deletes), bumping
+  the vault revision. A failed load drops the record: the streamed row stays in
+  the cache and is not replayed on the next load.
 - **Forward.** Each applied row is forwarded on vault-ui's own `/api/events`
   stream as a typed `row_changed` event carrying the same envelope bytes. A
   `resync` is forwarded as a full reload plus an untyped `board` wake-up, which
@@ -83,14 +88,26 @@ concern, not this one's, so the source treats it as "no fresh verdict".
 ## Failure modes
 
 - **Stream drop.** Keep the cache and reconnect from the last applied sequence
-  with a bounded backoff (1 s doubling to 30 s). A dropped stream marks the board
-  unavailable; a successful reopen clears it. A failed full load also marks it
-  unavailable, and only a successful load clears it. While the stream stays
-  connected, a retry loop re-runs the full load with the same 1 s → 30 s backoff
-  until one succeeds, so the banner clears once vault-api recovers instead of
-  sticking until the stream drops.
-- **Gap.** Resync: `Refresh` the cache, publish `board`, and set the cursor from
-  the resync frame (or a fresh cursor read).
+  with a bounded backoff (1 s doubling to 30 s). A dropped stream starts an
+  outage; a successful reopen ends it. A failed full load also starts one, and
+  only a successful load ends it. While the stream stays connected, a retry loop
+  re-runs the full load with the same 1 s → 30 s backoff until one succeeds, so
+  the banner clears once vault-api recovers instead of sticking until the stream
+  drops.
+- **Banner levels.** The source reports an outage in two levels. Red
+  (`unavailable`) shows when the source is in an outage and either never
+  completed a load, vault-api answers that it is still booting (`starting`), or
+  the stream has been down for 35 s (`unavailableGrace`, just past the fifth reconnect attempt). A failed load with a
+  connected stream is never red, however long it lasts. Amber (`degraded`) shows
+  when the source has been in an outage for 10 s (`degradedGrace`) and is not
+  red. `EventStream.watchOutage` publishes exactly one `board` wake-up per level
+  change and one on recovery, so an open board shows, changes and clears the
+  banner without a reload.
+- **Gap.** Resync: read the cursor first (when the frame carries none), then
+  `Refresh` the cache, publish `board`, and advance the cursor only after the
+  load succeeded. A change published between the cursor read and the load is
+  replayed by the stream rather than skipped as a duplicate; a failed load keeps
+  the old cursor.
 - **Malformed frame.** Reject it, log it, and do not forward it. The cursor does
   not advance, so the next frame is evaluated against the last good sequence.
 - **Apply failure.** Do not forward the row; log it and let the next event or a

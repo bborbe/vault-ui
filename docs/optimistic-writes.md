@@ -70,6 +70,10 @@ same stat-diff every other folder mark uses, so the file vault-cli actually wrot
 is still picked up. Nothing is published and nothing is marked before the write.
 A write's page-index mark also invalidates that key's task-list snapshot, so the
 next `/api/tasks` read rebuilds before serving.
+The write path does not re-read the vault-api source after a write: vault-api
+upserts its index and publishes the changed row on its event stream before it
+answers the write, so the stream row carries the change and the post-write full
+load was redundant (and could time out into a false unavailable banner).
 The two task session routes (`DELETE` and `PATCH /api/tasks/{id}/session`)
 publish no frame, as before, but still invalidate and mark after the write; the
 goal session clear does publish `goal_updated`. The file watcher also sees the
@@ -148,7 +152,7 @@ before still matches.
 The write's own applied `row_changed` clears the pending entry and applies the
 server's row: from then on the server's value is the truth. There is no second
 echo expectation — a mutation's own frame is the payload-free `board` wake-up,
-and the one `row_changed` for the write is the watcher frame. A full load (a
+and the `row_changed` for the write is vault-api's. A full load (a
 resync/reconnect `board`, or a filter change) still overlays the pending values
 via `mergePending` instead of reverting them; an entry the server has caught up
 with is dropped — checked before the TTL, so a write that landed late settles —
@@ -160,8 +164,10 @@ is accepted and will be applied, so the card renders its value at once and the
 operator is never blocked on vault-api's echo. The sync badge still counts the
 write until the file's own `row_changed` (or a caught-up load) reports the
 written value: until the file actually changes, the board has a pending action.
-The echo was measured on 2026-12-09 at 0.8 s, 1.6 s, 2.3 s and 14.9 s, and twice
-not within 60 s — so a write whose overlay's 30 s TTL lapses leaves the badge
+vault-api announces the row inside the write (measured 2026-12-23 with v0.94.4:
+4–8 ms after the request reached it; the file watcher's second frame follows
+about 100 ms later), but a write can still wait in the queue, and versions before
+that took up to 14.9 s — so a write whose overlay's 30 s TTL lapses leaves the badge
 silently instead of claiming a failure; the 202 already confirmed the write, and
 only a `write_failed` frame is a refusal.
 

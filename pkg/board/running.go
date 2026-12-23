@@ -23,7 +23,10 @@ func (e RowNotFoundError) Error() string {
 }
 
 // RunningRead reads one row's page state directly from the vault-api source,
-// independent of the list, snapshot and row-state cache paths.
+// independent of the list, snapshot and row-state cache paths. It deliberately
+// serves the raw cached rows without the pending-write overlay: the browser
+// uses this read as proof that vault-api has the write before it nudges
+// claude-wrapper, and an overlay would claim that too early.
 func (b *board) RunningRead(
 	ctx context.Context, vaultName, kind, id string,
 ) (api.RunningReadResponse, error) {

@@ -6,6 +6,7 @@ package vaultapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -348,6 +349,63 @@ var _ = Describe("EventStream", func() {
 		Expect(stream.lastSeq).To(Equal(int64(4)))
 	})
 
+	It("reads the resync cursor before the load so a change between them is not skipped", func() {
+		var mu sync.Mutex
+		seq := int64(5)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case eventsSeqPath:
+				mu.Lock()
+				current := seq
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"seq":%d}`, current)
+			case "/api/v1/tasks":
+				// A change published between the cursor read and the load.
+				mu.Lock()
+				seq++
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			case "/api/v1/goals", "/api/v1/topics":
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"items":[]}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		var published []publishedEvent
+		source := NewSource(New(Config{BaseURL: srv.URL}), testClock())
+		stream := NewEventStream(source, func(name string, data []byte) {
+			published = append(published, publishedEvent{name: name, data: append([]byte(nil), data...)})
+		}, Config{BaseURL: srv.URL})
+		stream.lastSeq = 4
+
+		Expect(stream.resync(context.Background(), "test", nil)).To(Succeed())
+		Expect(stream.lastSeq).To(Equal(int64(5)))
+
+		// The row published at seq 6 after the cursor read is applied, not dropped
+		// as a duplicate.
+		row := RowChange{
+			Seq: 6, Vault: "personal", Kind: KindTask, ID: "T1",
+			Item: json.RawMessage(
+				`{"id":"T1","title":"T1","vault":"personal","status":"todo"}`,
+			),
+		}
+		raw, err := json.Marshal(row)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stream.applyFrame(context.Background(), row, raw)).To(Succeed())
+		forwarded := false
+		for _, event := range published {
+			if event.name == RowChangedEvent {
+				forwarded = true
+			}
+		}
+		Expect(forwarded).To(BeTrue(), "the row after the cursor read is forwarded, not dropped")
+		Expect(source.Tasks("Personal")).To(HaveLen(1))
+	})
+
 	It("sends the gateway secret on both the seq and the stream request", func() {
 		var seqSecret, streamSecret string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -428,6 +486,20 @@ var _ = Describe("EventStream", func() {
 		Eventually(fixture.source.Unavailable, 2*time.Second).Should(BeFalse())
 	})
 
+	It("wakes the open boards while the initial load keeps failing", func() {
+		srv := newStreamServer(0)
+		srv.taskFailures = 2
+		fixture := newStreamFixture(srv)
+		defer fixture.stop()
+
+		// The stream opens only after a load succeeded, so a wake-up before that
+		// can only come from the banner watch.
+		var event publishedEvent
+		Eventually(fixture.published, 3*time.Second).Should(Receive(&event))
+		Expect(event.name).To(Equal("board"))
+		Expect(srv.recordedSince()).To(BeEmpty())
+	})
+
 	// This fails on the code before the retry loop: with the stream held open,
 	// nothing re-runs the load, so the unavailable flag never clears.
 	It("clears a failed load while the stream stays connected", func() {
@@ -440,28 +512,28 @@ var _ = Describe("EventStream", func() {
 		// Wait for the initial load to succeed and the stream to open; the stream
 		// then holds the connection open (no drop).
 		Eventually(srv.recordedSince, 2*time.Second).Should(HaveLen(1))
-		Expect(fixture.source.Unavailable()).To(BeFalse())
+		Expect(fixture.source.loadFailed()).To(BeFalse())
 
-		// Fail one post-write load directly, as the mutation service does. The
-		// stream is still connected, so only the retry loop can clear the flag.
+		// Fail one full load directly. The stream is still connected, so only
+		// the retry loop can clear the flag.
 		srv.failTasks(1)
 		Expect(fixture.source.Refresh(context.Background())).To(HaveOccurred())
-		Expect(fixture.source.Unavailable()).To(BeTrue())
+		Expect(fixture.source.loadFailed()).To(BeTrue())
 
-		Eventually(fixture.source.Unavailable, 4*time.Second).Should(BeFalse())
+		Eventually(fixture.source.loadFailed, 4*time.Second).Should(BeFalse())
 
 		// The flag cleared without the stream dropping: no second open.
 		Expect(srv.recordedSince()).To(HaveLen(1))
 	})
 
-	It("marks the board unavailable while the stream is down and clears on reopen", func() {
+	It("records an outage while the stream is down and clears it on reopen", func() {
 		srv := newStreamServer(0)
 		srv.closeAfter = 1
 		fixture := newStreamFixture(srv)
 		defer fixture.stop()
 
-		Eventually(fixture.source.Unavailable, 2*time.Second).Should(BeTrue())
-		Eventually(fixture.source.Unavailable, 4*time.Second).Should(BeFalse())
+		Eventually(fixture.source.inOutage, 2*time.Second).Should(BeTrue())
+		Eventually(fixture.source.inOutage, 4*time.Second).Should(BeFalse())
 	})
 
 	It("makes no task request while the stream is idle", func() {

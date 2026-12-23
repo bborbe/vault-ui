@@ -154,6 +154,7 @@ export default function App() {
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceUnavailable, setSourceUnavailable] = useState(false);
+  const [sourceDegraded, setSourceDegraded] = useState(false);
   const [sourceStarting, setSourceStarting] = useState(false);
   const [unavailableVaults, setUnavailableVaults] = useState<string[]>([]);
   const [connected, setConnected] = useState(false);
@@ -316,6 +317,23 @@ export default function App() {
   // (/api/goals) never landed.
   const loadingRef = useRef(false);
   const reloadQueuedRef = useRef(false);
+  // readSourceStatus refreshes the banner state from /api/source-status. Its
+  // own sequence counter drops an older response so a slow status read cannot
+  // overwrite a newer one.
+  const statusSeq = useRef(0);
+  const readSourceStatus = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++statusSeq.current;
+    try {
+      const status = await api.fetchSourceStatus(signal);
+      if (seq !== statusSeq.current) return;
+      setSourceUnavailable(status.unavailable);
+      setSourceDegraded(Boolean(status.degraded));
+      setSourceStarting(Boolean(status.starting));
+      setUnavailableVaults(status.unavailable_vaults ?? []);
+    } catch {
+      // A failing status endpoint is itself an outage; leave the banner as-is.
+    }
+  }, []);
   const loadView = useCallback(
     async (signal?: AbortSignal) => {
       const seq = ++loadSeq.current;
@@ -345,15 +363,7 @@ export default function App() {
           setError(api.errorText(err));
         }
       }
-      try {
-        const status = await api.fetchSourceStatus(signal);
-        if (seq !== loadSeq.current) return;
-        setSourceUnavailable(status.unavailable);
-        setSourceStarting(Boolean(status.starting));
-        setUnavailableVaults(status.unavailable_vaults ?? []);
-      } catch {
-        // A failing status endpoint is itself an outage; leave the banner as-is.
-      }
+      await readSourceStatus(signal);
       if (seq !== loadSeq.current) return;
       loadingRef.current = false;
       if (reloadQueuedRef.current) {
@@ -363,7 +373,7 @@ export default function App() {
     },
     // The filter fields are the fetch's inputs; `sort` is deliberately absent —
     // a sort change re-renders from the cards already held.
-    [state.view, state.vaults, state.statuses, state.assignees, state.goals, state.liveOnly, state.upcomingHours, mergePending],
+    [state.view, state.vaults, state.statuses, state.assignees, state.goals, state.liveOnly, state.upcomingHours, mergePending, readSourceStatus],
   );
 
   const loadRef = useRef(loadView);
@@ -441,7 +451,12 @@ export default function App() {
         // Prune expired pending entries before gating: a write whose row_changed
         // never arrived must not hold the gate shut forever.
         expirePending(pending.current, expired.current, Date.now());
-        if (pending.current.size > 0) return;
+        if (pending.current.size > 0) {
+          // A pending write suppresses the row reload, but the banner state
+          // still changes during an outage and must be re-read.
+          void readSourceStatus();
+          return;
+        }
         if (loadingRef.current) {
           reloadQueuedRef.current = true;
           return;
@@ -553,7 +568,7 @@ export default function App() {
         );
       },
     );
-  }, [addToast]);
+  }, [addToast, readSourceStatus]);
 
   // Keep the address bar and the persisted controls in step with the state.
   useEffect(() => {
@@ -1189,8 +1204,15 @@ export default function App() {
         vault-api unavailable — showing last-known data
       </div>
       <div
+        id="vault-api-degraded"
+        className={`banner banner-warn${sourceDegraded && !sourceUnavailable ? "" : " hidden"}`}
+        data-testid="vault-api-degraded"
+      >
+        vault-api slow or reconnecting — showing last-known data
+      </div>
+      <div
         id="vault-api-starting"
-        className={`banner banner-starting${sourceUnavailable && sourceStarting ? "" : " hidden"}`}
+        className={`banner banner-warn${sourceUnavailable && sourceStarting ? "" : " hidden"}`}
         data-testid="vault-api-starting"
       >
         vault-api starting — building its index, showing last-known data

@@ -68,12 +68,26 @@ type Source struct {
 	vaults []string
 	loaded bool
 	// unavailable records that the last full load failed. streamDown records
-	// that the event stream is currently disconnected. Unavailable reports
-	// either, so a stream reconnect cannot clear the banner while the cache
-	// still holds a failed load's last-good rows.
+	// that the event stream is currently disconnected. Either one is an outage,
+	// so a stream reconnect cannot clear the banner while the cache still holds
+	// a failed load's last-good rows.
 	unavailable bool
 	starting    bool
 	streamDown  bool
+	// outageSince is when the current outage began: the first failure after
+	// both flags were clear. It is meaningful only while one of them is set.
+	outageSince time.Time
+	// streamDownSince is when the stream last went from connected to
+	// disconnected. It is meaningful only while streamDown is set.
+	streamDownSince time.Time
+	// streamUpAt is when the stream last reopened. A drop within streamSettle of
+	// it continues the previous outage instead of starting a new one.
+	streamUpAt time.Time
+	// loading is true while poll's fetch is in flight. loadChanges records the
+	// row changes applied meanwhile, so the swap can replay them over lists that
+	// may have been read before those changes.
+	loading     bool
+	loadChanges []decodedRow
 	// unavailableVaults is the last readiness read's `unavailable_vaults`: the
 	// attached vaults whose index has not built. Such a vault serves no rows,
 	// which reads exactly like a vault with nothing in it, so the board names it
@@ -84,6 +98,22 @@ type Source struct {
 	// cached rows the list path serves.
 	pending *Overlay
 }
+
+const (
+	// unavailableGrace is how long the stream must stay down before the red
+	// unavailable banner reports it. Refused reconnects run about 1, 3, 7, 15 and
+	// 31 s after the drop, so 35 s lets the fifth one succeed first; at 30 s an
+	// outage that had already ended showed red for the last second.
+	unavailableGrace = 35 * time.Second
+	// degradedGrace is how long the source must stay in an outage before the
+	// amber degraded banner reports it.
+	degradedGrace = 10 * time.Second
+	// streamSettle is how long a reopened stream must hold before its next drop
+	// counts as a new outage. Without it a server that accepts the connection
+	// and closes it at once would restart both windows on every reconnect, and
+	// no banner would ever show.
+	streamSettle = 5 * time.Second
+)
 
 // NewSource returns a Source for the vault-api client. The EventStream's initial
 // load and resyncs fill it. clock supplies the `now` the completed-status
@@ -157,11 +187,11 @@ func (s *Source) BaseURL() string {
 }
 
 // Refresh runs one full load synchronously and returns the first fetch error.
-// The EventStream's initial load and resyncs call it, as does the mutation
-// service after a write so the next read of the cache sees the write instead of
-// the pre-write rows the cache has not replaced yet. It is safe to call
-// concurrently: the cache is only swapped under the lock, and refreshMu
-// serialises overlapping loads so a stale fetch cannot overwrite a newer one.
+// The EventStream's initial load, resyncs and failed-load retries call it; a
+// board write does not, because vault-api publishes the changed row on its
+// event stream before answering the write. It is safe to call concurrently:
+// the cache is only swapped under the lock, and refreshMu serialises
+// overlapping loads so a stale fetch cannot overwrite a newer one.
 func (s *Source) Refresh(ctx context.Context) error {
 	if s.client == nil {
 		return nil
@@ -179,69 +209,93 @@ func (s *Source) Refresh(ctx context.Context) error {
 // stale hash, so the event's bump and the load's bump both rebuild once each
 // rather than risk missing a change.
 func (s *Source) ApplyRowChange(ctx context.Context, change RowChange) error {
-	var (
-		task  Task
-		goal  Goal
-		topic Topic
-	)
+	decoded, err := decodeRowChange(ctx, change)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.applyRowLocked(decoded)
+	if s.loading {
+		s.loadChanges = append(s.loadChanges, decoded)
+	}
+	return nil
+}
+
+// decodedRow is one row change decoded before the lock: the envelope plus the
+// decoded task, goal or topic it carries.
+type decodedRow struct {
+	change RowChange
+	task   Task
+	goal   Goal
+	topic  Topic
+}
+
+// decodeRowChange decodes a change's item before the lock is taken, so a
+// malformed frame fails without touching the cache.
+func decodeRowChange(ctx context.Context, change RowChange) (decodedRow, error) {
+	decoded := decodedRow{change: change}
 	switch change.Kind {
 	case KindTask:
 		if !change.Deleted {
-			if err := json.Unmarshal(change.Item, &task); err != nil {
-				return errors.Wrapf(ctx, err, "decode task row seq %d", change.Seq)
+			if err := json.Unmarshal(change.Item, &decoded.task); err != nil {
+				return decodedRow{}, errors.Wrapf(ctx, err, "decode task row seq %d", change.Seq)
 			}
 			// The poll projects pollTaskFields, which omits task_type, stage and
 			// cluster; a full event row carries them. Zero them here so the cached
 			// event row equals a projected polled row and taskPageChanged's
 			// reflect.DeepEqual does not report a page change on every session-only
 			// update.
-			task.TaskType, task.Stage, task.Cluster = "", "", nil
+			decoded.task.TaskType, decoded.task.Stage, decoded.task.Cluster = "", "", nil
 		}
 	case KindGoal:
 		if !change.Deleted {
-			if err := json.Unmarshal(change.Item, &goal); err != nil {
-				return errors.Wrapf(ctx, err, "decode goal row seq %d", change.Seq)
+			if err := json.Unmarshal(change.Item, &decoded.goal); err != nil {
+				return decodedRow{}, errors.Wrapf(ctx, err, "decode goal row seq %d", change.Seq)
 			}
 		}
 	case KindTopic:
 		if !change.Deleted {
-			if err := json.Unmarshal(change.Item, &topic); err != nil {
-				return errors.Wrapf(ctx, err, "decode topic row seq %d", change.Seq)
+			if err := json.Unmarshal(change.Item, &decoded.topic); err != nil {
+				return decodedRow{}, errors.Wrapf(ctx, err, "decode topic row seq %d", change.Seq)
 			}
 		}
 	default:
-		return errors.Errorf(ctx, "unknown row kind %q", change.Kind)
+		return decodedRow{}, errors.Errorf(ctx, "unknown row kind %q", change.Kind)
 	}
+	return decoded, nil
+}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// applyRowLocked applies one decoded row change to the cached lists and bumps
+// the vault's revision. The caller holds the mutex.
+func (s *Source) applyRowLocked(decoded decodedRow) {
+	change := decoded.change
 	pageChanged := true
 	switch change.Kind {
 	case KindTask:
-		existing, found := findTask(s.tasks, change.Vault, change, task)
-		s.tasks = dropTask(s.tasks, change.Vault, change, task)
-		if !change.Deleted && s.taskInPolledSet(task) {
-			s.tasks = append(s.tasks, task)
+		existing, found := findTask(s.tasks, change.Vault, change, decoded.task)
+		s.tasks = dropTask(s.tasks, change.Vault, change, decoded.task)
+		if !change.Deleted && s.taskInPolledSet(decoded.task) {
+			s.tasks = append(s.tasks, decoded.task)
 		}
 		// A task change that moved only updated_at / claude_session_id takes the
 		// board's cheap session refresh; bumping the page revision would rebuild
 		// the whole vault's task snapshot for a session write.
-		if !change.Deleted && found && !taskPageChanged(existing, task) {
+		if !change.Deleted && found && !taskPageChanged(existing, decoded.task) {
 			pageChanged = false
 		}
 	case KindGoal:
 		s.goals = dropGoal(s.goals, change.Vault, change.ID)
 		if !change.Deleted {
-			s.goals = append(s.goals, goal)
+			s.goals = append(s.goals, decoded.goal)
 		}
 	case KindTopic:
 		s.topics = dropTopic(s.topics, change.Vault, change.ID)
 		if !change.Deleted {
-			s.topics = append(s.topics, topic)
+			s.topics = append(s.topics, decoded.topic)
 		}
 	}
 	s.bumpRevisionLocked(change.Vault, pageChanged)
-	return nil
 }
 
 // findTask returns the cached task the change addresses.
@@ -430,6 +484,12 @@ func topicIdentity(t Topic) string {
 func (s *Source) poll(ctx context.Context) error {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
+	// Record the row changes applied while this load is in flight: the lists may
+	// have been read before those changes, so the swap replays them.
+	s.mu.Lock()
+	s.loading = true
+	s.loadChanges = nil
+	s.mu.Unlock()
 
 	now := s.clock.Now().UTC().Time()
 
@@ -481,26 +541,54 @@ func (s *Source) poll(ctx context.Context) error {
 	s.tasks, s.goals, s.topics = tasks, goals, topics
 	s.vaults = vaults
 	s.loaded = true
-	s.unavailable = false
+	s.setOutageLocked(false, s.streamDown)
 	s.starting = false
 	s.advanceRevisionsLocked(hashes)
+	changes := s.loadChanges
+	s.loading = false
+	s.loadChanges = nil
+	// A replayed row can be one change behind a list read after it. That is
+	// brief: the stream delivers the later change next, in order.
+	for _, change := range changes {
+		s.applyRowLocked(change)
+	}
 	s.mu.Unlock()
 	return nil
 }
 
-// setUnavailable records whether the last full load failed.
-func (s *Source) setUnavailable(unavailable bool) {
-	s.mu.Lock()
+// setOutageLocked stores both failure flags and stamps the outage's start when
+// the source leaves the healthy state, plus the stream-down start when the
+// stream drops. A second failure during an outage keeps the first one's stamp,
+// so a stream drop followed by a failed load counts as one outage, and a stream
+// that drops again within streamSettle of reopening keeps the previous stamps.
+// The caller holds s.mu.
+func (s *Source) setOutageLocked(unavailable, streamDown bool) {
+	now := s.clock.Now().Time()
+	dropped := streamDown && !s.streamDown
+	flapped := dropped && !s.streamUpAt.IsZero() && now.Sub(s.streamUpAt) < streamSettle
+	if !s.unavailable && !s.streamDown && (unavailable || streamDown) && !flapped {
+		s.outageSince = now
+	}
+	if dropped && !flapped {
+		s.streamDownSince = now
+	}
+	if s.streamDown && !streamDown {
+		s.streamUpAt = now
+	}
 	s.unavailable = unavailable
-	s.mu.Unlock()
+	s.streamDown = streamDown
 }
 
 // setLoadFailed records a failed full load, and whether the failure was
-// vault-api still booting rather than an outage.
+// vault-api still booting rather than an outage. It also drops the in-flight
+// load's recorded row changes: the load failed, so there is nothing to replay
+// them over.
 func (s *Source) setLoadFailed(err error) {
 	s.mu.Lock()
-	s.unavailable = true
+	s.setOutageLocked(true, s.streamDown)
 	s.starting = IsStarting(err)
+	s.loading = false
+	s.loadChanges = nil
 	s.mu.Unlock()
 }
 
@@ -547,7 +635,7 @@ func (s *Source) UnavailableVaults() []string {
 // setStreamDown records whether the event stream is currently disconnected.
 func (s *Source) setStreamDown(down bool) {
 	s.mu.Lock()
-	s.streamDown = down
+	s.setOutageLocked(s.unavailable, down)
 	s.mu.Unlock()
 }
 
@@ -560,13 +648,69 @@ func (s *Source) loadFailed() bool {
 	return s.unavailable
 }
 
-// Unavailable reports whether the event stream is disconnected or the last full
-// load failed — the board then serves the last-good rows and the frontend shows
-// the "vault-api unavailable" banner.
-func (s *Source) Unavailable() bool {
+// inOutage reports whether the event stream is disconnected or the last full
+// load failed, from the first failure on. Recovery keys on this; the banner
+// keys on Unavailable, which waits.
+func (s *Source) inOutage() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.unavailable || s.streamDown
+}
+
+// bannerStateLocked computes both banner levels from one reading of the
+// outage state. The caller holds s.mu (read or write).
+func (s *Source) bannerStateLocked() (unavailable, degraded bool) {
+	if !s.unavailable && !s.streamDown {
+		return false, false
+	}
+	now := s.clock.Now().Time()
+	// Red: never loaded (no last-known rows to serve), vault-api answering that
+	// it is still booting, or a stream down for unavailableGrace. A failed load
+	// with a connected stream is never red, however long it lasts.
+	if !s.loaded || (s.unavailable && s.starting) ||
+		(s.streamDown && now.Sub(s.streamDownSince) >= unavailableGrace) {
+		return true, false
+	}
+	if now.Sub(s.outageSince) >= degradedGrace {
+		return false, true
+	}
+	return false, false
+}
+
+// bannerState returns the state the board's banners render, read under one lock
+// so its fields always describe the same moment.
+func (s *Source) bannerState() outageState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	unavailable, degraded := s.bannerStateLocked()
+	return outageState{
+		unavailable: unavailable,
+		degraded:    degraded,
+		starting:    s.unavailable && s.starting,
+	}
+}
+
+// Unavailable reports whether the frontend should show the red "vault-api
+// unavailable" banner: the source is in an outage and either never loaded,
+// vault-api answered that it is still booting, or the event stream has been
+// down for unavailableGrace. A failed load with a connected stream is never
+// red, however long it lasts: one slow list read on a loaded host recovers on
+// the next retry and a red banner for it is a false alarm.
+func (s *Source) Unavailable() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	unavailable, _ := s.bannerStateLocked()
+	return unavailable
+}
+
+// Degraded reports whether the frontend should show the amber "vault-api slow
+// or reconnecting" banner: the source has been in an outage for degradedGrace
+// and is not Unavailable.
+func (s *Source) Degraded() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, degraded := s.bannerStateLocked()
+	return degraded
 }
 
 // IndexedVaults returns the vaults vault-api reported serving on the last

@@ -80,7 +80,6 @@ type harness struct {
 	writer    *recordingWriter
 	service   mutations.Service
 	publisher *mocks.EventPublisher
-	refresher *mocks.Refresher
 	launch    launchregistry.Registry
 	jump      *fakeJump
 	tabs      *fakeSessionTabs
@@ -183,7 +182,6 @@ func newHarnessWithRowStates(
 	}
 	launch := launchregistry.NewRegistry()
 	publisher := &mocks.EventPublisher{}
-	refresher := &mocks.Refresher{}
 	jump := &fakeJump{}
 	tabs := &fakeSessionTabs{}
 
@@ -196,7 +194,6 @@ func newHarnessWithRowStates(
 		Launch:      launch,
 		Locks:       sessionlock.NewRegistry(),
 		Publisher:   publisher,
-		Refresher:   refresher,
 		Queue:       writeQueue,
 		Clock:       libtime.NewCurrentDateTime(),
 		Jump:        jump,
@@ -211,7 +208,6 @@ func newHarnessWithRowStates(
 		writer:    writer,
 		service:   service,
 		publisher: publisher,
-		refresher: refresher,
 		launch:    launch,
 		jump:      jump,
 		tabs:      tabs,
@@ -651,43 +647,31 @@ var _ = Describe("Mutation service", func() {
 		})
 	})
 
-	Describe("refreshing the read source after a write", func() {
-		It("refreshes before publishing for a task, goal and topic flag write", func() {
-			var order []string
-			h.refresher.RefreshStub = func(context.Context) error {
-				order = append(order, "refresh")
-				return nil
-			}
-			h.publisher.PublishTaskUpdatedStub = func(context.Context, string, string) {
-				order = append(order, "task")
-			}
-			h.publisher.PublishGoalUpdatedStub = func(context.Context, string, string) {
-				order = append(order, "goal")
-			}
-			h.publisher.PublishTopicUpdatedStub = func(context.Context, string, string) {
-				order = append(order, "topic")
-			}
-
+	Describe("publishing after a write", func() {
+		It("publishes exactly the written kind's own frame for a task, goal and topic flag write", func() {
 			for _, kind := range []string{"task", "goal", "topic"} {
 				id := map[string]string{"task": taskOneID, "goal": goalOneID, "topic": topicOneID}[kind]
+				tasksBefore := h.publisher.PublishTaskUpdatedCallCount()
+				goalsBefore := h.publisher.PublishGoalUpdatedCallCount()
+				topicsBefore := h.publisher.PublishTopicUpdatedCallCount()
 				_, err := h.service.UpdateFlag(
 					ctx, "personal", id, api.UpdateFlagRequest{Kind: kind},
 				)
 				Expect(err).NotTo(HaveOccurred())
 				h.drain()
+				wantTask, wantGoal, wantTopic := tasksBefore, goalsBefore, topicsBefore
+				switch kind {
+				case "task":
+					wantTask++
+				case "goal":
+					wantGoal++
+				case "topic":
+					wantTopic++
+				}
+				Expect(h.publisher.PublishTaskUpdatedCallCount()).To(Equal(wantTask))
+				Expect(h.publisher.PublishGoalUpdatedCallCount()).To(Equal(wantGoal))
+				Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(wantTopic))
 			}
-			Expect(order).To(Equal([]string{"refresh", "task", "refresh", "goal", "refresh", "topic"}))
-		})
-
-		It("still publishes the frame when the refresh fails", func() {
-			h.refresher.RefreshReturns(errors.New("vault-api unreachable"))
-			_, err := h.service.UpdateFlag(
-				ctx, "personal", taskOneID, api.UpdateFlagRequest{Kind: "task"},
-			)
-			Expect(err).NotTo(HaveOccurred())
-			h.drain()
-			Expect(h.refresher.RefreshCallCount()).To(Equal(1))
-			Expect(h.publisher.PublishTaskUpdatedCallCount()).To(Equal(1))
 		})
 	})
 

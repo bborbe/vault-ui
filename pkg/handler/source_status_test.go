@@ -18,6 +18,7 @@ import (
 // sourceStatusBody is the GET /api/source-status response as the frontend reads it.
 type sourceStatusBody struct {
 	Unavailable       bool     `json:"unavailable"`
+	Degraded          bool     `json:"degraded"`
 	Starting          bool     `json:"starting"`
 	UnavailableVaults []string `json:"unavailable_vaults"`
 }
@@ -45,5 +46,11 @@ var _ = Describe("Source status", func() {
 		body := readSourceStatus(&fakeBoard{})
 		Expect(body.UnavailableVaults).NotTo(BeNil())
 		Expect(body.UnavailableVaults).To(BeEmpty())
+	})
+
+	It("reports the degraded banner level", func() {
+		body := readSourceStatus(&fakeBoard{degraded: true})
+		Expect(body.Degraded).To(BeTrue())
+		Expect(body.Unavailable).To(BeFalse())
 	})
 })

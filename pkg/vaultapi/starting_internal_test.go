@@ -59,7 +59,7 @@ var _ = Describe("vault-api starting", func() {
 		source := NewSourceFromData(nil, nil, nil, nil)
 		source.client = &completedFailingClient{}
 		Expect(source.Refresh(context.Background())).To(HaveOccurred())
-		Expect(source.Unavailable()).To(BeTrue())
+		Expect(source.loadFailed()).To(BeTrue())
 		Expect(source.Starting()).To(BeFalse())
 	})
 

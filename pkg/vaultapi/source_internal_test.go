@@ -258,7 +258,7 @@ var _ = Describe("Source filtered poll", func() {
 		)
 		source.client = &completedFailingClient{}
 		Expect(source.Refresh(context.Background())).To(HaveOccurred())
-		Expect(source.Unavailable()).To(BeTrue())
+		Expect(source.loadFailed()).To(BeTrue())
 		Expect(source.Tasks("personal")).To(HaveLen(1))
 	})
 })
@@ -360,7 +360,7 @@ var _ = Describe("Source", func() {
 		source := NewSourceFromData([]Task{{Title: "Kept", Vault: "personal"}}, nil, nil, nil)
 		source.client = &failingClient{}
 		Expect(source.Refresh(context.Background())).To(HaveOccurred())
-		Expect(source.Unavailable()).To(BeTrue())
+		Expect(source.loadFailed()).To(BeTrue())
 		Expect(source.Tasks("personal")).To(HaveLen(1))
 	})
 
