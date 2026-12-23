@@ -21,7 +21,6 @@ export default function Board({
   sort,
   actions,
   now,
-  starting,
   metadataOpen,
   activeAssignees,
   onDropPhase,
@@ -31,7 +30,6 @@ export default function Board({
   sort: SortKey;
   actions: CardActions;
   now: Date;
-  starting: Set<string>;
   /** Card keys whose hidden metadata is shown. */
   metadataOpen: Set<string>;
   activeAssignees: string[];
@@ -100,7 +98,6 @@ export default function Board({
                   card={card}
                   actions={actions}
                   now={now}
-                  starting={starting}
                   showMetadata={metadataOpen.has(cardKey(kind, card))}
                   activeAssignees={activeAssignees}
                 />
