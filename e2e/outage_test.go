@@ -42,15 +42,34 @@ var _ = Describe("Scenario: vault-api outage", func() {
 		healthyVisible, err := healthyBanner.IsVisible()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(healthyVisible).To(BeFalse(), "the banner is absent while vault-api is up")
-		_ = page.Close()
+		defer func() { _ = page.Close() }()
 
-		// Down: close the event stream. The EventStream's dropped connection
-		// sets Source.Unavailable, which the banner reads. No deferred unblock
-		// here: the suite's AfterEach unblocks the stream if this spec fails
-		// mid-outage.
+		// Down: close the event stream. The board reports the outage in two
+		// levels: no banner for the first 10 s, amber between 10 s and 35 s, red
+		// after 35 s. No deferred unblock here: the suite's AfterEach unblocks
+		// the stream if this spec fails mid-outage. The page opened before the
+		// outage is never reloaded: only the wake-ups the server publishes when
+		// each level changes can show its banners.
 		blockStreams()
-		Eventually(func() bool { return sourceUnavailable() }, "25s", "500ms").
-			Should(BeTrue(), "the dropped stream marks the source unavailable")
+		amberBanner := page.Locator("[data-testid='vault-api-degraded']")
+		redVisible := func() bool {
+			visible, err := healthyBanner.IsVisible()
+			return err == nil && visible
+		}
+		amberVisible := func() bool {
+			visible, err := amberBanner.IsVisible()
+			return err == nil && visible
+		}
+		Consistently(func() bool { return amberVisible() || redVisible() }, "5s", "250ms").
+			Should(BeFalse(), "neither banner shows during the first 10 s")
+		Eventually(func() bool { return amberVisible() && !redVisible() }, "15s", "250ms").
+			Should(BeTrue(), "the amber banner shows from 10 s")
+		Consistently(func() bool { return amberVisible() && !redVisible() }, "5s", "250ms").
+			Should(BeTrue(), "the amber banner stays and the red one is not shown before 35 s")
+		Eventually(func() bool { return redVisible() && !amberVisible() }, "30s", "250ms").
+			Should(BeTrue(), "the red banner replaces amber after 35 s")
+		Eventually(func() bool { return sourceUnavailable() }, "10s", "500ms").
+			Should(BeTrue(), "the lasting outage marks the source unavailable")
 
 		// Reload: the banner is visible and the last-good rows are unchanged.
 		downPage := newPage("/")
@@ -63,20 +82,26 @@ var _ = Describe("Scenario: vault-api outage", func() {
 			Should(Equal(rows), "the board keeps its last-good rows")
 		_ = downPage.Close()
 
-		// Recovery: unblock the stream. The EventStream reconnects, clears the
-		// flag, and a fresh load renders the board with no banner — the "absent
-		// when up" half again, this time after a real outage rather than on the
-		// first load.
+		// Recovery: unblock the stream. The EventStream reconnects within its
+		// 30 s maximum backoff and clears the flag, the open page drops both
+		// banners, and a fresh load renders the board with no banner.
 		unblockStreams()
-		Eventually(func() bool { return sourceUnavailable() }, "25s", "500ms").
+		Eventually(func() bool { return sourceUnavailable() }, "40s", "500ms").
 			Should(BeFalse(), "the source recovers once the stream reconnects")
+		Eventually(func() bool { return !amberVisible() && !redVisible() }, "10s", "200ms").
+			Should(BeTrue(), "the open board drops both banners on recovery")
 		recoveredPage := newPage("/")
 		defer func() { _ = recoveredPage.Close() }()
 		recoveredBanner := recoveredPage.Locator("[data-testid='vault-api-unavailable']")
+		recoveredAmber := recoveredPage.Locator("[data-testid='vault-api-degraded']")
 		Eventually(func() bool {
 			visible, err := recoveredBanner.IsVisible()
-			return err == nil && !visible
-		}, "10s", "200ms").Should(BeTrue(), "the banner is absent after the source recovers")
+			if err != nil || visible {
+				return false
+			}
+			amber, err := recoveredAmber.IsVisible()
+			return err == nil && !amber
+		}, "10s", "200ms").Should(BeTrue(), "both banners are absent after the source recovers")
 		Eventually(func() int { return countOf(recoveredPage, ".task-card") }, "20s", "500ms").
 			Should(Equal(rows), "the rows are back after recovery")
 	})

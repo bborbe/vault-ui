@@ -175,7 +175,7 @@ var _ = Describe("Source partial fetch failure", func() {
 
 		client.failCompleted = true
 		Expect(source.Refresh(context.Background())).To(HaveOccurred())
-		Expect(source.Unavailable()).To(BeTrue())
+		Expect(source.loadFailed()).To(BeTrue())
 
 		// Neither query's rows are swapped: a half set must not replace the cache.
 		titles := make([]string, 0)

@@ -169,6 +169,9 @@ export function fetchAssignees(vaults: string[], signal?: AbortSignal) {
 // SourceStatus is the vault-api availability verdict the outage banner reads.
 export interface SourceStatus {
   unavailable: boolean;
+  // degraded: the source has been in an outage long enough to warn, but not
+  // long enough (or not the kind) to call it unavailable.
+  degraded?: boolean;
   // starting: vault-api answered its boot status — up, still indexing.
   starting?: boolean;
   // unavailable_vaults: attached vaults vault-api cannot index (a denied scan,

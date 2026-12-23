@@ -28,7 +28,6 @@ import (
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
 	"github.com/bborbe/vault-ui/pkg/api"
@@ -82,15 +81,6 @@ type EventPublisher interface {
 	PublishWriteFailed(ctx context.Context, vault, itemKind, itemID, reason string)
 }
 
-// Refresher re-reads the board's read source so it reflects a write that just
-// landed. vaultapi.Source satisfies it; without it the UI's refetch after the
-// update frame would hit the poll cache and return pre-write rows.
-//
-//counterfeiter:generate -o ./mocks/refresher.go --fake-name Refresher . Refresher
-type Refresher interface {
-	Refresh(ctx context.Context) error
-}
-
 // PendingRecorder remembers the fields a successful write set, so the board's
 // list reads keep showing them until vault-api's cache catches up with disk.
 // vaultapi.Source satisfies it.
@@ -139,7 +129,6 @@ type Deps struct {
 	Launch       launchregistry.Registry
 	Locks        sessionlock.Registry
 	Publisher    EventPublisher
-	Refresher    Refresher
 	Pending      PendingRecorder
 	Queue        WriteQueue
 	Clock        libtime.CurrentDateTimeGetter
@@ -322,35 +311,19 @@ func failureReason(err error) string {
 	return err.Error()
 }
 
-// taskWritten is the post-write side-effect of a publishing task route, in
-// today's order: status cache, page-index dirty mark, then the frame. The mark
-// is per-file: a queued write edits one item's frontmatter, so the index
-// re-reads only that item's file — or the whole folder when the id does not
-// name a file exactly.
+// taskWritten is the post-write side-effect of a publishing task route: it
+// publishes the update frame. No full source re-read runs here: vault-api
+// publishes the changed row on its event stream before it answers the write,
+// so the stream row carries the change without a slow four-request reload.
 func (s *service) taskWritten(vault vaultconfig.Vault, taskID string) func(context.Context) {
 	return func(ctx context.Context) {
-		s.refreshSource(ctx)
 		s.deps.Publisher.PublishTaskUpdated(ctx, vault.Name, taskID)
-	}
-}
-
-// refreshSource re-reads the board's read source before the update frame is
-// published, so the client's refetch sees the write. A refresh failure is
-// logged and the frame still goes out: the next pushed row or resync catches
-// the row up.
-func (s *service) refreshSource(ctx context.Context) {
-	if s.deps.Refresher == nil {
-		return
-	}
-	if err := s.deps.Refresher.Refresh(ctx); err != nil {
-		glog.Warningf("refresh vault-api source after write: %v", err)
 	}
 }
 
 // goalWritten is taskWritten for a publishing goal route.
 func (s *service) goalWritten(vault vaultconfig.Vault, goalID string) func(context.Context) {
 	return func(ctx context.Context) {
-		s.refreshSource(ctx)
 		s.deps.Publisher.PublishGoalUpdated(ctx, vault.Name, goalID)
 	}
 }

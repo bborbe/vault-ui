@@ -122,9 +122,13 @@ type Board interface {
 	// RunningRead reads one row's page state directly from the vault-api source,
 	// independent of the list and row-state paths.
 	RunningRead(ctx context.Context, vault, kind, id string) (api.RunningReadResponse, error)
-	// SourceUnavailable reports whether the vault-api source's last poll failed;
-	// the board keeps serving last-good rows and the frontend shows a banner.
+	// SourceUnavailable reports whether the vault-api source has been in an
+	// outage long enough for the red unavailable banner; the board keeps serving
+	// last-good rows and the frontend shows a banner.
 	SourceUnavailable() bool
+	// SourceDegraded reports whether the source has been in an outage long
+	// enough for the amber "slow or reconnecting" banner while not unavailable.
+	SourceDegraded() bool
 	// SourceStarting reports whether the source is unavailable only because
 	// vault-api is still building its first index.
 	SourceStarting() bool
@@ -139,6 +143,14 @@ func (b *board) SourceUnavailable() bool {
 		return false
 	}
 	return b.source.Unavailable()
+}
+
+// SourceDegraded reports the vault-api source's slow-or-reconnecting state.
+func (b *board) SourceDegraded() bool {
+	if b.source == nil {
+		return false
+	}
+	return b.source.Degraded()
 }
 
 // SourceStarting reports whether vault-api is still booting.

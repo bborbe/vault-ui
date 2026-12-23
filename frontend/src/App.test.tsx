@@ -73,6 +73,7 @@ describe("App", () => {
       render(<App />);
       await screen.findByRole("link", { name: /Migrate the board/ });
       expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
+      expect(screen.getByTestId("vault-api-degraded")).toHaveClass("hidden");
       expect(screen.getByTestId("vault-no-source")).toHaveClass("hidden");
     });
   });
@@ -1033,6 +1034,106 @@ describe("App", () => {
       await screen.findByRole("link", { name: /Migrate the board/ });
       expect(screen.getByTestId("vault-api-starting")).not.toHaveClass("hidden");
       expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
+    });
+  });
+
+  describe("with a degraded vault-api", () => {
+    it("shows the amber banner and hides the red one", async () => {
+      vi.stubGlobal(
+        "fetch",
+        routeMock({
+          "/api/tasks": tasks,
+          "/api/source-status": { unavailable: false, degraded: true },
+          "/api/vaults": [{ name: "private-personal", source: true }],
+          "/api/assignees": { named: [], has_unassigned: false },
+        }),
+      );
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const banner = screen.getByTestId("vault-api-degraded");
+      expect(banner).not.toHaveClass("hidden");
+      expect(banner).toHaveTextContent("vault-api slow or reconnecting — showing last-known data");
+      expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
+    });
+
+    it("hides the amber banner while the red unavailable banner is shown", async () => {
+      vi.stubGlobal(
+        "fetch",
+        routeMock({
+          "/api/tasks": tasks,
+          "/api/source-status": { unavailable: true, degraded: true },
+          "/api/vaults": [{ name: "private-personal", source: true }],
+          "/api/assignees": { named: [], has_unassigned: false },
+        }),
+      );
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      expect(screen.getByTestId("vault-api-unavailable")).not.toHaveClass("hidden");
+      expect(screen.getByTestId("vault-api-degraded")).toHaveClass("hidden");
+    });
+
+    it("re-reads the banner on a board wake-up while an edit is pending without fetching /api/tasks", async () => {
+      class FakeEventSource {
+        static current: FakeEventSource | null = null;
+        private listeners = new Map<string, ((event: MessageEvent) => void)[]>();
+        constructor(public url: string) {
+          FakeEventSource.current = this;
+        }
+        addEventListener(name: string, listener: (event: MessageEvent) => void) {
+          this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+        }
+        close() {}
+        emit(name: string, data = "{}") {
+          act(() => {
+            (this.listeners.get(name) ?? []).forEach((listener) =>
+              listener(new MessageEvent(name, { data })),
+            );
+          });
+        }
+      }
+      FakeEventSource.current = null;
+      vi.stubGlobal("EventSource", FakeEventSource);
+      let sourceStatus: { unavailable: boolean; degraded?: boolean } = { unavailable: false };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          if (init?.method === "PATCH") {
+            return Promise.resolve({
+              ok: true,
+              status: 202,
+              json: async () => ({ status: "success", task_id: "t-1", flag: true }),
+            });
+          }
+          const target = String(url);
+          const body = target.startsWith("/api/source-status")
+            ? sourceStatus
+            : target.startsWith("/api/tasks")
+              ? tasks
+              : target.startsWith("/api/vaults")
+                ? [{ name: "private-personal", source: true }]
+                : target.startsWith("/api/assignees")
+                  ? { named: [], has_unassigned: false }
+                  : {};
+          return Promise.resolve({ ok: true, status: 200, json: async () => body });
+        }),
+      );
+      render(<App />);
+      fireEvent.click(await screen.findByTitle(/^Flag/));
+      expect(await screen.findByTitle(/^Unflag/)).toBeInTheDocument();
+      const taskReads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.filter(
+            ([url, init]) => String(url).startsWith("/api/tasks?") && init?.method !== "PATCH",
+          ).length;
+      const readsBefore = taskReads();
+
+      sourceStatus = { unavailable: false, degraded: true };
+      FakeEventSource.current!.emit("board");
+      await waitFor(() =>
+        expect(screen.getByTestId("vault-api-degraded")).not.toHaveClass("hidden"),
+      );
+      expect(taskReads()).toBe(readsBefore);
     });
   });
 

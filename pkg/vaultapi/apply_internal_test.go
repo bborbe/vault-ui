@@ -7,10 +7,34 @@ package vaultapi
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
+	"net/url"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+// blockingClient blocks inside the first task list call until release is
+// closed, then answers with its configured tasks or error.
+type blockingClient struct {
+	fakeClient
+	entered chan struct{}
+	release chan struct{}
+	err     error
+}
+
+func (b *blockingClient) ListTaskEnvelope(_ context.Context, _ url.Values) (taskList, error) {
+	select {
+	case <-b.entered:
+	default:
+		close(b.entered)
+	}
+	<-b.release
+	if b.err != nil {
+		return taskList{}, b.err
+	}
+	return taskList{Items: b.tasks}, nil
+}
 
 var _ = Describe("Source.ApplyRowChange", func() {
 	var source *Source
@@ -260,5 +284,81 @@ var _ = Describe("Source.ApplyRowChange", func() {
 			Path: "25 Tasks/The Task.md", Deleted: true,
 		})).To(Succeed())
 		Expect(source.Tasks("Personal")).To(BeEmpty())
+	})
+})
+
+var _ = Describe("Source poll over a concurrent row change", func() {
+	var ctx context.Context
+
+	BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	It("replays a row change applied while the load was in flight over the stale rows", func() {
+		client := &blockingClient{
+			fakeClient: fakeClient{tasks: []Task{
+				{ID: "A", Title: "A", Vault: "personal", Status: "todo"},
+				{ID: "B", Title: "B", Vault: "personal", Status: "todo"},
+			}},
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		source := NewSource(client, testClock())
+		done := make(chan error, 1)
+		go func() { done <- source.Refresh(ctx) }()
+		Eventually(client.entered).Should(BeClosed())
+
+		item, err := json.Marshal(Task{
+			ID: "A", Title: "A", Vault: "personal", Status: "in_progress",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(source.ApplyRowChange(ctx, RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: "A", Item: item,
+		})).To(Succeed())
+		Expect(source.ApplyRowChange(ctx, RowChange{
+			Seq: 2, Vault: "personal", Kind: KindTask, ID: "B", Deleted: true,
+		})).To(Succeed())
+		revisionBefore := source.Revision("Personal")
+
+		close(client.release)
+		Eventually(done).Should(Receive(BeNil()))
+
+		tasks := source.Tasks("Personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].ID).To(Equal("A"))
+		Expect(tasks[0].Status).To(Equal("in_progress"))
+		Expect(source.Revision("Personal")).To(BeNumerically(">", revisionBefore))
+	})
+
+	It("keeps a row change applied during a failed load and does not replay it on the next load", func() {
+		client := &blockingClient{
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+			err:     stderrors.New("vault-api unreachable"),
+		}
+		source := NewSource(client, testClock())
+		done := make(chan error, 1)
+		go func() { done <- source.Refresh(ctx) }()
+		Eventually(client.entered).Should(BeClosed())
+
+		item, err := json.Marshal(Task{
+			ID: "C", Title: "C", Vault: "personal", Status: "todo",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(source.ApplyRowChange(ctx, RowChange{
+			Seq: 1, Vault: "personal", Kind: KindTask, ID: "C", Item: item,
+		})).To(Succeed())
+
+		close(client.release)
+		Eventually(done).Should(Receive(HaveOccurred()))
+		Expect(source.Tasks("Personal")).To(HaveLen(1))
+
+		source.client = &fakeClient{tasks: []Task{
+			{ID: "D", Title: "D", Vault: "personal", Status: "todo"},
+		}}
+		Expect(source.Refresh(ctx)).To(Succeed())
+		tasks := source.Tasks("Personal")
+		Expect(tasks).To(HaveLen(1))
+		Expect(tasks[0].ID).To(Equal("D"))
 	})
 })

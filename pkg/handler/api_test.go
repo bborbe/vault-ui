@@ -66,6 +66,8 @@ type fakeBoard struct {
 	// unavailableVaults is what the source-status route reports as
 	// unavailable_vaults.
 	unavailableVaults []string
+	// degraded is what the source-status route reports as degraded.
+	degraded bool
 
 	gotVaults       []string
 	gotTaskQuery    board.TaskQuery
@@ -83,6 +85,8 @@ func (f *fakeBoard) ListVaults(_ context.Context) ([]api.VaultResponse, error) {
 }
 
 func (f *fakeBoard) SourceUnavailable() bool { return false }
+
+func (f *fakeBoard) SourceDegraded() bool { return f.degraded }
 
 func (f *fakeBoard) SourceStarting() bool { return false }
 

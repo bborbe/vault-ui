@@ -228,7 +228,7 @@ func CreateAPIHandler(
 	mutationsService := CreateMutationService(
 		loader, configPath, launches, locks, client,
 		CreateMutationPublisher(manager, hub), writeQueue,
-		vaultSource, vaultSource,
+		vaultSource,
 		vaultSource,
 		rowStateRefresher,
 	)

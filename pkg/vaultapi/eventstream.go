@@ -57,6 +57,9 @@ const (
 	// again when it recovers. It is independent of the row stream: a denied scan
 	// pushes no row, so nothing else would ever surface it.
 	readinessInterval = 10 * time.Second
+	// outageCheckInterval is how often the banner state is compared with the
+	// last one announced. The check reads two in-memory flags and a clock.
+	outageCheckInterval = time.Second
 )
 
 // EventPublisher publishes one typed SSE event by name.
@@ -101,7 +104,15 @@ func NewEventStream(source *Source, publish EventPublisher, cfg Config) *EventSt
 // a change before the cursor read is in the full load, and a change after it is
 // replayed by the stream, so no change falls in a gap. A dropped stream
 // reconnects from the last applied sequence with a bounded backoff.
+//
+// The banner watch runs from the start, next to the initial load: a board that
+// stays open across a vault-ui restart must learn that the load keeps failing.
 func (e *EventStream) Run(ctx context.Context) error {
+	return run.CancelOnFirstFinish(ctx, e.sync, e.watchOutage)
+}
+
+// sync loads the cache and then keeps it current until ctx is done.
+func (e *EventStream) sync(ctx context.Context) error {
 	if seq, err := e.fetchSeq(ctx); err != nil {
 		glog.Warningf("vault-api events: read sequence cursor: %v", err)
 	} else {
@@ -138,7 +149,7 @@ func (e *EventStream) Run(ctx context.Context) error {
 
 	// Retry a failed full load while the stream stays connected. Without this,
 	// only a stream drop re-runs the load, so a transient failure (a timed-out
-	// post-write Refresh, say) leaves the banner up until the stream reconnects.
+	// resync load, say) leaves the banner up until the stream reconnects.
 	// The readiness loop runs alongside both so a vault whose index stopped
 	// building is named without waiting for a row event.
 	return run.CancelOnFirstFinish(ctx, e.reconnectLoop, e.retryFailedLoad, e.watchReadiness)
@@ -154,7 +165,7 @@ func (e *EventStream) reconnectLoop(ctx context.Context) error {
 		}
 		// Retry a failed full load before reopening: a resync whose Refresh failed
 		// leaves the cache stale and unavailable, and nothing else retries it.
-		if e.source.Unavailable() {
+		if e.source.inOutage() {
 			if err := e.source.Refresh(ctx); err != nil {
 				glog.Warningf("vault-api events: retry load: %v", err)
 			}
@@ -245,6 +256,40 @@ func (e *EventStream) watchReadiness(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// watchOutage wakes the open boards when the banner state changes. The browser
+// reads the state only when it loads the board, and the outage window expires
+// without any event, so without this an open board would never show the banner.
+func (e *EventStream) watchOutage(ctx context.Context) error {
+	ticker := time.NewTicker(outageCheckInterval)
+	defer ticker.Stop()
+	var announced outageState
+	for {
+		announced = e.announceOutage(announced)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// outageState is the banner state a board renders.
+type outageState struct {
+	unavailable bool
+	degraded    bool
+	starting    bool
+}
+
+// announceOutage publishes a board wake-up when the banner state differs from
+// the one last announced, and returns the current state.
+func (e *EventStream) announceOutage(announced outageState) outageState {
+	current := e.source.bannerState()
+	if current != announced {
+		e.publish("board", []byte("{}"))
+	}
+	return current
 }
 
 // authorize attaches the gateway secret to a request. The stream builds its own
@@ -431,6 +476,18 @@ func (e *EventStream) resync(ctx context.Context, reason string, data []byte) er
 	} else {
 		glog.Warningf("vault-api events: resync (reason=%s) at seq %d", reason, e.lastSeq)
 	}
+	// Read the cursor before the load, not after: a change published between the
+	// load and a later cursor read would be at or below the cursor and dropped as
+	// a duplicate. A change after the cursor read is replayed by the stream.
+	var seq int64
+	if !hasSeq {
+		read, err := e.fetchSeq(ctx)
+		if err != nil {
+			glog.Warningf("vault-api events: resync seq: %v", err)
+			return err
+		}
+		seq = read
+	}
 	if err := e.source.Refresh(ctx); err != nil {
 		// Do not advance the cursor: the rows this resync was to reconcile are not
 		// loaded, so the next reconnect must replay from the old cursor. Return the
@@ -447,11 +504,6 @@ func (e *EventStream) resync(ctx context.Context, reason string, data []byte) er
 	if hasSeq {
 		e.lastSeq = payload.Seq
 		return nil
-	}
-	seq, err := e.fetchSeq(ctx)
-	if err != nil {
-		glog.Warningf("vault-api events: resync seq: %v", err)
-		return err
 	}
 	e.lastSeq = seq
 	return nil
