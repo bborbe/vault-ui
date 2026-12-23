@@ -94,6 +94,15 @@ concern, not this one's, so the source treats it as "no fresh verdict".
   re-runs the full load with the same 1 s → 30 s backoff until one succeeds, so
   the banner clears once vault-api recovers instead of sticking until the stream
   drops.
+- **Silent stream.** vault-api writes a `: keepalive` comment every 15 s on
+  `GET /api/v1/events`. A frozen vault-api keeps the TCP connection open and
+  sends nothing, so vault-ui waits at most 45 s (`streamIdleLimit`, three missed
+  keepalives) for any line — frame, comment or anything — before cancelling the
+  connection and handling it exactly like a dropped stream. The same limit
+  covers the wait for the response headers, because a frozen process accepts
+  connections and never answers. The time spent applying a frame does not count
+  as silence: a resync's full load can take 20 s and the watchdog is paused
+  while the frame is applied. The drop log names the silence as the reason.
 - **Banner levels.** The source reports an outage in two levels. Red
   (`unavailable`) shows when the source is in an outage and either never
   completed a load, vault-api answers that it is still booting (`starting`), or

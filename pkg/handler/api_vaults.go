@@ -7,6 +7,7 @@ package handler
 import (
 	"net/http"
 
+	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/board"
 )
 
@@ -44,6 +45,25 @@ func NewSourceStatusHandler(b board.Board) http.Handler {
 			"starting":           b.SourceStarting(),
 			"unavailable_vaults": unavailableVaults,
 		})
+	})
+}
+
+// NewPendingWritesHandler returns the GET /api/pending-writes handler: the
+// board writes vault-api has not confirmed yet, named the same way a
+// write_failed frame names them so the page can build its key the same way.
+func NewPendingWritesHandler(b board.Board) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		pending, err := b.PendingWrites(req.Context())
+		if err != nil {
+			writeBoardError(resp, err)
+			return
+		}
+		if pending == nil {
+			// Always an array: a null would read as "no pending writes" only by
+			// accident, and the frontend keys on the list.
+			pending = []api.PendingWriteResponse{}
+		}
+		writeJSON(resp, http.StatusOK, api.PendingWritesResponse{PendingWrites: pending})
 	})
 }
 

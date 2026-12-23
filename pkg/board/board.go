@@ -14,7 +14,9 @@ package board
 
 import (
 	"context"
+	"strings"
 
+	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/bborbe/vault-cli/pkg/storage"
@@ -135,6 +137,9 @@ type Board interface {
 	// SourceUnavailableVaults names the attached vaults vault-api reports as
 	// having no built index. The board keeps serving; the frontend names them.
 	SourceUnavailableVaults() []string
+	// PendingWrites lists the board writes vault-api has not confirmed yet, so
+	// the page can tell a caught-up load from a real confirmation.
+	PendingWrites(ctx context.Context) ([]api.PendingWriteResponse, error)
 }
 
 // SourceUnavailable reports the vault-api source's reachability.
@@ -167,6 +172,35 @@ func (b *board) SourceUnavailableVaults() []string {
 		return nil
 	}
 	return b.source.UnavailableVaults()
+}
+
+// PendingWrites lists the board writes vault-api has not confirmed yet. The
+// source knows a vault by its vault-cli name, while the page keys its cards by
+// the display name, so the names are translated here.
+func (b *board) PendingWrites(ctx context.Context) ([]api.PendingWriteResponse, error) {
+	if b.source == nil {
+		return nil, nil
+	}
+	pending := b.source.PendingWrites()
+	out := make([]api.PendingWriteResponse, 0, len(pending))
+	if len(pending) == 0 {
+		return out, nil
+	}
+	vaults, err := b.vaults.Vaults(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "list vaults")
+	}
+	for _, p := range pending {
+		for _, vault := range vaults {
+			if !strings.EqualFold(vault.VaultName, p.Vault) {
+				continue
+			}
+			out = append(out, api.PendingWriteResponse{
+				Vault: vault.Name, ItemKind: p.Kind, TaskID: p.ID,
+			})
+		}
+	}
+	return out, nil
 }
 
 type board struct {

@@ -51,6 +51,15 @@ type streamServer struct {
 	seqStatus int
 	// tasksStatus overrides the tasks endpoint's status when non-zero.
 	tasksStatus int
+	// hangHeaders makes an /events request never answer its headers, the way
+	// a frozen process accepts the connection and sends nothing back.
+	hangHeaders bool
+	// keepalive makes an /events request write an SSE comment every interval,
+	// the way vault-api's 15 s keepalive does.
+	keepalive time.Duration
+	// tasksDelay delays every /api/v1/tasks answer, so a spec can make a
+	// resync's full load take longer than the stream's idle limit.
+	tasksDelay time.Duration
 }
 
 func newStreamServer(seq int64, scripts ...string) *streamServer {
@@ -86,7 +95,13 @@ func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
 			script = s.scripts[index]
 		}
 		closeAfter := s.closeAfter
+		hangHeaders := s.hangHeaders
+		keepalive := s.keepalive
 		s.mu.Unlock()
+		if hangHeaders {
+			<-r.Context().Done()
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		if script != "" {
@@ -98,6 +113,21 @@ func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
 		if index < closeAfter {
 			return
 		}
+		if keepalive > 0 {
+			ticker := time.NewTicker(keepalive)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-ticker.C:
+					_, _ = io.WriteString(w, ": keepalive\n\n")
+					if flusher, ok := w.(http.Flusher); ok {
+						flusher.Flush()
+					}
+				}
+			}
+		}
 		<-r.Context().Done()
 	case "/api/v1/tasks":
 		s.mu.Lock()
@@ -107,7 +137,15 @@ func (s *streamServer) handle(w http.ResponseWriter, r *http.Request) {
 		if fail {
 			s.taskFailures--
 		}
+		delay := s.tasksDelay
 		s.mu.Unlock()
+		if delay > 0 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+		}
 		if fail {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -165,6 +203,12 @@ type streamFixture struct {
 }
 
 func newStreamFixture(srv *streamServer) *streamFixture {
+	return newStreamFixtureIdle(srv, 0)
+}
+
+// newStreamFixtureIdle is newStreamFixture with a short stream idle limit, so a
+// spec can exercise the silence watchdog without waiting 45 s.
+func newStreamFixtureIdle(srv *streamServer, idle time.Duration) *streamFixture {
 	f := &streamFixture{
 		server:    srv,
 		source:    NewSource(New(Config{BaseURL: srv.server.URL}), testClock()),
@@ -173,6 +217,9 @@ func newStreamFixture(srv *streamServer) *streamFixture {
 	stream := NewEventStream(f.source, func(name string, data []byte) {
 		f.published <- publishedEvent{name: name, data: append([]byte(nil), data...)}
 	}, Config{BaseURL: srv.server.URL})
+	if idle > 0 {
+		stream.idleLimit = idle
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
 	f.done = make(chan struct{})
@@ -545,6 +592,77 @@ var _ = Describe("EventStream", func() {
 		// The single initial load issues exactly two task queries; a periodic
 		// poll would add more within the hold window.
 		Consistently(srv.tasksRead, 12*time.Second).Should(Equal(2))
+	})
+
+	It("drops a connection that delivers nothing after the headers and names the silence", func() {
+		srv := newStreamServer(0)
+		fixture := newStreamFixtureIdle(srv, 150*time.Millisecond)
+		defer fixture.stop()
+
+		// The server answers 200 and then sends no line at all: the watchdog
+		// ends the connection and the loop reconnects from the same cursor.
+		Eventually(srv.recordedSince, 4*time.Second).Should(HaveLen(2))
+		Eventually(fixture.source.inOutage, 2*time.Second).Should(BeTrue())
+
+		direct := newStreamServer(0)
+		defer direct.server.Close()
+		source := NewSource(New(Config{BaseURL: direct.server.URL}), testClock())
+		stream := NewEventStream(source, func(string, []byte) {}, Config{BaseURL: direct.server.URL})
+		stream.idleLimit = 150 * time.Millisecond
+		_, err := stream.stream(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("silent"))
+	})
+
+	It("drops a connection that never sends the response headers", func() {
+		srv := newStreamServer(0)
+		srv.hangHeaders = true
+		fixture := newStreamFixtureIdle(srv, 150*time.Millisecond)
+		defer fixture.stop()
+
+		// A frozen process accepts the connection and never answers: the header
+		// wait is bounded by the same idle limit.
+		Eventually(srv.recordedSince, 4*time.Second).Should(HaveLen(2))
+		Eventually(fixture.source.inOutage, 2*time.Second).Should(BeTrue())
+
+		direct := newStreamServer(0)
+		direct.hangHeaders = true
+		defer direct.server.Close()
+		source := NewSource(New(Config{BaseURL: direct.server.URL}), testClock())
+		stream := NewEventStream(source, func(string, []byte) {}, Config{BaseURL: direct.server.URL})
+		stream.idleLimit = 150 * time.Millisecond
+		_, err := stream.stream(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("silent"))
+	})
+
+	It("keeps a connection alive on comments well past the idle limit", func() {
+		srv := newStreamServer(0)
+		// A keepalive every 100 ms against a 600 ms limit leaves room for a
+		// loaded host to delay a tick without tripping the watchdog.
+		srv.keepalive = 100 * time.Millisecond
+		fixture := newStreamFixtureIdle(srv, 600*time.Millisecond)
+		defer fixture.stop()
+
+		Eventually(srv.recordedSince, 4*time.Second).Should(HaveLen(1))
+		Consistently(srv.recordedSince, 1200*time.Millisecond).Should(HaveLen(1))
+		Expect(fixture.source.inOutage()).To(BeFalse())
+	})
+
+	It("does not count a slow resync load as silence", func() {
+		srv := newStreamServer(0, sseFrame("resync", `{"seq":9}`))
+		srv.tasksDelay = 400 * time.Millisecond
+		// vault-api's keepalives keep arriving while the resync's load runs.
+		srv.keepalive = 100 * time.Millisecond
+		fixture := newStreamFixtureIdle(srv, 600*time.Millisecond)
+		defer fixture.stop()
+
+		// The resync's full load takes ~800 ms, past the idle limit. The
+		// watchdog is paused while the frame is applied, so the stream stays.
+		Eventually(srv.recordedSince, 4*time.Second).Should(HaveLen(1))
+		Eventually(srv.tasksRead, 6*time.Second).Should(BeNumerically(">=", 4))
+		Consistently(srv.recordedSince, 1200*time.Millisecond).Should(HaveLen(1))
+		Expect(fixture.source.inOutage()).To(BeFalse())
 	})
 })
 

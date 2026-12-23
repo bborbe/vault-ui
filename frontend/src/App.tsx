@@ -18,8 +18,19 @@ import {
 import type { CardActions } from "./components/Card";
 import SyncIndicator from "./components/SyncIndicator";
 import Toolbar from "./components/Toolbar";
-import { addWaiting, fail, LINGER_MS, prune, settle, type SyncEntry } from "./syncLog";
-import { caughtUp, expirePending } from "./pendingWrites";
+import { addWaiting, dismiss, fail, LINGER_MS, prune, settle, unconfirm, type SyncEntry } from "./syncLog";
+import {
+  caughtUp,
+  expirePending,
+  fileKey,
+  lingerNeedsServer,
+  lingerVerdict,
+  pendingWriteKeys,
+  settleOnPendingAnswer,
+  type ExpiredWrite,
+  type PendingWrite,
+  type UnconfirmedWrite,
+} from "./pendingWrites";
 import {
   flagLanded,
   type PageWriteMatcher,
@@ -122,17 +133,21 @@ function reconcileToast(result: api.ReconcileResponse): string {
   }
 }
 
-// fileKey names a card by its file, for everything held per card between a write
-// and its outcome: a row frame replaces the card's id with vault-api's own and a
-// reload puts the file name back, so the id at the click may not be the id at the
-// echo or the refusal.
-function fileKey(kind: CardKind, vault: string, name: string): string {
-  return [kind, vault, name].join("\u0000");
-}
-
+// cardFileKey names a card by its file, for everything held per card between a
+// write and its outcome: a row frame replaces the card's id with vault-api's
+// own and a reload puts the file name back, so the id at the click may not be
+// the id at the echo or the refusal.
 function cardFileKey(kind: CardKind, card: CardModel): string {
   return fileKey(kind, (card as { vault: string }).vault, writeID(card));
 }
+
+// CaughtUpCandidate is one optimistic entry a fresh list already agrees with;
+// it settles only once the server's pending-write list no longer holds it.
+type CaughtUpCandidate = {
+  key: string;
+  held: () => boolean;
+  drop: () => void;
+};
 
 export default function App() {
   const [state, setState] = useState<BoardState>(() =>
@@ -173,12 +188,21 @@ export default function App() {
   const [syncLog, setSyncLog] = useState<SyncEntry[]>([]);
   const [syncNow, setSyncNow] = useState(() => Date.now());
 
-  const pending = useRef(new Map<string, { fields: Record<string, unknown>; until: number }>());
+  const pending = useRef(new Map<string, PendingWrite>());
   // expired holds writes whose overlay ran out before the server confirmed
   // them. Under load a write can land after the overlay's TTL; the next read
   // compares the card against these fields and settles the row if the write
   // did land, instead of leaving a landed write marked `timed out`.
-  const expired = useRef(new Map<string, { fields: Record<string, unknown>; at: number }>());
+  const expired = useRef(new Map<string, ExpiredWrite>());
+  // unconfirmed holds writes reported as not confirmed: the card is in the
+  // loaded view and still shows vault-api's value, or the server still lists
+  // the write as pending. They do not expire by themselves; a row, a load, a
+  // new write or a dismiss ends them.
+  const unconfirmed = useRef(new Map<string, UnconfirmedWrite>());
+  // The linger decision must not blame a lost write while the source is down:
+  // the banner already explains the outage. Read through a ref so the interval
+  // sees the live banner state.
+  const sourceDownRef = useRef(false);
   // The event handlers below run outside render, so they read the live filters
   // and rows through refs the effects keep current rather than through a
   // closure the subscription effect captured once.
@@ -235,6 +259,9 @@ export default function App() {
   useEffect(() => {
     loadedRef.current = loaded;
   }, [loaded]);
+  useEffect(() => {
+    sourceDownRef.current = sourceUnavailable || sourceDegraded || sourceStarting;
+  }, [sourceUnavailable, sourceDegraded, sourceStarting]);
 
   // The clock behind the activity-age labels. Thirty seconds is enough for a
   // glanceable age and cheap enough to leave running.
@@ -242,6 +269,48 @@ export default function App() {
     const timer = window.setInterval(() => setNow(new Date()), 30000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // requestPendingKeys asks the server which writes its overlay still holds as
+  // unconfirmed. Requests are chained so at most one is in flight, and a call
+  // made after a list arrived starts after any earlier request finished.
+  const pendingChain = useRef<Promise<unknown>>(Promise.resolve());
+  const requestPendingKeys = useCallback((): Promise<Set<string>> => {
+    const next = pendingChain.current.then(() =>
+      api.fetchPendingWrites().then((response) => pendingWriteKeys(response.pending_writes)),
+    );
+    pendingChain.current = next.catch(() => undefined);
+    return next;
+  }, []);
+
+  // decideLinger asks the server about expired writes whose card agrees or is
+  // not in view: one the server still lists as pending becomes unconfirmed,
+  // one it no longer lists settles silently. A failed request keeps every entry
+  // and restarts its linger, so the next ask is another LINGER_MS away.
+  const decideLinger = useCallback(
+    async (candidates: { key: string; entry: ExpiredWrite }[]) => {
+      let answer: Set<string>;
+      try {
+        answer = await requestPendingKeys();
+      } catch {
+        const now = Date.now();
+        for (const { key, entry } of candidates) {
+          if (expired.current.get(key) === entry) entry.at = now;
+        }
+        return;
+      }
+      for (const { key, entry } of candidates) {
+        if (expired.current.get(key) !== entry) continue;
+        expired.current.delete(key);
+        if (lingerVerdict(answer.has(key)) === "unconfirmed") {
+          unconfirmed.current.set(key, { fields: entry.fields, card: entry.card });
+          setSyncLog((log) => unconfirm(log, key));
+        } else {
+          setSyncLog((log) => settle(log, key));
+        }
+      }
+    },
+    [requestPendingKeys],
+  );
 
   // The sync badge's clock. It runs only while the badge shows something: it
   // ages the rows, ends a write whose overlay expired and whose LINGER_MS ran
@@ -255,52 +324,120 @@ export default function App() {
       if (expirePending(pending.current, expired.current, current)) {
         void loadRef.current();
       }
+      if (reloadSkippedRef.current && pending.current.size === 0) {
+        reloadSkippedRef.current = false;
+        if (loadingRef.current) reloadQueuedRef.current = true;
+        else void loadRef.current();
+      }
+      const ask: { key: string; entry: ExpiredWrite }[] = [];
       for (const [key, entry] of expired.current) {
-        if (current - entry.at >= LINGER_MS) {
+        // While the source is unavailable, degraded or starting the banner
+        // already explains why nothing is confirmed. Restart the linger on
+        // every tick so recovery always gets a full LINGER_MS to confirm the
+        // write, however short the outage was.
+        if (sourceDownRef.current) {
+          entry.at = current;
+          continue;
+        }
+        if (current - entry.at < LINGER_MS) continue;
+        // The linger is where a write with no verdict finally decides by
+        // evidence: a card in the loaded view that still disagrees with the
+        // written fields becomes unconfirmed; a card that agrees or is not in
+        // view asks the server whether it still holds the write.
+        const held = loadedRef.current;
+        const card = held
+          ? held.cards.find((candidate) => cardFileKey(VIEW_KIND[held.view], candidate) === key)
+          : undefined;
+        if (!lingerNeedsServer(card, entry.fields)) {
           expired.current.delete(key);
-          // The linger is where a write with no verdict finally stops claiming
-          // the row. Nothing else ends it: the overlay's expiry deliberately
-          // leaves the row `waiting`, and prune keeps `waiting` rows forever.
-          setSyncLog((log) => settle(log, key));
+          unconfirmed.current.set(key, { fields: entry.fields, card: entry.card });
+          setSyncLog((log) => unconfirm(log, key));
+        } else {
+          // Restart the linger while the request is in flight so the next tick
+          // does not queue the same entry again.
+          entry.at = current;
+          ask.push({ key, entry });
         }
       }
+      if (ask.length > 0) void decideLinger(ask);
       setSyncLog((log) => prune(log, current));
       setSyncNow(current);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [syncActive]);
+  }, [syncActive, decideLinger]);
+
+  // confirmCaughtUp settles the caught-up candidates the server's pending-write
+  // list no longer holds, as long as the map still carries the same entry.
+  // A failed request settles nothing: the entries stay.
+  const confirmCaughtUp = useCallback(async (candidates: CaughtUpCandidate[]) => {
+    let answer: Set<string>;
+    try {
+      answer = await requestPendingKeys();
+    } catch {
+      return;
+    }
+    const settled = new Set(settleOnPendingAnswer(candidates.map((candidate) => candidate.key), answer));
+    for (const candidate of candidates) {
+      if (!settled.has(candidate.key) || !candidate.held()) continue;
+      candidate.drop();
+      setSyncLog((log) => settle(log, candidate.key));
+    }
+  }, [requestPendingKeys]);
 
   // mergePending re-applies every optimistic write onto a freshly fetched list.
-  // An entry the server has caught up with is dropped — checked before expiry,
-  // so a write that landed late settles rather than lapsing. An expired one
-  // that has not landed is dropped so it cannot stick forever.
+  // A caught-up load is not a confirmation on its own: the server's own
+  // overlay answers the list with the written value, so the entry settles only
+  // once the pending-write list no longer holds it — checked before expiry, so
+  // a write that landed late settles rather than lapsing. An expired one that
+  // has not landed is dropped so it cannot stick forever.
   const mergePending = useCallback((viewKind: CardKind, list: CardModel[]) => {
     const merged = list.map((card) => ({ ...card }));
     const findCard = (key: string) => merged.find((candidate) => cardFileKey(viewKind, candidate) === key);
+    const candidates: CaughtUpCandidate[] = [];
     expired.current.forEach((entry, key) => {
       const card = findCard(key);
       if (card && caughtUp(card, entry.fields)) {
-        expired.current.delete(key);
-        setSyncLog((log) => settle(log, key));
+        candidates.push({
+          key,
+          held: () => expired.current.get(key) === entry,
+          drop: () => expired.current.delete(key),
+        });
+      }
+    });
+    // An unconfirmed entry ends as soon as the server no longer holds it.
+    unconfirmed.current.forEach((entry, key) => {
+      const card = findCard(key);
+      if (card && caughtUp(card, entry.fields)) {
+        candidates.push({
+          key,
+          held: () => unconfirmed.current.get(key) === entry,
+          drop: () => unconfirmed.current.delete(key),
+        });
       }
     });
     const now = Date.now();
     pending.current.forEach((entry, key) => {
       const card = findCard(key);
       if (card && caughtUp(card, entry.fields)) {
-        pending.current.delete(key);
-        setSyncLog((log) => settle(log, key));
+        candidates.push({
+          key,
+          held: () => pending.current.get(key) === entry,
+          drop: () => pending.current.delete(key),
+        });
         return;
       }
       if (entry.until < now) {
         pending.current.delete(key);
-        expired.current.set(key, { fields: entry.fields, at: now });
+        expired.current.set(key, { fields: entry.fields, at: now, card: entry.card });
         return;
       }
       if (card) Object.assign(card, entry.fields);
     });
+    // Asked after the list arrived: a write recorded between the two must not
+    // be missed.
+    if (candidates.length > 0) void confirmCaughtUp(candidates);
     return merged;
-  }, []);
+  }, [confirmCaughtUp]);
 
   // loadView fetches only the active view's endpoint, so a deep link to
   // ?view=goals never touches /api/tasks.
@@ -317,6 +454,10 @@ export default function App() {
   // (/api/goals) never landed.
   const loadingRef = useRef(false);
   const reloadQueuedRef = useRef(false);
+  // reloadSkippedRef records a board wake-up that a pending write suppressed
+  // while an older edit was still unresolved. That wake-up can be the resync
+  // that confirms the older edit, so the reload is made up for later.
+  const reloadSkippedRef = useRef(false);
   // readSourceStatus refreshes the banner state from /api/source-status. Its
   // own sequence counter drops an older response so a slow status read cannot
   // overwrite a newer one.
@@ -455,6 +596,7 @@ export default function App() {
           // A pending write suppresses the row reload, but the banner state
           // still changes during an outage and must be re-read.
           void readSourceStatus();
+          if (expired.current.size > 0 || unconfirmed.current.size > 0) reloadSkippedRef.current = true;
           return;
         }
         if (loadingRef.current) {
@@ -475,9 +617,13 @@ export default function App() {
         const key = named
           ? cardFileKey(failure.item_kind, named)
           : fileKey(failure.item_kind, failure.vault, failure.task_id);
-        // A refusal for a write whose overlay already expired is that write's
-        // answer, not one racing ahead of a 202 — never park it in `refused`.
-        if (!pending.current.delete(key) && !expired.current.delete(key)) refused.current.set(key, Date.now());
+        // A refusal for a write whose overlay already expired, or that was
+        // already reported unconfirmed, is that write's answer, not one racing
+        // ahead of a 202 — never park it in `refused`.
+        const wasPending = pending.current.delete(key);
+        const wasExpired = expired.current.delete(key);
+        const wasUnconfirmed = unconfirmed.current.delete(key);
+        if (!wasPending && !wasExpired && !wasUnconfirmed) refused.current.set(key, Date.now());
         flagWaits.current.get(key)?.abort();
         const failedTitle = named ? cardTitle(named) : failure.task_id;
         setSyncLog((log) => fail(log, key, failedTitle, failure.reason, Date.now()));
@@ -485,6 +631,21 @@ export default function App() {
         void loadRef.current();
       },
       (change) => {
+        // A late frame settles an entry whose card is no longer in the loaded
+        // view (another view open, or the card filtered out), matched against
+        // the card as clicked. A disagreeing frame changes nothing here; the
+        // loaded-row path below handles its own card.
+        if (!change.deleted) {
+          for (const entries of [pending.current, expired.current, unconfirmed.current]) {
+            for (const [key, entry] of entries) {
+              if (!entry.card || !rowMatchesChange(entry.card, change)) continue;
+              const updated = applyRowChange([entry.card], change)[0];
+              if (!updated || !caughtUp(updated, entry.fields)) continue;
+              entries.delete(key);
+              setSyncLog((log) => settle(log, key));
+            }
+          }
+        }
         const filters = filtersRef.current;
         if (change.kind !== kindOfView(filters.view)) return;
         // A frame for the active view is patched only once that view's list is
@@ -533,6 +694,12 @@ export default function App() {
               expired.current.delete(changedKey);
               setSyncLog((log) => settle(log, changedKey));
             }
+          }
+          // An unconfirmed entry ends when a later row shows the written values.
+          const reported = unconfirmed.current.get(changedKey);
+          if (reported && caughtUp(updated, reported.fields)) {
+            unconfirmed.current.delete(changedKey);
+            setSyncLog((log) => settle(log, changedKey));
           }
           // Gate the row the frame would produce through the same predicate the
           // fetch uses. A row that no longer matches must leave the store, not
@@ -592,21 +759,32 @@ export default function App() {
     // The write this 202 queued was already refused: render nothing, the card
     // keeps the value the file still holds.
     if (refusedAt !== undefined && Date.now() - refusedAt < REFUSAL_RACE_MS) return;
-    const kept = Object.entries(pending.current.get(key)?.fields ?? {}).filter(([field]) =>
-      WANTED_FIELDS.has(field),
+    // Carry every field an earlier unsettled write still holds, so a new edit
+    // does not lose the older one behind it. The new write's value wins per
+    // field; an unconfirmed entry is deliberately not a source.
+    const prior = pending.current.get(key)?.fields ?? expired.current.get(key)?.fields ?? {};
+    const carried = Object.entries(prior).filter(
+      ([field]) => WANTED_FIELDS.has(field) || WRITE_FIELDS.has(field),
     );
+    // A new write to the card replaces any unconfirmed report of an earlier
+    // one, and its expired entry: the old linger must not decide this write.
+    unconfirmed.current.delete(key);
+    expired.current.delete(key);
     pending.current.set(key, {
-      fields: { ...Object.fromEntries(kept), ...fields },
+      fields: { ...Object.fromEntries(carried), ...fields },
       until: Date.now() + 30000,
+      card,
     });
     // The badge counts the write until its own echo lands: the 202 means the
     // write is accepted and queued, but the file has not been rewritten yet, so
     // the operator still has a pending action to see. The entry leaves on the
-    // agreeing row_changed, a caught-up load, or the overlay's expiry — never
-    // as a failure, which only a write_failed frame reports.
+    // agreeing row_changed, or when a load's pending-writes answer drops it —
+    // never as a failure, which only a write_failed frame reports.
     if (Object.keys(fields).some((field) => WRITE_FIELDS.has(field))) {
       const shown = Object.fromEntries(
-        Object.entries(fields).filter(([field]) => WRITE_FIELDS.has(field) || field === "running"),
+        [...carried, ...Object.entries(fields)].filter(
+          ([field]) => WRITE_FIELDS.has(field) || field === "running",
+        ),
       );
       setSyncLog((log) => addWaiting(log, key, cardTitle(card), shown, Date.now()));
     }
@@ -620,6 +798,13 @@ export default function App() {
           }
         : current,
     );
+  }, []);
+
+  // dismissSync ends an unconfirmed report the operator has acknowledged.
+  const dismissSync = useCallback((key: string) => {
+    unconfirmed.current.delete(key);
+    expired.current.delete(key);
+    setSyncLog((log) => dismiss(log, key));
   }, []);
 
   const ask = useCallback(<T,>(next: Dialog): Promise<T> => {
@@ -1239,7 +1424,7 @@ export default function App() {
           assigneeOptions={assigneeOptions}
           humanCount={humanCount}
           connected={connected}
-          syncSlot={<SyncIndicator log={syncLog} now={syncNow} />}
+          syncSlot={<SyncIndicator log={syncLog} now={syncNow} onDismiss={dismissSync} />}
           onChange={onChange}
           onRefresh={() => void refresh()}
         />

@@ -197,6 +197,116 @@ var _ = Describe("listOperation with pending writes", func() {
 	})
 })
 
+var _ = Describe("Overlay during an outage", func() {
+	var (
+		clock   libtime.CurrentDateTime
+		start   time.Time
+		overlay *Overlay
+	)
+	BeforeEach(func() {
+		start = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+		clock = libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(start))
+		overlay = NewOverlay(clock, DefaultPendingTTL)
+	})
+	advance := func(d time.Duration) {
+		clock.SetNow(libtime.DateTime(clock.Now().Time().Add(d)))
+	}
+
+	It("does not expire an entry at any expiry site while in an outage", func() {
+		overlay.Record("v", KindTask, "T", PendingFields{
+			Flag: boolPtr(true), Assignee: strPtr("ben"),
+		})
+		overlay.SetOutage(true)
+		advance(10 * DefaultPendingTTL)
+
+		Expect(overlay.Apply("v", KindTask, "T", OverlayValues{}).Flag).To(BeTrue())
+		Expect(overlay.PendingValues("v", KindTask, "T", OverlayValues{}).Assignee).
+			To(Equal("ben"))
+		_ = overlay.Version("v")
+		named, _ := overlay.PendingAssignees(nil)
+		Expect(named).To(ContainElement("ben"))
+		Expect(overlay.Len()).To(Equal(1))
+	})
+
+	It("merges a later write over an entry that did not expire during the outage", func() {
+		overlay.Record("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		overlay.SetOutage(true)
+		advance(10 * DefaultPendingTTL)
+		overlay.Record("v", KindTask, "T", PendingFields{Assignee: strPtr("ben")})
+		got := overlay.PendingValues("v", KindTask, "T", OverlayValues{})
+		Expect(got.Flag).To(BeTrue())
+		Expect(got.Assignee).To(Equal("ben"))
+	})
+
+	It("gives each entry a full TTL from the recovery", func() {
+		overlay.Record("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		overlay.SetOutage(true)
+		advance(10 * DefaultPendingTTL)
+		overlay.SetOutage(false)
+
+		advance(DefaultPendingTTL - time.Second)
+		Expect(overlay.Apply("v", KindTask, "T", OverlayValues{}).Flag).To(BeTrue())
+		Expect(overlay.Len()).To(Equal(1))
+
+		advance(2 * time.Second)
+		Expect(overlay.Apply("v", KindTask, "T", OverlayValues{}).Flag).To(BeFalse())
+		Expect(overlay.Len()).To(Equal(0))
+	})
+
+	It("expires entries recorded during the outage a full TTL after recovery", func() {
+		overlay.SetOutage(true)
+		overlay.Record("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		advance(5 * DefaultPendingTTL)
+		overlay.SetOutage(false)
+		advance(DefaultPendingTTL - time.Second)
+		Expect(overlay.PendingValues("v", KindTask, "T", OverlayValues{}).Flag).To(BeTrue())
+		advance(time.Second)
+		Expect(overlay.PendingValues("v", KindTask, "T", OverlayValues{}).Flag).To(BeFalse())
+	})
+})
+
+var _ = Describe("Source overlay outage", func() {
+	var (
+		clock  libtime.CurrentDateTime
+		source *Source
+	)
+	BeforeEach(func() {
+		clock = libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)))
+		source = NewSource(&fakeClient{}, clock)
+	})
+	advance := func(d time.Duration) {
+		clock.SetNow(libtime.DateTime(clock.Now().Time().Add(d)))
+	}
+
+	It("keeps a pending write through a stream outage and restarts its TTL on recovery", func() {
+		source.RecordPending("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		source.setStreamDown(true)
+		advance(10 * DefaultPendingTTL)
+		Expect(source.pending.Apply("v", KindTask, "T", OverlayValues{}).Flag).To(BeTrue())
+
+		source.setStreamDown(false)
+		advance(DefaultPendingTTL - time.Second)
+		Expect(source.pending.PendingValues("v", KindTask, "T", OverlayValues{}).Flag).To(BeTrue())
+		advance(2 * time.Second)
+		Expect(source.pending.PendingValues("v", KindTask, "T", OverlayValues{}).Flag).To(BeFalse())
+	})
+
+	It("keeps a pending write through a failed-load outage and restarts its TTL on recovery", func() {
+		source.RecordPending("v", KindTask, "T", PendingFields{Flag: boolPtr(true)})
+		source.setLoadFailed(nil)
+		advance(10 * DefaultPendingTTL)
+		Expect(source.pending.Apply("v", KindTask, "T", OverlayValues{}).Flag).To(BeTrue())
+
+		source.setOutageLocked(false, false)
+		advance(DefaultPendingTTL - time.Second)
+		Expect(source.pending.PendingValues("v", KindTask, "T", OverlayValues{}).Flag).To(BeTrue())
+		advance(2 * time.Second)
+		Expect(source.pending.PendingValues("v", KindTask, "T", OverlayValues{}).Flag).To(BeFalse())
+	})
+})
+
 func strPtr(v string) *string { return &v }
 
 func boolPtr(v bool) *bool { return &v }

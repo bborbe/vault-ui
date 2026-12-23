@@ -4,10 +4,12 @@ import {
   SLOW_MS,
   addWaiting,
   describeFields,
+  dismiss,
   fail,
   prune,
   settle,
   summarize,
+  unconfirm,
   type SyncEntry,
 } from "./syncLog";
 
@@ -56,6 +58,34 @@ describe("syncLog", () => {
     const pruned = prune(log, T0 + LINGER_MS);
     expect(pruned).toHaveLength(1);
     expect(pruned[0].key).toBe("k2");
+  });
+
+  it("turns a waiting write unconfirmed, which is amber and never expires by itself", () => {
+    let log = addWaiting([], "k1", "Card one", { flag: true }, T0);
+    log = unconfirm(log, "k1");
+    expect(log[0].state).toBe("unconfirmed");
+    expect(summarize(log, T0 + LINGER_MS * 10)).toEqual({ count: 1, level: "slow" });
+    expect(prune(log, T0 + LINGER_MS * 10)).toHaveLength(1);
+  });
+
+  it("reports unconfirmed as slow, not failed, and failed still wins", () => {
+    let log = addWaiting([], "k1", "Card one", { flag: true }, T0);
+    log = unconfirm(log, "k1");
+    log = fail(log, "k2", "Card two", "refused", T0);
+    expect(summarize(log, T0)).toEqual({ count: 2, level: "failed" });
+  });
+
+  it("ends an unconfirmed write when a later row shows the written value", () => {
+    let log = addWaiting([], "k1", "Card one", { flag: true }, T0);
+    log = unconfirm(log, "k1");
+    expect(settle(log, "k1")).toHaveLength(0);
+  });
+
+  it("drops an unconfirmed write when the operator dismisses it", () => {
+    let log = addWaiting([], "k1", "Card one", { flag: true }, T0);
+    log = unconfirm(log, "k1");
+    expect(dismiss(log, "k1")).toHaveLength(0);
+    expect(dismiss(log, "other")).toBe(log);
   });
 
   it("describes fields", () => {

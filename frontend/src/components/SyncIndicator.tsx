@@ -4,6 +4,7 @@ import { describeFields, summarize, type SyncEntry } from "../syncLog";
 const STATE_LABEL: Record<SyncEntry["state"], string> = {
   waiting: "waiting",
   failed: "✗ failed",
+  unconfirmed: "⚠ unconfirmed",
 };
 
 function age(ms: number): string {
@@ -13,7 +14,15 @@ function age(ms: number): string {
 
 // SyncIndicator is the header badge counting board writes not yet confirmed by
 // the server. Hover or click opens the list of those writes.
-export default function SyncIndicator({ log, now }: { log: SyncEntry[]; now: number }) {
+export default function SyncIndicator({
+  log,
+  now,
+  onDismiss,
+}: {
+  log: SyncEntry[];
+  now: number;
+  onDismiss?: (key: string) => void;
+}) {
   const [pinned, setPinned] = useState(false);
   const [hover, setHover] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -67,6 +76,24 @@ export default function SyncIndicator({ log, now }: { log: SyncEntry[]; now: num
                 {entry.reason ? `: ${entry.reason}` : ""}
               </span>
               <span className="sync-age">{age(now - entry.startedAt)}</span>
+              {entry.state === "unconfirmed" && (
+                <>
+                  <span className="sync-note">
+                    vault-api has not confirmed this edit — the card may fall back to the old value
+                  </span>
+                  {onDismiss && (
+                    <button
+                      type="button"
+                      className="sync-dismiss"
+                      aria-label={`Dismiss ${entry.title}`}
+                      title="Dismiss"
+                      onClick={() => onDismiss(entry.key)}
+                    >
+                      ×
+                    </button>
+                  )}
+                </>
+              )}
             </li>
           ))}
         </ul>

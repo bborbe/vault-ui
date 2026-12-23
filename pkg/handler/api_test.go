@@ -68,6 +68,8 @@ type fakeBoard struct {
 	unavailableVaults []string
 	// degraded is what the source-status route reports as degraded.
 	degraded bool
+	// pendingWrites is what the pending-writes route reports.
+	pendingWrites []api.PendingWriteResponse
 
 	gotVaults       []string
 	gotTaskQuery    board.TaskQuery
@@ -91,6 +93,10 @@ func (f *fakeBoard) SourceDegraded() bool { return f.degraded }
 func (f *fakeBoard) SourceStarting() bool { return false }
 
 func (f *fakeBoard) SourceUnavailableVaults() []string { return f.unavailableVaults }
+
+func (f *fakeBoard) PendingWrites(context.Context) ([]api.PendingWriteResponse, error) {
+	return f.pendingWrites, f.err
+}
 
 func (f *fakeBoard) ListAssignees(_ context.Context, vaults []string) (api.AssigneesResponse, error) {
 	f.gotVaults = vaults
@@ -210,6 +216,10 @@ var _ = Describe("API router", func() {
 		Entry("topic detail", "/api/topics/TopicOne?vault=personal", http.StatusOK,
 			func(r *httptest.ResponseRecorder) {
 				Expect(r.Body.String()).To(ContainSubstring("unresolved"))
+			}),
+		Entry("pending writes", "/api/pending-writes", http.StatusOK,
+			func(r *httptest.ResponseRecorder) {
+				Expect(r.Body.String()).To(ContainSubstring("pending_writes"))
 			}),
 	)
 

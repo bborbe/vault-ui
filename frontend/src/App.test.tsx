@@ -760,15 +760,20 @@ describe("App", () => {
       }
     });
 
-    it("keeps the badge on a disagreeing late echo until the linger runs out", async () => {
+    it("reports a disagreeing late echo as unconfirmed after the linger instead of settling it", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         await lateEcho(false);
         expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(60000);
-        });
-        expect(screen.queryByTestId("sync-badge")).toBeNull();
+        for (let i = 0; i < 60; i++) {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+          });
+        }
+        // The card still shows vault-api's value, so the write is reported, not
+        // settled as if it had landed.
+        expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+        expect(screen.getByTestId("sync-badge")).toHaveClass("sync-slow");
       } finally {
         vi.useRealTimers();
       }
@@ -1808,6 +1813,683 @@ describe("switching views", () => {
 
     // ...and the wake-up produces exactly one follow-up reload.
     await waitFor(() => expect(goalAnswers).toHaveLength(2));
+  });
+});
+
+describe("an edit that is never confirmed", () => {
+  class FakeEventSource {
+    static current: FakeEventSource | null = null;
+    private listeners = new Map<string, ((event: MessageEvent) => void)[]>();
+    constructor(public url: string) {
+      FakeEventSource.current = this;
+    }
+    addEventListener(name: string, listener: (event: MessageEvent) => void) {
+      this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+    }
+    close() {}
+    emit(name: string, data = "{}") {
+      act(() => {
+        (this.listeners.get(name) ?? []).forEach((listener) =>
+          listener(new MessageEvent(name, { data })),
+        );
+      });
+    }
+  }
+
+  let sourceStatus: { unavailable?: boolean; degraded?: boolean };
+  let taskList: TaskResponse[];
+  let pendingWrites: { vault: string; item_kind: string; task_id: string }[];
+  let pendingWritesFail: boolean;
+  let pendingWriteRequests: number;
+  let hangFirstPendingWrites: boolean;
+
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/");
+    window.localStorage.clear();
+    FakeEventSource.current = null;
+    vi.stubGlobal("EventSource", FakeEventSource);
+    sourceStatus = { unavailable: false };
+    taskList = tasks;
+    pendingWrites = [];
+    pendingWritesFail = false;
+    pendingWriteRequests = 0;
+    hangFirstPendingWrites = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        const target = String(url);
+        const body = (value: unknown, status = 200) =>
+          Promise.resolve({ ok: status < 400, status, json: async () => value });
+        if (init?.method === "PATCH") {
+          if (target.includes("/phase")) {
+            return body({ status: "success", task_id: "t-1", phase: "done" }, 202);
+          }
+          if (target.includes("/assign-to-me")) {
+            return body({ status: "success", assignee: "e2e" }, 202);
+          }
+          return body({ status: "success", task_id: "t-1", flag: true }, 202);
+        }
+        if (target.startsWith("/api/source-status")) return body(sourceStatus);
+        if (target.startsWith("/api/pending-writes")) {
+          pendingWriteRequests++;
+          if (hangFirstPendingWrites) {
+            hangFirstPendingWrites = false;
+            return new Promise((_, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+            });
+          }
+          if (pendingWritesFail) {
+            return Promise.resolve({ ok: false, status: 500, json: async () => ({ detail: "down" }) });
+          }
+          return body({ pending_writes: pendingWrites });
+        }
+        if (target.startsWith("/api/tasks")) return body(taskList);
+        if (target.startsWith("/api/goals") || target.startsWith("/api/topics")) return body([]);
+        if (target.startsWith("/api/vaults")) return body([{ name: "private-personal", source: true }]);
+        if (target.startsWith("/api/assignees")) return body({ named: [], has_unassigned: false });
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // writtenTask is the row as vault-api reports it once the flag write lands.
+  const writtenTask = () =>
+    ({
+      ...tasks[0],
+      flag: true,
+      flag_set_by: "operator",
+      running: true,
+      running_set: true,
+    }) as TaskResponse;
+
+  const startFlag = async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByTitle(/^Flag/));
+    expect(await screen.findByTestId("sync-badge")).toHaveTextContent("1");
+  };
+  // One second per act, so the effects that publish loadedRef run between
+  // ticks the way they do in the browser.
+  const advance = async (ms: number) => {
+    let left = ms;
+    while (left > 0) {
+      const step = Math.min(1000, left);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(step);
+      });
+      left -= step;
+    }
+  };
+  // flush settles pending fetch promises and effects without moving the clock.
+  const flush = async () => {
+    await act(async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+  };
+
+  it("becomes unconfirmed after the linger when the card still disagrees, and dismisses", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      await advance(95000);
+      const badge = screen.getByTestId("sync-badge");
+      expect(badge).toHaveTextContent("1");
+      expect(badge).toHaveClass("sync-slow");
+      fireEvent.click(badge);
+      const list = await screen.findByTestId("sync-list");
+      expect(list).toHaveTextContent("unconfirmed");
+      expect(list).toHaveTextContent("vault-api has not confirmed this edit");
+      expect(list).toHaveTextContent("flag → true");
+      fireEvent.click(screen.getByRole("button", { name: /Dismiss/ }));
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends an unconfirmed entry when a later row shows the written value", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      await advance(95000);
+      expect(screen.getByTestId("sync-badge")).toHaveClass("sync-slow");
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            flag: true,
+            // vault-api writes these with the operator's flag.
+            flag_set_by: "operator",
+            running: true,
+            running_set: true,
+          },
+        }),
+      );
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles silently when the card is not in the loaded view", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      fireEvent.click(screen.getByRole("button", { name: "Goals" }));
+      await advance(95000);
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays waiting while the source is unavailable, then decides after recovery", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      sourceStatus = { unavailable: true };
+      FakeEventSource.current!.emit("board");
+      await advance(10);
+      await advance(95000);
+      const badge = screen.getByTestId("sync-badge");
+      expect(badge).toHaveTextContent("1");
+      fireEvent.click(badge);
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("waiting");
+      fireEvent.click(badge);
+
+      sourceStatus = { unavailable: false };
+      FakeEventSource.current!.emit("board");
+      await advance(2000);
+      expect(screen.getByTestId("sync-badge")).toHaveClass("sync-slow");
+      await advance(62000);
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("unconfirmed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports unconfirmed after the linger when the server still lists the write, then settles on an agreeing row", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      // Every later load returns the written value, and the server keeps
+      // listing the write as pending: the load is the overlay echoing back,
+      // not a confirmation.
+      taskList = [writtenTask()];
+      pendingWrites = [{ vault: "private-personal", item_kind: "task", task_id: "Migrate" }];
+      await advance(85000);
+      let badge = screen.getByTestId("sync-badge");
+      expect(badge).toHaveTextContent("1");
+      fireEvent.click(badge);
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("waiting");
+      fireEvent.click(badge);
+
+      await advance(10000);
+      badge = screen.getByTestId("sync-badge");
+      expect(badge).toHaveTextContent("1");
+      expect(badge).toHaveClass("sync-slow");
+      fireEvent.click(badge);
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("unconfirmed");
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            flag: true,
+            flag_set_by: "operator",
+            running: true,
+            running_set: true,
+          },
+        }),
+      );
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles silently when a caught-up load is no longer listed as pending", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      taskList = [writtenTask()];
+      pendingWrites = [];
+      await advance(35000);
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+      await advance(60000);
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restarts the linger while degraded so recovery does not report a false unconfirmed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      sourceStatus = { unavailable: false, degraded: true };
+      FakeEventSource.current!.emit("board");
+      await advance(1000);
+      taskList = [{ ...tasks[0], flag: false }];
+      await advance(95000);
+      // The linger passed while degraded: the entry stays waiting, not reported.
+      let badge = screen.getByTestId("sync-badge");
+      expect(badge).toHaveTextContent("1");
+      fireEvent.click(badge);
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("waiting");
+      fireEvent.click(badge);
+
+      // Recovery: the source reads healthy while the reload still shows the old
+      // value. The first ticks must not decide against that stale list.
+      sourceStatus = { unavailable: false };
+      FakeEventSource.current!.emit("board");
+      await advance(3000);
+      expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).not.toHaveTextContent("unconfirmed");
+      fireEvent.click(screen.getByTestId("sync-badge"));
+
+      taskList = [writtenTask()];
+      pendingWrites = [];
+      FakeEventSource.current!.emit("board");
+      await advance(2000);
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never settles an entry and never storms when pending-writes keeps failing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      taskList = [writtenTask()];
+      pendingWritesFail = true;
+      await advance(95000);
+      const badge = screen.getByTestId("sync-badge");
+      expect(badge).toHaveTextContent("1");
+      fireEvent.click(badge);
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("waiting");
+      expect(pendingWriteRequests).toBeGreaterThan(0);
+      expect(pendingWriteRequests).toBeLessThan(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("restarts the linger on every down tick so a short outage still leaves a full 60 s after recovery", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      await advance(35000);
+      sourceStatus = { unavailable: false, degraded: true };
+      FakeEventSource.current!.emit("board");
+      await advance(1000);
+      // The outage runs from t=36 to t=89, ending one second before the first
+      // linger (t=90) would run out.
+      await advance(53000);
+      sourceStatus = { unavailable: false };
+      FakeEventSource.current!.emit("board");
+      await flush();
+      await advance(1000);
+
+      // Recovery gets a full 60 s: 30 s later the card still has not been
+      // reported unconfirmed.
+      await advance(30000);
+      expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("waiting");
+      fireEvent.click(screen.getByTestId("sync-badge"));
+
+      await advance(31000);
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("unconfirmed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not let a hanging pending-writes request block the next one", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      taskList = [writtenTask()];
+      pendingWrites = [{ vault: "private-personal", item_kind: "task", task_id: "Migrate" }];
+      hangFirstPendingWrites = true;
+      await advance(35000);
+      // The caught-up load's request hangs; its 10 s limit releases the chain.
+      expect(pendingWriteRequests).toBe(1);
+      await advance(10000);
+      await advance(50000);
+      expect(pendingWriteRequests).toBeGreaterThanOrEqual(2);
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("unconfirmed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops the old expired entry when a new write lands so the old linger cannot decide it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      await advance(75000);
+      pendingWrites = [{ vault: "private-personal", item_kind: "task", task_id: "Migrate" }];
+      fireEvent.click(screen.getByTitle(/^Flag/));
+      await waitFor(() => expect(screen.getByTestId("sync-badge")).toHaveTextContent("1"));
+      // The first write's linger would run out at t=90; the second write is
+      // still pending, so the row must stay waiting.
+      await advance(20000);
+      expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("waiting");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("carries an unsettled phase edit into the next edit and reports both unconfirmed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const column = document.querySelector('.kanban-column[data-phase="done"] .cards') as HTMLElement;
+      fireEvent.drop(column, {
+        dataTransfer: {
+          getData: (key: string) => (key === "text/plain" ? "t-1" : "private-personal"),
+        },
+      });
+      await waitFor(() => expect(screen.getByTestId("sync-badge")).toHaveTextContent("1"));
+      fireEvent.click(await screen.findByTitle("Assign this task to me"));
+      await waitFor(() => expect(screen.getByTestId("sync-badge")).toHaveTextContent("1"));
+
+      // A frame that carries the old phase and the new assignee must not
+      // settle the carried phase edit.
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            assignee: "e2e",
+            flag: false,
+          },
+        }),
+      );
+      taskList = [{ ...tasks[0], phase: "execution", assignee: "e2e" } as TaskResponse];
+      await advance(95000);
+      expect(screen.getByTestId("sync-badge")).toHaveClass("sync-slow");
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      const list = await screen.findByTestId("sync-list");
+      expect(list).toHaveTextContent("unconfirmed");
+      expect(list).toHaveTextContent("phase → done");
+      expect(list).toHaveTextContent("assignee → e2e");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles normally when two quick edits both land", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+      const column = document.querySelector('.kanban-column[data-phase="done"] .cards') as HTMLElement;
+      fireEvent.drop(column, {
+        dataTransfer: {
+          getData: (key: string) => (key === "text/plain" ? "t-1" : "private-personal"),
+        },
+      });
+      await waitFor(() => expect(screen.getByTestId("sync-badge")).toHaveTextContent("1"));
+      fireEvent.click(await screen.findByTitle("Assign this task to me"));
+      await waitFor(() => expect(screen.getByTestId("sync-badge")).toHaveTextContent("1"));
+
+      // The phase landed first; the assignee is still pending.
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "done",
+            vault: "private-personal",
+            assignee: "",
+            flag: false,
+          },
+        }),
+      );
+      expect(screen.getByTestId("sync-badge")).toHaveTextContent("1");
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 5,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "done",
+            vault: "private-personal",
+            assignee: "e2e",
+            flag: false,
+          },
+        }),
+      );
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the badge on an agreeing frame after switching to another view", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      fireEvent.click(screen.getByRole("button", { name: "Goals" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            flag: true,
+            flag_set_by: "operator",
+            running: true,
+            running_set: true,
+          },
+        }),
+      );
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears an unconfirmed entry on a late agreeing frame after the card was filtered out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      // A disagreeing frame marks the card aborted, which leaves the view.
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 4,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "aborted",
+            phase: "execution",
+            vault: "private-personal",
+            flag: false,
+          },
+        }),
+      );
+      taskList = [];
+      pendingWrites = [{ vault: "private-personal", item_kind: "task", task_id: "Migrate" }];
+      await advance(95000);
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("unconfirmed");
+      fireEvent.click(screen.getByTestId("sync-badge"));
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 5,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-1",
+          path: "25 Tasks/Migrate.md",
+          deleted: false,
+          item: {
+            id: "t-1",
+            title: "Migrate the board",
+            status: "aborted",
+            phase: "execution",
+            vault: "private-personal",
+            flag: true,
+            flag_set_by: "operator",
+            running: true,
+            running_set: true,
+          },
+        }),
+      );
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("makes up for a reload another pending write suppressed, so a landed edit clears", async () => {
+    const other = {
+      ...tasks[0],
+      id: "t-2",
+      title: "Other task",
+      obsidian_url: "obsidian://open?vault=private-personal&file=25%20Tasks%2FOther.md",
+    } as TaskResponse;
+    taskList = [tasks[0], other];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<App />);
+      fireEvent.click((await screen.findAllByTitle(/^Flag/))[0]);
+      await advance(95000);
+      fireEvent.click(screen.getByTestId("sync-badge"));
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("unconfirmed");
+
+      const unflagged = screen.getAllByTitle(/^Flag/);
+      fireEvent.click(unflagged[unflagged.length - 1]);
+      await waitFor(() => expect(screen.getByTestId("sync-badge")).toHaveTextContent("2"));
+
+      // The resync found the first edit; its wake-up meets the second write.
+      taskList = [writtenTask(), { ...writtenTask(), id: "t-2", title: "Other task", obsidian_url: other.obsidian_url }];
+      FakeEventSource.current!.emit("board");
+      await flush();
+      expect(screen.getByTestId("sync-badge")).toHaveTextContent("2");
+
+      FakeEventSource.current!.emit(
+        "row_changed",
+        JSON.stringify({
+          seq: 9,
+          vault: "private-personal",
+          kind: "task",
+          id: "t-2",
+          path: "25 Tasks/Other.md",
+          deleted: false,
+          item: {
+            id: "t-2",
+            title: "Other task",
+            status: "in_progress",
+            phase: "execution",
+            vault: "private-personal",
+            flag: true,
+            flag_set_by: "operator",
+            running: true,
+            running_set: true,
+          },
+        }),
+      );
+      await advance(2000);
+      expect(screen.queryByTestId("sync-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("replaces an unconfirmed entry with a new write to the same card", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await startFlag();
+      await advance(95000);
+      expect(screen.getByTestId("sync-badge")).toHaveClass("sync-slow");
+      fireEvent.click(screen.getByTitle(/^Flag/));
+      await waitFor(() => expect(screen.getByTestId("sync-badge")).toHaveClass("sync-ok"));
+      const badge = screen.getByTestId("sync-badge");
+      expect(badge).toHaveTextContent("1");
+      fireEvent.click(badge);
+      expect(await screen.findByTestId("sync-list")).toHaveTextContent("waiting");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

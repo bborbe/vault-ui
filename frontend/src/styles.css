@@ -421,6 +421,26 @@ h1 {
     color: #f44336;
 }
 
+.sync-row-unconfirmed .sync-state {
+    color: #ffb300;
+}
+
+.sync-row .sync-note {
+    grid-column: 1 / -1;
+    color: #ddd;
+}
+
+.sync-dismiss {
+    grid-column: 1 / -1;
+    justify-self: end;
+    border: none;
+    background: transparent;
+    color: #bbb;
+    cursor: pointer;
+    font-size: 0.9rem;
+    padding: 0 0.2rem;
+}
+
 #refresh-btn {
     background: #3a3a3a;
     border: none;
