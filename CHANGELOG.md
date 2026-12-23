@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.169.1
 
 - docs: name the new code and vault folders in docs and scenarios
 
