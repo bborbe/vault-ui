@@ -10,7 +10,9 @@ package pageview
 
 import (
 	"context"
+	"html/template"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 
@@ -18,6 +20,7 @@ import (
 
 	"github.com/bborbe/errors"
 	markdown "github.com/bborbe/vault-markdown"
+	"github.com/golang/glog"
 
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/board"
@@ -44,6 +47,10 @@ type Service interface {
 	// RenderBody returns the page title, rendered body HTML, Obsidian hand-off,
 	// backlinks and hold badge for a vault-relative page path.
 	RenderBody(ctx context.Context, vaultName string, pagePath string) (api.PageResponse, error)
+	// Render returns the complete HTML document for a vault-relative page path,
+	// wrapping the rendered body with its stylesheet, Obsidian hand-off and
+	// backlinks.
+	Render(ctx context.Context, vaultName string, pagePath string) (string, error)
 	// Exists reports whether the page can be served.
 	Exists(ctx context.Context, vaultName string, pagePath string) (bool, error)
 }
@@ -90,25 +97,74 @@ func (s *service) RenderBody(
 	vaultName string,
 	pagePath string,
 ) (api.PageResponse, error) {
-	vault, err := s.resolveVault(ctx, vaultName)
+	result, err := s.renderPage(ctx, vaultName, pagePath)
 	if err != nil {
 		return api.PageResponse{}, err
+	}
+	return api.PageResponse{
+		Title:       result.name,
+		Body:        result.rendered,
+		ObsidianURL: board.ObsidianURL(result.vault.VaultName, pagePath),
+		Backlinks:   result.backlinks,
+		Hold:        sanitizedHold(s.holdFor(result.vault, result.dir, result.name)),
+	}, nil
+}
+
+// Render returns a complete HTML document for the page: the rendered body
+// inside the page-view layout, with the stylesheet, Obsidian hand-off and
+// backlinks. Every call reads the page and its backlinks fresh.
+func (s *service) Render(
+	ctx context.Context,
+	vaultName string,
+	pagePath string,
+) (string, error) {
+	result, err := s.renderPage(ctx, vaultName, pagePath)
+	if err != nil {
+		return "", err
+	}
+	return buildDocument(ctx, result.vault, pagePath, result.name, result.rendered, result.backlinks)
+}
+
+// pageResult is the shared outcome of one page render: the resolved vault and
+// page name, the rendered body and the inbound backlinks.
+type pageResult struct {
+	vault     board.Vault
+	dir       string
+	name      string
+	rendered  string
+	backlinks []api.PageBacklink
+}
+
+// renderPage resolves the vault and path, reads the page, renders it and reads
+// its backlinks. Both RenderBody and Render share it so they classify errors
+// and build the renderer identically.
+func (s *service) renderPage(
+	ctx context.Context,
+	vaultName string,
+	pagePath string,
+) (*pageResult, error) {
+	vault, err := s.resolveVault(ctx, vaultName)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkVaultRoot(vault, pagePath); err != nil {
+		return nil, err
 	}
 	dir, name, err := splitPagePath(pagePath)
 	if err != nil {
-		return api.PageResponse{}, err
+		return nil, err
 	}
 	page, err := s.readPage(ctx, vault, pagePath)
 	if err != nil {
-		return api.PageResponse{}, err
+		return nil, err
 	}
 	rendered, err := newRenderer(vault.Name, pagePath, name, page).Render(ctx, page.Content)
 	if err != nil {
-		return api.PageResponse{}, errors.Wrap(ctx, err, "render page")
+		return nil, errors.Wrap(ctx, err, "render page")
 	}
 	links, err := s.pages.Backlinks(ctx, vault.Name, pagePath)
 	if err != nil {
-		return api.PageResponse{}, errors.Wrap(ctx, err, "read backlinks")
+		return nil, errors.Wrap(ctx, err, "read backlinks")
 	}
 	backlinks := make([]api.PageBacklink, 0, len(links))
 	for _, link := range links {
@@ -121,13 +177,99 @@ func (s *service) RenderBody(
 			URL:  PageURL(vault.Name, link.Path),
 		})
 	}
-	return api.PageResponse{
-		Title:       name,
-		Body:        rendered,
-		ObsidianURL: board.ObsidianURL(vault.VaultName, pagePath),
-		Backlinks:   backlinks,
-		Hold:        sanitizedHold(s.holdFor(vault, dir, name)),
+	return &pageResult{
+		vault:     vault,
+		dir:       dir,
+		name:      name,
+		rendered:  rendered,
+		backlinks: backlinks,
 	}, nil
+}
+
+// checkVaultRoot refuses a configured vault whose root directory is missing or
+// not a directory before any page read. A vault without a configured path skips
+// the check.
+func checkVaultRoot(vault board.Vault, pagePath string) error {
+	if vault.Path == "" {
+		return nil
+	}
+	info, err := os.Stat(vault.Path)
+	if err != nil || !info.IsDir() {
+		glog.Warningf("page %s: vault %s root unavailable", pagePath, vault.Name)
+		return NotFoundError{Message: "Page not found: " + pagePath}
+	}
+	return nil
+}
+
+// document is the template data for a rendered page document.
+type document struct {
+	Title       string
+	ObsidianURL template.URL
+	Body        template.HTML
+	Backlinks   []documentBacklink
+}
+
+// documentBacklink is one entry in the document's backlinks list.
+type documentBacklink struct {
+	Name string
+	URL  string
+}
+
+// documentTemplate wraps the rendered body in a complete HTML document. Only
+// Body is inserted as trusted HTML; every other value is escaped.
+const documentTemplate = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="page-view">
+<a href="{{.ObsidianURL}}">Open in Obsidian</a>
+{{.Body}}
+<section class="backlinks">
+<ul>
+{{range .Backlinks}}<li><a href="{{.URL}}">{{.Name}}</a></li>
+{{end}}</ul>
+</section>
+</main>
+</body>
+</html>
+`
+
+// buildDocument wraps rendered body HTML in the page document. The Obsidian
+// hand-off is a typed URL so the obsidian:// scheme survives escaping; the body
+// is inserted verbatim as the renderer produced it.
+func buildDocument(
+	ctx context.Context,
+	vault board.Vault,
+	pagePath string,
+	name string,
+	rendered string,
+	backlinks []api.PageBacklink,
+) (string, error) {
+	tmpl, err := template.New("document").Parse(documentTemplate)
+	if err != nil {
+		return "", errors.Wrap(ctx, err, "parse document template")
+	}
+	entries := make([]documentBacklink, 0, len(backlinks))
+	for _, backlink := range backlinks {
+		entries = append(entries, documentBacklink{
+			Name: backlink.Name,
+			URL:  backlink.URL,
+		})
+	}
+	var builder strings.Builder
+	if err := tmpl.Execute(&builder, document{
+		Title:       name,
+		ObsidianURL: template.URL(board.ObsidianURL(vault.VaultName, pagePath)),
+		Body:        template.HTML(rendered),
+		Backlinks:   entries,
+	}); err != nil {
+		return "", errors.Wrap(ctx, err, "render document")
+	}
+	return builder.String(), nil
 }
 
 // sanitizedHold returns a copy of hold with PRURL dropped unless it is http(s),
@@ -173,7 +315,8 @@ func (s *service) holdFor(vault board.Vault, dir, name string) *api.HoldResponse
 }
 
 // Exists resolves the vault and path, then asks the vault service for the page
-// once. A missing page is (false, nil); any other failure is returned.
+// once. A missing page, unknown vault or invalid path is (false, nil); any
+// other failure is returned.
 func (s *service) Exists(
 	ctx context.Context,
 	vaultName string,
@@ -181,19 +324,30 @@ func (s *service) Exists(
 ) (bool, error) {
 	vault, err := s.resolveVault(ctx, vaultName)
 	if err != nil {
+		if isNotFound(err) {
+			return false, nil
+		}
 		return false, err
 	}
 	if _, _, err := splitPagePath(pagePath); err != nil {
+		if isNotFound(err) {
+			return false, nil
+		}
 		return false, err
 	}
 	if _, err := s.readPage(ctx, vault, pagePath); err != nil {
-		var notFound NotFoundError
-		if stderrors.As(err, &notFound) {
+		if isNotFound(err) {
 			return false, nil
 		}
 		return false, err
 	}
 	return true, nil
+}
+
+// isNotFound reports whether err is the package's NotFoundError.
+func isNotFound(err error) bool {
+	var notFound NotFoundError
+	return stderrors.As(err, &notFound)
 }
 
 // readPage asks the vault service for one page. A not-found is mapped to the
@@ -234,6 +388,7 @@ func (s *service) resolveVault(
 			return vault, nil
 		}
 	}
+	glog.Warningf("unknown vault: %s", vaultName)
 	return board.Vault{}, NotFoundError{Message: "Unknown vault: " + vaultName}
 }
 
