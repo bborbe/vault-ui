@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ## v0.168.1
 
+- fix: `make build` and `make run` install to `~/code/go/bin`, where the repos now live
 - fix: **the sync badge no longer sticks on `waiting` when a write's `row_changed` arrives after the overlay's 30 s TTL.** `frontend/src/App.tsx` dropped the `expired` entry on that frame without settling its badge row, and the 60 s linger settles only from that entry, so the row stayed until a page reload. An agreeing late frame now ends the row with the entry; a disagreeing one keeps the entry so the linger ends it. Tests: `frontend/src/App.test.tsx`. Docs: `docs/optimistic-writes.md`.
 
 ## v0.168.0

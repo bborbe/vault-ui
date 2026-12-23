@@ -54,8 +54,8 @@ check-frontend:
 
 .PHONY: build
 build: types frontend
-	mkdir -p $(HOME)/Documents/workspaces/go/bin
-	go build -buildvcs=false -ldflags "-X main.version=$(VERSION)" -o $(HOME)/Documents/workspaces/go/bin/vault-ui .
+	mkdir -p $(HOME)/code/go/bin
+	go build -buildvcs=false -ldflags "-X main.version=$(VERSION)" -o $(HOME)/code/go/bin/vault-ui .
 
 .PHONY: format
 format:
@@ -87,7 +87,7 @@ precommit: format vet test lint-session-state test-frontend
 
 .PHONY: run
 run: build
-	VAULT_UI_LISTEN=127.0.0.1:8000 $(HOME)/Documents/workspaces/go/bin/vault-ui
+	VAULT_UI_LISTEN=127.0.0.1:8000 $(HOME)/code/go/bin/vault-ui
 
 PLAYWRIGHT_GO_MODULE  := github.com/mxschmitt/playwright-go
 PLAYWRIGHT_GO_VERSION := v0.6201.1
