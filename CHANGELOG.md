@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## v0.169.1
 
+- fix: **the card no longer shows `◌ Starting…` from a click-pending flag of the board's own; a starting state comes only from claude-wrapper's per-row answer.** `frontend/src/App.tsx` dropped the `starting` set and `markStarting` (`toggleSession` and `writeFlag`/`toggleFlag` no longer mark a row starting on a Start click), `frontend/src/components/Card.tsx` and `Board.tsx` dropped the `starting` prop, and `frontend/src/model.ts` `operationalStatus` takes no `starting` argument and no longer lets the page's `claude_session_started` marker override the wrapper's state (the marker only supplies the elapsed clock). Tests: `frontend/src/model.test.ts`, `frontend/src/App.test.tsx`, `frontend/src/components/Card.test.tsx`, `frontend/src/components/Board.test.tsx`. Docs: `docs/frontend-card-render.md`. Task: a02406c2-8aec-4569-9c19-59ba2f4aa997
 - docs: name the new code and vault folders in docs and scenarios
 
 ## v0.169.0

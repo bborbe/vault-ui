@@ -30,7 +30,7 @@ import {
   waitForRunningFalse,
 } from "./pageWriteWait";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, isInboxPhase, isParked, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, writeID } from "./model";
+import { cardKey, cardTitle, isInboxPhase, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -167,7 +167,6 @@ export default function App() {
     error: string | null;
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [starting, setStarting] = useState<Set<string>>(new Set());
   const [metadataOpen, setMetadataOpen] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(() => new Date());
   const [syncLog, setSyncLog] = useState<SyncEntry[]>([]);
@@ -622,15 +621,6 @@ export default function App() {
     resolve?.(value);
   }, []);
 
-  const markStarting = useCallback((id: string, active: boolean) => {
-    setStarting((current) => {
-      const next = new Set(current);
-      if (active) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-
   const vaultOf = (card: CardModel) => (card as { vault: string }).vault;
 
   // toggleSession is the card's session toggle: it writes only the page's
@@ -653,9 +643,6 @@ export default function App() {
         addToast(api.errorText(err), true);
         return;
       }
-      // Only a start shows the launch-in-flight status; a stop keeps the
-      // card's own state instead of reading Starting… while it closes.
-      if (next) markStarting(id, true);
       await waitForRunning(
         (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
         next,
@@ -667,11 +654,10 @@ export default function App() {
       } catch (err) {
         addToast(api.errorText(err), true);
       } finally {
-        if (next) markStarting(id, false);
         void loadRef.current();
       }
     },
-    [addToast, markStarting, optimistic],
+    [addToast, optimistic],
   );
 
   // forceClose kills the session without the fleet's guards, after a confirm.
@@ -813,18 +799,15 @@ export default function App() {
       card: CardModel,
       write: () => Promise<Record<string, unknown>>,
       landed?: PageWriteMatcher,
-      launching = false,
     ) => {
       const route = routeFor(viewKind);
       const key = cardFileKey(viewKind, card);
       flagWaits.current.get(key)?.abort();
       const wait = new AbortController();
       flagWaits.current.set(key, wait);
-      const id = (card as { id: string }).id;
       try {
         optimistic(viewKind, card, await write());
         if (!landed) return;
-        if (launching) markStarting(id, true);
         const seen = await waitForPageWrite(
           (signal) => api.fetchRunning(route, writeID(card), vaultOf(card), signal),
           landed,
@@ -841,11 +824,10 @@ export default function App() {
       } catch (err) {
         addToast(api.errorText(err), true);
       } finally {
-        if (launching) markStarting(id, false);
         if (flagWaits.current.get(key) === wait) flagWaits.current.delete(key);
       }
     },
-    [addToast, markStarting, optimistic],
+    [addToast, optimistic],
   );
 
   // toggleFlag sets or clears the flag. Setting it is the operator's "this
@@ -864,9 +846,7 @@ export default function App() {
           ...(runs ? { running: true, running_set: true } : {}),
         };
       };
-      // A session that is still there is not starting.
-      const live = ["live", "closing"].includes((card as { session_state?: string }).session_state ?? "");
-      await writeFlag(viewKind, card, write, runs ? flagLanded : undefined, runs && !live && !isParked(card));
+      await writeFlag(viewKind, card, write, runs ? flagLanded : undefined);
     },
     [writeFlag],
   );
@@ -1251,7 +1231,6 @@ export default function App() {
             sort={state.sort}
             actions={actions}
             now={now}
-            starting={starting}
             metadataOpen={metadataOpen}
             activeAssignees={state.assignees}
             onDropPhase={(itemID, vault, phase) => void dropPhase(kind, itemID, vault, phase)}
