@@ -124,6 +124,14 @@ type JumpClient interface {
 	Jump(ctx context.Context, sessionID string) error
 }
 
+// RowStateRefresher asks the board's row-state cache to fetch now instead of
+// waiting for its next poll interval, so a Start, Stop or mode click shows
+// claude-wrapper's answer without a tick delay. board.RowStateCache satisfies
+// it; a nil value leaves the click path unwired (tests).
+type RowStateRefresher interface {
+	RequestRefresh()
+}
+
 // Deps are the mutation service's injected dependencies.
 type Deps struct {
 	Config       ConfigProvider
@@ -138,6 +146,10 @@ type Deps struct {
 	Jump         JumpClient
 	SessionTabs  SessionTabClient
 	WatcherNames func(ctx context.Context) []string
+	// RowStates, when set, is asked to refresh the row states after a running
+	// or mode write, so the click's state change does not wait for the poll
+	// interval.
+	RowStates RowStateRefresher
 	// Readiness reports whether vault-api is ready. When set, a queued write
 	// that meets vault-api's boot gate is held until it reports ready instead of
 	// failing. A nil value leaves the hold disabled.

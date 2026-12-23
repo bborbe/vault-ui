@@ -34,7 +34,7 @@ var _ = Describe("reconcile routes", func() {
 			&fakeBoard{}, &fakeMutations{},
 			fstest.MapFS{"index.html": {Data: []byte("<html></html>")}},
 			events.NewHub(), newStubPageService(),
-			reconcile.NewClient(baseURL, nil),
+			reconcile.NewClient(baseURL, nil), nil,
 		)
 	}
 	post := func(router http.Handler, target string) *httptest.ResponseRecorder {
@@ -142,7 +142,7 @@ var _ = Describe("reconcile routes", func() {
 		request := httptest.NewRequest(http.MethodPost, "/api/tasks//reconcile?vault=v", nil)
 		request = mux.SetURLVars(request, map[string]string{"task_id": ""})
 		handler.NewReconcileHandler(
-			reconcile.NewClient(wrapper.URL, nil), "task", "task_id",
+			reconcile.NewClient(wrapper.URL, nil), "task", "task_id", nil,
 		).ServeHTTP(recorder, request)
 		Expect(recorder.Code).To(Equal(http.StatusBadRequest))
 	})

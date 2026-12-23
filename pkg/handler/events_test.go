@@ -78,7 +78,7 @@ func waitForEventCount(t *testing.T, recorder *streamRecorder, want int) {
 
 func TestEventsHandlerStreamsOnChangeOnly(t *testing.T) {
 	hub := events.NewHub()
-	eventsHandler := handler.NewEventsHandler(hub, time.Hour)
+	eventsHandler := handler.NewEventsHandler(hub, time.Hour, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -117,7 +117,7 @@ func TestEventsHandlerStreamsOnChangeOnly(t *testing.T) {
 
 func TestEventsHandlerSendsHeartbeatComments(t *testing.T) {
 	hub := events.NewHub()
-	eventsHandler := handler.NewEventsHandler(hub, 10*time.Millisecond)
+	eventsHandler := handler.NewEventsHandler(hub, 10*time.Millisecond, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -151,7 +151,7 @@ func TestEventsHandlerSendsHeartbeatComments(t *testing.T) {
 
 func TestEventsHandlerStreamsTypedEventsWithTheirPayload(t *testing.T) {
 	hub := events.NewHub()
-	eventsHandler := handler.NewEventsHandler(hub, time.Hour)
+	eventsHandler := handler.NewEventsHandler(hub, time.Hour, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -185,4 +185,61 @@ func TestEventsHandlerStreamsTypedEventsWithTheirPayload(t *testing.T) {
 
 	cancel()
 	<-done
+}
+
+// recordingPoller records the SSE handler's connect and disconnect calls.
+type recordingPoller struct {
+	mu           sync.Mutex
+	connected    int
+	disconnected int
+}
+
+func (p *recordingPoller) ClientConnected() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.connected++
+}
+
+func (p *recordingPoller) ClientDisconnected() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.disconnected++
+}
+
+func (p *recordingPoller) RequestRefresh() {}
+
+func (p *recordingPoller) counts() (int, int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.connected, p.disconnected
+}
+
+func TestEventsHandlerTracksBoardClientPresence(t *testing.T) {
+	hub := events.NewHub()
+	poller := &recordingPoller{}
+	eventsHandler := handler.NewEventsHandler(hub, time.Hour, poller)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
+	recorder := newStreamRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		eventsHandler.ServeHTTP(recorder, req)
+		close(done)
+	}()
+	waitForEventCount(t, recorder, 1)
+	if connected, disconnected := poller.counts(); connected != 1 || disconnected != 0 {
+		t.Fatalf("while open: connected=%d disconnected=%d, want 1 and 0", connected, disconnected)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not return after the request context was cancelled")
+	}
+	if connected, disconnected := poller.counts(); connected != 1 || disconnected != 1 {
+		t.Fatalf("after close: connected=%d disconnected=%d, want 1 and 1", connected, disconnected)
+	}
 }

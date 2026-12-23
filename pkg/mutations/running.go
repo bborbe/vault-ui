@@ -113,6 +113,9 @@ func (s *service) UpdateRunning(
 	); err != nil {
 		return api.RunningUpdateResponse{}, err
 	}
+	if s.deps.RowStates != nil {
+		s.deps.RowStates.RequestRefresh()
+	}
 	return api.RunningUpdateResponse{
 		Status: "success", TaskID: itemID, Running: running, RunningSet: true,
 	}, nil

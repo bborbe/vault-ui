@@ -108,6 +108,9 @@ func (s *service) UpdateMode(
 	); err != nil {
 		return api.ModeUpdateResponse{}, err
 	}
+	if s.deps.RowStates != nil {
+		s.deps.RowStates.RequestRefresh()
+	}
 	return api.ModeUpdateResponse{
 		Status: "success", TaskID: itemID, Mode: req.Mode,
 	}, nil

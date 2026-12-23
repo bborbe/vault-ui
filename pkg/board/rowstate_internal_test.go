@@ -32,6 +32,9 @@ type fakeBatchSource struct {
 	short   bool
 	// deadline records the deadline of the context handed to the last call.
 	deadline time.Time
+	// now, when set, timestamps each call; calledAt records one time per call.
+	now      func() time.Time
+	calledAt []time.Time
 }
 
 func (f *fakeBatchSource) RowStates(
@@ -39,6 +42,9 @@ func (f *fakeBatchSource) RowStates(
 ) ([]wrapperapi.RowState, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, append([]wrapperapi.RowStateQuery(nil), rows...))
+	if f.now != nil {
+		f.calledAt = append(f.calledAt, f.now())
+	}
 	block := f.block
 	err := f.err
 	short := f.short
@@ -107,6 +113,35 @@ func (f *fakeBatchSource) setShort(short bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.short = short
+}
+
+func (f *fakeBatchSource) callTimes() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Time(nil), f.calledAt...)
+}
+
+// fakeRowStateTicker is a controllable interval timer: advance delivers one
+// tick per interval, so a spec drives the poller's clock without sleeping.
+type fakeRowStateTicker struct {
+	ticks chan time.Time
+	once  sync.Once
+}
+
+func newFakeRowStateTicker() *fakeRowStateTicker {
+	return &fakeRowStateTicker{ticks: make(chan time.Time, 64)}
+}
+
+func (t *fakeRowStateTicker) Chan() <-chan time.Time { return t.ticks }
+
+func (t *fakeRowStateTicker) Stop() {
+	t.once.Do(func() {})
+}
+
+func (t *fakeRowStateTicker) advance(window, interval time.Duration) {
+	for elapsed := time.Duration(0); elapsed < window; elapsed += interval {
+		t.ticks <- time.Time{}
+	}
 }
 
 func keys(vault, kind string, names ...string) []RowStateKey {
@@ -263,6 +298,102 @@ var _ = Describe("RowStateCache", func() {
 		Expect(goalRemoved).To(BeFalse())
 		_, taskKept := cache.Lookup("V", "task", "A")
 		Expect(taskKept).To(BeTrue())
+	})
+})
+
+var _ = Describe("RowStateCache polling lifecycle", func() {
+	const interval = 15 * time.Second
+
+	runCache := func(cache *RowStateCache) (context.CancelFunc, <-chan struct{}) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer GinkgoRecover()
+			defer close(done)
+			_ = cache.Run(ctx)
+		}()
+		return cancel, done
+	}
+
+	It("makes no requests while no board client is connected and drops the polled set", func() {
+		source := &fakeBatchSource{}
+		ticker := newFakeRowStateTicker()
+		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
+			Interval:  interval,
+			NewTicker: func(time.Duration) RowStateTicker { return ticker },
+		})
+		cancel, done := runCache(cache)
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		cache.ClientConnected()
+		cache.Observe("V", "task", keys("V", "task", "A"))
+		Eventually(source.callCount).Should(Equal(1))
+		ticker.advance(interval, interval)
+		Eventually(source.callCount).Should(Equal(2))
+
+		cache.ClientDisconnected()
+		Expect(cache.snapshotObserved()).To(BeEmpty())
+		_, stillAnswered := cache.Lookup("V", "task", "A")
+		Expect(stillAnswered).To(BeFalse())
+
+		connectedCalls := source.callCount()
+		ticker.advance(60*time.Second, interval)
+		Eventually(func() int { return len(ticker.ticks) }).Should(Equal(0))
+		Consistently(source.callCount, 100*time.Millisecond).Should(Equal(connectedCalls))
+	})
+
+	It("fetches states after a client connects before the first answer", func() {
+		ctx := context.Background()
+		now := time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC)
+		source := &fakeBatchSource{now: func() time.Time { return now }}
+		cache := NewRowStateCache(source, nil)
+		cache.Observe("V", "task", keys("V", "task", "A"))
+		source.setAnswer("V", "task", "A", wrapperapi.RowState{State: "live"})
+		Expect(cache.Update(ctx)).To(Succeed())
+		Expect(source.callCount()).To(Equal(1))
+
+		connectAt := now
+		cache.ClientConnected()
+		now = now.Add(time.Minute)
+		source.setAnswer("V", "task", "A", wrapperapi.RowState{State: "starting"})
+		cache.Observe("V", "task", keys("V", "task", "A"))
+
+		fields, ok := cache.Lookup("V", "task", "A")
+		Expect(ok).To(BeTrue())
+		Expect(fields.sessionState).To(HaveValue(Equal("starting")))
+		calls := source.callTimes()
+		Expect(calls).To(HaveLen(2))
+		Expect(calls[1]).To(BeTemporally(">", connectAt))
+
+		// A second Observe in the same connect epoch serves the fresh answer
+		// without another fetch.
+		cache.Observe("V", "task", keys("V", "task", "A"))
+		Expect(source.callCount()).To(Equal(2))
+	})
+
+	It("refreshes immediately when asked, before the interval elapses", func() {
+		source := &fakeBatchSource{}
+		ticker := newFakeRowStateTicker()
+		cache := NewRowStateCacheWithOptions(source, nil, RowStateCacheOptions{
+			Interval:  interval,
+			NewTicker: func(time.Duration) RowStateTicker { return ticker },
+		})
+		cancel, done := runCache(cache)
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		cache.ClientConnected()
+		cache.Observe("V", "task", keys("V", "task", "A"))
+		Eventually(source.callCount).Should(Equal(1))
+
+		cache.RequestRefresh()
+		Eventually(source.callCount).Should(Equal(2))
+		Expect(len(ticker.ticks)).To(Equal(0))
 	})
 })
 

@@ -217,16 +217,26 @@ func CreateAPIHandler(
 		// re-reads the rows the rebuild just published.
 		OnPublish: CreateSourceChangeBroadcaster(manager),
 	})
+	// rowStates is nil in tests; a typed nil in these interfaces would panic on
+	// the first method call, so the poller and refresher stay nil interfaces.
+	var rowStatePoller handler.RowStatePoller
+	var rowStateRefresher mutations.RowStateRefresher
+	if rowStates != nil {
+		rowStatePoller = rowStates
+		rowStateRefresher = rowStates
+	}
 	mutationsService := CreateMutationService(
 		loader, configPath, launches, locks, client,
 		CreateMutationPublisher(manager, hub), writeQueue,
 		vaultSource, vaultSource,
 		vaultSource,
+		rowStateRefresher,
 	)
 	pages := pageview.NewServiceWithHolds(vaults, vaultSource.Client(), holds)
 	return handler.CreateHTTPRouter(
 		service, mutationsService, CreateStaticFS(dist), hub, pages,
 		reconcile.NewClient(os.Getenv("CLAUDE_WRAPPER_URL"), nil),
+		rowStatePoller,
 	)
 }
 

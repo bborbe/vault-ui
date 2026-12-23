@@ -7,10 +7,11 @@ pane, and `POST /api/1.0/sessions/{id}/jump` activates it. vault-ui runs no
 `wezterm` subprocess and reads no registry directory of its own.
 
 The board keeps no per-request pane work: claude-wrapper's batch row-state
-answer is refreshed off the request path on a short timer (every 3 seconds, with
-a 10-second overall limit), and a list read renders the cached pane verbatim. A
-click jumps by session id, and the running read-back route reads the page's own
-state directly from vault-api.
+answer is refreshed off the request path on a short timer while a board client
+is connected (every 15 seconds, with a 10-second overall limit), and a list read
+renders the cached pane verbatim. With no board client connected the poller
+makes no request. A click jumps by session id, and the running read-back route
+reads the page's own state directly from vault-api.
 
 ## When a pane is resolved
 
@@ -44,16 +45,21 @@ state directly from vault-api.
 
 The board owns a thread-safe row-state cache refreshed off the request path.
 Each per-vault build or list observes the complete row set for that vault and
-kind (only rows with a non-empty `claude_session_id`), and a timer calls
-claude-wrapper's batch `POST /api/1.0/row-states` every 3 seconds under one
-overall 10-second timeout, in batches of at most 2,000 rows. A failed refresh
-keeps the last answer and marks it stale (`session_state_stale: true`) instead of
-turning it into `unknown` or "not live"; a row the wrapper has never answered
-has `null` session fields. The request path reads the cache and makes no wrapper
-call and no per-row decision. The attention store, the session snapshot, the
-classifier and their timers are gone. The list build's transcript probe for
-`activity_date` comes from claude-wrapper's batched `POST /api/1.0/activity`
-endpoint.
+kind (only rows with a non-empty `claude_session_id`). The poller runs only
+while a board client's `/api/events` stream is connected: it calls
+claude-wrapper's batch `POST /api/1.0/row-states` every 15 seconds under one
+overall 10-second timeout, in batches of at most 2,000 rows. When the last
+client disconnects the polled set and cached answers are dropped, so an
+unwatched board makes no request; the first read after a client connects
+fetches before answering, and a Start, Stop or mode click (its write and its
+reconcile nudge) refreshes at once instead of waiting for the interval. A
+failed refresh keeps the last answer and marks it stale
+(`session_state_stale: true`) instead of turning it into `unknown` or "not
+live"; a row the wrapper has never answered has `null` session fields. The
+request path reads the cache and makes no wrapper call and no per-row decision.
+The attention store, the session snapshot, the classifier and their timers are
+gone. The list build's transcript probe for `activity_date` comes from
+claude-wrapper's batched `POST /api/1.0/activity` endpoint.
 
 ## Opening and closing the tab
 
