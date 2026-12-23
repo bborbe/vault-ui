@@ -605,6 +605,24 @@ export interface PageBacklink {
   name: string;
   url: string;
 }
+/**
+ * PendingWriteResponse is one board write vault-api has not confirmed yet. The
+ * names match the write_failed SSE frame: task_id is the item id for every
+ * kind, item_kind is task, goal or topic, and vault is the display name the
+ * cards carry.
+ */
+export interface PendingWriteResponse {
+  vault: string;
+  item_kind: string;
+  task_id: string;
+}
+/**
+ * PendingWritesResponse is the GET /api/pending-writes body. PendingWrites is
+ * always an array, never null.
+ */
+export interface PendingWritesResponse {
+  pending_writes: PendingWriteResponse[];
+}
 
 //////////
 // source: mutations.go

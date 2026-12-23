@@ -124,7 +124,7 @@ func NewSource(client Client, clock libtime.CurrentDateTimeGetter) *Source {
 		clock:             clock,
 		completedLookback: 8 * time.Hour,
 		revisions:         map[string]*vaultRevision{},
-		pending:           NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
+		pending:           NewOverlay(clock, DefaultPendingTTL),
 	}
 	// The readiness read is optional. Every list-only fake in tests implements
 	// Client and nothing else, and a Source without a readiness client simply
@@ -140,8 +140,9 @@ func NewSource(client Client, clock libtime.CurrentDateTimeGetter) *Source {
 // and fills it through the EventStream. vaults is the coverage set: nil means
 // unknown, an empty non-nil slice means the source serves nothing.
 func NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []string) *Source {
+	clock := libtime.NewCurrentDateTime()
 	s := &Source{
-		clock:             libtime.NewCurrentDateTime(),
+		clock:             clock,
 		completedLookback: 8 * time.Hour,
 		tasks:             tasks,
 		goals:             goals,
@@ -149,7 +150,7 @@ func NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []stri
 		vaults:            vaults,
 		loaded:            true,
 		revisions:         map[string]*vaultRevision{},
-		pending:           NewOverlay(libtime.NewCurrentDateTime(), DefaultPendingTTL),
+		pending:           NewOverlay(clock, DefaultPendingTTL),
 	}
 	for name, hashes := range hashVaults(tasks, goals, topics) {
 		s.revisions[name] = &vaultRevision{
@@ -168,6 +169,52 @@ func NewSourceFromData(tasks []Task, goals []Goal, topics []Topic, vaults []stri
 // vault is the vault-api vault name, id the item's title.
 func (s *Source) RecordPending(vault, kind, id string, fields PendingFields) {
 	s.pending.Record(vault, kind, id, fields)
+}
+
+// PendingWrites returns the board writes vault-api has not confirmed: overlay
+// entries with at least one pending field whose value differs from the raw
+// cached row. A missing raw row is not reported — a false alarm is worse — and
+// neither is a row that already carries every pending value. It reads the
+// overlay without consuming it, and takes Source.mu before Overlay.mu.
+func (s *Source) PendingWrites() []PendingWrite {
+	if s.pending == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	raw := func(vault, kind, id string) (OverlayValues, bool) {
+		switch kind {
+		case KindTask:
+			for _, t := range s.tasks {
+				if matchesVault(t.Vault, vault) && t.Title == id {
+					return OverlayValues{
+						Flag: t.Flag, Assignee: t.Assignee, Phase: t.Phase, Status: t.Status,
+						ClaudeSessionID: deref(t.ClaudeSessionID),
+					}, true
+				}
+			}
+		case KindGoal:
+			for _, g := range s.goals {
+				if matchesVault(g.Vault, vault) && g.Title == id {
+					return OverlayValues{
+						Flag: g.Flag, Assignee: g.Assignee, Phase: g.Phase, Status: g.Status,
+						ClaudeSessionID: deref(g.ClaudeSessionID),
+					}, true
+				}
+			}
+		case KindTopic:
+			for _, t := range s.topics {
+				if matchesVault(t.Vault, vault) && t.Title == id {
+					return OverlayValues{
+						Flag: t.Flag, Assignee: t.Assignee, Phase: t.Phase, Status: t.Status,
+						ClaudeSessionID: deref(t.ClaudeSessionID),
+					}, true
+				}
+			}
+		}
+		return OverlayValues{}, false
+	}
+	return s.pending.PendingWrites(raw)
 }
 
 // Client returns the source's vault-api client. The page view reads its page
@@ -564,6 +611,7 @@ func (s *Source) poll(ctx context.Context) error {
 // The caller holds s.mu.
 func (s *Source) setOutageLocked(unavailable, streamDown bool) {
 	now := s.clock.Now().Time()
+	wasOutage := s.unavailable || s.streamDown
 	dropped := streamDown && !s.streamDown
 	flapped := dropped && !s.streamUpAt.IsZero() && now.Sub(s.streamUpAt) < streamSettle
 	if !s.unavailable && !s.streamDown && (unavailable || streamDown) && !flapped {
@@ -577,6 +625,12 @@ func (s *Source) setOutageLocked(unavailable, streamDown bool) {
 	}
 	s.unavailable = unavailable
 	s.streamDown = streamDown
+	// Tell the overlay about the outage edge. The Source holds s.mu and the
+	// Overlay holds only its own lock and never calls back into the Source, so
+	// the order is always Source.mu then Overlay.mu.
+	if nowOutage := unavailable || streamDown; nowOutage != wasOutage && s.pending != nil {
+		s.pending.SetOutage(nowOutage)
+	}
 }
 
 // setLoadFailed records a failed full load, and whether the failure was

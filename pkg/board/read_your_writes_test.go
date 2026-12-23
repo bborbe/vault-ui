@@ -95,6 +95,27 @@ var _ = Describe("Read-your-writes on the task-list read path", func() {
 		Expect(inProgress).To(BeEmpty())
 	})
 
+	It("names an unconfirmed write by the vault name its card carries", func() {
+		ctx := context.Background()
+		h := newHarness(item("A", func(i *ops.TaskListItem) { i.Status = "in_progress" }))
+		h.source = sourceWithTask("A", "in_progress")
+		h.useRealOps()
+
+		h.source.RecordPending(vault.VaultName, vaultapi.KindTask, "A", vaultapi.PendingFields{
+			Flag: pendingBool(true),
+		})
+
+		cards, err := h.board.ListTasks(ctx, board.TaskQuery{UpcomingHours: board.DefaultUpcomingHours})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cards).To(HaveLen(1))
+		writes, err := h.board.PendingWrites(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(writes).To(Equal([]api.PendingWriteResponse{{
+			Vault: cards[0].Vault, ItemKind: "task", TaskID: "A",
+		}}))
+		Expect(writes[0].Vault).To(Equal(vault.Name))
+	})
+
 	It("re-renders a held body when a write is recorded, before any rebuild publishes", func() {
 		var blocked atomic.Bool
 		release := make(chan struct{})

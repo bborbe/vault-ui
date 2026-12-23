@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -60,6 +62,13 @@ const (
 	// outageCheckInterval is how often the banner state is compared with the
 	// last one announced. The check reads two in-memory flags and a clock.
 	outageCheckInterval = time.Second
+	// streamIdleLimit is how long a connection may deliver no line at all
+	// before it is treated as dropped. vault-api writes a `: keepalive` comment
+	// every 15 s; a frozen process holds the TCP connection open and sends
+	// nothing, so without this the board would wait forever with a stale cache.
+	// It covers the wait for the response headers too, because a frozen process
+	// accepts the connection and never answers.
+	streamIdleLimit = 45 * time.Second
 )
 
 // EventPublisher publishes one typed SSE event by name.
@@ -76,6 +85,9 @@ type EventStream struct {
 	http          *http.Client
 	gatewaySecret string
 	lastSeq       int64
+	// idleLimit is the silence bound on one connection. It is a field so tests
+	// can use a short limit; zero means streamIdleLimit.
+	idleLimit time.Duration
 }
 
 // NewEventStream returns an EventStream reading from cfg.BaseURL. Its HTTP
@@ -88,6 +100,7 @@ func NewEventStream(source *Source, publish EventPublisher, cfg Config) *EventSt
 		publish:       publish,
 		baseURL:       cfg.BaseURL,
 		gatewaySecret: cfg.GatewaySecret,
+		idleLimit:     streamIdleLimit,
 		http: &http.Client{
 			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 				if parseErr != nil || base == nil || req.URL.Host != base.Host {
@@ -328,11 +341,47 @@ func (e *EventStream) fetchSeq(ctx context.Context) (int64, error) {
 }
 
 // stream opens one connection from the last applied sequence and reads it until
-// it ends or fails.
+// it ends, fails, or stays silent past idleLimit.
 func (e *EventStream) stream(ctx context.Context) (bool, error) {
+	limit := e.idleLimit
+	if limit <= 0 {
+		limit = streamIdleLimit
+	}
+	// The connection gets its own context so the idle watchdog can cancel a
+	// frozen stream without touching the parent: a frozen vault-api holds the
+	// TCP connection open and never writes, so silence is the only signal.
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var silent atomic.Bool
+	var timerMu sync.Mutex
+	var timer *time.Timer
+	stopTimer := func() {
+		timerMu.Lock()
+		defer timerMu.Unlock()
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+	armTimer := func() {
+		timerMu.Lock()
+		defer timerMu.Unlock()
+		if timer == nil {
+			timer = time.AfterFunc(limit, func() {
+				silent.Store(true)
+				cancel()
+			})
+			return
+		}
+		timer.Reset(limit)
+	}
+	defer stopTimer()
+	// Armed before the request: a frozen process accepts the connection and
+	// never answers, so the wait for the response headers is silence too.
+	armTimer()
+
 	query := url.Values{"since": {strconv.FormatInt(e.lastSeq, 10)}}
 	req, err := http.NewRequestWithContext(
-		ctx, http.MethodGet, e.baseURL+eventsPath+"?"+query.Encode(), nil,
+		streamCtx, http.MethodGet, e.baseURL+eventsPath+"?"+query.Encode(), nil,
 	)
 	if err != nil {
 		return false, errors.Wrapf(ctx, err, "build events request")
@@ -341,6 +390,11 @@ func (e *EventStream) stream(ctx context.Context) (bool, error) {
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := e.http.Do(req)
 	if err != nil {
+		if silent.Load() && ctx.Err() == nil {
+			return false, errors.Errorf(
+				ctx, "events stream: silent for %s waiting for response headers", limit,
+			)
+		}
 		return false, errors.Wrapf(ctx, err, "open events stream")
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -350,7 +404,14 @@ func (e *EventStream) stream(ctx context.Context) (bool, error) {
 	// The stream is live again: clear the disconnected banner. A failed load's
 	// flag is tracked separately and is not cleared here.
 	e.source.setStreamDown(false)
-	frames, err := e.readStream(ctx, resp.Body)
+	frames, err := e.readStream(ctx, resp.Body, armTimer, stopTimer)
+	if silent.Load() && ctx.Err() == nil {
+		// The watchdog ended the connection: name the silence as the reason so
+		// the reconnect log says why the stream dropped.
+		return frames > 0, errors.Errorf(
+			ctx, "events stream: silent for %s (no line received)", limit,
+		)
+	}
 	// A 200 that closes without a frame is not a healthy connection: the backoff
 	// must keep growing until a frame actually arrives.
 	return frames > 0, err
@@ -358,7 +419,14 @@ func (e *EventStream) stream(ctx context.Context) (bool, error) {
 
 // readStream parses SSE frames and dispatches each complete one. A blank line
 // closes the accumulated frame; comment lines and unknown fields are ignored.
-func (e *EventStream) readStream(ctx context.Context, body io.Reader) (int, error) {
+// Every line resets the idle watchdog through arm; dispatching a frame stops it
+// through pause and re-arms it after, so a slow resync load is not silence.
+func (e *EventStream) readStream(
+	ctx context.Context,
+	body io.Reader,
+	arm func(),
+	pause func(),
+) (int, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), scannerBufferSize)
 
@@ -372,10 +440,14 @@ func (e *EventStream) readStream(ctx context.Context, body io.Reader) (int, erro
 		if ctx.Err() != nil {
 			return frames, nil
 		}
+		arm()
 		line := scanner.Text()
 		if line == "" {
 			if eventName != "" || hasData {
-				if err := e.dispatch(ctx, eventName, []byte(data.String())); err != nil {
+				pause()
+				err := e.dispatch(ctx, eventName, []byte(data.String()))
+				arm()
+				if err != nil {
 					return frames, err
 				}
 				frames++

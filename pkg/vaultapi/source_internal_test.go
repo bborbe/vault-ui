@@ -608,3 +608,96 @@ var _ = Describe("NewListOperation", func() {
 		Expect(err).To(HaveOccurred())
 	})
 })
+
+var _ = Describe("Source.PendingWrites", func() {
+	var (
+		clock  libtime.CurrentDateTime
+		client *fakeClient
+		source *Source
+	)
+	BeforeEach(func() {
+		clock = libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)))
+		client = &fakeClient{
+			tasks:  []Task{{Title: "T", Vault: "v", Status: "next"}},
+			goals:  []Goal{{Title: "G", Vault: "v", Status: "next"}},
+			topics: []Topic{{Title: "P", Vault: "v", Status: "next"}},
+		}
+		source = NewSource(client, clock)
+		Expect(source.poll(context.Background())).To(Succeed())
+	})
+	advance := func(d time.Duration) {
+		clock.SetNow(libtime.DateTime(clock.Now().Time().Add(d)))
+	}
+
+	It("reports a recorded write while the raw row disagrees, for every kind", func() {
+		source.RecordPending("v", KindTask, "T", PendingFields{Status: strPtr("in_progress")})
+		source.RecordPending("v", KindGoal, "G", PendingFields{Flag: boolPtr(true)})
+		source.RecordPending("v", KindTopic, "P", PendingFields{Phase: strPtr("execution")})
+
+		Expect(source.PendingWrites()).To(Equal([]PendingWrite{
+			{Vault: "v", Kind: KindGoal, ID: "G"},
+			{Vault: "v", Kind: KindTask, ID: "T"},
+			{Vault: "v", Kind: KindTopic, ID: "P"},
+		}))
+		// The read does not consume the entries.
+		Expect(source.pending.Len()).To(Equal(3))
+		Expect(source.pending.Apply("v", KindTask, "T", OverlayValues{Status: "next"}).Status).
+			To(Equal("in_progress"))
+	})
+
+	It("stops reporting once the agreeing row change is applied, with no list read in between", func() {
+		source.RecordPending("v", KindTask, "T", PendingFields{Status: strPtr("in_progress")})
+		Expect(source.PendingWrites()).To(HaveLen(1))
+
+		Expect(source.ApplyRowChange(context.Background(), RowChange{
+			Vault: "v",
+			Kind:  KindTask,
+			ID:    "T",
+			Item:  []byte(`{"title":"T","vault":"v","status":"in_progress"}`),
+		})).To(Succeed())
+
+		Expect(source.PendingWrites()).To(BeEmpty())
+		// The overlay entry is still there: the raw row alone decided it.
+		Expect(source.pending.Len()).To(Equal(1))
+	})
+
+	It("stops reporting goals and topics once their agreeing row change is applied", func() {
+		source.RecordPending("v", KindGoal, "G", PendingFields{Flag: boolPtr(true)})
+		source.RecordPending("v", KindTopic, "P", PendingFields{Phase: strPtr("execution")})
+		Expect(source.PendingWrites()).To(HaveLen(2))
+
+		Expect(source.ApplyRowChange(context.Background(), RowChange{
+			Vault: "v",
+			Kind:  KindGoal,
+			ID:    "G",
+			Item:  []byte(`{"title":"G","vault":"v","flag":true}`),
+		})).To(Succeed())
+		Expect(source.ApplyRowChange(context.Background(), RowChange{
+			Vault: "v",
+			Kind:  KindTopic,
+			ID:    "P",
+			Item:  []byte(`{"title":"P","vault":"v","phase":"execution"}`),
+		})).To(Succeed())
+
+		Expect(source.PendingWrites()).To(BeEmpty())
+	})
+
+	It("does not report a write whose raw row is missing", func() {
+		source.RecordPending("v", KindTask, "Missing", PendingFields{Flag: boolPtr(true)})
+		Expect(source.PendingWrites()).To(BeEmpty())
+	})
+
+	It("does not report a write after its TTL", func() {
+		source.RecordPending("v", KindTask, "T", PendingFields{Status: strPtr("in_progress")})
+		advance(DefaultPendingTTL)
+		Expect(source.PendingWrites()).To(BeEmpty())
+	})
+
+	It("still reports a write during an outage longer than the TTL", func() {
+		source.RecordPending("v", KindTask, "T", PendingFields{Status: strPtr("in_progress")})
+		source.setStreamDown(true)
+		advance(10 * DefaultPendingTTL)
+		Expect(source.PendingWrites()).To(HaveLen(1))
+	})
+})

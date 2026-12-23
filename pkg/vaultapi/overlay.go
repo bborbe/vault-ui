@@ -5,6 +5,7 @@
 package vaultapi
 
 import (
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -109,12 +110,42 @@ type Overlay struct {
 
 	mu      sync.Mutex
 	entries map[pendingKey]pendingEntry
+	// outage records whether the source is currently in an outage. While it is,
+	// no entry expires: vault-api cannot confirm a write it cannot serve, and
+	// dropping the written value would make the card silently show the old one.
+	outage bool
 	// versions advances per vault whenever that vault's overlaid values change,
 	// so a cached snapshot built from them is rebuilt. It is per vault because a
 	// write to one vault must not dirty another vault's cached rows: the board
 	// folds this into each vault's page revision, and a global counter would
 	// force a full rebuild of every selected vault for every write.
 	versions map[string]uint64
+}
+
+// SetOutage records whether the source is in an outage. While it is, no pending
+// entry expires, because vault-api cannot confirm a write while it is down.
+// When the outage ends every entry's TTL restarts from the recovery, so the
+// reload that follows can still confirm the write before the overlay lapses.
+func (o *Overlay) SetOutage(active bool) {
+	now := o.clock.Now().Time()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if active == o.outage {
+		return
+	}
+	o.outage = active
+	if !active {
+		for key, entry := range o.entries {
+			entry.writtenAt = now
+			o.entries[key] = entry
+		}
+	}
+}
+
+// expiredLocked reports whether an entry has outlived its TTL. Entries never
+// expire during an outage. The caller holds o.mu.
+func (o *Overlay) expiredLocked(entry pendingEntry, now time.Time) bool {
+	return !o.outage && now.Sub(entry.writtenAt) >= o.ttl
 }
 
 // NewOverlay returns an empty Overlay with the given clock and TTL.
@@ -137,7 +168,7 @@ func (o *Overlay) Record(vault, kind, id string, fields PendingFields) {
 	key := pendingKey{vault: vault, kind: kind, id: id}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if existing, ok := o.entries[key]; ok && now.Sub(existing.writtenAt) < o.ttl {
+	if existing, ok := o.entries[key]; ok && !o.expiredLocked(existing, now) {
 		fields = existing.fields.merge(fields)
 	}
 	o.entries[key] = pendingEntry{fields: fields, writtenAt: now}
@@ -155,7 +186,7 @@ func (o *Overlay) Apply(vault, kind, id string, values OverlayValues) OverlayVal
 	if !ok {
 		return values
 	}
-	if now.Sub(entry.writtenAt) >= o.ttl {
+	if o.expiredLocked(entry, now) {
 		delete(o.entries, key)
 		o.bumpLocked(vault)
 		return values
@@ -203,7 +234,7 @@ func (o *Overlay) PendingValues(vault, kind, id string, values OverlayValues) Ov
 	if !ok {
 		return values
 	}
-	if now.Sub(entry.writtenAt) >= o.ttl {
+	if o.expiredLocked(entry, now) {
 		delete(o.entries, key)
 		o.bumpLocked(vault)
 		return values
@@ -238,12 +269,76 @@ func (o *Overlay) Version(vaultName string) uint64 {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for key, entry := range o.entries {
-		if now.Sub(entry.writtenAt) >= o.ttl {
+		if o.expiredLocked(entry, now) {
 			delete(o.entries, key)
 			o.bumpLocked(key.vault)
 		}
 	}
 	return o.versions[vaultKey(vaultName)]
+}
+
+// PendingWrite names one overlay entry vault-api has not confirmed: at least
+// one pending field still differs from the raw cached row.
+type PendingWrite struct {
+	Vault string
+	Kind  string
+	ID    string
+}
+
+// PendingWrites returns the overlay entries vault-api has not confirmed: every
+// non-expired entry with at least one pending field whose value differs from
+// the raw row raw returns. An entry whose raw row is missing is not reported (a
+// false alarm is worse), and neither is an entry whose raw row already equals
+// every pending field, even when no rebuild has consumed it yet. Entries are
+// left untouched — nothing is dropped or expired here — and the result is
+// sorted by vault, kind and id. raw must not call back into the Overlay.
+func (o *Overlay) PendingWrites(
+	raw func(vault, kind, id string) (OverlayValues, bool),
+) []PendingWrite {
+	now := o.clock.Now().Time()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := make([]PendingWrite, 0, len(o.entries))
+	for key, entry := range o.entries {
+		if o.expiredLocked(entry, now) {
+			continue
+		}
+		values, ok := raw(key.vault, key.kind, key.id)
+		if !ok || !entry.fields.differs(values) {
+			continue
+		}
+		out = append(out, PendingWrite{Vault: key.vault, Kind: key.kind, ID: key.id})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Vault != out[j].Vault {
+			return out[i].Vault < out[j].Vault
+		}
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// differs reports whether any pending field's value differs from values.
+func (p PendingFields) differs(values OverlayValues) bool {
+	if p.Flag != nil && *p.Flag != values.Flag {
+		return true
+	}
+	if p.Assignee != nil && *p.Assignee != values.Assignee {
+		return true
+	}
+	if p.Phase != nil && *p.Phase != values.Phase {
+		return true
+	}
+	if p.Status != nil && *p.Status != values.Status {
+		return true
+	}
+	if p.ClaudeSessionID != nil && *p.ClaudeSessionID != values.ClaudeSessionID {
+		return true
+	}
+	return false
 }
 
 // PendingAssignees returns the assignee values pending board writes set for the
@@ -255,7 +350,7 @@ func (o *Overlay) PendingAssignees(vaults []string) ([]string, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for key, entry := range o.entries {
-		if now.Sub(entry.writtenAt) >= o.ttl {
+		if o.expiredLocked(entry, now) {
 			delete(o.entries, key)
 			o.bumpLocked(key.vault)
 		}

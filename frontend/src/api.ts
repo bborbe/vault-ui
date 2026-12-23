@@ -5,6 +5,7 @@ import type {
   AssigneesResponse,
   AssignResponse,
   GoalResponse,
+  PendingWritesResponse,
   PhaseUpdateResponse,
   SessionResponse,
   StatusUpdateResponse,
@@ -21,6 +22,7 @@ export const TOPICS_URL = "/api/topics";
 export const VAULTS_URL = "/api/vaults";
 export const ASSIGNEES_URL = "/api/assignees";
 export const SOURCE_STATUS_URL = "/api/source-status";
+export const PENDING_WRITES_URL = "/api/pending-writes";
 export const CONFIG_RELOAD_URL = "/api/config/reload";
 export const EVENTS_URL = "/api/events";
 
@@ -182,6 +184,31 @@ export interface SourceStatus {
 
 export function fetchSourceStatus(signal?: AbortSignal) {
   return getJSON<SourceStatus>(SOURCE_STATUS_URL, signal);
+}
+
+// PENDING_WRITES_TIMEOUT_MS bounds one pending-writes read: a hanging request
+// would otherwise block the single-flight chain behind it forever.
+export const PENDING_WRITES_TIMEOUT_MS = 10_000;
+
+// fetchPendingWrites asks which board writes the server's overlay still holds
+// as unconfirmed. A caught-up list row is not a confirmation when the server
+// still lists the write here.
+export function fetchPendingWrites(signal?: AbortSignal) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new ApiError("GET /api/pending-writes timed out", 0));
+    }, PENDING_WRITES_TIMEOUT_MS);
+  });
+  const request = getJSON<PendingWritesResponse>(PENDING_WRITES_URL, controller.signal);
+  return Promise.race([request, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  });
 }
 
 export function reloadConfig(signal?: AbortSignal) {
