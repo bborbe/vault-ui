@@ -225,6 +225,7 @@ func (b *board) goalResponse(
 		SessionState:      rowState.sessionState,
 		SessionType:       rowState.sessionType,
 		JumpPane:          rowState.jumpPane,
+		Detachable:        rowState.detachable,
 		SessionStateStale: rowState.sessionStateStale,
 		Mode:              fields.mode,
 		Jira:              fields.jira,

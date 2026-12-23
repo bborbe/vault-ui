@@ -50,3 +50,7 @@ func (stubWrapperClient) RowStates(
 	}
 	return answers, nil
 }
+
+func (stubWrapperClient) SessionTab(context.Context, string, wrapperapi.SessionTabAction) error {
+	return nil
+}

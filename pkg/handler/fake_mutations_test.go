@@ -9,6 +9,7 @@ import (
 
 	"github.com/bborbe/vault-ui/pkg/api"
 	"github.com/bborbe/vault-ui/pkg/mutations"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // fakeMutations is a hand-written test double for the mutation service. Each
@@ -19,6 +20,7 @@ type fakeMutations struct {
 	jumpTask           func(context.Context, string, string, bool) error
 	jumpGoal           func(context.Context, string, string, bool) error
 	jumpTopic          func(context.Context, string, string, bool) error
+	sessionTab         func(context.Context, string, string, string, wrapperapi.SessionTabAction, bool) error
 	resumeTaskCommand  func(context.Context, string, string) (api.SessionResponse, error)
 	executeTaskCommand func(
 		context.Context, string, string, api.ExecuteCommandRequest,
@@ -197,4 +199,11 @@ func (f *fakeMutations) ClearTopicSession(
 
 func (f *fakeMutations) ReloadConfig(ctx context.Context) (api.ConfigReloadResponse, error) {
 	return f.reloadConfig(ctx)
+}
+
+func (f *fakeMutations) SessionTab(
+	ctx context.Context, vault, kind, id string,
+	action wrapperapi.SessionTabAction, sameOrigin bool,
+) error {
+	return f.sessionTab(ctx, vault, kind, id, action, sameOrigin)
 }

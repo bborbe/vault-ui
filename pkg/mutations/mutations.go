@@ -38,6 +38,7 @@ import (
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
 
 // HTTPError carries the exact status code and {"detail": ...} body the Python
@@ -135,6 +136,7 @@ type Deps struct {
 	Queue        WriteQueue
 	Clock        libtime.CurrentDateTimeGetter
 	Jump         JumpClient
+	SessionTabs  SessionTabClient
 	WatcherNames func(ctx context.Context) []string
 	// Readiness reports whether vault-api is ready. When set, a queued write
 	// that meets vault-api's boot gate is held until it reports ready instead of
@@ -148,6 +150,10 @@ type Service interface {
 	ResumeTaskCommand(ctx context.Context, vault, taskID string) (api.SessionResponse, error)
 	JumpGoal(ctx context.Context, vault, goalID string, sameOrigin bool) error
 	JumpTopic(ctx context.Context, vault, topicID string, sameOrigin bool) error
+	SessionTab(
+		ctx context.Context, vault, kind, id string,
+		action wrapperapi.SessionTabAction, sameOrigin bool,
+	) error
 	ExecuteTaskCommand(
 		ctx context.Context, vault, taskID string, req api.ExecuteCommandRequest,
 	) (api.SessionResponse, error)

@@ -45,6 +45,7 @@ type taskSnapshotRow struct {
 	sessionReason *string
 	location      *string
 	jumpPane      *string
+	detachable    bool
 	sessionType   *string
 	jira          *string
 	mode          *string

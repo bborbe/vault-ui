@@ -779,6 +779,31 @@ export default function App() {
     [addToast],
   );
 
+  // sessionTab reports whether claude-wrapper opened or closed the tab, so the card
+  // can hold its buttons until the board shows the new state.
+  const sessionTab = useCallback(
+    async (viewKind: CardKind, card: CardModel, action: "attach" | "detach") => {
+      const id = writeID(card);
+      if (id.startsWith("-")) {
+        addToast("Invalid id", true);
+        return false;
+      }
+      try {
+        await api.sessionTab(routeFor(viewKind), id, action, vaultOf(card));
+        addToast(
+          action === "attach"
+            ? "The session is open in a terminal tab"
+            : "Tab closed. The session keeps running.",
+        );
+        return true;
+      } catch (err) {
+        addToast(api.errorText(err), true);
+        return false;
+      }
+    },
+    [addToast],
+  );
+
   // writeFlag queues one flag write and shows it on the card. With `landed` it
   // then reads the page back until the write shows and nudges the reconcile; a
   // write that is refused, superseded or not seen in time sends no nudge.
@@ -1134,6 +1159,7 @@ export default function App() {
       onToggleSession: (viewKind, card, run) =>
         void (!run && operatorFlagged(card) ? unflagAndStop(viewKind, card) : toggleSession(viewKind, card, run)),
       onJump: (viewKind, card) => void jump(viewKind, card),
+      onSessionTab: sessionTab,
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
       onMenu: (viewKind, card, anchor) => setMenu({ kind: viewKind, card, anchor }),
       onAssign: (viewKind, card) => void assign(viewKind, card),
@@ -1142,7 +1168,7 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onSetMode: (viewKind, card, mode) => void setMode(viewKind, card, mode),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, setMode, toggleFlag, toggleSession, unflagAndStop],
+    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, sessionTab, setMode, toggleFlag, toggleSession, unflagAndStop],
   );
 
   const noSource =

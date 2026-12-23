@@ -346,6 +346,17 @@ export function jumpToPane(kind: "tasks" | "goals" | "topics", id: string, vault
   return sendJSON<void>("POST", sessionURL(kind, id, "jump", vault));
 }
 
+// sessionTab opens (attach) or closes (detach) the WezTerm tab of a card's running
+// session. The session itself keeps running either way.
+export function sessionTab(
+  kind: "tasks" | "goals" | "topics",
+  id: string,
+  action: "attach" | "detach",
+  vault: string,
+) {
+  return sendJSON<void>("POST", sessionURL(kind, id, action, vault));
+}
+
 export function clearSession(kind: "tasks" | "goals" | "topics", id: string, vault: string) {
   return sendJSON<unknown>("DELETE", sessionURL(kind, id, "session", vault));
 }

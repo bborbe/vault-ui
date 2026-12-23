@@ -88,7 +88,10 @@ type RowState struct {
 	State       string `json:"state"`
 	SessionType string `json:"session_type"`
 	Pane        string `json:"pane"`
-	Detail      string `json:"detail"`
+	// Dtach is true when dtach holds the session, so its tab can be closed
+	// without ending it.
+	Dtach  bool   `json:"dtach"`
+	Detail string `json:"detail"`
 }
 
 // RowStateQuery is one row in a batch row-state request.
@@ -156,6 +159,10 @@ type Client interface {
 	// Jump posts POST /api/1.0/sessions/{id}/jump. A session with no pane yields
 	// a *NotFoundError whose Code is ReasonNoPane.
 	Jump(ctx context.Context, sessionID string) (Jump, error)
+	// SessionTab posts POST /api/1.0/sessions/{id}/{attach,detach}: it opens (or
+	// focuses) or closes the session's WezTerm tab and leaves the session running.
+	// A session the wrapper declines yields a *RefusedError.
+	SessionTab(ctx context.Context, sessionID string, action SessionTabAction) error
 	// RowState reads GET /api/1.0/row-state for one card. kind is `task`, `goal`
 	// or `topic`; name is the page title without `.md`; vault is the vault-cli
 	// vault name. A malformed request is a 400 error; an unknown vault answers
@@ -184,12 +191,16 @@ func NewClient(baseURL string, client *http.Client) Client {
 	if client == nil {
 		client = &http.Client{Timeout: DefaultTimeout}
 	}
-	return &httpClient{baseURL: strings.TrimRight(baseURL, "/"), client: client}
+	// An attach waits for the new tab to connect, longer than a state read may take.
+	slow := *client
+	slow.Timeout = SessionTabTimeout
+	return &httpClient{baseURL: strings.TrimRight(baseURL, "/"), client: client, slow: &slow}
 }
 
 type httpClient struct {
 	baseURL string
 	client  *http.Client
+	slow    *http.Client
 }
 
 // BaseURL is the configured origin.

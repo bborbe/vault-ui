@@ -82,7 +82,9 @@ describe("App", () => {
     let running = false;
     let failRunning = false;
     let mode = "headless";
-    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: "7", mode }];
+    let detachable = false;
+    let jumpPane: string | undefined = "7";
+    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: jumpPane, session_type: jumpPane ? undefined : "interactive", mode, detachable }];
     let calls: string[];
 
     beforeEach(() => {
@@ -91,6 +93,8 @@ describe("App", () => {
       running = false;
       failRunning = false;
       mode = "headless";
+      detachable = false;
+      jumpPane = "7";
       vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -424,6 +428,22 @@ describe("App", () => {
       await pick("Hide Metadata");
       expect(document.querySelector(".metadata-extra")).toBeNull();
       expect(calls).toEqual([]);
+    });
+
+    it("detaches and reattaches the session of the shown page", async () => {
+      detachable = true;
+      const { unmount } = render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Detach" }));
+      expect(await screen.findByText("Tab closed. The session keeps running.")).toBeTruthy();
+      expect(calls).toEqual([expect.stringMatching(/^POST \/api\/tasks\/[^/]+\/detach$/)]);
+      unmount();
+
+      calls = [];
+      jumpPane = undefined;
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Reattach" }));
+      expect(await screen.findByText("The session is open in a terminal tab")).toBeTruthy();
+      expect(calls).toEqual([expect.stringMatching(/^POST \/api\/tasks\/[^/]+\/attach$/)]);
     });
 
     it("jumps to the pane", async () => {

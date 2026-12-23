@@ -128,15 +128,16 @@ func CreateMutationService(
 		Ops: func(vault vaultconfig.Vault) vaultui.OpSet {
 			return mutationOpsFactory(vault, source)
 		},
-		Launch:    launches,
-		Locks:     locks,
-		Publisher: publisher,
-		Refresher: refresher,
-		Pending:   pending,
-		Queue:     writeQueue,
-		Clock:     libtime.NewCurrentDateTime(),
-		Jump:      pane.NewWrapperJumper(client),
-		Readiness: defaultReadiness(),
+		Launch:      launches,
+		Locks:       locks,
+		Publisher:   publisher,
+		Refresher:   refresher,
+		Pending:     pending,
+		Queue:       writeQueue,
+		Clock:       libtime.NewCurrentDateTime(),
+		Jump:        pane.NewWrapperJumper(client),
+		SessionTabs: client,
+		Readiness:   defaultReadiness(),
 		WatcherNames: func(ctx context.Context) []string {
 			cfg, err := vaultconfig.Load(ctx, loader, configPath)
 			if err != nil {

@@ -92,6 +92,9 @@ type TaskResponse struct {
 	// JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
 	// the card (interactive live sessions only), null when empty.
 	JumpPane *string `json:"jump_pane"`
+	// Detachable is true when dtach holds the live session, so its tab can be
+	// closed while the session keeps running. claude-wrapper decides it.
+	Detachable bool `json:"detachable"`
 	// SessionType is claude-wrapper's per-row session type: "headless",
 	// "interactive" or null when empty. It is not Mode, which only says how the
 	// next Start should open the row.
@@ -194,6 +197,9 @@ type GoalResponse struct {
 	// JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
 	// the goal, on the same terms as TaskResponse.JumpPane.
 	JumpPane *string `json:"jump_pane"`
+	// Detachable is true when dtach holds the live session, so its tab can be
+	// closed while the session keeps running. claude-wrapper decides it.
+	Detachable bool `json:"detachable"`
 	// SessionType is claude-wrapper's per-row session type for the goal, on the
 	// same terms as TaskResponse.SessionType.
 	SessionType *string `json:"session_type"`
@@ -252,6 +258,9 @@ type TopicResponse struct {
 	// JumpPane is the WezTerm pane claude-wrapper's per-row answer reports for
 	// the topic, on the same terms as TaskResponse.JumpPane.
 	JumpPane *string `json:"jump_pane"`
+	// Detachable is true when dtach holds the live session, so its tab can be
+	// closed while the session keeps running. claude-wrapper decides it.
+	Detachable bool `json:"detachable"`
 	// SessionType is claude-wrapper's per-row session type for the topic, on the
 	// same terms as TaskResponse.SessionType.
 	SessionType *string `json:"session_type"`

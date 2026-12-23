@@ -7,6 +7,7 @@ import type { TaskResponse } from "../types";
 const actions: CardActions = {
   onToggleSession: vi.fn(),
   onJump: vi.fn(),
+  onSessionTab: vi.fn().mockResolvedValue(true),
   onFlag: vi.fn(),
   onMenu: vi.fn(),
   onAssign: vi.fn(),
