@@ -1,5 +1,6 @@
 ---
-status: draft
+status: verifying
+verifying: "2026-12-24T03:30:43Z"
 ---
 
 ## Summary
