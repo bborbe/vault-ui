@@ -284,6 +284,23 @@ func (e errorSource) Backlinks(context.Context, string, string) ([]vaultapi.Back
 	return nil, e.err
 }
 
+// symlinkEscapeSource stands in for the vault service refusing a page reached
+// through a symlink out of the vault: the guard lives in vault-api, so the page
+// view sees a not-found and must map it to its own NotFoundError.
+type symlinkEscapeSource struct{}
+
+func (symlinkEscapeSource) Page(
+	_ context.Context, _ string, pagePath string,
+) (*vaultapi.Page, error) {
+	return nil, vaultapi.NotFoundError{Message: "symlink escapes vault: " + pagePath}
+}
+
+func (symlinkEscapeSource) Backlinks(
+	context.Context, string, string,
+) ([]vaultapi.Backlink, error) {
+	return nil, nil
+}
+
 // backlinkErrorSource serves a page but fails the backlink read.
 type backlinkErrorSource struct {
 	page *vaultapi.Page
@@ -501,6 +518,15 @@ var _ = Describe("Page view", func() {
 		var notFound pageview.NotFoundError
 		Expect(stderrors.As(err, &notFound)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("Page not found: "))
+	})
+
+	It("maps a symlink-escape not-found from the vault service to a NotFoundError", func() {
+		service := pageview.NewService(fixtureVaults{}, symlinkEscapeSource{})
+		_, err := service.RenderBody(context.Background(), vaultName, "escape.md")
+		Expect(err).To(HaveOccurred())
+		var notFound pageview.NotFoundError
+		Expect(stderrors.As(err, &notFound)).To(BeTrue())
+		Expect(err.Error()).To(ContainSubstring("Page not found: escape.md"))
 	})
 
 	It("wraps a generic read error and does not classify it as not-found", func() {
