@@ -3,15 +3,18 @@
 [![CI](https://github.com/bborbe/vault-ui/actions/workflows/ci.yml/badge.svg)](https://github.com/bborbe/vault-ui/actions/workflows/ci.yml)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/bborbe/vault-ui)
 
-Orchestrate Claude Code sessions from Obsidian tasks.
+A Kanban board for tasks, goals and topics in an Obsidian vault. It shows who is working on what and starts a Claude Code session for a task with one click.
 
 ## Where this fits in the bigger picture
 
-vault-ui is the **human operator's Kanban view** into the bborbe task / agent system. It wraps [vault-cli](https://github.com/bborbe/vault-cli) as a FastAPI + Kanban web UI, watching vault file changes and offering a one-click launch of a Claude Code session per task.
+vault-ui is the **human operator's view** into the bborbe task / agent system. It is a single Go binary that serves a React page and talks to two local services:
 
-It only reads / mutates the local vault — it never talks to Kafka, Kubernetes, or the upstream task pipeline. The tasks shown on the board are materialized into the vault by [agent](https://github.com/bborbe/agent)'s `task/controller`, fed by producers like [recurring-task-creator](https://github.com/bborbe/recurring-task-creator) and [maintainer](https://github.com/bborbe/maintainer)'s watchers.
+- [vault-api](https://github.com/bborbe/vault-api) supplies the tasks, goals and topics and pushes changes to the board as they happen.
+- `claude-wrapper`, from [claude-supervisor](https://github.com/bborbe/claude-supervisor), starts Claude Code sessions and reports which ones are running.
 
-Full system map: [recurring-task-creator/docs/system-map.md](https://github.com/bborbe/recurring-task-creator/blob/master/docs/system-map.md).
+It also uses [vault-cli](https://github.com/bborbe/vault-cli)'s vault list and task operations. It does not talk to Kafka or Kubernetes. Tasks can be written by hand or created by the task pipeline, where [agent-task-controller](https://github.com/bborbe/agent-task-controller) writes them into the vault.
+
+vault-ui was called `task-orchestrator` before.
 
 ## Features
 
@@ -24,10 +27,12 @@ Full system map: [recurring-task-creator/docs/system-map.md](https://github.com/
 
 ## Prerequisites
 
-- Go 1.25+ (see `go.mod`)
+- A running [vault-api](https://github.com/bborbe/vault-api) for your vaults, by default at `http://127.0.0.1:9091`
+- A running `claude-wrapper` for the session features, by default at `http://localhost:18090`
 - [Claude CLI](https://docs.anthropic.com/en/docs/claude-code) (`claude` command)
 - `vault-cli >= 0.156.0` on `PATH` (the flag toggle passes `--by operator`; older versions reject it with `unknown flag: --by`)
 - An Obsidian vault with tasks in frontmatter format
+- To build from source: the Go version in `go.mod`, and Node.js for the frontend
 
 ## Installation
 
@@ -43,12 +48,13 @@ Building from source is for development; see `docs/launchd-service.md`.
 
 ## Usage
 
-Start server:
+The cask starts the board for you. Open http://127.0.0.1:8000.
+
+To build and run it from a checkout instead:
+
 ```bash
 make run
 ```
-
-Then open http://127.0.0.1:8000
 
 ## Goals view
 
@@ -341,19 +347,25 @@ vault-ui looks for config in this order:
 1. `~/.config/vault-ui/config.yaml` (preferred)
 2. `./config.yaml` in the repo root (legacy fallback — still supported for existing installs)
 
+**Environment variables:**
+
+| Variable | Description | Default |
+|---|---|---|
+| `VAULT_API_URL` | vault-api base URL | `http://127.0.0.1:9091` |
+| `GATEWAY_SECRET` | Shared secret sent to vault-api | empty |
+| `CLAUDE_WRAPPER_URL` | claude-wrapper base URL | `http://localhost:18090` |
+| `VAULT_UI_LISTEN` | Address the board listens on; set it to `127.0.0.1:8000` to keep the board local | `:8000` |
+
 **Top-level fields:**
-- `claude_cli` - Claude CLI command (default: `claude`)
-- `host` - Server host (default: `127.0.0.1`)
-- `port` - Server port (default: `8000`)
+- `vault_cli_path` - Path to the vault-cli binary (default: `vault-cli`)
 - `max_concurrent_sessions` - Cap on simultaneous Start-button launches in flight — cards showing "Starting…" (default: `20`); excess Starts are refused with HTTP 429. Open sessions do not count toward the cap
 
-**Per-vault fields** (under `vaults:`):
-- `name` - Display name for the vault
-- `vault_path` - Absolute path to the Obsidian vault
-- `vault_name` - Vault name for `obsidian://` URLs
-- `tasks_folder` - Folder containing task files (e.g., `"24 Tasks"`)
-- `claude_script` - Script to run Claude sessions (default: `claude`); a script whose basename does not start with `cc-` runs the bare `claude` binary through claude-wrapper
-- `vault_cli_path` - Path to vault-cli binary (default: `vault-cli`)
+`host` and `port` are still accepted but have no effect; use `VAULT_UI_LISTEN`.
+
+**Per-vault field** (under `vaults:`):
+- `vault_name` - Vault name for `obsidian://` URLs, when it differs from the default
+
+Everything else about a vault comes from vault-cli's own config (`~/.vault-cli/config.yaml`): its path, its task, goal and topic folders, and `claude_script`, the script that runs Claude sessions (default: `claude`). A script whose name does not start with `cc-` runs the bare `claude` binary through claude-wrapper.
 
 **The `vaults:` block is optional.** An absent or empty block serves every
 vault-cli vault that has a tasks folder, so vault-ui needs no second copy of
@@ -372,11 +384,12 @@ vaults it names.
 
 ## Task Format
 
-Tasks must have frontmatter with:
+A task is a Markdown file in the vault's task folder with a `status` in its frontmatter:
 ```yaml
 ---
-status: todo  # or in_progress, completed
-project: /path/to/project  # Required for running
+status: in_progress  # or next, backlog, completed, hold, aborted
+phase: planning      # optional; a task without a phase counts as todo
+assignee: alice      # optional; a person or an agent
 ---
 ```
 

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- docs: correct the README: the board is a Go binary that reads from vault-api and starts sessions through claude-wrapper, not a FastAPI wrapper around local files
+
 ## v0.171.0
 
 - feat: **the vault page is served over HTTP and `/open` redirects Obsidian links to the in-app page route.** `GET /api/pages/{vault}/{path}` returns the rendered page body JSON, `GET /v/{vault}/page/{path}` serves the SPA shell, and `GET /open?vault=…&file=…` answers `302` to `/v/{vault}/page/{path}`; missing pages and unknown vaults answer `404`, every non-GET request on the page routes answers `405`, and the static catch-all still serves unclaimed paths. Tests: `pkg/handler/page_test.go`.
