@@ -1,8 +1,9 @@
 ---
-status: prompted
+status: verifying
 approved: "2026-11-23T08:35:00Z"
 generating: "2026-12-24T01:57:52Z"
 prompted: "2026-12-24T02:21:16Z"
+verifying: "2026-12-24T02:37:54Z"
 branch: test/spec-040-order-v2run1j
 task: cb3e7327-b492-5126-bd4c-9f1649aa3a10
 ---
