@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.171.0
 
 - feat: **the vault page is served over HTTP and `/open` redirects Obsidian links to the in-app page route.** `GET /api/pages/{vault}/{path}` returns the rendered page body JSON, `GET /v/{vault}/page/{path}` serves the SPA shell, and `GET /open?vault=…&file=…` answers `302` to `/v/{vault}/page/{path}`; missing pages and unknown vaults answer `404`, every non-GET request on the page routes answers `405`, and the static catch-all still serves unclaimed paths. Tests: `pkg/handler/page_test.go`.
 - test: **the page route's read-only, traversal and symlink-escape guarantees are locked down.** `pkg/handler/page_test.go` proves a traversal request costs zero `Page`/`Backlinks` reads, a vault-service symlink-escape not-found answers `404`, empty/folder/unknown-vault paths answer `404`, the full method matrix is refused on all three routes, a body-level `<script>` is neither executable nor raw, the static tree and existing board routes still answer, and `pkg/pageview/pageview_test.go` maps the symlink-escape not-found to `pageview.NotFoundError`.
