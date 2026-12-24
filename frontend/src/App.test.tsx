@@ -1207,6 +1207,14 @@ describe("App", () => {
       expect(notice).toHaveTextContent('Indexing vaults "private-agent", "seibert-agent"');
       expect(screen.getByTestId("vault-api-vault-unavailable")).toHaveClass("hidden");
 
+      sourceStatus = {
+        unavailable: false,
+        unavailable_vaults: [],
+        indexing_vaults: ["seibert-agent"],
+      };
+      FakeEventSource.current!.emit("board");
+      await waitFor(() => expect(notice).toHaveTextContent('Indexing vault "seibert-agent" — its cards'));
+
       sourceStatus = { unavailable: false, unavailable_vaults: [], indexing_vaults: [] };
       FakeEventSource.current!.emit("board");
 

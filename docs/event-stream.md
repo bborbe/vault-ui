@@ -79,8 +79,9 @@ on the same origin every 10 s (`EventStream.watchReadiness`), outside the
 stream's freshness model, and stores `unavailable_vaults` and `indexing_vaults`
 on the source. `GET /api/source-status` reports both sets. The browser names
 unavailable vaults in a red banner and indexing ones, whose first build is still
-running and has not failed, in a neutral notice. A change in either set publishes a `board` wake-up, so an open board
-shows and clears the banner without waiting for a row event.
+running and has not failed, in a neutral notice. A change in either set
+publishes a `board` wake-up, so an open board shows and clears the banner
+without waiting for a row event.
 
 A readiness read that fails keeps the previous set: readiness is advisory while
 the lists still load. A `503` (`ready: false`) is the board's own outage banner's

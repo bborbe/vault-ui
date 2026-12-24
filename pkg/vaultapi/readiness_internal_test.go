@@ -138,6 +138,16 @@ var _ = Describe("vault-api readiness", func() {
 			Expect(changed).To(BeTrue())
 			Expect(source.IndexingVaults()).To(BeEmpty())
 			Expect(source.UnavailableVaults()).To(Equal([]string{"private-agent"}))
+
+			client.readiness = Readiness{Ready: true, IndexingVaults: []string{"private-agent"}}
+			_, err = source.RefreshReadiness(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			client.readiness = Readiness{Ready: true}
+			changed, err = source.RefreshReadiness(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			Expect(source.IndexingVaults()).To(BeEmpty())
+			Expect(source.UnavailableVaults()).To(BeEmpty())
 		})
 
 		It("keeps the previous set when the readiness read fails", func() {

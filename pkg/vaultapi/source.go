@@ -661,9 +661,8 @@ func (s *Source) Starting() bool {
 
 // RefreshReadiness reads vault-api's readiness and stores the attached vaults it
 // cannot index and those it is still indexing. It reports whether either set
-// changed, so the caller
-// can wake an open board only when there is something new to show. A failed read
-// keeps the previous set: readiness is advisory while the lists still load, and
+// changed, so the caller can wake an open board only when there is something new
+// to show. A failed read keeps the previous sets: readiness is advisory while the lists still load, and
 // blanking it would hide a vault that is still down.
 func (s *Source) RefreshReadiness(ctx context.Context) (bool, error) {
 	if s.readiness == nil {
