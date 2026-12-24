@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bborbe/errors"
+	"github.com/bborbe/vault-cli/pkg/ops"
 
 	"github.com/bborbe/vault-ui/pkg/pageerr"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
@@ -36,28 +37,33 @@ func (notFoundReader) Document(
 // as absent without an error.
 func TestShowEntityMapsClientNotFound(t *testing.T) {
 	ctx := context.Background()
-	show := vaultapiread.NewGoalShow(notFoundReader{}, nil, "vault", "Goals")
-
-	_, err := show.Execute(ctx, "", "vault", "Missing")
-	if !errors.Is(err, pageerr.ErrNotFound) {
-		t.Fatalf("want pageerr.ErrNotFound from the adapter, got %v", err)
+	shows := map[string]ops.EntityShowOperation{
+		"goal":  vaultapiread.NewGoalShow(notFoundReader{}, nil, "vault", "Goals"),
+		"topic": vaultapiread.NewTopicShow(notFoundReader{}, nil, "vault", "Topics"),
 	}
 
-	httpErr, ok := clearFailure(err, "Missing").(*HTTPError)
-	if !ok {
-		t.Fatal("want an HTTPError from clearFailure")
-	}
-	if httpErr.Status != 404 {
-		t.Fatalf("want 404 for a missing page, got %d", httpErr.Status)
-	}
+	for kind, show := range shows {
+		_, err := show.Execute(ctx, "", "vault", "Missing")
+		if !errors.Is(err, pageerr.ErrNotFound) {
+			t.Fatalf("%s: want pageerr.ErrNotFound from the adapter, got %v", kind, err)
+		}
 
-	_, found, showErr := showByName(
-		ctx, show, vaultconfig.Vault{Name: "vault", Path: ""}, "Missing",
-	)
-	if found {
-		t.Fatal("want found=false for a missing page")
-	}
-	if showErr != nil {
-		t.Fatalf("want a nil error for a missing page, got %v", showErr)
+		httpErr, ok := clearFailure(err, "Missing").(*HTTPError)
+		if !ok {
+			t.Fatalf("%s: want an HTTPError from clearFailure", kind)
+		}
+		if httpErr.Status != 404 {
+			t.Fatalf("%s: want 404 for a missing page, got %d", kind, httpErr.Status)
+		}
+
+		_, found, showErr := showByName(
+			ctx, show, vaultconfig.Vault{Name: "vault", Path: ""}, "Missing",
+		)
+		if found {
+			t.Fatalf("%s: want found=false for a missing page", kind)
+		}
+		if showErr != nil {
+			t.Fatalf("%s: want a nil error for a missing page, got %v", kind, showErr)
+		}
 	}
 }

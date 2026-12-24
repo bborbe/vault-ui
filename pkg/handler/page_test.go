@@ -133,13 +133,63 @@ func (s pageTestSource) Backlinks(
 // fixture vault.
 func newPageTestRouter(t *testing.T, vaultDir string) http.Handler {
 	t.Helper()
-	pages := pageview.NewService(pageTestVaults{dir: vaultDir}, pageTestSource{dir: vaultDir})
+	return newPageTestRouterWithSource(t, vaultDir, pageTestSource{dir: vaultDir})
+}
+
+// newPageTestRouterWithSource builds the real router over a supplied
+// PageSource, so a test can observe or refuse the reads the page service makes.
+func newPageTestRouterWithSource(
+	t *testing.T,
+	vaultDir string,
+	source pageview.PageSource,
+) http.Handler {
+	t.Helper()
+	pages := pageview.NewService(pageTestVaults{dir: vaultDir}, source)
 	staticFS := fstest.MapFS{
 		"index.html": {Data: []byte("<html>index</html>")},
 	}
 	return handler.CreateHTTPRouter(
 		&fakeBoard{}, &fakeMutations{}, staticFS, events.NewHub(), pages, nil, nil,
 	)
+}
+
+// countingPageSource wraps a PageSource and counts every Page and Backlinks
+// call, so a refused path can be proven to cost zero reads.
+type countingPageSource struct {
+	inner         pageview.PageSource
+	pageCalls     int
+	backlinkCalls int
+}
+
+func (c *countingPageSource) Page(
+	ctx context.Context, vaultName, pagePath string,
+) (*vaultapi.Page, error) {
+	c.pageCalls++
+	return c.inner.Page(ctx, vaultName, pagePath)
+}
+
+func (c *countingPageSource) Backlinks(
+	ctx context.Context, vaultName, pagePath string,
+) ([]vaultapi.Backlink, error) {
+	c.backlinkCalls++
+	return c.inner.Backlinks(ctx, vaultName, pagePath)
+}
+
+// symlinkEscapeSource stands in for the vault service refusing a page reached
+// through a symlink out of the vault: the guard lives in vault-api, so the page
+// view sees a not-found and the route must answer 404.
+type symlinkEscapeSource struct{}
+
+func (symlinkEscapeSource) Page(
+	_ context.Context, _ string, pagePath string,
+) (*vaultapi.Page, error) {
+	return nil, vaultapi.NotFoundError{Message: "symlink escapes vault: " + pagePath}
+}
+
+func (symlinkEscapeSource) Backlinks(
+	context.Context, string, string,
+) ([]vaultapi.Backlink, error) {
+	return nil, nil
 }
 
 func doPageRequest(
@@ -208,12 +258,31 @@ func TestPageContentAPIReturnsRenderedBody(t *testing.T) {
 	}
 
 	beta := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/Beta.md")
+	if beta.Code != http.StatusOK {
+		t.Fatalf("beta status = %d, want 200", beta.Code)
+	}
 	var betaPage api.PageResponse
 	if err := json.Unmarshal(beta.Body.Bytes(), &betaPage); err != nil {
 		t.Fatalf("decode beta: %v", err)
 	}
 	if page.Body == betaPage.Body {
 		t.Fatalf("alpha and beta bodies are identical")
+	}
+}
+
+func TestPageContentAPIRefusesNonGet(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	for _, method := range []string{
+		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+	} {
+		recorder := doPageRequest(
+			router, method, "/api/pages/private-personal/Alpha.md",
+		)
+		if recorder.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s status = %d, want 405", method, recorder.Code)
+		}
 	}
 }
 
@@ -231,6 +300,9 @@ func TestPageContentAPIEscapesScript(t *testing.T) {
 	}
 	if strings.Contains(page.Body, "<script>alert(1)</script>") {
 		t.Fatalf("body carries an executable script tag:\n%s", page.Body)
+	}
+	if strings.Contains(page.Body, "<script") {
+		t.Fatalf("body carries a literal script element:\n%s", page.Body)
 	}
 	if strings.Contains(page.Body, "alert(1)") {
 		t.Fatalf("body carries the script text:\n%s", page.Body)
@@ -250,6 +322,71 @@ func TestPageContentAPIMissingPageIsNotFound(t *testing.T) {
 	}
 }
 
+func TestPageTraversalCostsZeroReads(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	source := &countingPageSource{inner: pageTestSource{dir: vaultDir}}
+	router := newPageTestRouterWithSource(t, vaultDir, source)
+
+	recorder := doPageRequest(
+		router, http.MethodGet,
+		"/api/pages/private-personal/../../../../etc/passwd",
+	)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body = %q", recorder.Code, recorder.Body.String())
+	}
+	if source.pageCalls != 0 || source.backlinkCalls != 0 {
+		t.Fatalf(
+			"traversal caused reads: Page=%d Backlinks=%d, want 0 and 0",
+			source.pageCalls, source.backlinkCalls,
+		)
+	}
+}
+
+func TestPageSymlinkEscapeIsNotFound(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouterWithSource(t, vaultDir, symlinkEscapeSource{})
+
+	recorder := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/escape.md")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body = %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestPageRouteEmptyPathIsNotFound(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	recorder := doPageRequest(router, http.MethodGet, "/v/private-personal/page/")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body = %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestPageContentAPIFolderPathIsNotFound(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	recorder := doPageRequest(
+		router, http.MethodGet, "/api/pages/private-personal/24%20Goals/",
+	)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404; body = %q", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), "Some Goal") {
+		t.Fatalf("folder path rendered a listing:\n%s", recorder.Body.String())
+	}
+}
+
+func TestPageContentAPIUnknownVaultIsNotFound(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	recorder := doPageRequest(router, http.MethodGet, "/api/pages/nonexistent/Alpha.md")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404, not 500; body = %q", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestPageRouteFallsBackToStaticTree(t *testing.T) {
 	vaultDir := newPageFixture(t)
 	router := newPageTestRouter(t, vaultDir)
@@ -260,6 +397,42 @@ func TestPageRouteFallsBackToStaticTree(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), "index") {
 		t.Fatalf("static fallback body = %q", recorder.Body.String())
+	}
+}
+
+func TestPageStaticFallback(t *testing.T) {
+	router := newRouterWithMutations(&fakeBoard{}, &fakeMutations{})
+
+	recorder := doPageRequest(router, http.MethodGet, "/app.js")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	if body := recorder.Body.String(); body != "console.log('app')" {
+		t.Fatalf("static fallback body = %q, want app.js", body)
+	}
+}
+
+func TestPageExistingRoutesUnchanged(t *testing.T) {
+	fake := &fakeBoard{
+		vaults:   []api.VaultResponse{},
+		taskBody: board.TaskListBody{Identity: []byte(`{"tasks":[]}`)},
+	}
+	router := newRouterWithMutations(fake, &fakeMutations{})
+
+	vaults := doPageRequest(router, http.MethodGet, "/api/vaults")
+	if vaults.Code != http.StatusOK {
+		t.Fatalf("/api/vaults status = %d, want 200", vaults.Code)
+	}
+	if body := vaults.Body.String(); body != "[]" {
+		t.Fatalf("/api/vaults body = %q, want []", body)
+	}
+
+	tasks := doPageRequest(router, http.MethodGet, "/api/tasks")
+	if tasks.Code != http.StatusOK {
+		t.Fatalf("/api/tasks status = %d, want 200", tasks.Code)
+	}
+	if body := tasks.Body.String(); body != `{"tasks":[]}` {
+		t.Fatalf("/api/tasks body = %q, want the board response", body)
 	}
 }
 
@@ -306,11 +479,15 @@ func TestOpenRefusesNonGet(t *testing.T) {
 	vaultDir := newPageFixture(t)
 	router := newPageTestRouter(t, vaultDir)
 
-	recorder := doPageRequest(
-		router, http.MethodPost, "/open?vault=private-personal&file=Alpha.md",
-	)
-	if recorder.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status = %d, want 405", recorder.Code)
+	for _, method := range []string{
+		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+	} {
+		recorder := doPageRequest(
+			router, method, "/open?vault=private-personal&file=Alpha.md",
+		)
+		if recorder.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s status = %d, want 405", method, recorder.Code)
+		}
 	}
 }
 
