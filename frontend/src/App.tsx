@@ -172,6 +172,7 @@ export default function App() {
   const [sourceDegraded, setSourceDegraded] = useState(false);
   const [sourceStarting, setSourceStarting] = useState(false);
   const [unavailableVaults, setUnavailableVaults] = useState<string[]>([]);
+  const [indexingVaults, setIndexingVaults] = useState<string[]>([]);
   const [connected, setConnected] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -471,6 +472,7 @@ export default function App() {
       setSourceDegraded(Boolean(status.degraded));
       setSourceStarting(Boolean(status.starting));
       setUnavailableVaults(status.unavailable_vaults ?? []);
+      setIndexingVaults(status.indexing_vaults ?? []);
     } catch {
       // A failing status endpoint is itself an outage; leave the banner as-is.
     }
@@ -1410,6 +1412,15 @@ export default function App() {
         {unavailableVaults.length === 1
           ? `vault-api cannot read vault "${unavailableVaults[0]}" — its index is unavailable`
           : `vault-api cannot read vaults ${unavailableVaults.map((name) => `"${name}"`).join(", ")} — their indexes are unavailable`}
+      </div>
+      <div
+        id="vault-api-vault-indexing"
+        className={`banner banner-info${indexingVaults.length > 0 ? "" : " hidden"}`}
+        data-testid="vault-api-vault-indexing"
+      >
+        {indexingVaults.length === 1
+          ? `Indexing vault "${indexingVaults[0]}" — its cards appear when this finishes`
+          : `Indexing vaults ${indexingVaults.map((name) => `"${name}"`).join(", ")} — their cards appear when this finishes`}
       </div>
       <div id="vault-no-source" className={`banner${noSource ? "" : " hidden"}`} data-testid="vault-no-source">
         {unserved.length === 1

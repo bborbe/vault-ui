@@ -93,6 +93,10 @@ type Source struct {
 	// which reads exactly like a vault with nothing in it, so the board names it
 	// instead of staying silent.
 	unavailableVaults []string
+	// indexingVaults is the same read's `indexing_vaults`: the attached vaults
+	// whose first build is still running. Kept apart from unavailableVaults
+	// because nothing is broken, so the board must not show it as a fault.
+	indexingVaults []string
 
 	// pending lays board writes vault-api has not reflected yet over the
 	// cached rows the list path serves.
@@ -655,8 +659,9 @@ func (s *Source) Starting() bool {
 	return s.unavailable && s.starting
 }
 
-// RefreshReadiness reads vault-api's readiness and stores the attached vaults
-// whose index has not built. It reports whether the set changed, so the caller
+// RefreshReadiness reads vault-api's readiness and stores the attached vaults it
+// cannot index and those it is still indexing. It reports whether either set
+// changed, so the caller
 // can wake an open board only when there is something new to show. A failed read
 // keeps the previous set: readiness is advisory while the lists still load, and
 // blanking it would hide a vault that is still down.
@@ -670,10 +675,12 @@ func (s *Source) RefreshReadiness(ctx context.Context) (bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if slices.Equal(s.unavailableVaults, readiness.UnavailableVaults) {
+	if slices.Equal(s.unavailableVaults, readiness.UnavailableVaults) &&
+		slices.Equal(s.indexingVaults, readiness.IndexingVaults) {
 		return false, nil
 	}
 	s.unavailableVaults = slices.Clone(readiness.UnavailableVaults)
+	s.indexingVaults = slices.Clone(readiness.IndexingVaults)
 	return true, nil
 }
 
@@ -684,6 +691,14 @@ func (s *Source) UnavailableVaults() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return slices.Clone(s.unavailableVaults)
+}
+
+// IndexingVaults returns the attached vaults the last readiness read named as
+// still building their first index. Nil means "no claim", as in UnavailableVaults.
+func (s *Source) IndexingVaults() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.indexingVaults)
 }
 
 // setStreamDown records whether the event stream is currently disconnected.

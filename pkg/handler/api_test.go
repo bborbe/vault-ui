@@ -66,6 +66,8 @@ type fakeBoard struct {
 	// unavailableVaults is what the source-status route reports as
 	// unavailable_vaults.
 	unavailableVaults []string
+	// indexingVaults is what the same route reports as indexing_vaults.
+	indexingVaults []string
 	// degraded is what the source-status route reports as degraded.
 	degraded bool
 	// pendingWrites is what the pending-writes route reports.
@@ -93,6 +95,8 @@ func (f *fakeBoard) SourceDegraded() bool { return f.degraded }
 func (f *fakeBoard) SourceStarting() bool { return false }
 
 func (f *fakeBoard) SourceUnavailableVaults() []string { return f.unavailableVaults }
+
+func (f *fakeBoard) SourceIndexingVaults() []string { return f.indexingVaults }
 
 func (f *fakeBoard) PendingWrites(context.Context) ([]api.PendingWriteResponse, error) {
 	return f.pendingWrites, f.err

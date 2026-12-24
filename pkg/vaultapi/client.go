@@ -201,15 +201,20 @@ func (e StatusError) Error() string { return "status " + strconv.Itoa(e.Code) }
 // Readiness is vault-api's GET /readiness verdict. Only the fields the board
 // consumes are declared; the rest of the body is ignored.
 //
-// UnavailableVaults names every attached vault whose index has not built — a
-// denied scan, say. Such a vault serves no rows, and a list query for it answers
+// UnavailableVaults names every attached vault vault-api cannot index — a denied
+// scan, say. Such a vault serves no rows, and a list query for it answers
 // exactly as an empty vault does, so this is the only signal that tells the two
 // apart. It is empty outside vault-api's multi-vault mode, and it never gates
 // Ready: an attached vault's failure does not make vault-api unready.
+//
+// IndexingVaults names every attached vault whose first build is still running.
+// Its rows are missing too, but nothing failed and the gap closes by itself. A
+// server that predates the field reports such a vault as unavailable.
 type Readiness struct {
 	Ready             bool     `json:"ready"`
 	Vault             string   `json:"vault"`
 	UnavailableVaults []string `json:"unavailable_vaults"`
+	IndexingVaults    []string `json:"indexing_vaults"`
 }
 
 // AssigneeList is the GET /api/v1/assignees envelope: the distinct assignee

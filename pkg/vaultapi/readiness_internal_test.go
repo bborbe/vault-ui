@@ -36,7 +36,8 @@ var _ = Describe("vault-api readiness", func() {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(
 					`{"ready":true,"vault":"private-personal","index_age_seconds":0,` +
-						`"unavailable_vaults":["seibert-personal"]}`,
+						`"unavailable_vaults":["seibert-personal"],` +
+						`"indexing_vaults":["private-agent"]}`,
 				))
 			}))
 			defer server.Close()
@@ -47,6 +48,7 @@ var _ = Describe("vault-api readiness", func() {
 			Expect(gotPath).To(Equal("/readiness"))
 			Expect(readiness.Ready).To(BeTrue())
 			Expect(readiness.UnavailableVaults).To(Equal([]string{"seibert-personal"}))
+			Expect(readiness.IndexingVaults).To(Equal([]string{"private-agent"}))
 		})
 
 		It("reports no unavailable vaults when the field is absent", func() {
@@ -113,6 +115,29 @@ var _ = Describe("vault-api readiness", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(changed).To(BeTrue())
 			Expect(source.UnavailableVaults()).To(BeEmpty())
+		})
+
+		It("reports a vault moving from indexing to served, or to failed, as a change", func() {
+			client := &mutableReadinessClient{readiness: Readiness{
+				Ready:          true,
+				IndexingVaults: []string{"private-agent"},
+			}}
+			source := NewSource(client, testClock())
+			changed, err := source.RefreshReadiness(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			Expect(source.IndexingVaults()).To(Equal([]string{"private-agent"}))
+			Expect(source.UnavailableVaults()).To(BeEmpty())
+
+			client.readiness = Readiness{
+				Ready:             true,
+				UnavailableVaults: []string{"private-agent"},
+			}
+			changed, err = source.RefreshReadiness(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			Expect(source.IndexingVaults()).To(BeEmpty())
+			Expect(source.UnavailableVaults()).To(Equal([]string{"private-agent"}))
 		})
 
 		It("keeps the previous set when the readiness read fails", func() {

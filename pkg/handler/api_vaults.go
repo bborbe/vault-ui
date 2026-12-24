@@ -30,22 +30,27 @@ func NewVaultsHandler(b board.Board) http.Handler {
 // vault-api source's banner level — "unavailable" for the red banner,
 // "degraded" for the amber slow-or-reconnecting one, "starting" when the
 // outage is vault-api answering its boot status — plus the attached vaults
-// vault-api cannot index, which the frontend names in its own banner.
+// vault-api cannot index and those it is still indexing, which the frontend names
+// in a banner of their own each.
 func NewSourceStatusHandler(b board.Board) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, _ *http.Request) {
-		unavailableVaults := b.SourceUnavailableVaults()
-		if unavailableVaults == nil {
-			// Always an array: a null would read as "unknown", and the frontend's
-			// banner keys on emptiness.
-			unavailableVaults = []string{}
-		}
 		writeJSON(resp, http.StatusOK, map[string]any{
 			"unavailable":        b.SourceUnavailable(),
 			"degraded":           b.SourceDegraded(),
 			"starting":           b.SourceStarting(),
-			"unavailable_vaults": unavailableVaults,
+			"unavailable_vaults": nonNilNames(b.SourceUnavailableVaults()),
+			"indexing_vaults":    nonNilNames(b.SourceIndexingVaults()),
 		})
 	})
+}
+
+// nonNilNames makes a list always serialise as an array: a null would read as
+// "unknown", and the frontend's banners key on emptiness.
+func nonNilNames(names []string) []string {
+	if names == nil {
+		return []string{}
+	}
+	return names
 }
 
 // NewPendingWritesHandler returns the GET /api/pending-writes handler: the

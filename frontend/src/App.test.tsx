@@ -1164,7 +1164,11 @@ describe("App", () => {
       }
     }
 
-    let sourceStatus: { unavailable: boolean; unavailable_vaults?: string[] };
+    let sourceStatus: {
+      unavailable: boolean;
+      unavailable_vaults?: string[];
+      indexing_vaults?: string[];
+    };
 
     beforeEach(() => {
       FakeEventSource.current = null;
@@ -1188,6 +1192,29 @@ describe("App", () => {
       );
     });
 
+    it("shows an indexing vault as a notice, not as a failure", async () => {
+      sourceStatus = {
+        unavailable: false,
+        unavailable_vaults: [],
+        indexing_vaults: ["private-agent", "seibert-agent"],
+      };
+      render(<App />);
+      await screen.findByRole("link", { name: /Migrate the board/ });
+
+      const notice = screen.getByTestId("vault-api-vault-indexing");
+      expect(notice).not.toHaveClass("hidden");
+      expect(notice).toHaveClass("banner-info");
+      expect(notice).toHaveTextContent('Indexing vaults "private-agent", "seibert-agent"');
+      expect(screen.getByTestId("vault-api-vault-unavailable")).toHaveClass("hidden");
+
+      sourceStatus = { unavailable: false, unavailable_vaults: [], indexing_vaults: [] };
+      FakeEventSource.current!.emit("board");
+
+      await waitFor(() =>
+        expect(screen.getByTestId("vault-api-vault-indexing")).toHaveClass("hidden"),
+      );
+    });
+
     it("names the vault, then clears once it drops out of unavailable_vaults", async () => {
       render(<App />);
       await screen.findByRole("link", { name: /Migrate the board/ });
@@ -1195,6 +1222,7 @@ describe("App", () => {
       const banner = screen.getByTestId("vault-api-vault-unavailable");
       expect(banner).not.toHaveClass("hidden");
       expect(banner).toHaveTextContent("seibert-personal");
+      expect(screen.getByTestId("vault-api-vault-indexing")).toHaveClass("hidden");
       // The board itself is up, so the outage banner must stay hidden.
       expect(screen.getByTestId("vault-api-unavailable")).toHaveClass("hidden");
 

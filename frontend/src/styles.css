@@ -1484,6 +1484,11 @@ a.obsidian-handoff:hover {
     background: #8a5a00;
 }
 
+/* Nothing is wrong: a vault is still being indexed. */
+.banner.banner-info {
+    background: #24476b;
+}
+
 .banner.hidden {
     display: none;
 }
