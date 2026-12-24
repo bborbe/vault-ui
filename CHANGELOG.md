@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **a vault that vault-api is still indexing is shown in a neutral "Indexing vault" notice instead of the red "cannot read vault" banner.** `/api/source-status` carries `indexing_vaults` from vault-api's `/readiness`; the red banner stays for vaults that failed to build or cannot be read. Needs the vault-api release that reports `indexing_vaults`; an older one keeps the red banner
+
 ## v0.171.1
 
 - docs: correct the README: the board is a Go binary that reads from vault-api and starts sessions through claude-wrapper, not a FastAPI wrapper around local files

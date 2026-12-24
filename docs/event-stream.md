@@ -76,10 +76,12 @@ vault-api's index for an attached vault never built — a denied scan, say — a
 list query for that vault answers exactly as an empty vault does, so nothing in
 the row stream distinguishes the two. vault-ui therefore reads `GET /readiness`
 on the same origin every 10 s (`EventStream.watchReadiness`), outside the
-stream's freshness model, and stores `unavailable_vaults` on the source.
-`GET /api/source-status` reports the set and the browser names each vault in its
-own banner. A change in the set publishes a `board` wake-up, so an open board
-shows and clears the banner without waiting for a row event.
+stream's freshness model, and stores `unavailable_vaults` and `indexing_vaults`
+on the source. `GET /api/source-status` reports both sets. The browser names
+unavailable vaults in a red banner and indexing ones, whose first build is still
+running and has not failed, in a neutral notice. A change in either set
+publishes a `board` wake-up, so an open board shows and clears the banner
+without waiting for a row event.
 
 A readiness read that fails keeps the previous set: readiness is advisory while
 the lists still load. A `503` (`ready: false`) is the board's own outage banner's

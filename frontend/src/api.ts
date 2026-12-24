@@ -180,6 +180,9 @@ export interface SourceStatus {
   // say). A list query for one answers "no rows", so the board names the vault
   // instead of showing an empty board that reads like a vault with nothing in it.
   unavailable_vaults?: string[];
+  // indexing_vaults: attached vaults vault-api is still building the first index
+  // of. Their rows are missing too, but nothing failed.
+  indexing_vaults?: string[];
 }
 
 export function fetchSourceStatus(signal?: AbortSignal) {

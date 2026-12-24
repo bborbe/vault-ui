@@ -137,6 +137,9 @@ type Board interface {
 	// SourceUnavailableVaults names the attached vaults vault-api reports as
 	// having no built index. The board keeps serving; the frontend names them.
 	SourceUnavailableVaults() []string
+	// SourceIndexingVaults names the attached vaults vault-api is still building
+	// the first index of. Their rows are missing for now, but nothing failed.
+	SourceIndexingVaults() []string
 	// PendingWrites lists the board writes vault-api has not confirmed yet, so
 	// the page can tell a caught-up load from a real confirmation.
 	PendingWrites(ctx context.Context) ([]api.PendingWriteResponse, error)
@@ -172,6 +175,14 @@ func (b *board) SourceUnavailableVaults() []string {
 		return nil
 	}
 	return b.source.UnavailableVaults()
+}
+
+// SourceIndexingVaults names the attached vaults vault-api is still indexing.
+func (b *board) SourceIndexingVaults() []string {
+	if b.source == nil {
+		return nil
+	}
+	return b.source.IndexingVaults()
 }
 
 // PendingWrites lists the board writes vault-api has not confirmed yet. The

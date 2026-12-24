@@ -21,6 +21,7 @@ type sourceStatusBody struct {
 	Degraded          bool     `json:"degraded"`
 	Starting          bool     `json:"starting"`
 	UnavailableVaults []string `json:"unavailable_vaults"`
+	IndexingVaults    []string `json:"indexing_vaults"`
 }
 
 func readSourceStatus(b *fakeBoard) sourceStatusBody {
@@ -42,8 +43,16 @@ var _ = Describe("Source status", func() {
 		Expect(body.UnavailableVaults).To(Equal([]string{"seibert-personal"}))
 	})
 
+	It("names a vault that is still indexing apart from one that failed", func() {
+		body := readSourceStatus(&fakeBoard{indexingVaults: []string{"private-agent"}})
+		Expect(body.IndexingVaults).To(Equal([]string{"private-agent"}))
+		Expect(body.UnavailableVaults).To(BeEmpty())
+	})
+
 	It("reports an empty array, never null, when every vault is readable", func() {
 		body := readSourceStatus(&fakeBoard{})
+		Expect(body.IndexingVaults).NotTo(BeNil())
+		Expect(body.IndexingVaults).To(BeEmpty())
 		Expect(body.UnavailableVaults).NotTo(BeNil())
 		Expect(body.UnavailableVaults).To(BeEmpty())
 	})
