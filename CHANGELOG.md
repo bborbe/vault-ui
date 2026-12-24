@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.171.1
 
 - docs: correct the README: the board is a Go binary that reads from vault-api and starts sessions through claude-wrapper, not a FastAPI wrapper around local files
 
