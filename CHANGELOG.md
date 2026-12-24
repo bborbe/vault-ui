@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.170.0
 
 - test: **the page view's tests now prove the released `github.com/bborbe/vault-markdown` v0.1.2 renderer is the only renderer and that every read goes through the vault-api seam.** `pkg/pageview/pageview_test.go` adds a render-verbatim comparison of `Alpha.md` against `markdown.New(...).Render`, a negative control that omits `WithPages` to prove the embed adapter inlines `Beta body text.`, explicit backlink sets (Alpha names `Links`; Beta names `Alpha` and `Gamma` but not `Delta`; Delta has no backlink for `Nope`), and a live re-walking fixture source that adds `Epsilon.md` after service construction and asserts Alpha's next render lists it, proving nothing is cached.
 - fix: **a silent event stream now counts as dropped: a connection that delivers no line for 45 s (three missed 15 s keepalives) is cancelled and reconnects, and the same limit covers the wait for the response headers.** `EventStream` gains `idleLimit` (default `streamIdleLimit`), pauses the watchdog while a frame is applied so a slow resync load is not silence, and names the silence in the drop log. Tests: `pkg/vaultapi/eventstream_internal_test.go`. Docs: `docs/event-stream.md`.
