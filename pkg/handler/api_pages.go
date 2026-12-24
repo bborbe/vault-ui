@@ -15,10 +15,16 @@ import (
 )
 
 // NewPageContentHandler returns the GET /api/pages/{vault}/{path} handler: the
-// page title and rendered body HTML, which the React page view renders. A
-// missing vault or page is a 404; any other failure is a 500.
+// page title and rendered body HTML, which the React page view renders. It
+// claims every method and refuses non-GET with 405 so a write verb reaches this
+// handler instead of the static catch-all. A missing vault or page is a 404;
+// any other failure is a 500.
 func NewPageContentHandler(pages pageview.Service) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet {
+			writeDetail(resp, http.StatusMethodNotAllowed, "Method Not Allowed")
+			return
+		}
 		vars := mux.Vars(req)
 		vault := vars["vault"]
 		pagePath := vars["path"]

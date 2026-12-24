@@ -208,12 +208,31 @@ func TestPageContentAPIReturnsRenderedBody(t *testing.T) {
 	}
 
 	beta := doPageRequest(router, http.MethodGet, "/api/pages/private-personal/Beta.md")
+	if beta.Code != http.StatusOK {
+		t.Fatalf("beta status = %d, want 200", beta.Code)
+	}
 	var betaPage api.PageResponse
 	if err := json.Unmarshal(beta.Body.Bytes(), &betaPage); err != nil {
 		t.Fatalf("decode beta: %v", err)
 	}
 	if page.Body == betaPage.Body {
 		t.Fatalf("alpha and beta bodies are identical")
+	}
+}
+
+func TestPageContentAPIRefusesNonGet(t *testing.T) {
+	vaultDir := newPageFixture(t)
+	router := newPageTestRouter(t, vaultDir)
+
+	for _, method := range []string{
+		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+	} {
+		recorder := doPageRequest(
+			router, method, "/api/pages/private-personal/Alpha.md",
+		)
+		if recorder.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s status = %d, want 405", method, recorder.Code)
+		}
 	}
 }
 
@@ -260,6 +279,31 @@ func TestPageRouteFallsBackToStaticTree(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), "index") {
 		t.Fatalf("static fallback body = %q", recorder.Body.String())
+	}
+}
+
+func TestPageRouteStaticTreeAnswersUnclaimedPath(t *testing.T) {
+	router := newRouterWithMutations(&fakeBoard{}, &fakeMutations{})
+
+	recorder := doPageRequest(router, http.MethodGet, "/app.js")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	if body := recorder.Body.String(); body != "console.log('app')" {
+		t.Fatalf("static fallback body = %q, want app.js", body)
+	}
+}
+
+func TestPageRouteKeepsExistingBoardRoute(t *testing.T) {
+	fake := &fakeBoard{vaults: []api.VaultResponse{}}
+	router := newRouterWithMutations(fake, &fakeMutations{})
+
+	recorder := doPageRequest(router, http.MethodGet, "/api/vaults")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	if body := recorder.Body.String(); body != "[]" {
+		t.Fatalf("board response body = %q, want []", body)
 	}
 }
 
