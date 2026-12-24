@@ -73,16 +73,14 @@ func assertEntityFields(
 		t.Fatalf("%s Vault: want %q, got %q", kind, "private-personal", vault)
 	}
 	for key, want := range map[string]string{
-		"status":            "in_progress",
-		"phase":             "execution",
-		"assignee":          "bborbe",
-		"claude_session_id": "3f2a1c4e-0000-4000-8000-00000000abcd",
+		"status":                 "in_progress",
+		"phase":                  "execution",
+		"assignee":               "bborbe",
+		"claude_session_id":      "3f2a1c4e-0000-4000-8000-00000000abcd",
+		"claude_session_started": "2026-12-12T12:00:00Z",
 	} {
 		if got := fields[key]; got != want {
 			t.Fatalf("%s Fields[%q]: want %q, got %q", kind, key, want, got)
 		}
-	}
-	if fields["claude_session_started"] == "" {
-		t.Fatalf("%s Fields[claude_session_started]: must be parsed out of the page", kind)
 	}
 }
