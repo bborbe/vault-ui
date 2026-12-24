@@ -365,7 +365,7 @@ vault-ui looks for config in this order:
 **Per-vault field** (under `vaults:`):
 - `vault_name` - Vault name for `obsidian://` URLs, when it differs from the default
 
-Everything else about a vault comes from vault-cli's own config (`~/.vault-cli/config.yaml`): its path, its task, goal and topic folders, and `claude_script`, the script that runs Claude sessions (default: `claude`). A script whose name does not start with `cc-` runs the bare `claude` binary through claude-wrapper.
+Everything else about a vault comes from vault-cli's own config (`~/.config/vault-cli/config.yaml`): its path, its task, goal and topic folders, and `claude_script`, the script that runs Claude sessions (default: `claude`). A script whose name does not start with `cc-` runs the bare `claude` binary through claude-wrapper.
 
 **The `vaults:` block is optional.** An absent or empty block serves every
 vault-cli vault that has a tasks folder, so vault-ui needs no second copy of
