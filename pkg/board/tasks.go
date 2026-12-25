@@ -7,7 +7,6 @@ package board
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -71,6 +70,7 @@ type taskRow struct {
 	running           bool
 	runningSet        bool
 	openQuestions     []domain.OpenQuestion
+	pagePath          string
 }
 
 // ListTasks reproduces GET /api/tasks from the precomputed task-list snapshot.
@@ -114,7 +114,6 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			rows = append(rows, abortedRows...)
 		}
 		b.observeTaskRows(ctx, vault, rows, now)
-		archivePaths := b.archivedTaskPaths(vault.VaultName)
 		for _, row := range rows {
 			// A warm snapshot serves rows built before a recorded write, so lay
 			// the pending overlay over the row before filtering and rendering.
@@ -158,7 +157,8 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.running = row.running
 			visibleTask.runningSet = row.runningSet
 			visibleTask.openQuestions = row.openQuestions
-			response := b.taskResponse(vault, visibleTask, row.activityDate, archivePaths)
+			visibleTask.pagePath = row.pagePath
+			response := b.taskResponse(vault, visibleTask, row.activityDate)
 			rowState := b.cachedRowStateFields(vault, holdKindTask, item.Name)
 			response.SessionState = rowState.sessionState
 			response.SessionType = rowState.sessionType
@@ -343,17 +343,40 @@ func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotR
 
 	// One ListPages for the whole vault, attached to the rows so the request
 	// path never reads a page — the same precompute the other fields get.
-	pageFields := b.taskPageFields(vault)
+	sourceTasks := b.sourceTasks(vault.VaultName)
+	pageFields := taskPageFieldsFromTasks(sourceTasks)
 	statuses := b.taskStatuses(vault.VaultName)
 
 	rows := make([]taskSnapshotRow, 0, len(items))
-	for _, item := range items {
+	for i, item := range items {
+		fields := taskPageFieldsFor(pageFields, item.Name)
+		fields.pagePath = sourceTaskPath(sourceTasks, i, item.Name)
 		rows = append(
 			rows,
-			b.deriveTaskRow(ctx, vault, item, taskPageFieldsFor(pageFields, item.Name), statuses, sig),
+			b.deriveTaskRow(ctx, vault, item, fields, statuses, sig),
 		)
 	}
 	return rows, nil
+}
+
+// sourceTasks returns the vault's cached tasks from the vault-api source, or
+// nil when no source is wired (tests with a fake list).
+func (b *board) sourceTasks(vaultName string) []vaultapi.Task {
+	if b.source == nil {
+		return nil
+	}
+	return b.source.Tasks(vaultName)
+}
+
+// sourceTaskPath returns the source task's own page path when the source slice
+// aligns with the list item at index (same title); otherwise "". The list
+// operation emits one item per cached task in source order, so a same-title
+// pair keeps each row bound to its own page path.
+func sourceTaskPath(tasks []vaultapi.Task, index int, title string) string {
+	if index < 0 || index >= len(tasks) || tasks[index].Title != title {
+		return ""
+	}
+	return tasks[index].Path
 }
 
 // abortedTaskRows fetches the vault's aborted tasks on demand and derives their
@@ -378,6 +401,7 @@ func (b *board) abortedTaskRows(ctx context.Context, vault Vault) ([]taskSnapsho
 			role:          t.Role,
 			running:       t.Running,
 			runningSet:    t.RunningSet,
+			pagePath:      t.Path,
 		}
 		rows = append(rows, b.deriveTaskRow(ctx, vault, item, fields, statuses, sig))
 	}
@@ -516,6 +540,7 @@ func (b *board) deriveTaskRow(
 		running:       fields.running,
 		runningSet:    fields.runningSet,
 		openQuestions: fields.openQuestions,
+		pagePath:      fields.pagePath,
 	}
 }
 
@@ -717,6 +742,7 @@ type taskPageFields struct {
 	role          *string
 	running       bool
 	runningSet    bool
+	pagePath      string
 }
 
 // taskPageFields returns the per-task Open Questions and jira/mode values from
@@ -730,11 +756,14 @@ func (b *board) taskPageFields(vault Vault) map[string]taskPageFields {
 // item carries them directly, so the board no longer reads pages for them — this
 // is what lets the page index go.
 func (b *board) taskPageFieldsFromSource(vault Vault) map[string]taskPageFields {
+	return taskPageFieldsFromTasks(b.sourceTasks(vault.VaultName))
+}
+
+// taskPageFieldsFromTasks maps the cached source tasks onto their page-derived
+// fields, keyed by title.
+func taskPageFieldsFromTasks(tasks []vaultapi.Task) map[string]taskPageFields {
 	byName := map[string]taskPageFields{}
-	if b.source == nil {
-		return byName
-	}
-	for _, t := range b.source.Tasks(vault.VaultName) {
+	for _, t := range tasks {
 		byName[t.Title] = taskPageFields{
 			openQuestions: convertOpenQuestions(t.OpenQuestions),
 			jira:          t.Jira,
@@ -907,28 +936,12 @@ func (b *board) taskStatuses(vaultName string) map[string]string {
 	return statuses
 }
 
-// archivedTaskPaths maps each archived row's title to its archived page path,
-// read once per vault per list request from the vault-api source cache.
-func (b *board) archivedTaskPaths(vaultName string) map[string]string {
-	if b.source == nil {
-		return nil
-	}
-	paths := make(map[string]string)
-	for _, t := range b.source.Tasks(vaultName) {
-		if strings.Contains(t.Path, "/archive/") {
-			paths[t.Title] = t.Path
-		}
-	}
-	return paths
-}
-
 // taskResponse renders one visible row. activityDate is the precomputed
 // transcript-aware activity date, so the request path never probes.
 func (b *board) taskResponse(
 	vault Vault,
 	row taskRow,
 	activityDate *libtime.DateTime,
-	archivePaths map[string]string,
 ) api.TaskResponse {
 	item := row.item
 
@@ -952,8 +965,8 @@ func (b *board) taskResponse(
 		sessionID = &item.ClaudeSessionID
 	}
 	pagePath := vault.TasksFolder + "/" + item.Name + ".md"
-	if archived, ok := archivePaths[item.Name]; ok {
-		pagePath = archived
+	if row.pagePath != "" {
+		pagePath = row.pagePath
 	}
 
 	return api.TaskResponse{

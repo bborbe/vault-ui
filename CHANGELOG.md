@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- fix: **an archived task row's Obsidian link points at its archived page.** The board builds `obsidian_url` from the row's archived path from the vault-api source cache when the page lives under `archive/`, instead of always `<tasks folder>/<title>.md`; live rows are unchanged. Change set: `pkg/board/tasks.go`, `pkg/board/board_test.go`, `CHANGELOG.md`.
+- fix: **an archived task row's Obsidian link points at its archived page.** The board carries each row's own page path on the snapshot row at build time (from the vault-api source task's `path`) and builds `obsidian_url` from it, instead of always `<tasks folder>/<title>.md`; a live row and an archived row sharing a title each keep their own path, and live rows are unchanged. Change set: `pkg/board/tasks.go`, `pkg/board/snapshot.go`, `pkg/board/board_test.go`, `CHANGELOG.md`.
 
 ## v0.172.0
 

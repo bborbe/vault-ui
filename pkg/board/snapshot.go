@@ -54,6 +54,7 @@ type taskSnapshotRow struct {
 	runningSet    bool
 	activityDate  *libtime.DateTime
 	openQuestions []domain.OpenQuestion
+	pagePath      string
 }
 
 // IndexRevisions is the board's freshness seam for the task-list store: the
