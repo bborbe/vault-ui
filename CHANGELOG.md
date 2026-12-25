@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **an archived task row's Obsidian link points at its archived page.** The board builds `obsidian_url` from the row's archived path from the vault-api source cache when the page lives under `archive/`, instead of always `<tasks folder>/<title>.md`; live rows are unchanged. Change set: `pkg/board/tasks.go`, `pkg/board/board_test.go`, `CHANGELOG.md`.
+
 ## v0.172.0
 
 - feat: **a vault that vault-api is still indexing is shown in a neutral "Indexing vault" notice instead of the red "cannot read vault" banner.** `/api/source-status` carries `indexing_vaults` from vault-api's `/readiness`; the red banner stays for vaults that failed to build or cannot be read. Needs the vault-api release that reports `indexing_vaults`; an older one keeps the red banner

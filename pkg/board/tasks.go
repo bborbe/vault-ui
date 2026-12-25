@@ -7,6 +7,7 @@ package board
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,6 +114,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			rows = append(rows, abortedRows...)
 		}
 		b.observeTaskRows(ctx, vault, rows, now)
+		archivePaths := b.archivedTaskPaths(vault.VaultName)
 		for _, row := range rows {
 			// A warm snapshot serves rows built before a recorded write, so lay
 			// the pending overlay over the row before filtering and rendering.
@@ -156,7 +158,7 @@ func (b *board) ListTasks(ctx context.Context, query TaskQuery) ([]api.TaskRespo
 			visibleTask.running = row.running
 			visibleTask.runningSet = row.runningSet
 			visibleTask.openQuestions = row.openQuestions
-			response := b.taskResponse(vault, visibleTask, row.activityDate)
+			response := b.taskResponse(vault, visibleTask, row.activityDate, archivePaths)
 			rowState := b.cachedRowStateFields(vault, holdKindTask, item.Name)
 			response.SessionState = rowState.sessionState
 			response.SessionType = rowState.sessionType
@@ -905,12 +907,28 @@ func (b *board) taskStatuses(vaultName string) map[string]string {
 	return statuses
 }
 
+// archivedTaskPaths maps each archived row's title to its archived page path,
+// read once per vault per list request from the vault-api source cache.
+func (b *board) archivedTaskPaths(vaultName string) map[string]string {
+	if b.source == nil {
+		return nil
+	}
+	paths := make(map[string]string)
+	for _, t := range b.source.Tasks(vaultName) {
+		if strings.Contains(t.Path, "/archive/") {
+			paths[t.Title] = t.Path
+		}
+	}
+	return paths
+}
+
 // taskResponse renders one visible row. activityDate is the precomputed
 // transcript-aware activity date, so the request path never probes.
 func (b *board) taskResponse(
 	vault Vault,
 	row taskRow,
 	activityDate *libtime.DateTime,
+	archivePaths map[string]string,
 ) api.TaskResponse {
 	item := row.item
 
@@ -933,6 +951,10 @@ func (b *board) taskResponse(
 	if item.ClaudeSessionID != "" {
 		sessionID = &item.ClaudeSessionID
 	}
+	pagePath := vault.TasksFolder + "/" + item.Name + ".md"
+	if archived, ok := archivePaths[item.Name]; ok {
+		pagePath = archived
+	}
 
 	return api.TaskResponse{
 		ID:                   item.Name,
@@ -943,7 +965,7 @@ func (b *board) taskResponse(
 		Description:          nil,
 		ModifiedDate:         dateTimeString(parseDateTime(item.ModifiedDate)),
 		CompletedDate:        strPtr(item.CompletedDate),
-		ObsidianURL:          obsidianURL(vault.VaultName, vault.TasksFolder+"/"+item.Name+".md"),
+		ObsidianURL:          obsidianURL(vault.VaultName, pagePath),
 		DeferDate:            strPtr(item.DeferDate),
 		PlannedDate:          strPtr(item.PlannedDate),
 		DueDate:              strPtr(item.DueDate),

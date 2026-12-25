@@ -1134,6 +1134,24 @@ var _ = Describe("ListTasks", func() {
 		))
 	})
 
+	It("builds the Obsidian URL from the archived path for an archived row", func() {
+		h := newHarness(item("Archived"))
+		h.source = vaultapi.NewSourceFromData(
+			[]vaultapi.Task{{
+				Title: "Archived", Status: "in_progress", Vault: "Personal",
+				Path: "24 Tasks/archive/2026/12/01/Archived.md",
+			}},
+			nil, nil, nil,
+		)
+		h.build()
+		responses, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(responses).To(HaveLen(1))
+		Expect(responses[0].ObsidianURL).To(Equal(
+			"obsidian://open?vault=Personal&file=24%20Tasks/archive/2026/12/01/Archived.md",
+		))
+	})
+
 	It("emits null for an absent priority and a number otherwise", func() {
 		h := newHarness(
 			item("NoPriority"),
