@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.172.2
 
 - chore: **vault-ui depends on `github.com/bborbe/vault` v0.7.0 instead of `github.com/bborbe/vault-cli` v0.216.1.** Imports move from `vault-cli/pkg/...` to `vault/pkg/...`. Adapted to the library's API: `storage.TaskStorage.WriteTask` takes a `vaultPath`, `task.SetStatus` / `goal.SetStatus` take a `ctx`, the `ops.ListOperation.Execute` signature gains the trailing `archived` flag (passed `false` by the board), the library's `TaskListItem` dropped `StopDate` so the stand-down re-flag ordering is applied when the list item is built (`pkg/vaultapi/listop.go`, `pkg/standdown/order.go` takes a `Mark`), `GoalCloseExempt` is read as `GetBool("goal_close_exempt")`, and the unused `EscalationPublisher` parameter is removed from `factory.CreateOpSet` (the library no longer ships its constructor). Change set: `go.mod`, `go.sum`, `pkg/`, `frontend/src/types.ts`, `CHANGELOG.md`.
 
