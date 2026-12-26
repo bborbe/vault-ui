@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 

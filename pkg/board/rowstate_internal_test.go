@@ -12,7 +12,7 @@ import (
 	"time"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -527,6 +527,7 @@ func (l internalList) Execute(
 	_ []string,
 	_ bool,
 	_, _ string,
+	_ bool,
 ) ([]ops.TaskListItem, error) {
 	return l.items[pagesDir], nil
 }

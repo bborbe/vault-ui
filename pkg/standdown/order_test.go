@@ -5,7 +5,6 @@
 package standdown_test
 
 import (
-	"github.com/bborbe/vault-cli/pkg/ops"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -21,14 +20,14 @@ var _ = Describe("Order", func() {
 
 	DescribeTable("applies the stand-down ordering",
 		func(stopped bool, stopDate string, flag bool, flagSetBy string, flagSetAt string, expected bool) {
-			item := ops.TaskListItem{
+			mark := standdown.Mark{
 				Stopped:   stopped,
 				StopDate:  stopDate,
 				Flag:      flag,
 				FlagSetBy: flagSetBy,
 				FlagSetAt: flagSetAt,
 			}
-			Expect(standdown.NewOrder().Stopped(item)).To(Equal(expected))
+			Expect(standdown.NewOrder().Stopped(mark)).To(Equal(expected))
 		},
 		Entry("not stopped", false, "", true, "operator", flagAfter, false),
 		Entry("stopped after the last flag", true, stopAt, true, "operator", flagBefore, true),

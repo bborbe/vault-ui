@@ -9,8 +9,8 @@ import (
 	"sync"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/config"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/config"
+	"github.com/bborbe/vault/pkg/ops"
 	"github.com/google/uuid"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
@@ -83,7 +83,6 @@ func vaultOpsFactory(
 		cliVault,
 		apiVaultName(vault),
 		libtime.NewCurrentDateTime(),
-		ops.NewEscalationPublisher("", "", nil),
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
 		defaultWriter(),

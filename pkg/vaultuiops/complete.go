@@ -14,9 +14,9 @@ import (
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 // NewTaskComplete creates a new complete operation.
@@ -103,7 +103,7 @@ func (c *completeOperation) Execute(
 	c.applyCompletionMetrics(ctx, task, completedD)
 
 	// Write updated task
-	if err := c.taskStorage.WriteTask(ctx, task); err != nil {
+	if err := c.taskStorage.WriteTask(ctx, vaultPath, task); err != nil {
 		return ops.MutationResult{
 			Success: false,
 			Error:   err.Error(),
@@ -227,7 +227,7 @@ func (c *completeOperation) setCompletedStatus(
 			}, errors.Wrap(ctx, err, "set gate_successor")
 		}
 	}
-	if err := task.SetStatus(domain.TaskStatusCompleted); err != nil {
+	if err := task.SetStatus(ctx, domain.TaskStatusCompleted); err != nil {
 		return ops.MutationResult{
 			Success: false,
 			Error:   err.Error(),
@@ -326,7 +326,7 @@ func (c *completeOperation) handleRecurringTask(
 	task.ClearMetricsOperatorPromptCount()
 
 	// Write updated task
-	if err := c.taskStorage.WriteTask(ctx, task); err != nil {
+	if err := c.taskStorage.WriteTask(ctx, vaultPath, task); err != nil {
 		return ops.MutationResult{
 			Success: false,
 			Vault:   vaultName,

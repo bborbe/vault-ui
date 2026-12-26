@@ -8,7 +8,7 @@ import (
 	"context"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/config"
+	"github.com/bborbe/vault/pkg/config"
 )
 
 // DiscoverVaults loads every vault from vault-cli's config and, on success,

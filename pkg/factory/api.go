@@ -15,8 +15,8 @@ import (
 	libhttp "github.com/bborbe/http"
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/config"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/config"
+	"github.com/bborbe/vault/pkg/ops"
 	"github.com/golang/glog"
 
 	vaultui "github.com/bborbe/vault-ui/pkg"
@@ -32,7 +32,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/reconcile"
 	"github.com/bborbe/vault-ui/pkg/sessionlock"
-	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 	"github.com/bborbe/vault-ui/pkg/websocket"
@@ -203,11 +202,8 @@ func CreateAPIHandler(
 		TranscriptProbe: activity.LazyGetter(activity.NewWrapperBatchProbe(client)),
 		// claude-wrapper is the single source of each card's session state,
 		// session type and pane; the board reads the cache's last batch answer.
-		RowStates: rowStates,
-		Source:    vaultSource,
-		// Left nil, every card reads not stopped and every test still passes —
-		// this line is what makes a stopped-but-live card show after a reload.
-		StandDown:     standdown.NewOrder(),
+		RowStates:     rowStates,
+		Source:        vaultSource,
 		Holds:         holds,
 		FlaggedStates: flaggedStates,
 		// A warm read no longer blocks on its rebuild, so a background rebuild

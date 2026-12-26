@@ -30,7 +30,7 @@ var _ = Describe("taskSnapshotStore with a pending write", func() {
 		list := vaultapi.NewListOperation(source, vault.VaultName, vault.TasksFolder, "", "")
 		store := newTaskSnapshotStore(taskSnapshotParams{
 			Build: func(ctx context.Context, v Vault) ([]taskSnapshotRow, error) {
-				items, err := list.Execute(ctx, "", v.VaultName, v.TasksFolder, nil, true, "", "")
+				items, err := list.Execute(ctx, "", v.VaultName, v.TasksFolder, nil, true, "", "", false)
 				if err != nil {
 					return nil, err
 				}

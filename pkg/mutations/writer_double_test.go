@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -253,7 +253,7 @@ func (w *recordingWriter) apply(
 // A task write mints a task_identifier, so the cache is rendered after the
 // write rather than before it.
 func (w *recordingWriter) storeTask(ctx context.Context, task *domain.Task) error {
-	if err := w.tasks.WriteTask(ctx, task); err != nil {
+	if err := w.tasks.WriteTask(ctx, w.dir, task); err != nil {
 		return err
 	}
 	content, err := storage.SerializeFrontmatter(ctx, task.RawMap(), string(task.Content))

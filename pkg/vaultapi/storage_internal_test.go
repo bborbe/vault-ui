@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
+	"github.com/bborbe/vault/pkg/domain"
 )
 
 // mapDocumentReader serves canned entity documents by document id, returning a
@@ -170,7 +170,7 @@ func TestWriteTaskNamesTheStorageVault(t *testing.T) {
 	writer := &recordingWriter{}
 	store := NewTaskStorage(taskDocument(t, previous), nil, writer, "/vault", "Tasks", "private-trading")
 
-	if err := store.WriteTask(context.Background(), flagged); err != nil {
+	if err := store.WriteTask(context.Background(), "/vault", flagged); err != nil {
 		t.Fatalf("write task: %v", err)
 	}
 	if !slices.Equal(writer.vaults, []string{"private-trading"}) {
@@ -214,7 +214,7 @@ func TestWriteTaskDoesNotDeleteProvenanceAfterFlagClear(t *testing.T) {
 	writer := &recordingWriter{}
 	store := NewTaskStorage(taskDocument(t, previous), nil, writer, "/vault", "Tasks", "private-personal")
 
-	if err := store.WriteTask(context.Background(), cleared); err != nil {
+	if err := store.WriteTask(context.Background(), "/vault", cleared); err != nil {
 		t.Fatalf("write task: %v", err)
 	}
 

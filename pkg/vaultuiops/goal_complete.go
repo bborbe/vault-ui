@@ -11,9 +11,9 @@ import (
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 // NewGoalComplete creates a new goal complete operation.
@@ -232,7 +232,7 @@ func (g *goalCompleteOperation) setCompletedStatus(
 			}, errors.Wrap(ctx, err, "set gate_successor")
 		}
 	}
-	if err := goal.SetStatus(domain.GoalStatusCompleted); err != nil {
+	if err := goal.SetStatus(ctx, domain.GoalStatusCompleted); err != nil {
 		return ops.MutationResult{Success: false, Error: err.Error()}, errors.Wrap(ctx, err, "set status")
 	}
 	return ops.MutationResult{}, nil
@@ -264,7 +264,7 @@ func (g *goalCompleteOperation) linkedTaskMembers(
 		members = append(members, closureMember{
 			Name:   task.Name,
 			Status: string(task.Status()),
-			Exempt: task.GoalCloseExempt(),
+			Exempt: task.GetBool("goal_close_exempt"),
 		})
 	}
 	return members, nil

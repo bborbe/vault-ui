@@ -7,7 +7,7 @@ package websocket
 import (
 	"encoding/json"
 
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
 )
 
 // watcherFrame is the frame broadcast for a vault watcher event. The identifier

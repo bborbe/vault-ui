@@ -15,7 +15,7 @@ import (
 
 	"github.com/bborbe/errors"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
+	"github.com/bborbe/vault/pkg/domain"
 )
 
 // GoalFinder loads a goal by its bare name. It is the one vault read launcher

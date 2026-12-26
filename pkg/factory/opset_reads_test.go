@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/config"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/config"
+	"github.com/bborbe/vault/pkg/ops"
 	"github.com/google/uuid"
 
 	"github.com/bborbe/vault-ui/pkg/factory"
@@ -74,7 +74,6 @@ func TestOpSetReadsUseClient(t *testing.T) {
 		vault,
 		"private-personal",
 		libtime.NewCurrentDateTime(),
-		ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory()),
 		ops.NewInteractionCounter("", ""),
 		uuid.NewString,
 		newDiskWriter(vault),

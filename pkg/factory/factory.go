@@ -13,8 +13,8 @@ import (
 	"github.com/bborbe/log"
 	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/config"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/config"
+	"github.com/bborbe/vault/pkg/ops"
 	"github.com/golang/glog"
 	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -62,12 +62,11 @@ type OpSetReader interface {
 
 // CreateOpSet builds the full vault-cli op set for a single vault. The
 // injectable dependencies are parameters so callers and tests can substitute
-// fakes for the session-spawning and publishing behaviour.
+// fakes for the session-spawning and counting behaviour.
 func CreateOpSet(
 	vault *config.Vault,
 	vaultAPIName string,
 	currentDateTime libtime.CurrentDateTime,
-	publisher ops.EscalationPublisher,
 	interactionCounter ops.InteractionCounter,
 	uuidGenerator func() string,
 	writer vaultapi.Writer,

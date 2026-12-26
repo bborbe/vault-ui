@@ -36,8 +36,8 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/bborbe/validation"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/storage"
 
 	"github.com/bborbe/vault-ui/pkg/pageerr"
 )
@@ -157,7 +157,7 @@ func (o *setOperation) Execute(
 		return errors.Wrap(ctx, err, "set field")
 	}
 
-	if err := o.taskStorage.WriteTask(ctx, task); err != nil {
+	if err := o.taskStorage.WriteTask(ctx, vaultPath, task); err != nil {
 		return errors.Wrap(ctx, err, "write task")
 	}
 
@@ -204,7 +204,7 @@ func (o *clearOperation) Execute(
 
 	task.ClearField(key)
 
-	if err := o.taskStorage.WriteTask(ctx, task); err != nil {
+	if err := o.taskStorage.WriteTask(ctx, vaultPath, task); err != nil {
 		return errors.Wrap(ctx, err, "write task")
 	}
 

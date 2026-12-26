@@ -17,7 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
 )
 
 // testClock is a fixed clock for the poll's completed-status lookback.
@@ -585,7 +585,7 @@ var _ = Describe("NewListOperation", func() {
 			"23 Topics": "Topic A",
 		} {
 			items, err := newOperation().Execute(
-				context.Background(), "/vault", "personal", folder, nil, true, "", "",
+				context.Background(), "/vault", "personal", folder, nil, true, "", "", false,
 			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(items).To(HaveLen(1), folder)
@@ -595,7 +595,7 @@ var _ = Describe("NewListOperation", func() {
 
 	It("carries a topic's assignee", func() {
 		items, err := newOperation().Execute(
-			context.Background(), "/vault", "personal", "23 Topics", nil, true, "", "",
+			context.Background(), "/vault", "personal", "23 Topics", nil, true, "", "", false,
 		)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items[0].Assignee).To(Equal("ben"))
@@ -603,7 +603,7 @@ var _ = Describe("NewListOperation", func() {
 
 	It("refuses a folder that is none of the three", func() {
 		_, err := newOperation().Execute(
-			context.Background(), "/vault", "personal", "99 Elsewhere", nil, true, "", "",
+			context.Background(), "/vault", "personal", "99 Elsewhere", nil, true, "", "", false,
 		)
 		Expect(err).To(HaveOccurred())
 	})

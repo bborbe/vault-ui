@@ -17,7 +17,7 @@ import (
 	stderrors "errors"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 // ErrNotFound reports that the named page does not exist.

@@ -7,7 +7,7 @@ package vaultuiops
 import (
 	"context"
 
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
 )
 
 // parentAttemptFunc completes one parent and returns the operation's result.

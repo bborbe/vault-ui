@@ -10,9 +10,9 @@ import (
 
 	"github.com/bborbe/errors"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 // NewTaskAnswer creates a new task answer operation.
@@ -67,7 +67,7 @@ func (o *taskAnswerOperation) Execute(
 	}
 
 	task.Content = domain.Content(strings.Join(lines, "\n"))
-	if err := o.taskStorage.WriteTask(ctx, task); err != nil {
+	if err := o.taskStorage.WriteTask(ctx, vaultPath, task); err != nil {
 		return ops.MutationResult{Success: false, Error: err.Error()}, errors.Wrap(ctx, err, "write task")
 	}
 

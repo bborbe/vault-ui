@@ -7,7 +7,7 @@ package vaultuiops
 import (
 	libtime "github.com/bborbe/time"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
+	"github.com/bborbe/vault/pkg/domain"
 )
 
 // metricsSessionIDs extracts the session ids from metrics_sessions entries.

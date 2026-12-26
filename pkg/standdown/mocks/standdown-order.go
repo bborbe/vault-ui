@@ -4,32 +4,33 @@ package mocks
 import (
 	"sync"
 
-	"github.com/bborbe/vault-cli/pkg/ops"
 	"github.com/bborbe/vault-ui/pkg/standdown"
 )
 
 type StandDownOrder struct {
-	StoppedStub        func(ops.TaskListItem) bool
+	StoppedStub        func(standdown.Mark) bool
 	stoppedMutex       sync.RWMutex
-	stoppedArgsForCall []struct {
-		arg1 ops.TaskListItem
-	}
-	stoppedReturns struct {
+	stoppedArgsForCall []StandDownOrderStoppedArgs
+	stoppedReturns     struct {
 		result1 bool
 	}
 	stoppedReturnsOnCall map[int]struct {
 		result1 bool
 	}
 	invocations      map[string][][]interface{}
+	callOrder        []string
 	invocationsMutex sync.RWMutex
 }
 
-func (fake *StandDownOrder) Stopped(arg1 ops.TaskListItem) bool {
+// StandDownOrderStoppedArgs holds the arguments of one call to Stopped.
+type StandDownOrderStoppedArgs struct {
+	Arg1 standdown.Mark
+}
+
+func (fake *StandDownOrder) Stopped(arg1 standdown.Mark) bool {
 	fake.stoppedMutex.Lock()
 	ret, specificReturn := fake.stoppedReturnsOnCall[len(fake.stoppedArgsForCall)]
-	fake.stoppedArgsForCall = append(fake.stoppedArgsForCall, struct {
-		arg1 ops.TaskListItem
-	}{arg1})
+	fake.stoppedArgsForCall = append(fake.stoppedArgsForCall, StandDownOrderStoppedArgs{arg1})
 	stub := fake.StoppedStub
 	fakeReturns := fake.stoppedReturns
 	fake.recordInvocation("Stopped", []interface{}{arg1})
@@ -49,17 +50,25 @@ func (fake *StandDownOrder) StoppedCallCount() int {
 	return len(fake.stoppedArgsForCall)
 }
 
-func (fake *StandDownOrder) StoppedCalls(stub func(ops.TaskListItem) bool) {
+func (fake *StandDownOrder) StoppedCalls(stub func(standdown.Mark) bool) {
 	fake.stoppedMutex.Lock()
 	defer fake.stoppedMutex.Unlock()
 	fake.StoppedStub = stub
 }
 
-func (fake *StandDownOrder) StoppedArgsForCall(i int) ops.TaskListItem {
+func (fake *StandDownOrder) StoppedArgsForCall(i int) standdown.Mark {
 	fake.stoppedMutex.RLock()
 	defer fake.stoppedMutex.RUnlock()
 	argsForCall := fake.stoppedArgsForCall[i]
-	return argsForCall.arg1
+	return argsForCall.Arg1
+}
+
+func (fake *StandDownOrder) StoppedArgs() []StandDownOrderStoppedArgs {
+	fake.stoppedMutex.RLock()
+	defer fake.stoppedMutex.RUnlock()
+	args := make([]StandDownOrderStoppedArgs, len(fake.stoppedArgsForCall))
+	copy(args, fake.stoppedArgsForCall)
+	return args
 }
 
 func (fake *StandDownOrder) StoppedReturns(result1 bool) {
@@ -88,8 +97,6 @@ func (fake *StandDownOrder) StoppedReturnsOnCall(i int, result1 bool) {
 func (fake *StandDownOrder) Invocations() map[string][][]interface{} {
 	fake.invocationsMutex.RLock()
 	defer fake.invocationsMutex.RUnlock()
-	fake.stoppedMutex.RLock()
-	defer fake.stoppedMutex.RUnlock()
 	copiedInvocations := map[string][][]interface{}{}
 	for key, value := range fake.invocations {
 		copiedInvocations[key] = value
@@ -97,9 +104,18 @@ func (fake *StandDownOrder) Invocations() map[string][][]interface{} {
 	return copiedInvocations
 }
 
+func (fake *StandDownOrder) CallOrder() []string {
+	fake.invocationsMutex.RLock()
+	defer fake.invocationsMutex.RUnlock()
+	order := make([]string, len(fake.callOrder))
+	copy(order, fake.callOrder)
+	return order
+}
+
 func (fake *StandDownOrder) recordInvocation(key string, args []interface{}) {
 	fake.invocationsMutex.Lock()
 	defer fake.invocationsMutex.Unlock()
+	fake.callOrder = append(fake.callOrder, key)
 	if fake.invocations == nil {
 		fake.invocations = map[string][][]interface{}{}
 	}
