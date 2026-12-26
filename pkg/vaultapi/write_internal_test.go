@@ -11,7 +11,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
+	"github.com/bborbe/vault/pkg/domain"
 )
 
 func TestChangedFieldsSkipsUnchangedAndIdentifiers(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"testing/fstest"
 
-	"github.com/bborbe/vault-cli/mocks"
-	"github.com/bborbe/vault-cli/pkg/config"
+	"github.com/bborbe/vault/mocks"
+	"github.com/bborbe/vault/pkg/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 

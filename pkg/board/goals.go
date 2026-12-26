@@ -10,7 +10,7 @@ import (
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/api"
@@ -67,7 +67,7 @@ func (b *board) goalsForVault(
 	now, cutoff time.Time,
 ) ([]api.GoalResponse, error) {
 	items, err := b.ops.List(vault).Execute(
-		ctx, vault.Path, vault.Name, vault.GoalsFolder, nil, true, "", "",
+		ctx, vault.Path, vault.Name, vault.GoalsFolder, nil, true, "", "", false,
 	)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "list goals for vault %s", vault.Name)
@@ -215,7 +215,7 @@ func (b *board) goalResponse(
 		Deferred:             row.deferred,
 		Flag:                 item.Flag,
 		FlagSetBy:            item.FlagSetBy,
-		Stopped:              b.stoppedFor(item),
+		Stopped:              item.Stopped,
 		ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 			ctx,
 			probe,

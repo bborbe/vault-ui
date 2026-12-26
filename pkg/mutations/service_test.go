@@ -12,10 +12,10 @@ import (
 	"strings"
 
 	libtime "github.com/bborbe/time"
-	vcmocks "github.com/bborbe/vault-cli/mocks"
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	vcmocks "github.com/bborbe/vault/mocks"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 

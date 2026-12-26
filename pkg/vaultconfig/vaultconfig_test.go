@@ -12,7 +12,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	vaultcliconfig "github.com/bborbe/vault-cli/pkg/config"
+	vaultcliconfig "github.com/bborbe/vault/pkg/config"
 
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
 )

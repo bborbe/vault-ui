@@ -19,10 +19,10 @@ import (
 	"testing/fstest"
 
 	libtime "github.com/bborbe/time"
-	vcmocks "github.com/bborbe/vault-cli/mocks"
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	vcmocks "github.com/bborbe/vault/mocks"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -606,7 +606,7 @@ var _ = Describe("Queued frontmatter writes", func() {
 		Expect(f.countEvents("invalidate:")).To(Equal(0))
 
 		items, err := ops.NewListOperation(storage.NewPageStorage(nil)).Execute(
-			context.Background(), f.personalDir, "personal", qwTasksDir, nil, true, "", "",
+			context.Background(), f.personalDir, "personal", qwTasksDir, nil, true, "", "", false,
 		)
 		Expect(err).NotTo(HaveOccurred())
 		found := false

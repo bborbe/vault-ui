@@ -13,10 +13,10 @@ import (
 	"strings"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/mocks"
-	"github.com/bborbe/vault-cli/pkg/config"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/mocks"
+	"github.com/bborbe/vault/pkg/config"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -93,18 +93,16 @@ func snapshotVault(dir string) map[string]string {
 }
 
 // createOpSet builds the real op set from the fixture vault, with fakes for the
-// session-spawning and publishing dependencies.
+// session-spawning and counting dependencies.
 func createOpSet(vaultDir string) vaultui.OpSet {
 	vault := mustVault(vaultDir)
 
 	counter := &mocks.InteractionCounter{}
 	counter.CountReturns(0)
-	publisher := ops.NewEscalationPublisher("", "", ops.NewKafkaNotificationSenderFactory())
 	return factory.CreateOpSet(
 		vault,
 		"private-personal",
 		libtime.NewCurrentDateTime(),
-		publisher,
 		counter,
 		uuid.NewString,
 		newDiskWriter(vault),
@@ -195,7 +193,7 @@ func (d *diskWriter) PatchTask(ctx context.Context, vault, id string, fields map
 		return err
 	}
 	applyFields(task, fields)
-	return d.tasks.WriteTask(ctx, task)
+	return d.tasks.WriteTask(ctx, d.vault.Path, task)
 }
 
 func (d *diskWriter) ApproveTask(ctx context.Context, vault, id, approvedBy string) error {
@@ -211,7 +209,7 @@ func (d *diskWriter) DeleteTaskField(ctx context.Context, vault, id, key string)
 		return err
 	}
 	task.Set(key, nil)
-	return d.tasks.WriteTask(ctx, task)
+	return d.tasks.WriteTask(ctx, d.vault.Path, task)
 }
 
 func (d *diskWriter) PatchGoal(ctx context.Context, vault, id string, fields map[string]any) error {
@@ -402,7 +400,7 @@ var _ = Describe("CreateOpSet", func() {
 			vaultDir := tempVault()
 
 			items, err := listOperation(vaultDir).Execute(
-				ctx, vaultDir, "test", "Tasks", nil, true, "", "",
+				ctx, vaultDir, "test", "Tasks", nil, true, "", "", false,
 			)
 
 			Expect(err).NotTo(HaveOccurred())
@@ -438,14 +436,14 @@ var _ = Describe("CreateOpSet", func() {
 			vaultDir := tempVault()
 
 			goals, err := listOperation(vaultDir).Execute(
-				ctx, vaultDir, "test", "Goals", nil, true, "", "",
+				ctx, vaultDir, "test", "Goals", nil, true, "", "", false,
 			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(goals).To(HaveLen(1))
 			Expect(goals[0].Name).To(Equal("Goal A"))
 
 			topics, err := listOperation(vaultDir).Execute(
-				ctx, vaultDir, "test", "23 Topics", nil, true, "", "",
+				ctx, vaultDir, "test", "23 Topics", nil, true, "", "", false,
 			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(topics).To(HaveLen(1))

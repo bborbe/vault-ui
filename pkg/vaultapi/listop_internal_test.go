@@ -33,14 +33,14 @@ var _ = Describe("listOperation", func() {
 	op := NewListOperation(source, "test", "25 Tasks", "24 Goals", "23 Topics")
 
 	It("carries a goal's phase onto the list item", func() {
-		items, err := op.Execute(context.Background(), "", "test", "24 Goals", nil, true, "", "")
+		items, err := op.Execute(context.Background(), "", "test", "24 Goals", nil, true, "", "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items).To(HaveLen(2))
 		Expect(items[0].Phase).To(Equal("planning"))
 	})
 
 	It("carries a goal's assignee and priority onto the list item", func() {
-		items, err := op.Execute(context.Background(), "", "test", "24 Goals", nil, true, "", "")
+		items, err := op.Execute(context.Background(), "", "test", "24 Goals", nil, true, "", "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items[0].Assignee).To(Equal("ben"))
 		Expect(items[0].Priority).To(Equal(2))
@@ -61,7 +61,7 @@ var _ = Describe("listOperation", func() {
 		)
 		taskOp := NewListOperation(taskSource, "test", "25 Tasks", "24 Goals", "23 Topics")
 
-		items, err := taskOp.Execute(context.Background(), "", "test", "25 Tasks", nil, true, "", "")
+		items, err := taskOp.Execute(context.Background(), "", "test", "25 Tasks", nil, true, "", "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items).To(HaveLen(1))
 		Expect(items[0].CompletedDate).To(Equal("2026-12-01"))
@@ -71,9 +71,11 @@ var _ = Describe("listOperation", func() {
 		Expect(string(raw)).To(ContainSubstring(`"completed_date":"2026-12-01"`))
 	})
 
-	It("carries a task's and a goal's stop mark and flag provenance from the vault-api wire", func() {
+	It("carries a task's and a goal's effective stop mark and flag provenance from the vault-api wire", func() {
 		// Decoded from vault-api's own JSON keys, so a mistyped tag fails here
-		// rather than silently reading every row as not stopped.
+		// rather than silently reading every row as not stopped. The item carries
+		// the effective stopped value: the stand-down ordering is applied here,
+		// where the raw stop_date and flag provenance exist.
 		var task Task
 		Expect(json.Unmarshal([]byte(`{"title":"A Task","status":"in_progress","vault":"test","flag":true,`+
 			`"stopped":true,"stop_date":"2026-12-07T22:51:49+01:00","flag_set_by":"operator",`+
@@ -85,26 +87,26 @@ var _ = Describe("listOperation", func() {
 		stopSource := NewSourceFromData([]Task{task}, []Goal{goal}, []Topic{}, nil)
 		stopOp := NewListOperation(stopSource, "test", "25 Tasks", "24 Goals", "23 Topics")
 
-		tasks, err := stopOp.Execute(context.Background(), "", "test", "25 Tasks", nil, true, "", "")
+		tasks, err := stopOp.Execute(context.Background(), "", "test", "25 Tasks", nil, true, "", "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tasks).To(HaveLen(1))
-		Expect(tasks[0].Stopped).To(BeTrue())
-		Expect(tasks[0].StopDate).To(Equal("2026-12-07T22:51:49+01:00"))
+		// The operator re-flagged after the stop, so the stop is lifted.
+		Expect(tasks[0].Stopped).To(BeFalse())
 		Expect(tasks[0].FlagSetBy).To(Equal("operator"))
 		Expect(tasks[0].FlagSetAt).To(Equal("2026-12-07T23:08:28.744277+01:00"))
 
-		goals, err := stopOp.Execute(context.Background(), "", "test", "24 Goals", nil, true, "", "")
+		goals, err := stopOp.Execute(context.Background(), "", "test", "24 Goals", nil, true, "", "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(goals).To(HaveLen(1))
+		// An agent flag does not lift the stop.
 		Expect(goals[0].Stopped).To(BeTrue())
-		Expect(goals[0].StopDate).To(Equal("2026-11-29T12:00:00+01:00"))
 		Expect(goals[0].FlagSetBy).To(Equal("agent"))
 		Expect(goals[0].FlagSetAt).To(Equal("2026-11-30T09:00:00+01:00"))
 	})
 
 	It("filters goals by assignee", func() {
 		items, err := op.Execute(
-			context.Background(), "", "test", "24 Goals", nil, true, "anna", "",
+			context.Background(), "", "test", "24 Goals", nil, true, "anna", "", false,
 		)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items).To(HaveLen(1))
@@ -112,7 +114,7 @@ var _ = Describe("listOperation", func() {
 	})
 
 	It("carries a topic's phase onto the list item", func() {
-		items, err := op.Execute(context.Background(), "", "test", "23 Topics", nil, true, "", "")
+		items, err := op.Execute(context.Background(), "", "test", "23 Topics", nil, true, "", "", false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items).To(HaveLen(1))
 		Expect(items[0].Phase).To(Equal("execution"))

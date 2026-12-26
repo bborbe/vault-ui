@@ -16,9 +16,9 @@ import (
 	"time"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -28,7 +28,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/flaggedstate"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
 	"github.com/bborbe/vault-ui/pkg/openable"
-	"github.com/bborbe/vault-ui/pkg/standdown"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/wrapperapi"
 )
@@ -75,6 +74,7 @@ func (f fakeList) Execute(
 	_ []string,
 	_ bool,
 	_, _ string,
+	_ bool,
 ) ([]ops.TaskListItem, error) {
 	if f.counter != nil {
 		f.counter.inc()
@@ -490,7 +490,6 @@ func (h *harness) build() {
 		Source:          h.source,
 		Holds:           h.holds,
 		FlaggedStates:   h.flaggedStates,
-		StandDown:       standdown.NewOrder(),
 	})
 	h.seedRowStates()
 }
@@ -550,6 +549,7 @@ func (b blockingList) Execute(
 	statusFilters []string,
 	showAll bool,
 	assigneeFilter, goalFilter string,
+	archived bool,
 ) ([]ops.TaskListItem, error) {
 	if b.blocked.Load() {
 		select {
@@ -559,7 +559,7 @@ func (b blockingList) Execute(
 		}
 	}
 	return b.inner.Execute(
-		ctx, vaultPath, vaultName, pagesDir, statusFilters, showAll, assigneeFilter, goalFilter,
+		ctx, vaultPath, vaultName, pagesDir, statusFilters, showAll, assigneeFilter, goalFilter, archived,
 	)
 }
 

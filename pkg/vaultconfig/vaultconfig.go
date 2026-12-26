@@ -21,7 +21,7 @@ import (
 	"unicode"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/config"
+	"github.com/bborbe/vault/pkg/config"
 	// Aliased so this file's own config parsing does not match the
 	// frontmatter-access grep (it parses vault-ui's config.yaml, not a vault page).
 	yamlv3 "go.yaml.in/yaml/v3"

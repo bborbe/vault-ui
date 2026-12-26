@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- chore: **vault-ui depends on `github.com/bborbe/vault` v0.7.0 instead of `github.com/bborbe/vault-cli` v0.216.1.** Imports move from `vault-cli/pkg/...` to `vault/pkg/...`. Adapted to the library's API: `storage.TaskStorage.WriteTask` takes a `vaultPath`, `task.SetStatus` / `goal.SetStatus` take a `ctx`, the `ops.ListOperation.Execute` signature gains the trailing `archived` flag (passed `false` by the board), the library's `TaskListItem` dropped `StopDate` so the stand-down re-flag ordering is applied when the list item is built (`pkg/vaultapi/listop.go`, `pkg/standdown/order.go` takes a `Mark`), `GoalCloseExempt` is read as `GetBool("goal_close_exempt")`, and the unused `EscalationPublisher` parameter is removed from `factory.CreateOpSet` (the library no longer ships its constructor). Change set: `go.mod`, `go.sum`, `pkg/`, `frontend/src/types.ts`, `CHANGELOG.md`.
+
 ## v0.172.1
 
 - fix: **an archived task row's Obsidian link points at its archived page.** The board carries each row's own page path on the snapshot row at build time (from the vault-api source task's `path`) and builds `obsidian_url` from it, instead of always `<tasks folder>/<title>.md`; a live row and an archived row sharing a title each keep their own path, and live rows are unchanged. Change set: `pkg/board/tasks.go`, `pkg/board/snapshot.go`, `pkg/board/board_test.go`, `CHANGELOG.md`.

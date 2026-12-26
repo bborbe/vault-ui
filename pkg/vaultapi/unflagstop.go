@@ -8,7 +8,7 @@ import (
 	"context"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 //counterfeiter:generate -o ./mocks/unflag_stop_operation.go --fake-name UnflagStopOperation . UnflagStopOperation

@@ -85,9 +85,10 @@ export interface TaskResponse {
   /**
    * Stopped is true while the page's Stop mark is in force: the page carries
    * `stopped:` and the operator has not flagged it again since its
-   * `stop_date` (the stand-down ordering claude-supervisor applies). Always
-   * emitted. Read from the page, so a stopped-but-still-live card shows as
-   * stopped after a full page reload, not only in the browser that pressed Stop.
+   * `stop_date` (the stand-down ordering claude-supervisor applies, resolved
+   * when the list item is built). Always emitted. Read from the page, so a
+   * stopped-but-still-live card shows as stopped after a full page reload,
+   * not only in the browser that pressed Stop.
    */
   stopped: boolean;
   activity_date?: string;

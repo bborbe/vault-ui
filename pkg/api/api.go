@@ -10,7 +10,7 @@
 // encoding/json emits null rather than [].
 package api
 
-import "github.com/bborbe/vault-cli/pkg/domain"
+import "github.com/bborbe/vault/pkg/domain"
 
 // VaultResponse is one configured vault.
 type VaultResponse struct {
@@ -74,9 +74,10 @@ type TaskResponse struct {
 	FlagSetBy string `json:"flag_set_by"`
 	// Stopped is true while the page's Stop mark is in force: the page carries
 	// `stopped:` and the operator has not flagged it again since its
-	// `stop_date` (the stand-down ordering claude-supervisor applies). Always
-	// emitted. Read from the page, so a stopped-but-still-live card shows as
-	// stopped after a full page reload, not only in the browser that pressed Stop.
+	// `stop_date` (the stand-down ordering claude-supervisor applies, resolved
+	// when the list item is built). Always emitted. Read from the page, so a
+	// stopped-but-still-live card shows as stopped after a full page reload,
+	// not only in the browser that pressed Stop.
 	Stopped      bool    `json:"stopped"`
 	ActivityDate *string `json:"activity_date"`
 	// SessionState is claude-wrapper's per-row answer verbatim: one of

@@ -5,8 +5,8 @@
 package vaultui
 
 import (
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 
 	"github.com/bborbe/vault-ui/pkg/fieldwrite"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"

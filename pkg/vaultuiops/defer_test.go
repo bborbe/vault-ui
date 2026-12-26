@@ -11,9 +11,9 @@ import (
 
 	libtime "github.com/bborbe/time"
 
-	"github.com/bborbe/vault-cli/mocks"
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/mocks"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
 
 	"github.com/bborbe/vault-ui/pkg/vaultuiops"
 )

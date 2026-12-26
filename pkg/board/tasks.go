@@ -12,8 +12,8 @@ import (
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
 	"github.com/golang/glog"
 
 	"github.com/google/uuid"
@@ -333,7 +333,7 @@ func (b *board) taskSnapshotRows(
 // applies none of the request-time filters, so one build serves every query.
 func (b *board) buildTaskRows(ctx context.Context, vault Vault) ([]taskSnapshotRow, error) {
 	items, err := b.ops.List(vault).Execute(
-		ctx, vault.Path, vault.Name, vault.TasksFolder, nil, true, "", "",
+		ctx, vault.Path, vault.Name, vault.TasksFolder, nil, true, "", "", false,
 	)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "list tasks for vault %s", vault.Name)
@@ -998,7 +998,7 @@ func (b *board) taskResponse(
 		Goals:                goalsValue(item.Goals),
 		Flag:                 item.Flag,
 		FlagSetBy:            item.FlagSetBy,
-		Stopped:              b.stoppedFor(item),
+		Stopped:              item.Stopped,
 		ActivityDate:         dateTimeString(activityDate),
 		SessionState:         row.sessionState,
 		SessionReason:        row.sessionReason,

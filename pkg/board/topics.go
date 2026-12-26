@@ -51,7 +51,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 			continue
 		}
 		items, listErr := b.ops.List(vault).Execute(
-			ctx, vault.Path, vault.Name, vault.TopicsFolder, nil, true, "", "",
+			ctx, vault.Path, vault.Name, vault.TopicsFolder, nil, true, "", "", false,
 		)
 		if listErr != nil {
 			return nil, errors.Wrapf(ctx, listErr, "list topics for vault %s", vault.Name)

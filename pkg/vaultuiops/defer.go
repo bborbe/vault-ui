@@ -14,9 +14,9 @@ import (
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 // NewTaskDefer creates a new defer operation.
@@ -102,7 +102,7 @@ func (d *deferOperation) Execute(
 	}
 
 	// Find and update task
-	task, err = d.findAndDeferTask(ctx, task, targetDate)
+	task, err = d.findAndDeferTask(ctx, vaultPath, task, targetDate)
 	if err != nil {
 		return ops.MutationResult{Success: false, Error: err.Error()}, err
 	}
@@ -124,6 +124,7 @@ func (d *deferOperation) Execute(
 // findAndDeferTask updates task defer status and writes it.
 func (d *deferOperation) findAndDeferTask(
 	ctx context.Context,
+	vaultPath string,
 	task *domain.Task,
 	targetDate libtime.DateOrDateTime,
 ) (*domain.Task, error) {
@@ -139,7 +140,7 @@ func (d *deferOperation) findAndDeferTask(
 	if status := task.Status(); status == domain.TaskStatusNext ||
 		status == domain.TaskStatusBacklog ||
 		status == domain.TaskStatusHold {
-		if err := task.SetStatus(domain.TaskStatusInProgress); err != nil {
+		if err := task.SetStatus(ctx, domain.TaskStatusInProgress); err != nil {
 			return nil, errors.Wrap(ctx, err, "set status to in_progress")
 		}
 	}
@@ -149,7 +150,7 @@ func (d *deferOperation) findAndDeferTask(
 		task.SetPlannedDate(nil)
 	}
 
-	if err := d.taskStorage.WriteTask(ctx, task); err != nil {
+	if err := d.taskStorage.WriteTask(ctx, vaultPath, task); err != nil {
 		return nil, errors.Wrap(ctx, err, "write task")
 	}
 	return task, nil

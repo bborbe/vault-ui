@@ -14,8 +14,8 @@ import (
 	"time"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/ops"
 
 	"github.com/bborbe/vault-ui/pkg/activity"
 	"github.com/bborbe/vault-ui/pkg/launchregistry"
@@ -145,6 +145,7 @@ func (l benchList) Execute(
 	_ []string,
 	_ bool,
 	_, _ string,
+	_ bool,
 ) ([]ops.TaskListItem, error) {
 	return l.items, nil
 }
@@ -250,7 +251,7 @@ func BenchmarkBuildTaskRows(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			listed, err := op.Execute(
-				ctx, vault.Path, vault.Name, vault.TasksFolder, nil, true, "", "",
+				ctx, vault.Path, vault.Name, vault.TasksFolder, nil, true, "", "", false,
 			)
 			if err != nil {
 				b.Fatal(err)

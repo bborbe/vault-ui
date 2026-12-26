@@ -11,17 +11,25 @@ package standdown
 import (
 	"slices"
 	"time"
-
-	"github.com/bborbe/vault-cli/pkg/ops"
 )
 
 //counterfeiter:generate -o ./mocks/standdown-order.go --fake-name StandDownOrder . Order
 
-// Order decides whether a list item's Stop mark is in force.
+// Mark is the Stop mark a page carries: the page's `stopped` and `stop_date`
+// plus the flag provenance the re-flag ordering compares against.
+type Mark struct {
+	Stopped   bool
+	StopDate  string
+	Flag      bool
+	FlagSetBy string
+	FlagSetAt string
+}
+
+// Order decides whether a page's Stop mark is in force.
 type Order interface {
-	// Stopped reports whether the item's page is stopped and the operator has
-	// not flagged it again since.
-	Stopped(item ops.TaskListItem) bool
+	// Stopped reports whether the mark is stopped and the operator has not
+	// flagged the page again since.
+	Stopped(mark Mark) bool
 }
 
 // NewOrder returns the Order claude-supervisor's stand-down readers apply.
@@ -41,18 +49,18 @@ type order struct{}
 // flag_set_at must not be older than stop_date (a tie lifts the stop). A
 // missing or unparseable stop_date or flag_set_at is absent evidence and keeps
 // the row stopped — absent evidence never re-surfaces a retired row.
-func (o *order) Stopped(item ops.TaskListItem) bool {
-	if !item.Stopped {
+func (o *order) Stopped(mark Mark) bool {
+	if !mark.Stopped {
 		return false
 	}
-	stoppedAt, err := time.Parse(time.RFC3339Nano, item.StopDate)
+	stoppedAt, err := time.Parse(time.RFC3339Nano, mark.StopDate)
 	if err != nil {
 		return true
 	}
-	if !item.Flag || !slices.Contains(openingActors, item.FlagSetBy) {
+	if !mark.Flag || !slices.Contains(openingActors, mark.FlagSetBy) {
 		return true
 	}
-	flaggedAt, err := time.Parse(time.RFC3339Nano, item.FlagSetAt)
+	flaggedAt, err := time.Parse(time.RFC3339Nano, mark.FlagSetAt)
 	if err != nil {
 		return true
 	}

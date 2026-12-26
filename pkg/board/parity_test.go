@@ -13,7 +13,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
 
 	"github.com/bborbe/vault-ui/pkg/board"
 )
@@ -215,8 +215,9 @@ var _ = Describe("deferred-visibility parity", func() {
 	})
 })
 
-// A page's Stop mark reaches the task card from the list item, after the
-// re-flag ordering: a stop stands until the operator flags the row again.
+// A page's Stop mark reaches the task card from the list item, whose Stopped
+// value the list operation already resolved through the re-flag ordering (the
+// library's TaskListItem carries no stop date). The board serves it unchanged.
 var _ = Describe("task-list stopped", func() {
 	stoppedField := func(entry ops.TaskListItem) bool {
 		h := newHarness(entry)
@@ -230,27 +231,13 @@ var _ = Describe("task-list stopped", func() {
 		return rows[0].Stopped
 	}
 
-	It("serves stopped for a page stopped after its last flag", func() {
+	It("serves stopped for an item whose effective stop mark is in force", func() {
 		Expect(stoppedField(item("Stopped", func(e *ops.TaskListItem) {
 			e.Stopped = true
-			e.StopDate = "2026-12-07T22:51:49+01:00"
-			e.Flag = true
-			e.FlagSetBy = "operator"
-			e.FlagSetAt = "2026-12-07T20:38:55.234878+01:00"
 		}))).To(BeTrue())
 	})
 
-	It("serves not stopped once the operator re-flags after the stop", func() {
-		Expect(stoppedField(item("Reflagged", func(e *ops.TaskListItem) {
-			e.Stopped = true
-			e.StopDate = "2026-12-07T22:51:49+01:00"
-			e.Flag = true
-			e.FlagSetBy = "operator"
-			e.FlagSetAt = "2026-12-07T23:08:28.744277+01:00"
-		}))).To(BeFalse())
-	})
-
-	It("serves not stopped for a page with no Stop mark", func() {
-		Expect(stoppedField(item("Open"))).To(BeFalse())
+	It("serves not stopped for an item whose stop was lifted", func() {
+		Expect(stoppedField(item("Reflagged"))).To(BeFalse())
 	})
 })

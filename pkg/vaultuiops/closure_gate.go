@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bborbe/vault-cli/pkg/domain"
+	"github.com/bborbe/vault/pkg/domain"
 )
 
 // closureKind selects the section set a closure gate reads.

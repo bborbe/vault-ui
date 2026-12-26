@@ -15,8 +15,8 @@ import (
 	"strings"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/domain"
-	"github.com/bborbe/vault-cli/pkg/storage"
+	"github.com/bborbe/vault/pkg/domain"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 // PageReader is the one vault-api read the daily-note storage needs. Client
@@ -72,8 +72,11 @@ type taskStorage struct {
 // file. A change carrying approved_by is the approve verb — vault-api refuses
 // that key through PATCH — so it goes to POST …/approve, which writes the record,
 // the phase and the owner exactly as vault-cli's approve does.
-func (s *taskStorage) WriteTask(ctx context.Context, task *domain.Task) error {
-	prev, _ := s.FindTaskByName(ctx, s.vaultPath, task.Name)
+func (s *taskStorage) WriteTask(ctx context.Context, vaultPath string, task *domain.Task) error {
+	if vaultPath == "" {
+		vaultPath = s.vaultPath
+	}
+	prev, _ := s.FindTaskByName(ctx, vaultPath, task.Name)
 	fields, cleared := changedFields(previousMap(prev), task.RawMap())
 	// vault-cli records the flag's provenance alongside it, but vault-api writes
 	// flag_set_by and flag_set_at itself from the flag value and refuses them as

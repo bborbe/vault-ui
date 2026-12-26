@@ -19,8 +19,8 @@ import (
 	"testing/fstest"
 
 	libtime "github.com/bborbe/time"
-	"github.com/bborbe/vault-cli/mocks"
-	"github.com/bborbe/vault-cli/pkg/config"
+	"github.com/bborbe/vault/mocks"
+	"github.com/bborbe/vault/pkg/config"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -473,18 +473,21 @@ func (r *lineRecorder) dataAfter(event string) string {
 	return ""
 }
 
-var _ = Describe("vault-cli pin", func() {
-	// The literal tracks the pin: bumping vault-cli is a deliberate act, so this
-	// test is where the bump is acknowledged rather than discovered in production.
-	It("requires v0.216.1 and never replaces it", func() {
+var _ = Describe("vault library pin", func() {
+	// The literal tracks the pin: bumping the vault library is a deliberate act,
+	// so this test is where the bump is acknowledged rather than discovered in
+	// production. vault-cli must stay out of the dependency set entirely — the
+	// library is the one implementation of the vault operations.
+	It("requires v0.7.0 and never replaces it", func() {
 		content, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 		Expect(err).NotTo(HaveOccurred())
 		text := string(content)
-		Expect(text).To(ContainSubstring("github.com/bborbe/vault-cli v0.216.1"))
+		Expect(text).To(ContainSubstring("github.com/bborbe/vault v0.7.0"))
+		Expect(text).NotTo(ContainSubstring("github.com/bborbe/vault-cli"))
 		for _, line := range strings.Split(text, "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "replace") {
-				Expect(trimmed).NotTo(ContainSubstring("vault-cli"))
+				Expect(trimmed).NotTo(ContainSubstring("github.com/bborbe/vault "))
 			}
 		}
 	})

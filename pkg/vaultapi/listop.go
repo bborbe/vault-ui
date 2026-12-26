@@ -9,8 +9,16 @@ import (
 	"slices"
 
 	"github.com/bborbe/errors"
-	"github.com/bborbe/vault-cli/pkg/ops"
+	"github.com/bborbe/vault/pkg/ops"
+
+	"github.com/bborbe/vault-ui/pkg/standdown"
 )
+
+// standDown is the re-flag ordering applied when a list item is built. The
+// item carries only the effective `stopped` value: the library's TaskListItem
+// dropped StopDate, so the raw `stop_date` and flag provenance are folded into
+// it here, where the vault-api wire still carries them.
+var standDown = standdown.NewOrder()
 
 // NewListOperation returns an ops.ListOperation backed by the source's cache.
 // The board's call sites pass the folder they want, and one operation serves
@@ -55,6 +63,7 @@ func (l *listOperation) Execute(
 	_ bool,
 	assigneeFilter string,
 	goalFilter string,
+	_ bool,
 ) ([]ops.TaskListItem, error) {
 	name := l.vaultName
 	if name == "" {
@@ -100,9 +109,14 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 		Flag:            v.Flag,
 		FlagSetBy:       t.FlagSetBy,
 		FlagSetAt:       deref(t.FlagSetAt),
-		Stopped:         t.Stopped,
-		StopDate:        deref(t.StopDate),
-		BlockedBy:       t.BlockedBy,
+		Stopped: standDown.Stopped(standdown.Mark{
+			Stopped:   t.Stopped,
+			StopDate:  deref(t.StopDate),
+			Flag:      v.Flag,
+			FlagSetBy: t.FlagSetBy,
+			FlagSetAt: deref(t.FlagSetAt),
+		}),
+		BlockedBy: t.BlockedBy,
 	}
 }
 
@@ -179,8 +193,13 @@ func (l *listOperation) goals(
 			Flag:          g.Flag,
 			FlagSetBy:     g.FlagSetBy,
 			FlagSetAt:     deref(g.FlagSetAt),
-			Stopped:       g.Stopped,
-			StopDate:      deref(g.StopDate),
+			Stopped: standDown.Stopped(standdown.Mark{
+				Stopped:   g.Stopped,
+				StopDate:  deref(g.StopDate),
+				Flag:      g.Flag,
+				FlagSetBy: g.FlagSetBy,
+				FlagSetAt: deref(g.FlagSetAt),
+			}),
 		})
 	}
 	return items
