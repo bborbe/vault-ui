@@ -23,11 +23,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bborbe/vault/pkg/storage"
 	"github.com/bborbe/vault-ui/pkg/factory"
 	"github.com/bborbe/vault-ui/pkg/queue"
 	"github.com/bborbe/vault-ui/pkg/vaultapi"
 	"github.com/bborbe/vault-ui/pkg/vaultconfig"
+	"github.com/bborbe/vault/pkg/storage"
 )
 
 // baseFixtureTaskCount is how many task pages seedFixture writes outside the
