@@ -14,12 +14,6 @@ import (
 	"github.com/bborbe/vault-ui/pkg/standdown"
 )
 
-// standDown is the re-flag ordering applied when a list item is built. The
-// item carries only the effective `stopped` value: the library's TaskListItem
-// dropped StopDate, so the raw `stop_date` and flag provenance are folded into
-// it here, where the vault-api wire still carries them.
-var standDown = standdown.NewOrder()
-
 // NewListOperation returns an ops.ListOperation backed by the source's cache.
 // The board's call sites pass the folder they want, and one operation serves
 // tasks, goals and topics alike: the folder selects the cached list, and each
@@ -109,7 +103,10 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 		Flag:            v.Flag,
 		FlagSetBy:       t.FlagSetBy,
 		FlagSetAt:       deref(t.FlagSetAt),
-		Stopped: standDown.Stopped(standdown.Mark{
+		// The re-flag ordering is folded in here: the library's TaskListItem dropped
+		// StopDate, so the raw stop_date and flag provenance are applied where the
+		// vault-api wire still carries them.
+		Stopped: standdown.NewOrder().Stopped(standdown.Mark{
 			Stopped:   t.Stopped,
 			StopDate:  deref(t.StopDate),
 			Flag:      v.Flag,
@@ -193,7 +190,7 @@ func (l *listOperation) goals(
 			Flag:          g.Flag,
 			FlagSetBy:     g.FlagSetBy,
 			FlagSetAt:     deref(g.FlagSetAt),
-			Stopped: standDown.Stopped(standdown.Mark{
+			Stopped: standdown.NewOrder().Stopped(standdown.Mark{
 				Stopped:   g.Stopped,
 				StopDate:  deref(g.StopDate),
 				Flag:      g.Flag,
