@@ -534,6 +534,9 @@ h1 {
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
+    /* Flagging re-orders the cards; scroll anchoring would follow them and move
+       the lane under the operator. */
+    overflow-anchor: none;
     padding: 0rem;
     border-radius: 4px;
     transition: background 0.2s, border 0.2s;

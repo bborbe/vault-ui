@@ -78,6 +78,8 @@ A deferred or held card is never placed in Done: parked work is not finished wor
 
 Widening the Upcoming window past a row's defer date moves it from the deferred group into the upcoming group — one rule with two renderings, not two independent checks.
 
+A re-order never scrolls the lane. `.cards` sets `overflow-anchor: none`, because the browser's scroll anchoring would follow the moved cards and take the operator away from where they were reading. The cost: a card a live update adds above the visible ones pushes them down by its height.
+
 ## Row bound
 
 The board renders every row while the filter matches at most `ROW_BUDGET` (600) cards. Above that it renders at most `COLUMN_CAP` (80) per column and puts a `Show N more (M hidden)` control under the column, which reveals the next `REVEAL_PAGE` (200) rows on each activation. The bound keeps the DOM proportional to the visible board rather than to the vault: a five-vault filter with `next` and `backlog` selected matched ~2,800 rows and cost ~47,000 DOM nodes before it existed.
