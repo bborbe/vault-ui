@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.172.3
 
 - fix: **flagging a card no longer scrolls its lane.** The card still moves up, but the lane keeps its scroll position: the browser's scroll anchoring followed the re-ordered cards and is now off for the lanes. Change set: `frontend/src/styles.css`, `e2e/lane_scroll_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`.
 
