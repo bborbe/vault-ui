@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.173.0
 
 - feat: **a card's switch between headless and interactive is visible and says when it is still pending.** The `⋯` menu gains `Switch to interactive` / `Switch to headless`, and the mode pill has a switch icon, a pointer cursor and hover and focus styles. A live session that still has to move shows `switching to …` on its card until it has, and a session in the middle of a turn toasts that it waits for the turn to end instead of `Fleet refused`. Change set: `frontend/src/{model.ts,App.tsx,styles.css}`, `frontend/src/components/{Card,Menu,Icon}.tsx`, their tests, `e2e/mode_switch_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`.
 
