@@ -62,7 +62,9 @@ func (s *service) modeTarget(
 // "headless" or "interactive". Kind selects the frontmatter operation family
 // ("task", "goal" or "topic"); every kind shares one write body. The route
 // answers 202 before the vault is written; the card then nudges claude-wrapper's
-// reconcile endpoint, which switches a live session to the wanted mode.
+// reconcile endpoint, which switches a live session to the wanted mode. With
+// Running set, a page without a `running` key also gets `running: true` in the
+// same write.
 func (s *service) UpdateMode(
 	ctx context.Context, vault, itemID string, req api.UpdateModeRequest,
 ) (api.ModeUpdateResponse, error) {
@@ -75,6 +77,9 @@ func (s *service) UpdateMode(
 	}
 	if req.Mode != "headless" && req.Mode != "interactive" {
 		return api.ModeUpdateResponse{}, newHTTPError(400, "mode must be headless or interactive")
+	}
+	if req.Running != nil && !*req.Running {
+		return api.ModeUpdateResponse{}, newHTTPError(400, "running may only be true with a mode")
 	}
 	resolved, ok, err := s.vaultByName(ctx, vault)
 	if err != nil {
@@ -97,8 +102,14 @@ func (s *service) UpdateMode(
 	if !ok {
 		return api.ModeUpdateResponse{}, newHTTPError(400, "unknown kind: "+kind)
 	}
+	setMode := func(ctx context.Context) error {
+		if req.Running != nil {
+			return s.opsForVault(resolved).ModeRun.Execute(ctx, resolved.Path, kind, itemID, req.Mode)
+		}
+		return target.set(ctx, resolved.Path, itemID, "mode", req.Mode)
+	}
 	write := func(ctx context.Context) error {
-		if setErr := target.set(ctx, resolved.Path, itemID, "mode", req.Mode); setErr != nil {
+		if setErr := setMode(ctx); setErr != nil {
 			return newHTTPErrorFrom(setErr)
 		}
 		return nil

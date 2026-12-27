@@ -81,17 +81,19 @@ describe("App", () => {
   describe("session controls on the card", () => {
     let state = "live";
     let running = false;
+    let runningSet = true;
     let failRunning = false;
     let mode = "headless";
     let detachable = false;
     let jumpPane: string | undefined = "7";
-    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: true, jump_pane: jumpPane, session_type: jumpPane ? undefined : "interactive", mode, detachable }];
+    const row = () => [{ ...tasks[0], claude_session_id: "s-1", session_state: state, running, running_set: runningSet, jump_pane: jumpPane, session_type: jumpPane ? undefined : "interactive", mode, detachable }];
     let calls: string[];
 
     beforeEach(() => {
       calls = [];
       state = "live";
       running = false;
+      runningSet = true;
       failRunning = false;
       mode = "headless";
       detachable = false;
@@ -334,6 +336,40 @@ describe("App", () => {
       render(<App />);
       fireEvent.click(await screen.findByRole("button", { name: "headless" }));
       expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+
+    it.each([
+      ["live", false, `{"mode":"headless","running":true}`],
+      ["live", true, `{"mode":"headless"}`],
+      ["no session", false, `{"mode":"interactive"}`],
+    ])("on a %s card with running_set %s the mode click sends %s", async (session, set, body) => {
+      state = session;
+      runningSet = set;
+      render(<App />);
+      const pill = session === "live" ? "interactive" : "headless";
+      fireEvent.click(await screen.findByRole("button", { name: pill }));
+      await waitFor(() => expect(calls).toHaveLength(2));
+      expect(calls[0]).toMatch(/^PATCH .*\/mode/);
+      expect(calls[0].endsWith(body)).toBe(true);
+    });
+
+    it.each([
+      ["live", "page carries no running key", "The session was not switched to headless"],
+      ["live", "already live: the operator's flag keeps the row running", "The session is already headless"],
+      ["no session", "page carries no running key", "The next start will be interactive"],
+    ])("on a %s card a mode click answered noop (%s) says %s", async (session, detail, text) => {
+      state = session;
+      const base = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+        init?.method === "POST" && String(url).includes("/reconcile")
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ result: "noop", detail }) })
+          : base(url, init),
+      );
+      render(<App />);
+      const pill = session === "live" ? "interactive" : "headless";
+      fireEvent.click(await screen.findByRole("button", { name: pill }));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText(detail)).not.toBeInTheDocument();
     });
 
     it("waits for the page to show the new mode before nudging the reconcile", async () => {

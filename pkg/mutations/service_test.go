@@ -328,6 +328,7 @@ func opsFactory(
 			SetField:      fieldwrite.NewSet(taskStore, clock),
 			ClearField:    fieldwrite.NewClear(taskStore),
 			UnflagStop:    vaultapi.NewUnflagStop(taskStore, goalStore, topicStore, writer, vault.VaultName),
+			ModeRun:       vaultapi.NewModeRun(taskStore, goalStore, topicStore, writer, vault.VaultName),
 			Approve:       ops.NewTaskApproveOperation(taskStore, clock),
 			Answer:        vaultuiops.NewTaskAnswer(taskStore),
 			Defer:         vaultuiops.NewTaskDefer(taskStore, dailyStore, clock),

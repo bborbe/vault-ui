@@ -327,9 +327,11 @@ export function updateMode(
   id: string,
   vault: string,
   mode: "headless" | "interactive",
+  run = false,
 ) {
   return sendJSON<ModeUpdateResponse>("PATCH", sessionURL(kind, id, "mode", vault), {
     mode,
+    ...(run ? { running: true } : {}),
   });
 }
 

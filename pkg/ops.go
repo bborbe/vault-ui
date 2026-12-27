@@ -25,6 +25,7 @@ type OpSet struct {
 	SetField      fieldwrite.SetOperation
 	ClearField    fieldwrite.ClearOperation
 	UnflagStop    vaultapi.UnflagStopOperation
+	ModeRun       vaultapi.ModeRunOperation
 	Approve       ops.TaskApproveOperation
 	GoalApprove   ops.GoalApproveOperation
 	TopicApprove  ops.TopicApproveOperation

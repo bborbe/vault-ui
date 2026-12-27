@@ -37,10 +37,13 @@ type UpdateRunningRequest struct {
 // UpdateModeRequest is the body of PATCH /api/{tasks,goals,topics}/{id}/mode:
 // the page's wanted mode — "headless" or "interactive". Kind names the entity
 // family the route addresses; the handler fills it from the route, and an empty
-// Kind means "task".
+// Kind means "task". Running is sent by a switch of a live session on a page
+// that does not say whether it should run: `running: true` then lands in the
+// same page write, unless the page has a `running` key by then. False is refused.
 type UpdateModeRequest struct {
-	Kind string `json:"kind"`
-	Mode string `json:"mode"`
+	Kind    string `json:"kind"`
+	Mode    string `json:"mode"`
+	Running *bool  `json:"running"`
 }
 
 // UpdatePhaseRequest is the body of PATCH /api/tasks/{id}/phase. Answers is a

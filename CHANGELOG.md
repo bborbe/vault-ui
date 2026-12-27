@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **the headless/interactive switch works on a live session whose page has no `running` key.** The fleet switches, and retries while the session is busy, only a row that should run, so the click changed `mode` and nothing else. It now writes `running: true` together with `mode` in one page write when the session is live and the page has no `running` key; a page that has the key keeps it, and a card with no live session still gets only `mode`. A click that switched nothing says so in plain words instead of `page carries no running key`. Change set: `pkg/vaultapi/{moderun,pagepatch,unflagstop}.go`, `pkg/ops.go`, `pkg/factory/factory.go`, `pkg/api/mutations.go`, `pkg/mutations/mode.go`, `frontend/src/{App.tsx,api.ts,model.ts,types.ts}`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: ca2d7c97-7fb6-4bee-88ec-273a23279de8
+
 ## v0.173.0
 
 - feat: **a card's switch between headless and interactive is visible and says when it is still pending.** The `⋯` menu gains `Switch to interactive` / `Switch to headless`, and the mode pill has a switch icon, a pointer cursor and hover and focus styles. A live session that still has to move shows `switching to …` on its card until it has, and a session in the middle of a turn toasts that it waits for the turn to end instead of `Fleet refused`. Change set: `frontend/src/{model.ts,App.tsx,styles.css}`, `frontend/src/components/{Card,Menu,Icon}.tsx`, their tests, `e2e/mode_switch_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`.

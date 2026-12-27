@@ -22,6 +22,7 @@ import {
   urgencyTier,
   wantedRunning,
   writeID,
+  switchNeedsRunning,
 } from "./model";
 import { buildSearch, parseSearch } from "./state";
 
@@ -825,5 +826,19 @@ describe("operationalStatus", () => {
     );
     expect(s.mismatch).toBe(true);
     expect(s.exception).toBe("Should be running · not live");
+  });
+});
+
+describe("switchNeedsRunning", () => {
+  const card = (over: object) =>
+    ({ id: "t", status: "in_progress", session_state: "live", running_set: false, ...over }) as unknown as Card;
+
+  it("is true only for a live session on an open page without a running key", () => {
+    expect(switchNeedsRunning(card({}))).toBe(true);
+    expect(switchNeedsRunning(card({ running_set: true }))).toBe(false);
+    expect(switchNeedsRunning(card({ session_state: "no session" }))).toBe(false);
+    expect(switchNeedsRunning(card({ session_state: "closing" }))).toBe(false);
+    expect(switchNeedsRunning(card({ status: "hold" }))).toBe(false);
+    expect(switchNeedsRunning(card({ status: "completed" }))).toBe(false);
   });
 });
