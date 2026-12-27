@@ -309,6 +309,33 @@ describe("App", () => {
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
     });
 
+    it("switches the mode from the card menu through the same two calls", async () => {
+      state = "no session";
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Card menu" }));
+      fireEvent.click(screen.getByText("Switch to interactive"));
+      await waitFor(() => expect(calls).toHaveLength(2));
+      expect(calls[0]).toMatch(/^PATCH .*\/mode/);
+      expect(calls[0]).toContain(`{"mode":"interactive"}`);
+      expect(calls[1]).toMatch(/^POST .*\/reconcile/);
+    });
+
+    it.each([
+      ["refused:busy-target", "Waiting for the current turn to end, then switching to interactive"],
+      ["refused:held-session", "Fleet refused: the reason"],
+    ])("words a mode switch answered %s", async (result, text) => {
+      state = "no session";
+      const base = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+        init?.method === "POST" && String(url).includes("/reconcile")
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ result, detail: "the reason" }) })
+          : base(url, init),
+      );
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "headless" }));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+
     it("waits for the page to show the new mode before nudging the reconcile", async () => {
       state = "quiet";
       const events: string[] = [];

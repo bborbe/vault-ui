@@ -583,6 +583,33 @@ describe("Card session safety controls", () => {
     expect(onSetMode.mock.calls[0][2]).toBe("interactive");
   });
 
+  it("marks the mode pill as a control with the switch icon, unlike the role badge", () => {
+    const { container } = renderCard(makeCard({ mode: "headless", role: "agent" }));
+    expect(container.querySelectorAll(".mode-control .ui-icon")).toHaveLength(2);
+    expect(container.querySelectorAll(".role-badge .ui-icon")).toHaveLength(0);
+  });
+
+  const switching = { session_state: "live", running: true, running_set: true };
+  it.each([
+    ["headless", "interactive"],
+    ["interactive", "headless"],
+  ])("shows the pending switch while a live %s session is wanted %s", (session_type, mode) => {
+    const { container } = renderCard(makeCard({ ...switching, session_type, mode }));
+    expect(container.querySelector(".card-exception-switching")?.textContent).toBe(`switching to ${mode}…`);
+  });
+
+  it.each([
+    ["the modes match", { ...switching, session_type: "headless", mode: "headless" }],
+    ["no session runs", { ...switching, session_state: "no session", session_type: null, mode: "interactive" }],
+    ["the session is closing", { ...switching, session_state: "closing", session_type: "headless", mode: "interactive" }],
+    ["the row should not run", { ...switching, running: false, session_type: "headless", mode: "interactive" }],
+    ["the page names no mode", { ...switching, session_type: "headless", mode: "" }],
+    ["the session's type is unknown", { ...switching, session_type: null, mode: "interactive" }],
+  ])("shows no pending switch when %s", (_, fields) => {
+    const { container } = renderCard(makeCard(fields));
+    expect(container.querySelector(".card-exception-switching")).toBeNull();
+  });
+
   it("names the blocker and the mismatch on a live card", () => {
     const { container } = renderCard(
       makeCard({ session_state: "live", running: false, running_set: true, blockers: ["API migration"] }),

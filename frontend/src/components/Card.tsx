@@ -12,6 +12,10 @@ import {
   jiraBadge,
   modeLabel,
   modeTitle,
+  pendingSwitch,
+  sessionTypeOf,
+  shownMode,
+  switchTarget,
   operationalStatus,
   operatorFlagged,
   pageUrlFromObsidianUrl,
@@ -188,11 +192,10 @@ export default function Card({
   const showAssignee = assignee !== "";
   // A live card shows what its session really is; the page's mode only says how
   // the next Start opens the row, and the two can differ.
-  const sessionType =
-    rawState === "live" || rawState === "closing"
-      ? (card as { session_type?: string }).session_type || (jumpPane ? "interactive" : "")
-      : "";
-  const shownType = sessionType || mode;
+  const sessionType = sessionTypeOf(card);
+  const shownType = shownMode(card);
+  const nextMode = switchTarget(card);
+  const switchingTo = pendingSwitch(card);
   const detached = sessionType === "interactive" && !jumpPane;
   const sessionShown = op.key === "live" || op.key === "closing";
   // The flag button is a control (present on every card so the operator can
@@ -288,7 +291,7 @@ export default function Card({
             <Icon name="flag" />
           </button>
         )}
-        {shownType && (
+        {nextMode && (
           <button
             type="button"
             className={`mode-badge mode-control${sessionType ? ` session-type session-type-${sessionType}` : ""}`}
@@ -299,17 +302,16 @@ export default function Card({
                   ? "This session is interactive, but no terminal tab shows it. Click to switch it to headless"
                   : sessionType
                     ? "This session runs in a terminal tab: click to switch it to headless"
-                    : `${modeTitle(mode)} — click to switch to ${shownType === "headless" ? "interactive" : "headless"}`
+                    : `${modeTitle(mode)} — click to switch to ${nextMode}`
             }
-            onClick={() =>
-              actions.onSetMode(kind, card, shownType === "headless" ? "interactive" : "headless")
-            }
+            onClick={() => actions.onSetMode(kind, card, nextMode)}
           >
             {(shownType === "headless" || shownType === "interactive") && (
               <Icon name={shownType === "headless" ? "bot" : "terminal"} />
             )}
             {modeLabel(shownType)}
             {detached && " · no tab"}
+            <Icon name="switch" />
           </button>
         )}
         {dates.map((date) => (
@@ -410,6 +412,14 @@ export default function Card({
           >
             {`Blocked by ${blockers.join(", ")}`} →
           </span>
+        </div>
+      )}
+      {switchingTo && (
+        <div
+          className="card-exception card-exception-switching"
+          title="The fleet switches the session once its current turn ends, and retries until it has"
+        >
+          switching to {switchingTo}…
         </div>
       )}
       {exceptionText !== "" && <div className="card-exception card-exception-mismatch">{exceptionText}</div>}

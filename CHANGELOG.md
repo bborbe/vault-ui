@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **a card's switch between headless and interactive is visible and says when it is still pending.** The `⋯` menu gains `Switch to interactive` / `Switch to headless`, and the mode pill has a switch icon, a pointer cursor and hover and focus styles. A live session that still has to move shows `switching to …` on its card until it has, and a session in the middle of a turn toasts that it waits for the turn to end instead of `Fleet refused`. Change set: `frontend/src/{model.ts,App.tsx,styles.css}`, `frontend/src/components/{Card,Menu,Icon}.tsx`, their tests, `e2e/mode_switch_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`.
+
 ## v0.172.3
 
 - fix: **flagging a card no longer scrolls its lane.** The card still moves up, but the lane keeps its scroll position: the browser's scroll anchoring followed the re-ordered cards and is now off for the lanes. Change set: `frontend/src/styles.css`, `e2e/lane_scroll_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`.

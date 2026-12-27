@@ -41,7 +41,7 @@ import {
   waitForRunningFalse,
 } from "./pageWriteWait";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, isInboxPhase, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, writeID } from "./model";
+import { cardKey, cardTitle, isInboxPhase, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, switchTarget, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -940,6 +940,11 @@ export default function App() {
       );
       try {
         const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card));
+        // A busy session is not a failed switch: the fleet retries it every tick.
+        if (reconciled.result === "refused:busy-target") {
+          addToast(`Waiting for the current turn to end, then switching to ${next}`);
+          return;
+        }
         const refused = reconciled.result.startsWith("refused:");
         addToast(reconcileToast(reconciled), refused);
       } catch (err) {
@@ -1200,6 +1205,11 @@ export default function App() {
         case "force_close":
           await forceClose(viewKind, card);
           return;
+        case "switch_mode": {
+          const next = switchTarget(card);
+          if (next) await setMode(viewKind, card, next);
+          return;
+        }
         case "clear_session": {
           try {
             await api.clearSession(routeFor(viewKind), writeID(card), vaultOf(card));
@@ -1280,7 +1290,7 @@ export default function App() {
           return;
       }
     },
-    [addToast, ask, forceClose, optimistic, patchStatus, runTaskCommand],
+    [addToast, ask, forceClose, optimistic, patchStatus, runTaskCommand, setMode],
   );
 
   // A drop writes a phase. Dropping a todo item into Planning is the

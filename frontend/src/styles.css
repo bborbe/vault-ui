@@ -2216,6 +2216,24 @@ a.obsidian-handoff:hover {
     border-color: rgba(120, 172, 255, 0.55);
 }
 
+/* The mode pill is a button, unlike the badges beside it. */
+.card-context .mode-badge.mode-control {
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.card-context .mode-badge.mode-control:hover,
+.card-context .mode-badge.mode-control:focus-visible {
+    color: var(--ui-text);
+    background: rgba(120, 172, 255, 0.28);
+    border-color: var(--ui-blue);
+}
+
+.card-context .mode-badge.mode-control:focus-visible {
+    outline: 2px solid var(--ui-blue);
+    outline-offset: 1px;
+}
+
 .card-context .role-badge.role-human {
     color: var(--ui-text-2);
 }
@@ -2273,6 +2291,10 @@ a.obsidian-handoff:hover {
 
 .card-exception-mismatch {
     color: var(--ui-amber);
+}
+
+.card-exception-switching {
+    color: var(--ui-blue);
 }
 
 .card-exception-blocked {

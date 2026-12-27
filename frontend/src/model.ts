@@ -595,6 +595,42 @@ export function modeTitle(mode: string): string {
   return "Execution mode";
 }
 
+// SwitchMode is one of the two modes the fleet can run a session in.
+export type SwitchMode = "headless" | "interactive";
+
+// sessionTypeOf is what a live or closing session really is, or "" without one.
+// A pane without a reported type means a terminal session.
+export function sessionTypeOf(card: Card): string {
+  const row = card as { session_state?: string; session_type?: string | null; jump_pane?: string | null };
+  if (row.session_state !== "live" && row.session_state !== "closing") return "";
+  return row.session_type || (row.jump_pane ? "interactive" : "");
+}
+
+// shownMode is the mode pill's value: the running session's real type, else the
+// page's mode, which only says how the next Start opens the row.
+export function shownMode(card: Card): string {
+  return sessionTypeOf(card) || (card as { mode?: string }).mode || "";
+}
+
+// switchTarget is the mode a click on the pill or the menu entry asks for, or
+// null on a card that shows no mode.
+export function switchTarget(card: Card): SwitchMode | null {
+  const shown = shownMode(card);
+  if (shown === "") return null;
+  return shown === "headless" ? "interactive" : "headless";
+}
+
+// pendingSwitch is the mode a live session still has to move to, or null. It
+// follows the fleet's own rule: a session it should keep running, whose reported
+// type differs from the page's mode. The fleet retries the switch every tick, so
+// the two stay apart while the session is mid-turn.
+export function pendingSwitch(card: Card): SwitchMode | null {
+  const row = card as { session_state?: string; session_type?: string | null; mode?: string };
+  if (row.session_state !== "live" || !row.session_type || !wantedRunning(card)) return null;
+  if (row.mode !== "headless" && row.mode !== "interactive") return null;
+  return row.mode === row.session_type ? null : row.mode;
+}
+
 // titleParts splits a heading so the Obsidian arrow can be glued to its last
 // word: a title that filled its last line used to push a lone "↗" onto a line
 // of its own.

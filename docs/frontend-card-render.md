@@ -130,6 +130,17 @@ The pill is the **mode control**: a click writes the opposite `mode` (`headless`
 ↔ `interactive`) through vault-api (`PATCH /api/{tasks,goals,topics}/{id}/mode`)
 and then nudges claude-wrapper's reconcile endpoint. The fleet switches a live
 session to the wanted mode (keeping its session id); the board decides nothing.
+It carries a switch icon, a pointer cursor and its own hover and focus style, so
+it reads as a button beside the plain badges. **Switch to interactive / Switch to
+headless** in the `⋯` menu does the same. `switchTarget()` in `model.ts` is the one
+place that names the mode both ask for; a card without a mode offers neither.
+
+While the switch has not happened yet, the card says `switching to interactive…`
+(or `…headless`) on its own line. `pendingSwitch()` in `model.ts` decides that: the
+session is `live`, the row should run, and the reported `session_type` differs from
+the page's `mode`. A session in the middle of a turn is not switched: the reconcile
+answers `refused:busy-target`, the toast says it waits for the current turn to end,
+and the fleet's tick retries. Every other refusal toasts its reason.
 
 `session_type` comes from the board's cache of claude-wrapper's batch row-state
 answer: a live session the wrapper runs itself is headless, any other is
@@ -153,7 +164,7 @@ against grey status text and a blue Start.
   the wanted `running` value (bounded to 60 s — the write route answers 202
   before the vault file is rewritten, and a queued write was measured taking
   ~48 s) before nudging the reconcile. A 404 resolves as a missing row.
-- **Mode** — a click on the mode pill writes `mode` (the opposite of the shown
+- **Mode** — a click on the mode pill or the menu's **Switch to …** entry writes `mode` (the opposite of the shown
   mode) through vault-api, reads the page back until it shows the wanted `mode`
   (same 60 s bound), and nudges the reconcile; the fleet switches a live
   session, or the next Start opens in the wanted mode. There is no board-ordered
@@ -181,7 +192,7 @@ against grey status text and a blue Start.
   mid-turn and vault-ui calls no `force-stop` route.
 
 The `⋯` menu holds the lifecycle entries (clear, complete, defer, abort,
-hold / resume), **Force Close Session…** for a live or closing session, and
+hold / resume), **Switch to interactive / headless**, **Force Close Session…** for a live or closing session, and
 **Show / Hide Metadata**.
 
 ### The flag and running

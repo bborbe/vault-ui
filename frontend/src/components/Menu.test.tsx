@@ -35,6 +35,25 @@ describe("Menu entries", () => {
   });
 });
 
+describe("Menu mode switch", () => {
+  const switches = (kind: "task" | "goal" | "topic", fields: Record<string, unknown>) =>
+    labels(kind, fields).filter((label) => label?.startsWith("Switch to"));
+
+  it.each(["task", "goal", "topic"] as const)("offers the other mode on a %s card", (kind) => {
+    expect(switches(kind, { mode: "headless" })).toEqual(["Switch to interactive"]);
+    expect(switches(kind, { mode: "interactive" })).toEqual(["Switch to headless"]);
+  });
+
+  it("follows the running session, not the page's mode", () => {
+    const live = { session_state: "live", session_type: "headless", mode: "interactive" };
+    expect(switches("task", live)).toEqual(["Switch to interactive"]);
+  });
+
+  it("offers no switch on a card without a mode", () => {
+    expect(switches("task", {})).toEqual([]);
+  });
+});
+
 describe("Menu keyboard", () => {
   it("focuses the first item, moves with the arrows, selects with Enter and returns focus on Escape", async () => {
     const anchor = document.body.appendChild(document.createElement("button"));
