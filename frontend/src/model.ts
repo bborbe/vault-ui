@@ -631,6 +631,19 @@ export function pendingSwitch(card: Card): SwitchMode | null {
   return row.mode === row.session_type ? null : row.mode;
 }
 
+// switchNeedsRunning reports a live session on an open page that has no `running`
+// key. The fleet switches and retries only rows that should run, so the mode
+// click has to say so on the page. A row on hold is left out: the fleet closes it.
+export function switchNeedsRunning(card: Card): boolean {
+  const row = card as { session_state?: string; running_set?: boolean; status?: string };
+  return (
+    row.session_state === "live" &&
+    row.running_set !== true &&
+    row.status !== "hold" &&
+    !isTerminal(row.status)
+  );
+}
+
 // titleParts splits a heading so the Obsidian arrow can be glued to its last
 // word: a title that filled its last line used to push a lone "↗" onto a line
 // of its own.

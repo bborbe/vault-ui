@@ -96,4 +96,57 @@ var _ = Describe("UpdateMode", func() {
 		Expect(h.readTopic(topicOneID)).To(ContainSubstring("mode: headless"))
 		Expect(h.publisher.PublishTopicUpdatedCallCount()).To(Equal(1))
 	})
+
+	DescribeTable("writes running: true with the mode in one page write",
+		func(kind, id string) {
+			running := true
+			_, err := h.service.UpdateMode(
+				ctx, "personal", id,
+				api.UpdateModeRequest{Kind: kind, Mode: "interactive", Running: &running},
+			)
+			Expect(err).NotTo(HaveOccurred())
+			h.drain()
+			content := h.writer.Content(kind, id)
+			Expect(content).To(ContainSubstring("mode: interactive"))
+			Expect(content).To(ContainSubstring("running: true"))
+			Expect(h.writer.Calls()).To(HaveLen(1))
+		},
+		Entry("task", "task", taskOneID),
+		Entry("goal", "goal", goalOneID),
+		Entry("topic", "topic", topicOneID),
+	)
+
+	It("keeps running: false when a Stop landed before the mode write", func() {
+		stopped, running := false, true
+		_, err := h.service.UpdateRunning(
+			ctx, "personal", taskOneID, api.UpdateRunningRequest{Running: &stopped},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = h.service.UpdateMode(
+			ctx, "personal", taskOneID,
+			api.UpdateModeRequest{Mode: "interactive", Running: &running},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		h.drain()
+		Expect(h.readTask(taskOneID)).To(ContainSubstring("mode: interactive"))
+		Expect(h.readTask(taskOneID)).To(ContainSubstring("running: false"))
+	})
+
+	It("adds no running key when the request does not ask for it", func() {
+		_, err := h.service.UpdateMode(
+			ctx, "personal", taskOneID, api.UpdateModeRequest{Mode: "interactive"},
+		)
+		Expect(err).NotTo(HaveOccurred())
+		h.drain()
+		Expect(h.readTask(taskOneID)).NotTo(ContainSubstring("running:"))
+	})
+
+	It("400s running: false", func() {
+		running := false
+		_, err := h.service.UpdateMode(
+			ctx, "personal", taskOneID,
+			api.UpdateModeRequest{Mode: "interactive", Running: &running},
+		)
+		Expect(httpStatus(err)).To(Equal(400))
+	})
 })

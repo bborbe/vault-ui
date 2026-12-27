@@ -135,6 +135,16 @@ it reads as a button beside the plain badges. **Switch to interactive / Switch t
 headless** in the `⋯` menu does the same. `switchTarget()` in `model.ts` is the one
 place that names the mode both ask for; a card without a mode offers neither.
 
+The fleet switches only a row that should run, and its tick retries a busy session
+only on such a row. So a click on a **live** session whose page has no `running` key
+writes `running: true` together with `mode`, in one page write; from then on the row
+counts as started until it is stopped. `switchNeedsRunning()` in `model.ts` decides
+that. A page that has the key keeps it, and a click on a card with no live session
+writes only `mode`, so choosing a mode never starts anything.
+
+A click after which the fleet did nothing says what that means: the session was not
+switched, it already has that mode, or, with no session, the next start will use it.
+
 While the switch has not happened yet, the card says `switching to interactive…`
 (or `…headless`) on its own line. `pendingSwitch()` in `model.ts` decides that: the
 session is `live`, the row should run, and the reported `session_type` differs from

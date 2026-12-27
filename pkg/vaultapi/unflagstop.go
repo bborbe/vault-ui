@@ -7,7 +7,6 @@ package vaultapi
 import (
 	"context"
 
-	"github.com/bborbe/errors"
 	"github.com/bborbe/vault/pkg/storage"
 )
 
@@ -48,28 +47,8 @@ type unflagStop struct {
 // Execute implements UnflagStopOperation. The page is read only to resolve the
 // id the write endpoint takes.
 func (u *unflagStop) Execute(ctx context.Context, vaultPath, kind, name string) error {
-	fields := map[string]any{"flag": false, "running": false}
-	switch kind {
-	case KindTask:
-		task, err := u.tasks.FindTaskByName(ctx, vaultPath, name)
-		if err != nil {
-			return errors.Wrap(ctx, err, "find task")
-		}
-		return u.writer.PatchTask(ctx, u.vault, rowID(task.TaskIdentifier(), task.Name), fields)
-	case KindGoal:
-		goal, err := u.goals.FindGoalByName(ctx, vaultPath, name)
-		if err != nil {
-			return errors.Wrap(ctx, err, "find goal")
-		}
-		id := rowID(identifierOf(goal.RawMap(), "goal_identifier"), goal.Name)
-		return u.writer.PatchGoal(ctx, u.vault, id, fields)
-	case KindTopic:
-		topic, err := u.topics.FindTopicByName(ctx, vaultPath, name)
-		if err != nil {
-			return errors.Wrap(ctx, err, "find topic")
-		}
-		id := rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name)
-		return u.writer.PatchTopic(ctx, u.vault, id, fields)
-	}
-	return errors.Errorf(ctx, "unknown kind: %s", kind)
+	page := pagePatch{tasks: u.tasks, goals: u.goals, topics: u.topics, writer: u.writer, vault: u.vault}
+	return page.patch(ctx, vaultPath, kind, name, func(map[string]any) map[string]any {
+		return map[string]any{"flag": false, "running": false}
+	})
 }

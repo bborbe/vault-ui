@@ -114,6 +114,7 @@ func CreateOpSet(
 		SetField:    fieldwrite.NewSet(taskStore, currentDateTime),
 		ClearField:  fieldwrite.NewClear(taskStore),
 		UnflagStop:  vaultapi.NewUnflagStop(taskStore, goalStore, topicStore, writer, vaultAPIName),
+		ModeRun:     vaultapi.NewModeRun(taskStore, goalStore, topicStore, writer, vaultAPIName),
 		Approve: &taskApproveAdapter{
 			store: taskStore, writer: writer, vault: vaultAPIName,
 		},

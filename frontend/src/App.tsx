@@ -41,7 +41,7 @@ import {
   waitForRunningFalse,
 } from "./pageWriteWait";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, isInboxPhase, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, switchTarget, writeID } from "./model";
+import { cardKey, cardTitle, isInboxPhase, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, switchNeedsRunning, switchTarget, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -131,6 +131,27 @@ function reconcileToast(result: api.ReconcileResponse): string {
     default:
       return result.detail || "Nothing to do";
   }
+}
+
+// modeSwitchToast names the outcome of a mode click. The fleet's reason for doing
+// nothing speaks about page fields, so it is replaced by what it means here.
+function modeSwitchToast(
+  result: api.ReconcileResponse,
+  next: "headless" | "interactive",
+  live: boolean,
+): { text: string; failed: boolean } {
+  if (result.result === "refused:busy-target") {
+    // A busy session is not a failed switch: the fleet retries it every tick.
+    return { text: `Waiting for the current turn to end, then switching to ${next}`, failed: false };
+  }
+  if (result.result !== "noop") {
+    return { text: reconcileToast(result), failed: result.result.startsWith("refused:") };
+  }
+  if (!live) return { text: `The next start will be ${next}`, failed: false };
+  if (result.detail?.startsWith("already live")) {
+    return { text: `The session is already ${next}`, failed: false };
+  }
+  return { text: `The session was not switched to ${next}`, failed: true };
 }
 
 // cardFileKey names a card by its file, for everything held per card between a
@@ -915,8 +936,9 @@ export default function App() {
   );
 
 
-  // setMode is the card's mode control: it writes only the page's `mode` field
-  // (the wanted mode, through vault-api), waits for the write to land on the
+  // setMode is the card's mode control: it writes the page's `mode` field (the
+  // wanted mode, through vault-api), with `running: true` for a live session whose
+  // page does not say whether it should run, waits for the write to land on the
   // page, and then nudges claude-wrapper's reconcile endpoint. The fleet
   // switches a live session to the wanted mode; the board decides nothing.
   const setMode = useCallback(
@@ -928,7 +950,13 @@ export default function App() {
       }
       const route = routeFor(viewKind);
       try {
-        const result = await api.updateMode(route, writeID(card), vaultOf(card), next);
+        const result = await api.updateMode(
+          route,
+          writeID(card),
+          vaultOf(card),
+          next,
+          switchNeedsRunning(card),
+        );
         optimistic(viewKind, card, { mode: result.mode });
       } catch (err) {
         addToast(api.errorText(err), true);
@@ -940,13 +968,9 @@ export default function App() {
       );
       try {
         const reconciled = await api.reconcileSession(route, writeID(card), vaultOf(card));
-        // A busy session is not a failed switch: the fleet retries it every tick.
-        if (reconciled.result === "refused:busy-target") {
-          addToast(`Waiting for the current turn to end, then switching to ${next}`);
-          return;
-        }
-        const refused = reconciled.result.startsWith("refused:");
-        addToast(reconcileToast(reconciled), refused);
+        const live = (card as { session_state?: string }).session_state === "live";
+        const toast = modeSwitchToast(reconciled, next, live);
+        addToast(toast.text, toast.failed);
       } catch (err) {
         addToast(api.errorText(err), true);
       } finally {

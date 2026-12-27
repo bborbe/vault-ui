@@ -17,8 +17,9 @@ import (
 )
 
 // Scenario: the operator moves a busy headless session to a terminal from the
-// card menu. The session fields and the write routes are stubbed in the browser:
-// the fixture has no claude-wrapper, and no real session may move here.
+// card menu. The page has no `running` key, so the switch writes it too. The
+// session fields and the write routes are stubbed in the browser: the fixture has
+// no claude-wrapper, and no real session may move here.
 var _ = Describe("Scenario: switch a session's mode from its card", func() {
 	It("looks clickable, switches from the menu and shows the switch until it is done", func() {
 		const title = "Sessionless Fixture Task"
@@ -52,8 +53,9 @@ var _ = Describe("Scenario: switch a session's mode from its card", func() {
 					row["session_type"] = "interactive"
 				}
 				row["role"] = "agent"
-				row["running"] = true
-				row["running_set"] = true
+				// The page has no `running` key until the switch writes it.
+				row["running"] = wanted.Load()
+				row["running_set"] = wanted.Load()
 				row["mode"] = mode()
 			}
 			Expect(route.Fulfill(playwright.RouteFulfillOptions{Response: response, Body: mustJSON(rows)})).
@@ -62,9 +64,12 @@ var _ = Describe("Scenario: switch a session's mode from its card", func() {
 		rec := &recorder{}
 		Expect(page.Route(regexp.MustCompile(`/api/tasks/[^/]+/(mode|running|reconcile)\?`), func(route playwright.Route) {
 			defer GinkgoRecover()
-			body := map[string]any{"running": true, "running_set": true, "mode": mode()}
+			body := map[string]any{"running": wanted.Load(), "running_set": wanted.Load(), "mode": mode()}
 			switch route.Request().Method() {
 			case "PATCH":
+				sent, err := route.Request().PostData()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(sent).To(MatchJSON(`{"mode": "interactive", "running": true}`))
 				rec.add("PATCH:mode")
 				wanted.Store(true)
 				body = map[string]any{"status": "success", "task_id": "t", "mode": "interactive"}
