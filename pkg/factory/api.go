@@ -266,10 +266,7 @@ func (n *notifyingManager) Broadcast(payload []byte) {
 // must run in main's run group.
 func CreateEventStream(source *vaultapi.Source, hub *events.Hub) *vaultapi.EventStream {
 	return vaultapi.NewEventStream(source, func(name string, data []byte) {
-		if name == vaultapi.RowChangedEvent {
-			data = board.AddDeferAt(data)
-		}
-		hub.Publish(events.Event{Name: name, Data: data})
+		hub.Publish(events.Event{Name: name, Data: board.AddDeferAt(name, data)})
 	}, vaultapi.ConfigFromEnv())
 }
 

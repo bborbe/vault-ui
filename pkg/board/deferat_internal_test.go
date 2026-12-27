@@ -11,6 +11,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/bborbe/vault-ui/pkg/vaultapi"
 )
 
 var _ = Describe("AddDeferAt", func() {
@@ -35,7 +37,7 @@ var _ = Describe("AddDeferAt", func() {
 
 	DescribeTable("gives a live row the instant whose mark the list computes",
 		func(value, instant, mark string) {
-			seq, item := decode(AddDeferAt(frame(map[string]any{"title": "t", "defer_date": value})))
+			seq, item := decode(AddDeferAt(vaultapi.RowChangedEvent, frame(map[string]any{"title": "t", "defer_date": value})))
 			Expect(seq).To(Equal(7))
 			Expect(item["title"]).To(Equal("t"))
 			Expect(item["defer_date"]).To(Equal(value))
@@ -73,15 +75,20 @@ var _ = Describe("AddDeferAt", func() {
 	)
 
 	It("says null for an item without a defer date, so a cleared date clears the mark", func() {
-		_, item := decode(AddDeferAt(frame(map[string]any{"title": "t"})))
+		_, item := decode(AddDeferAt(vaultapi.RowChangedEvent, frame(map[string]any{"title": "t"})))
 		Expect(item).To(HaveKeyWithValue("defer_at", BeNil()))
-		_, item = decode(AddDeferAt(frame(map[string]any{"title": "t", "defer_date": nil})))
+		_, item = decode(AddDeferAt(vaultapi.RowChangedEvent, frame(map[string]any{"title": "t", "defer_date": nil})))
 		Expect(item).To(HaveKeyWithValue("defer_at", BeNil()))
+	})
+
+	It("leaves another event's data alone", func() {
+		row := frame(map[string]any{"title": "t", "defer_date": "2027-01-20"})
+		Expect(AddDeferAt("board", row)).To(Equal(row))
 	})
 
 	It("returns a deletion and a broken frame unchanged", func() {
 		deletion := frame(nil)
-		Expect(AddDeferAt(deletion)).To(Equal(deletion))
-		Expect(AddDeferAt([]byte("{"))).To(Equal([]byte("{")))
+		Expect(AddDeferAt(vaultapi.RowChangedEvent, deletion)).To(Equal(deletion))
+		Expect(AddDeferAt(vaultapi.RowChangedEvent, []byte("{"))).To(Equal([]byte("{")))
 	})
 })
