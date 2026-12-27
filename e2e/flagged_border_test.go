@@ -7,7 +7,9 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -39,7 +41,35 @@ var _ = Describe("the flag border on parked cards", func() {
 			DeferCleanup(func() { _ = os.Remove(path) })
 		}
 
-		page := newPage("/?view=tasks&status=in_progress&status=hold&status=completed")
+		// A card that reaches an open page over the event stream carries no upcoming
+		// or deferred mark until the next list load, so the board has to serve every
+		// page before the browser opens it.
+		const query = "status=in_progress&status=hold&status=completed"
+		served := func() ([]string, error) {
+			resp, err := http.Get(baseURL + "/api/tasks?" + query)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = resp.Body.Close() }()
+			var rows []struct {
+				Title string `json:"title"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+				return nil, err
+			}
+			titles := make([]string, 0, len(rows))
+			for _, row := range rows {
+				titles = append(titles, row.Title)
+			}
+			return titles, nil
+		}
+		wanted := make([]any, 0, len(pages))
+		for _, p := range pages {
+			wanted = append(wanted, p.title)
+		}
+		Eventually(served, "15s", "250ms").Should(ContainElements(wanted...))
+
+		page := newPage("/?view=tasks&" + query)
 		defer func() { _ = page.Close() }()
 
 		for _, p := range pages {

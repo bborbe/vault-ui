@@ -70,7 +70,7 @@ var (
 	// broadcaster goroutine copies each frame to every subscriber without
 	// blocking, so a slow subscriber drops its copy rather than stalling the
 	// watcher.
-	stubBroadcast = make(chan []byte, 16)
+	stubBroadcast = make(chan []byte, stubFrameBuffer)
 	// stubCancel stops the fixture watcher and broadcaster started by
 	// listenStub, so a stub restart never leaks goroutines.
 	stubCancel context.CancelFunc
@@ -132,6 +132,10 @@ func armStubFoldersDelay(d time.Duration) {
 func resetStubFoldersDelay() {
 	armStubFoldersDelay(0)
 }
+
+// stubFrameBuffer holds a burst of row frames: one spec's clean-up and the next
+// spec's pages can land in the same watcher tick, one frame per file.
+const stubFrameBuffer = 1024
 
 // stubSubscriber is one live event-stream connection: frames carries the rows
 // the broadcaster fans out, and done is closed by blockStreams to end the
@@ -212,8 +216,8 @@ func runStubWatcher(ctx context.Context, baseline map[string]stubFileState) {
 }
 
 // runStubBroadcaster copies each frame the watcher publishes to every live
-// subscriber. A subscriber whose buffer is full drops the frame; the specs
-// write one change at a time, so a dropped frame is not observed.
+// subscriber. A subscriber whose buffer is full drops the frame, and the card it
+// carried then never reaches the page, so a drop is printed.
 func runStubBroadcaster(ctx context.Context) {
 	for {
 		select {
@@ -225,6 +229,7 @@ func runStubBroadcaster(ctx context.Context) {
 				select {
 				case sub.frames <- frame:
 				default:
+					fmt.Fprintln(os.Stderr, "e2e stub: subscriber buffer full, row frame dropped")
 				}
 			}
 			stubStreamsMu.Unlock()
@@ -963,7 +968,7 @@ func stubEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	// Register before the first flush, so a frame the watcher emits the instant
 	// the client sees headers is not dropped.
-	sub := &stubSubscriber{frames: make(chan []byte, 8), done: make(chan struct{})}
+	sub := &stubSubscriber{frames: make(chan []byte, stubFrameBuffer), done: make(chan struct{})}
 	stubStreamsMu.Lock()
 	stubStreams[sub] = struct{}{}
 	stubStreamsMu.Unlock()
