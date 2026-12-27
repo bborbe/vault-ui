@@ -34,16 +34,20 @@ type AssigneesResponse struct {
 
 // TaskResponse is the wire shape of a task card.
 type TaskResponse struct {
-	ID                   string   `json:"id"`
-	Title                string   `json:"title"`
-	Status               string   `json:"status"`
-	Phase                *string  `json:"phase"`
-	ProjectPath          *string  `json:"project_path"`
-	Description          *string  `json:"description"`
-	ModifiedDate         *string  `json:"modified_date"`
-	CompletedDate        *string  `json:"completed_date"`
-	ObsidianURL          string   `json:"obsidian_url"`
-	DeferDate            *string  `json:"defer_date"`
+	ID            string  `json:"id"`
+	Title         string  `json:"title"`
+	Status        string  `json:"status"`
+	Phase         *string `json:"phase"`
+	ProjectPath   *string `json:"project_path"`
+	Description   *string `json:"description"`
+	ModifiedDate  *string `json:"modified_date"`
+	CompletedDate *string `json:"completed_date"`
+	ObsidianURL   string  `json:"obsidian_url"`
+	DeferDate     *string `json:"defer_date"`
+	// DeferAt is DeferDate as one RFC3339 UTC instant, null when the page carries
+	// no readable date. An open board derives Upcoming and Deferred from it, so a
+	// card follows a changed date and the clock without a list load.
+	DeferAt              *string  `json:"defer_at"`
 	PlannedDate          *string  `json:"planned_date"`
 	DueDate              *string  `json:"due_date"`
 	Priority             any      `json:"priority"`
@@ -156,10 +160,14 @@ type GoalResponse struct {
 	// TaskResponse.Phase: the key is always emitted and is null when the goal
 	// carries none. The board groups goals into phase columns, exactly as it
 	// groups tasks, so a goal without a phase lands in the "—" column.
-	Phase                *string  `json:"phase"`
-	Priority             any      `json:"priority"`
-	ObsidianURL          string   `json:"obsidian_url"`
-	DeferDate            *string  `json:"defer_date"`
+	Phase       *string `json:"phase"`
+	Priority    any     `json:"priority"`
+	ObsidianURL string  `json:"obsidian_url"`
+	DeferDate   *string `json:"defer_date"`
+	// DeferAt is DeferDate as one RFC3339 UTC instant, null when the page carries
+	// no readable date. An open board derives Upcoming and Deferred from it, so a
+	// card follows a changed date and the clock without a list load.
+	DeferAt              *string  `json:"defer_at"`
 	TargetDate           *string  `json:"target_date"`
 	CompletedDate        *string  `json:"completed_date"`
 	Vault                string   `json:"vault"`
@@ -312,6 +320,9 @@ type TopicResponse struct {
 	// same terms as TaskResponse.DeferDate: always emitted, null when the page
 	// carries none. It is the value a deferred card shows as its date.
 	DeferDate *string `json:"defer_date"`
+	// DeferAt is DeferDate as one instant, on the same terms as
+	// TaskResponse.DeferAt.
+	DeferAt *string `json:"defer_at"`
 	// CompletedDate is the topic page's `completed:` value, on the same terms as
 	// GoalResponse.CompletedDate: always emitted, null when the page carries none.
 	CompletedDate *string `json:"completed_date"`

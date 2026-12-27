@@ -105,6 +105,26 @@ export function wantedRunning(card: Card): boolean {
   return operatorFlagged(card) || (card as { running?: boolean }).running === true;
 }
 
+// withDeferMarks sets each card's upcoming and deferred marks from its `defer_at`,
+// by the server's own rule (deferVisibility in pkg/board): past or none is
+// neither, inside the window is upcoming, beyond it is deferred. The marks a list
+// load brought go stale when the date changes or time passes. A completed task or
+// goal carries no mark, as in a list load. A card whose marks do not change keeps
+// its identity.
+export function withDeferMarks(kind: CardKind, cards: Card[], now: Date, upcomingHours: number): Card[] {
+  const start = now.getTime();
+  const cutoff = start + upcomingHours * 3600 * 1000;
+  return cards.map((card) => {
+    const row = card as { status?: string; defer_at?: string | null; upcoming?: boolean; deferred?: boolean };
+    const finished = row.status === "completed" && kind !== "topic";
+    const at = row.defer_at && !finished ? Date.parse(row.defer_at) : Number.NaN;
+    const upcoming = at > start && at <= cutoff;
+    const deferred = at > start && at > cutoff;
+    if (upcoming === Boolean(row.upcoming) && deferred === Boolean(row.deferred)) return card;
+    return { ...card, upcoming, deferred };
+  });
+}
+
 // isParked reports a row on hold or deferred to a later date: both beat the
 // flag, so the flag alone does not make the fleet open it.
 export function isParked(card: Card): boolean {

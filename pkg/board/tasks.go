@@ -980,6 +980,7 @@ func (b *board) taskResponse(
 		CompletedDate:        strPtr(item.CompletedDate),
 		ObsidianURL:          obsidianURL(vault.VaultName, pagePath),
 		DeferDate:            strPtr(item.DeferDate),
+		DeferAt:              deferInstant(item.DeferDate),
 		PlannedDate:          strPtr(item.PlannedDate),
 		DueDate:              strPtr(item.DueDate),
 		Priority:             priorityValue(item.Priority),

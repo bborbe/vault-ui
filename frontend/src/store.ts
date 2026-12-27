@@ -46,6 +46,7 @@ const ITEM_KEYS = [
   "running_set",
   "blocked_by",
   "defer_date",
+  "defer_at",
   "planned_date",
   "due_date",
   "claude_session_id",

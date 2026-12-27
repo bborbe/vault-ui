@@ -65,7 +65,10 @@ Delivery is in sequence order on one connection.
   the vault revision. A failed load drops the record: the streamed row stays in
   the cache and is not replayed on the next load.
 - **Forward.** Each applied row is forwarded on vault-ui's own `/api/events`
-  stream as a typed `row_changed` event carrying the same envelope bytes. A
+  stream as a typed `row_changed` event carrying the same envelope, with one key
+  added to a present item: `defer_at`, the `defer_date` as one UTC instant (null
+  when there is none or it cannot be read). Each page derives its upcoming and
+  deferred marks from it, because each has its own Upcoming window. A
   `resync` is forwarded as a full reload plus an untyped `board` wake-up, which
   makes the browser re-read the board.
 

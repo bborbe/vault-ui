@@ -119,6 +119,7 @@ func (b *board) ListTopics(ctx context.Context, query TopicQuery) ([]api.TopicRe
 				Assignee:             strPtr(item.Assignee),
 				Priority:             priorityValue(item.Priority),
 				DeferDate:            strPtr(item.DeferDate),
+				DeferAt:              deferInstant(item.DeferDate),
 				CompletedDate:        strPtr(item.CompletedDate),
 				ActivityDate: dateTimeString(activity.ComputeActivityDateWith(
 					ctx,

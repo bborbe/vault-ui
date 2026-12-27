@@ -607,6 +607,39 @@ describe("App", () => {
     });
   });
 
+  it("follows a defer time through both limits without a list reload", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-27T20:00:00Z") });
+    try {
+      // Eight hours and one minute ahead: just beyond the default window.
+      const rows = [{ ...tasks[0], defer_date: "2026-12-28T04:01:00Z", defer_at: "2026-12-28T04:01:00Z", upcoming: false, deferred: true }];
+      const routes = routeMock({
+        "/api/tasks": rows,
+        "/api/source-status": { unavailable: false },
+        "/api/vaults": [{ name: "private-personal", source: true }],
+        "/api/assignees": { named: [], has_unassigned: false },
+      });
+      vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => routes(url)));
+      const loads = () =>
+        vi.mocked(fetch).mock.calls.filter(([url]) => /^\/api\/tasks(\?|$)/.test(String(url))).length;
+      const card = () => document.querySelector(".task-card")!;
+      render(<App />);
+      await waitFor(() => expect(card()).toHaveClass("deferred"));
+      const before = loads();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000); });
+      expect(card()).toHaveClass("upcoming");
+      expect(card()).not.toHaveClass("deferred");
+
+      vi.setSystemTime(new Date("2026-12-28T04:01:00Z"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(card()).not.toHaveClass("upcoming");
+      expect(card()).not.toHaveClass("deferred");
+      expect(loads()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe("when the server refuses a queued write", () => {
     // FakeEventSource stands in for the stream jsdom lacks; the test emits
     // events by name, exactly as the server's `event:` line names them.

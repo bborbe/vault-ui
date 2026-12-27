@@ -41,7 +41,7 @@ import {
   waitForRunningFalse,
 } from "./pageWriteWait";
 import type { Card as CardModel, CardKind, SortKey } from "./model";
-import { cardKey, cardTitle, isInboxPhase, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, switchNeedsRunning, switchTarget, writeID } from "./model";
+import { cardKey, cardTitle, isInboxPhase, isTerminal, itemKey, kindLabel, matchesAssignee, matchesBoardFilters, matchesStatus, operatorFlagged, routeFor, switchNeedsRunning, switchTarget, withDeferMarks, writeID } from "./model";
 import type { BoardState } from "./state";
 import { applyRowChange, kindOfView, rowMatchesChange } from "./store";
 import {
@@ -263,7 +263,16 @@ export default function App() {
   // cards is the active view's rows only: a list fetched for another view
   // reads as null here, so the board shows its loading state until the new
   // view's fetch resolves.
-  const cards = loaded !== null && loaded.view === state.view ? loaded.cards : null;
+  // Their defer marks follow the clock: `now` ticks every 30 s, and a changed list
+  // is read against the current time.
+  const cards = useMemo(
+    () =>
+      loaded !== null && loaded.view === state.view
+        ? withDeferMarks(VIEW_KIND[state.view], loaded.cards, new Date(), state.upcomingHours)
+        : null,
+    // `now` is only the tick: the marks are read against the time of the render.
+    [loaded, state.view, state.upcomingHours, now],
+  );
 
   const addToast = useCallback((message: string, isError = false) => {
     const id = ++toastID.current;

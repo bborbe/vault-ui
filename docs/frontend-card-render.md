@@ -70,9 +70,16 @@ unflagged card or an older payload with no `flagged_state`.
 
 `bucketCards` places every card in a column in this order: active → upcoming → deferred → held.
 
-- **upcoming** — a `defer_date` inside the upcoming window. Server-set.
-- **deferred** — a `defer_date` beyond the window. Server-set, and mutually exclusive with `upcoming`. The deferred group sinks below the upcoming cards and above the held ones, so a row parked far out stays visible at the bottom of its own column instead of vanishing (unless the column is bounded — see § Row bound).
+- **upcoming** — a `defer_date` inside the upcoming window.
+- **deferred** — a `defer_date` beyond the window. Mutually exclusive with `upcoming`. The deferred group sinks below the upcoming cards and above the held ones, so a row parked far out stays visible at the bottom of its own column instead of vanishing (unless the column is bounded — see § Row bound).
 - **held** — `status: hold`, always last.
+
+The server sets both marks in a list response. The page then keeps them current with
+`withDeferMarks()` in `model.ts`, the same rule applied to `defer_at` — the defer date
+as one UTC instant, which list rows and `row_changed` items both carry — with the
+page's own Upcoming window. So a card changes its mark and place when its date
+changes, and within 30 seconds when its time comes, without a list load. The page
+never parses `defer_date` itself for this.
 
 A deferred or held card is never placed in Done: parked work is not finished work, so such a card whose phase is `done` falls back to Todo.
 

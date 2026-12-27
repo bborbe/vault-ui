@@ -262,9 +262,13 @@ func (n *notifyingManager) Broadcast(payload []byte) {
 
 // CreateEventStream returns the vault-api row-stream consumer. It applies each
 // pushed row to the source cache and forwards it to the SSE hub as a typed
-// row_changed event. Its Run must run in main's run group.
+// row_changed event, with the item's defer date added as one instant. Its Run
+// must run in main's run group.
 func CreateEventStream(source *vaultapi.Source, hub *events.Hub) *vaultapi.EventStream {
 	return vaultapi.NewEventStream(source, func(name string, data []byte) {
+		if name == vaultapi.RowChangedEvent {
+			data = board.AddDeferAt(data)
+		}
 		hub.Publish(events.Event{Name: name, Data: data})
 	}, vaultapi.ConfigFromEnv())
 }

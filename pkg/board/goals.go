@@ -202,6 +202,7 @@ func (b *board) goalResponse(
 		Priority:             priorityValue(item.Priority),
 		ObsidianURL:          obsidianURL(vault.VaultName, goalsFolder+"/"+item.Name+".md"),
 		DeferDate:            strPtr(item.DeferDate),
+		DeferAt:              deferInstant(item.DeferDate),
 		TargetDate:           nil,
 		CompletedDate:        strPtr(item.CompletedDate),
 		Vault:                vault.Name,
