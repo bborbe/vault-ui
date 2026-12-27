@@ -15,6 +15,7 @@ type IconName =
   | "arrow-up-right"
   | "terminal"
   | "bot"
+  | "switch"
   | "chevron-down"
   | "refresh";
 
@@ -77,6 +78,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
       <path d="M21 3v5h-5" />
+    </>
+  ),
+  switch: (
+    <>
+      <path d="M8 3 4 7l4 4M4 7h16" />
+      <path d="m16 21 4-4-4-4M20 17H4" />
     </>
   ),
   bot: (

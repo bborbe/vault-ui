@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { Card as CardModel, CardKind } from "../model";
+import { switchTarget, type Card as CardModel, type CardKind } from "../model";
 
 export interface MenuState {
   kind: CardKind;
@@ -10,6 +10,7 @@ export interface MenuState {
 export type MenuAction =
   | "toggle_metadata"
   | "force_close"
+  | "switch_mode"
   | "clear_session"
   | "complete_task"
   | "defer_task"
@@ -159,8 +160,10 @@ export default function Menu({
     };
   }, [onClose, state.anchor]);
 
+  const nextMode = switchTarget(state.card);
   const items: MenuItem[] = [
     ...menuItems(state.kind, state.card),
+    ...(nextMode ? [{ label: `Switch to ${nextMode}`, action: "switch_mode" as const }] : []),
     ...(isLiveSession(state.card)
       ? [{ label: "Force Close Session…", action: "force_close" as const, danger: true }]
       : []),
