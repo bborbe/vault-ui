@@ -23,6 +23,7 @@ import {
   wantedRunning,
   writeID,
   switchNeedsRunning,
+  withDeferMarks,
 } from "./model";
 import { buildSearch, parseSearch } from "./state";
 
@@ -840,5 +841,46 @@ describe("switchNeedsRunning", () => {
     expect(switchNeedsRunning(card({ session_state: "closing" }))).toBe(false);
     expect(switchNeedsRunning(card({ status: "hold" }))).toBe(false);
     expect(switchNeedsRunning(card({ status: "completed" }))).toBe(false);
+  });
+});
+
+describe("withDeferMarks", () => {
+  const now = new Date("2026-12-27T20:00:00Z");
+  const card = (over: object) =>
+    ({ id: "t", status: "in_progress", upcoming: false, deferred: false, ...over }) as unknown as Card;
+  const marks = (over: object, hours = 8, kind: "task" | "goal" | "topic" = "task") => {
+    const [row] = withDeferMarks(kind, [card(over)], now, hours) as { upcoming?: boolean; deferred?: boolean }[];
+    return row.upcoming ? "upcoming" : row.deferred ? "deferred" : "active";
+  };
+
+  it.each([
+    ["2026-12-27T20:00:01Z", "upcoming"],
+    ["2026-12-28T04:00:00Z", "upcoming"],
+    ["2026-12-28T04:00:01Z", "deferred"],
+    ["2026-12-27T20:00:00Z", "active"],
+    ["2026-12-01T00:00:00Z", "active"],
+    [null, "active"],
+  ])("marks defer_at %s as %s", (defer_at, want) => {
+    expect(marks({ defer_at })).toBe(want);
+    expect(marks({ defer_at, upcoming: want !== "upcoming", deferred: want !== "deferred" })).toBe(want);
+  });
+
+  it("uses the page's own Upcoming window", () => {
+    const defer_at = "2026-12-28T10:00:00Z";
+    expect(marks({ defer_at }, 8)).toBe("deferred");
+    expect(marks({ defer_at }, 24)).toBe("upcoming");
+    expect(marks({ defer_at: "2026-12-27T20:30:00Z" }, 0)).toBe("deferred");
+  });
+
+  it("marks a completed task or goal never and a completed topic like the list does", () => {
+    const over = { status: "completed", defer_at: "2027-01-20T00:00:00Z" };
+    expect(marks(over)).toBe("active");
+    expect(marks(over, 8, "goal")).toBe("active");
+    expect(marks(over, 8, "topic")).toBe("deferred");
+  });
+
+  it("keeps the identity of a card whose marks do not change", () => {
+    const kept = card({ defer_at: "2027-01-20T00:00:00Z", deferred: true });
+    expect(withDeferMarks("task", [kept], now, 8)[0]).toBe(kept);
   });
 });

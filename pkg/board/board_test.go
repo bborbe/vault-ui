@@ -1920,6 +1920,7 @@ var _ = Describe("ListTopics", func() {
 			"claude_session_id",
 			"claude_session_started",
 			"completed_date",
+			"defer_at",
 			"defer_date",
 			"deferred",
 			"detachable",

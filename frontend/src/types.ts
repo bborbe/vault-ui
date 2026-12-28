@@ -50,6 +50,12 @@ export interface TaskResponse {
   completed_date?: string;
   obsidian_url: string;
   defer_date?: string;
+  /**
+   * DeferAt is DeferDate as one RFC3339 UTC instant, null when the page carries
+   * no readable date. An open board derives Upcoming and Deferred from it, so a
+   * card follows a changed date and the clock without a list load.
+   */
+  defer_at?: string;
   planned_date?: string;
   due_date?: string;
   priority: any;
@@ -205,6 +211,12 @@ export interface GoalResponse {
   priority: any;
   obsidian_url: string;
   defer_date?: string;
+  /**
+   * DeferAt is DeferDate as one RFC3339 UTC instant, null when the page carries
+   * no readable date. An open board derives Upcoming and Deferred from it, so a
+   * card follows a changed date and the clock without a list load.
+   */
+  defer_at?: string;
   target_date?: string;
   completed_date?: string;
   vault: string;
@@ -432,6 +444,11 @@ export interface TopicResponse {
    * carries none. It is the value a deferred card shows as its date.
    */
   defer_date?: string;
+  /**
+   * DeferAt is DeferDate as one instant, on the same terms as
+   * TaskResponse.DeferAt.
+   */
+  defer_at?: string;
   /**
    * CompletedDate is the topic page's `completed:` value, on the same terms as
    * GoalResponse.CompletedDate: always emitted, null when the page carries none.
