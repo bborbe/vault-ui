@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.173.1
 
 - fix: **the headless/interactive switch works on a live session whose page has no `running` key.** The fleet switches, and retries while the session is busy, only a row that should run, so the click changed `mode` and nothing else. It now writes `running: true` together with `mode` in one page write when the session is live and the page has no `running` key; a page that has the key keeps it, and a card with no live session still gets only `mode`. A click that switched nothing says so in plain words instead of `page carries no running key`. Change set: `pkg/vaultapi/{moderun,pagepatch,unflagstop}.go`, `pkg/ops.go`, `pkg/factory/factory.go`, `pkg/api/mutations.go`, `pkg/mutations/mode.go`, `frontend/src/{App.tsx,api.ts,model.ts,types.ts}`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: ca2d7c97-7fb6-4bee-88ec-273a23279de8
 - test: **the browser suite no longer loses cards it has just written.** The flag-border scenario waits until the board serves its pages before it opens the page, and the stub event stream holds a burst of row frames instead of dropping all after the eighth. Change set: `e2e/{flagged_border_test.go,harness.go}`, `CHANGELOG.md`. Task: ca2d7c97-7fb6-4bee-88ec-273a23279de8
