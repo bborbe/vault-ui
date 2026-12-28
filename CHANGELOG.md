@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.173.2
 
 - fix: **a card on an open board shows its deferred or upcoming mark as soon as its defer date changes or its time comes.** A live update carried the new date but not the marks, so the card kept its old look and place until the next list load. List rows and `row_changed` items now carry `defer_at`, the defer date as one UTC instant, and the page derives both marks from it with its own Upcoming window and its 30-second clock, for tasks, goals and topics. Change set: `pkg/board/{deferat,tasks,goals,topics}.go`, `pkg/api/api.go`, `pkg/factory/api.go`, `frontend/src/{App.tsx,model.ts,store.ts,types.ts}`, `e2e/live_defer_test.go`, `docs/{event-stream,frontend-card-render}.md`, `CHANGELOG.md`. Task: 9bd7706b-4405-484c-a7c5-2efbcd61c7ae
 
