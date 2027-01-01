@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- chore: update github.com/bborbe/errors to v1.7.5, github.com/bborbe/http to v1.29.4, github.com/bborbe/log to v1.7.14, github.com/bborbe/run to v1.13.4, github.com/bborbe/time to v1.27.34, github.com/bborbe/validation to v1.5.16, github.com/bborbe/vault to v0.13.3, github.com/onsi/ginkgo/v2 to v2.41.2, github.com/onsi/gomega to v1.47.8
+
 ## v0.174.0
 
 - feat: **the page view lists a page's frontmatter sorted by key.** The table showed the keys in file order, so the same field sat in a different place on every page. `github.com/bborbe/vault-markdown` is updated from v0.1.2 to v0.2.0, which sorts the rows ignoring case; a nested mapping keeps its own order. Change set: `go.mod`, `go.sum`, `pkg/pageview/pageview_test.go`, `CHANGELOG.md`. Task: 41cb0713-5804-4970-8c94-2cb2e8ab3535
