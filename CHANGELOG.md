@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **the page view lists a page's frontmatter sorted by key.** The table showed the keys in file order, so the same field sat in a different place on every page. `github.com/bborbe/vault-markdown` is updated from v0.1.2 to v0.2.0, which sorts the rows ignoring case; a nested mapping keeps its own order. Change set: `go.mod`, `go.sum`, `pkg/pageview/pageview_test.go`, `CHANGELOG.md`. Task: 41cb0713-5804-4970-8c94-2cb2e8ab3535
+- test: **the two defer specs no longer fail from 2027-01-01 on.** They deferred to the fixed date 2026-12-31, which the operation refuses once it is past; the op-set specs now run on a fixed clock. Change set: `pkg/factory/ops_test.go`, `CHANGELOG.md`. Task: 41cb0713-5804-4970-8c94-2cb2e8ab3535
+
 ## v0.173.2
 
 - fix: **a card on an open board shows its deferred or upcoming mark as soon as its defer date changes or its time comes.** A live update carried the new date but not the marks, so the card kept its old look and place until the next list load. List rows and `row_changed` items now carry `defer_at`, the defer date as one UTC instant, and the page derives both marks from it with its own Upcoming window and its 30-second clock, for tasks, goals and topics. Change set: `pkg/board/{deferat,tasks,goals,topics}.go`, `pkg/api/api.go`, `pkg/factory/api.go`, `frontend/src/{App.tsx,model.ts,store.ts,types.ts}`, `e2e/live_defer_test.go`, `docs/{event-stream,frontend-card-render}.md`, `CHANGELOG.md`. Task: 9bd7706b-4405-484c-a7c5-2efbcd61c7ae

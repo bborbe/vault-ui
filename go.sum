@@ -26,8 +26,8 @@ github.com/bborbe/validation v1.5.15 h1:gZ8Rqsq0Yip7AlhDuwH+ElOFGyF6fvTPPWh/TYVG
 github.com/bborbe/validation v1.5.15/go.mod h1:CE4XlgXPpuJTu4I3bsImLQ4A6Wmd24o7f5O4QS3/6t8=
 github.com/bborbe/vault v0.7.0 h1:9q6K5saPE+wO3lN3W1Lp6DgQZTKwwVuJ530fntaqP/g=
 github.com/bborbe/vault v0.7.0/go.mod h1:cxxUXOWNLeQQy9qJaGY50fP5ygw8OJ5iCOsDi0CjAB0=
-github.com/bborbe/vault-markdown v0.1.2 h1:MVDnEid3EmwBWTMkGkygSp5YqN+kyx4Z8lXSq0O9UGA=
-github.com/bborbe/vault-markdown v0.1.2/go.mod h1:I/GSym4TgXZaLrORAOR4UysPw3bjsAnL7respWN3UEc=
+github.com/bborbe/vault-markdown v0.2.0 h1:8AJ9znE60dgvveDxWdNsRZ8OoyoRIU5CwHIK/df6b2c=
+github.com/bborbe/vault-markdown v0.2.0/go.mod h1:Cl65Rp81tHn886vgfACLSQH9FoOjywabGM/zQ64qddo=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
