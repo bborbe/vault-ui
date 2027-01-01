@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.174.1
 
 - chore: update github.com/bborbe/errors to v1.7.5, github.com/bborbe/http to v1.29.4, github.com/bborbe/log to v1.7.14, github.com/bborbe/run to v1.13.4, github.com/bborbe/time to v1.27.34, github.com/bborbe/validation to v1.5.16, github.com/bborbe/vault to v0.13.3, github.com/onsi/ginkgo/v2 to v2.41.2, github.com/onsi/gomega to v1.47.8
 
