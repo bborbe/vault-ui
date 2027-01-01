@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	libtime "github.com/bborbe/time"
+	libtimetest "github.com/bborbe/time/test"
 	"github.com/bborbe/vault/mocks"
 	"github.com/bborbe/vault/pkg/config"
 	"github.com/bborbe/vault/pkg/ops"
@@ -97,12 +98,17 @@ func snapshotVault(dir string) map[string]string {
 func createOpSet(vaultDir string) vaultui.OpSet {
 	vault := mustVault(vaultDir)
 
+	// A fixed clock: a defer refuses a past date, so the specs' literal dates
+	// would expire under the real one.
+	currentDateTime := libtime.NewCurrentDateTime()
+	currentDateTime.SetNow(libtimetest.ParseDateTime("2026-10-01T12:00:00Z"))
+
 	counter := &mocks.InteractionCounter{}
 	counter.CountReturns(0)
 	return factory.CreateOpSet(
 		vault,
 		"private-personal",
-		libtime.NewCurrentDateTime(),
+		currentDateTime,
 		counter,
 		uuid.NewString,
 		newDiskWriter(vault),
