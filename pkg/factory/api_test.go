@@ -478,11 +478,11 @@ var _ = Describe("vault library pin", func() {
 	// so this test is where the bump is acknowledged rather than discovered in
 	// production. vault-cli must stay out of the dependency set entirely — the
 	// library is the one implementation of the vault operations.
-	It("requires v0.7.0 and never replaces it", func() {
+	It("requires v0.13.3 and never replaces it", func() {
 		content, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 		Expect(err).NotTo(HaveOccurred())
 		text := string(content)
-		Expect(text).To(ContainSubstring("github.com/bborbe/vault v0.7.0"))
+		Expect(text).To(ContainSubstring("github.com/bborbe/vault v0.13.3"))
 		Expect(text).NotTo(ContainSubstring("github.com/bborbe/vault-cli"))
 		for _, line := range strings.Split(text, "\n") {
 			trimmed := strings.TrimSpace(line)
