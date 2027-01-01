@@ -599,6 +599,25 @@ var _ = Describe("Frontmatter metadata table", func() {
 		))
 	})
 
+	// A field sits in the same place on every page, whatever order the file uses.
+	It("lists the frontmatter rows sorted by key", func() {
+		source := &recordingSource{
+			page: &vaultapi.Page{
+				Name:    "Task",
+				Content: "---\nthemes: t\nflag: true\nassignee: a\n---\n\nBody.",
+				Links:   map[string]string{},
+				Embeds:  map[string]string{},
+			},
+		}
+		service := pageview.NewService(fixtureVaults{}, source)
+
+		got, err := service.RenderBody(context.Background(), vaultName, "Task.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Body).To(MatchRegexp(
+			`(?s)<td>assignee</td>.*<td>flag</td>.*<td>themes</td>`,
+		))
+	})
+
 	// An unquoted multi-link frontmatter value previously failed the whole page
 	// with a YAML parse error. It must now render both links.
 	It("renders an unquoted multi-link frontmatter value", func() {
