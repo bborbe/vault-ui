@@ -207,6 +207,7 @@ func (b *board) goalResponse(
 		CompletedDate:        strPtr(item.CompletedDate),
 		Vault:                vault.Name,
 		ClaudeSessionID:      strPtr(item.ClaudeSessionID),
+		ClaudeSessionHost:    strPtr(item.ClaudeSessionHost),
 		ClaudeSessionStarted: b.sessionStarted(vault.Name, item.Name),
 		Assignee:             strPtr(item.Assignee),
 		BlockedBy:            item.BlockedBy,

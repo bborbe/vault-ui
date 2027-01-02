@@ -498,6 +498,45 @@ var _ = Describe("Source per-vault revisions", func() {
 		Expect(fields[0].ClaudeSessionID).To(Equal("session-written"))
 	})
 
+	It("moves the session host with the session revision, not the page revision", func() {
+		client := &fakeClient{tasks: []Task{{
+			Title:             "A",
+			Vault:             "personal",
+			Status:            "todo",
+			ClaudeSessionID:   strptr("session-1"),
+			ClaudeSessionHost: strptr("burn"),
+		}}}
+		source := newTestSource(client)
+		Expect(source.poll(context.Background())).To(Succeed())
+		page := source.Revision("personal")
+		session := source.SessionRevision("personal")
+		Expect(source.TaskVolatile("personal")[0].ClaudeSessionHost).To(Equal("burn"))
+
+		client.tasks[0].ClaudeSessionID = strptr("session-2")
+		client.tasks[0].ClaudeSessionHost = strptr("k8s/nukedev")
+		Expect(source.poll(context.Background())).To(Succeed())
+
+		Expect(source.Revision("personal")).To(Equal(page))
+		Expect(source.SessionRevision("personal")).To(BeNumerically(">", session))
+		Expect(source.TaskVolatile("personal")[0].ClaudeSessionHost).To(Equal("k8s/nukedev"))
+	})
+
+	It("drops the host of the previous session while a replaced id is pending", func() {
+		source := NewSourceFromData([]Task{{
+			Title:             "A",
+			Vault:             "personal",
+			ClaudeSessionID:   strptr("session-1"),
+			ClaudeSessionHost: strptr("burn"),
+		}}, nil, nil, nil)
+		source.RecordPending("personal", KindTask, "A", PendingFields{
+			ClaudeSessionID: strptr("session-2"),
+		})
+
+		fields := source.TaskVolatile("personal")
+		Expect(fields[0].ClaudeSessionID).To(Equal("session-2"))
+		Expect(fields[0].ClaudeSessionHost).To(BeEmpty())
+	})
+
 	It("matches the vault name case-insensitively", func() {
 		source := polledSource([]Task{{Title: "A", Vault: "personal"}})
 		Expect(source.Revision("Personal")).To(Equal(source.Revision("personal")))

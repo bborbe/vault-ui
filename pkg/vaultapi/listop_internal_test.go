@@ -104,6 +104,60 @@ var _ = Describe("listOperation", func() {
 		Expect(goals[0].FlagSetAt).To(Equal("2026-11-30T09:00:00+01:00"))
 	})
 
+	Describe("claude_session_host", func() {
+		const row = `{"title":"Page","status":"in_progress","vault":"test","claude_session_id":"session-1","claude_session_host":"burn"}`
+		var hostSource *Source
+
+		BeforeEach(func() {
+			var task Task
+			var goal Goal
+			var topic Topic
+			Expect(json.Unmarshal([]byte(row), &task)).To(Succeed())
+			Expect(json.Unmarshal([]byte(row), &goal)).To(Succeed())
+			Expect(json.Unmarshal([]byte(row), &topic)).To(Succeed())
+			hostSource = NewSourceFromData([]Task{task}, []Goal{goal}, []Topic{topic}, nil)
+		})
+
+		DescribeTable("is carried from the wire and never outlives its session id",
+			func(folder, kind string) {
+				hostOp := NewListOperation(hostSource, "test", "25 Tasks", "24 Goals", "23 Topics")
+				list := func() (string, string) {
+					items, err := hostOp.Execute(
+						context.Background(), "", "test", folder, nil, true, "", "", false,
+					)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(items).To(HaveLen(1))
+					return items[0].ClaudeSessionID, items[0].ClaudeSessionHost
+				}
+				id, host := list()
+				Expect(id).To(Equal("session-1"))
+				Expect(host).To(Equal("burn"))
+
+				for _, written := range []string{"session-2", ""} {
+					hostSource.RecordPending("test", kind, "Page", PendingFields{
+						ClaudeSessionID: strptr(written),
+					})
+					id, host = list()
+					Expect(id).To(Equal(written))
+					Expect(host).To(BeEmpty())
+				}
+			},
+			Entry("task", "25 Tasks", KindTask),
+			Entry("goal", "24 Goals", KindGoal),
+			Entry("topic", "23 Topics", KindTopic),
+		)
+
+		It("drops the host from a held task row whose id a pending write replaced", func() {
+			item := TaskListItem(hostSource, "test", hostSource.Tasks("test")[0])
+			Expect(OverlayTaskItem(hostSource, "test", item).ClaudeSessionHost).To(Equal("burn"))
+
+			hostSource.RecordPending("test", KindTask, "Page", PendingFields{
+				ClaudeSessionID: strptr("session-2"),
+			})
+			Expect(OverlayTaskItem(hostSource, "test", item).ClaudeSessionHost).To(BeEmpty())
+		})
+	})
+
 	It("filters goals by assignee", func() {
 		items, err := op.Execute(
 			context.Background(), "", "test", "24 Goals", nil, true, "anna", "", false,

@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- feat: **a card says which machine created its Claude session.** The status tooltip and the details popover name the page's `claude_session_host`, for example `k8s/nukedev`, or `unknown` when the page names none, so it is clear why a session cannot be resumed here. Replacing or clearing a session id drops the old host at once. Needs a vault-api that serves the field (v0.100.0 or later): an older one refuses the task list. Task: 8f46f9fd-0394-4bc2-9bfd-46078640db6e
+- chore: update github.com/bborbe/vault to v0.15.0
+
 ## v0.175.1
 
 - fix: **a second press on Stop closes a session the fleet refuses to close.** After a refused stop, for example because the session holds an unanswered question, the button stayed Stop and every press repeated the same refused request. While the page says `running: false` and the session is still live or closing, the button now reads Force stop, once the fleet has answered the first press, and closes the session at once, without a confirm. Change set: `frontend/src/{model.ts,App.tsx,components/{Board,Card}.tsx}` and tests, `e2e/force_stop_test.go`, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: 54c48ff8-1382-4b38-802e-c11f7172e031

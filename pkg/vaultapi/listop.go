@@ -87,22 +87,23 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 		ClaudeSessionID: deref(t.ClaudeSessionID),
 	})
 	return ops.TaskListItem{
-		Name:            t.Title,
-		Status:          v.Status,
-		Assignee:        v.Assignee,
-		Priority:        t.Priority,
-		Vault:           t.Vault,
-		DeferDate:       deref(t.DeferDate),
-		PlannedDate:     deref(t.PlannedDate),
-		DueDate:         deref(t.DueDate),
-		ClaudeSessionID: v.ClaudeSessionID,
-		Phase:           v.Phase,
-		ModifiedDate:    t.UpdatedAt,
-		CompletedDate:   deref(t.CompletedDate),
-		Goals:           t.Goals,
-		Flag:            v.Flag,
-		FlagSetBy:       t.FlagSetBy,
-		FlagSetAt:       deref(t.FlagSetAt),
+		Name:              t.Title,
+		Status:            v.Status,
+		Assignee:          v.Assignee,
+		Priority:          t.Priority,
+		Vault:             t.Vault,
+		DeferDate:         deref(t.DeferDate),
+		PlannedDate:       deref(t.PlannedDate),
+		DueDate:           deref(t.DueDate),
+		ClaudeSessionID:   v.ClaudeSessionID,
+		ClaudeSessionHost: sessionHost(t.ClaudeSessionID, t.ClaudeSessionHost, v.ClaudeSessionID),
+		Phase:             v.Phase,
+		ModifiedDate:      t.UpdatedAt,
+		CompletedDate:     deref(t.CompletedDate),
+		Goals:             t.Goals,
+		Flag:              v.Flag,
+		FlagSetBy:         t.FlagSetBy,
+		FlagSetAt:         deref(t.FlagSetAt),
 		// The re-flag ordering is folded in here: the library's TaskListItem dropped
 		// StopDate, so the raw stop_date and flag provenance are applied where the
 		// vault-api wire still carries them.
@@ -115,6 +116,16 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 		}),
 		BlockedBy: t.BlockedBy,
 	}
+}
+
+// sessionHost returns the host vault-api reported, or "" (unknown) when a
+// pending write replaced or cleared the session id it was reported with: that
+// host describes the previous session.
+func sessionHost(reportedID, reportedHost *string, currentID string) string {
+	if deref(reportedID) != currentID {
+		return ""
+	}
+	return deref(reportedHost)
 }
 
 // OverlayTaskItem returns the item with its pending board-write fields laid
@@ -133,6 +144,9 @@ func OverlayTaskItem(source *Source, vaultName string, item ops.TaskListItem) op
 	item.Assignee = v.Assignee
 	item.Phase = v.Phase
 	item.Status = v.Status
+	if item.ClaudeSessionID != v.ClaudeSessionID {
+		item.ClaudeSessionHost = ""
+	}
 	item.ClaudeSessionID = v.ClaudeSessionID
 	return item
 }
@@ -171,19 +185,21 @@ func (l *listOperation) goals(
 			ClaudeSessionID: deref(g.ClaudeSessionID),
 		})
 		g.Flag, g.Assignee, g.Phase, g.Status = v.Flag, v.Assignee, v.Phase, v.Status
+		host := sessionHost(g.ClaudeSessionID, g.ClaudeSessionHost, v.ClaudeSessionID)
 		g.ClaudeSessionID = &v.ClaudeSessionID
 		if !matchesFilters(g.Status, g.Assignee, nil, statusFilters, assigneeFilter, "") {
 			continue
 		}
 		items = append(items, ops.TaskListItem{
-			Name:            g.Title,
-			Status:          g.Status,
-			Phase:           g.Phase,
-			Assignee:        g.Assignee,
-			Priority:        g.Priority,
-			Vault:           g.Vault,
-			ClaudeSessionID: deref(g.ClaudeSessionID),
-			DeferDate:       deref(g.DeferDate),
+			Name:              g.Title,
+			Status:            g.Status,
+			Phase:             g.Phase,
+			Assignee:          g.Assignee,
+			Priority:          g.Priority,
+			Vault:             g.Vault,
+			ClaudeSessionID:   deref(g.ClaudeSessionID),
+			ClaudeSessionHost: host,
+			DeferDate:         deref(g.DeferDate),
 			// A goal's finish date lives under `completed:`; carried in the
 			// item's CompletedDate so the board windows every kind by one field.
 			CompletedDate: g.Completed,
@@ -218,23 +234,25 @@ func (l *listOperation) topics(
 			ClaudeSessionID: deref(t.ClaudeSessionID),
 		})
 		t.Flag, t.Assignee, t.Phase, t.Status = v.Flag, v.Assignee, v.Phase, v.Status
+		host := sessionHost(t.ClaudeSessionID, t.ClaudeSessionHost, v.ClaudeSessionID)
 		t.ClaudeSessionID = &v.ClaudeSessionID
 		if !matchesFilters(t.Status, t.Assignee, nil, statusFilters, assigneeFilter, "") {
 			continue
 		}
 		items = append(items, ops.TaskListItem{
-			Name:            t.Title,
-			Status:          t.Status,
-			Phase:           t.Phase,
-			Assignee:        t.Assignee,
-			Priority:        t.Priority,
-			Vault:           t.Vault,
-			ClaudeSessionID: deref(t.ClaudeSessionID),
-			DeferDate:       deref(t.DeferDate),
-			CompletedDate:   t.Completed,
-			Goals:           t.Goals,
-			Flag:            t.Flag,
-			FlagSetBy:       t.FlagSetBy,
+			Name:              t.Title,
+			Status:            t.Status,
+			Phase:             t.Phase,
+			Assignee:          t.Assignee,
+			Priority:          t.Priority,
+			Vault:             t.Vault,
+			ClaudeSessionID:   deref(t.ClaudeSessionID),
+			ClaudeSessionHost: host,
+			DeferDate:         deref(t.DeferDate),
+			CompletedDate:     t.Completed,
+			Goals:             t.Goals,
+			Flag:              t.Flag,
+			FlagSetBy:         t.FlagSetBy,
 		})
 	}
 	return items

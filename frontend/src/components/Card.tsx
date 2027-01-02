@@ -157,6 +157,8 @@ export default function Card({
   const runningSet = (card as { running_set?: boolean }).running_set === true;
   const rawState = (card as { session_state?: string }).session_state || "no session";
   const sessionID = (card as { claude_session_id?: string }).claude_session_id;
+  const sessionHost = (card as { claude_session_host?: string }).claude_session_host || "unknown";
+  const hostHint = sessionID ? ` · session host: ${sessionHost}` : "";
   const jumpPane = (card as { jump_pane?: string }).jump_pane;
   const detachable = (card as { detachable?: boolean }).detachable === true;
 
@@ -225,6 +227,7 @@ export default function Card({
     ["Mode", mode || "—"],
     ["Wait reason", hold ? holdDetail(hold) : "—"],
     ["Transcript", sessionID ? "present" : "none"],
+    ["Session host", sessionID ? sessionHost : "—"],
   ];
 
   return (
@@ -454,11 +457,11 @@ export default function Card({
           aria-controls={statusOpen ? popoverId : undefined}
           aria-describedby={statusOpen ? popoverId : undefined}
           title={
-            op.key === "live" || op.key === "closing"
+            (op.key === "live" || op.key === "closing"
               ? `Session is live${activityDate ? `, last active ${formatActivityAge(activityDate, now)} ago` : ""} — click for session details`
               : op.key === "starting"
                 ? "Launch turn in flight — click for session details"
-                : "Session details"
+                : "Session details") + hostHint
           }
           ref={statusRef}
           onClick={(event) => {

@@ -1515,6 +1515,34 @@ var _ = Describe("goal session id", func() {
 		return responses[0]
 	}
 
+	It("serves the session host on task, goal and topic rows, and null when unknown", func() {
+		item := func(name, host string) ops.TaskListItem {
+			return ops.TaskListItem{
+				Name: name, Status: "in_progress", ClaudeSessionID: sessionID, ClaudeSessionHost: host,
+			}
+		}
+		hosts := func(known string) []*string {
+			h := newHarness()
+			h.list.items["24 Tasks"] = []ops.TaskListItem{item("Task", known)}
+			h.list.items["23 Goals"] = []ops.TaskListItem{item("Goal", known)}
+			h.list.items["23 Topics"] = []ops.TaskListItem{item("Topic", known)}
+			h.build()
+			tasks, err := h.board.ListTasks(context.Background(), board.TaskQuery{UpcomingHours: 8})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tasks).To(HaveLen(1))
+			topics, err := h.board.ListTopics(context.Background(), board.TopicQuery{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(topics).To(HaveLen(1))
+			return []*string{
+				tasks[0].ClaudeSessionHost,
+				listGoal(h).ClaudeSessionHost,
+				topics[0].ClaudeSessionHost,
+			}
+		}
+		Expect(hosts("k8s/nukedev")).To(HaveEach(HaveValue(Equal("k8s/nukedev"))))
+		Expect(hosts("")).To(HaveEach(BeNil()))
+	})
+
 	DescribeTable("renders the wrapper's state verbatim for the goal row",
 		func(state string) {
 			h := newHarness()
@@ -1917,6 +1945,7 @@ var _ = Describe("ListTopics", func() {
 			"assignee",
 			"blocked",
 			"blockers",
+			"claude_session_host",
 			"claude_session_id",
 			"claude_session_started",
 			"completed_date",

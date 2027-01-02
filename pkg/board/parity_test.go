@@ -49,6 +49,7 @@ var _ = Describe("task-list payload parity", func() {
 			"blocked_by",
 			"blockers",
 			"category",
+			"claude_session_host",
 			"claude_session_id",
 			"claude_session_started",
 			"completed_date",

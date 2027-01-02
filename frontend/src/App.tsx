@@ -1272,7 +1272,11 @@ export default function App() {
         case "clear_session": {
           try {
             await api.clearSession(routeFor(viewKind), writeID(card), vaultOf(card));
-            optimistic(viewKind, card, { claude_session_id: null, claude_session_started: null });
+            optimistic(viewKind, card, {
+              claude_session_id: null,
+              claude_session_host: null,
+              claude_session_started: null,
+            });
           } catch (err) {
             addToast(api.errorText(err), true);
           }

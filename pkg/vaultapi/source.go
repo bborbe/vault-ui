@@ -384,11 +384,12 @@ func taskChangeMatches(t Task, change RowChange, item Task) bool {
 }
 
 // taskPageChanged reports whether the page-derived fields of two task rows
-// differ. The two session-volatile fields are masked first, so a session-only
+// differ. The session-volatile fields are masked first, so a session-only
 // move is not a page change.
 func taskPageChanged(a, b Task) bool {
 	a.UpdatedAt, b.UpdatedAt = "", ""
 	a.ClaudeSessionID, b.ClaudeSessionID = nil, nil
+	a.ClaudeSessionHost, b.ClaudeSessionHost = nil, nil
 	return !reflect.DeepEqual(a, b)
 }
 
@@ -404,7 +405,8 @@ var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlo
 // rendering path reads:
 //
 //   - pkg/vaultapi/listop.go TaskListItem: title, status, assignee, priority,
-//     vault, defer_date, planned_date, due_date, claude_session_id, phase,
+//     vault, defer_date, planned_date, due_date, claude_session_id,
+//     claude_session_host, phase,
 //     updated_at, completed_date, goals, flag, flag_set_by, flag_set_at,
 //     stopped, stop_date, blocked_by.
 //   - pkg/board/tasks.go taskPageFieldsFromSource: title, open_questions, jira,
@@ -412,17 +414,17 @@ var polledOpenStatuses = []string{"todo", "next", "in_progress", "hold", "backlo
 //   - pkg/board/tasks.go taskStatuses and pkg/board/topics.go sourceTaskNames:
 //     title, status.
 //   - pkg/vaultapi/source.go TaskVolatile and its pending overlay: title,
-//     updated_at, claude_session_id, flag, assignee, phase, status.
+//     updated_at, claude_session_id, claude_session_host, flag, assignee, phase, status.
 //   - pkg/vaultapi/storage.go taskStorage: title, id, path.
 //   - pkg/vaultapiread/task.go taskShow: title, status, phase, assignee,
 //     claude_session_id, vault.
 //   - pkg/vaultapi/source.go hashVaults: the whole Task (page hash masks
-//     updated_at and claude_session_id; session hash carries title, updated_at,
-//     claude_session_id).
+//     updated_at, claude_session_id and claude_session_host; session hash carries
+//     title and those three).
 //
 // task_type, stage and cluster are excluded because no vault-ui code reads
 // them: pkg/vaultapi/client.go is the only place the names appear.
-const pollTaskFields = "id,title,path,status,phase,assignee,goals,flag,vault,updated_at,blocked_by,claude_session_id,due_date,planned_date,defer_date,completed_date,priority,jira,mode,role,open_questions,stopped,stop_date,flag_set_by,flag_set_at,running,running_set"
+const pollTaskFields = "id,title,path,status,phase,assignee,goals,flag,vault,updated_at,blocked_by,claude_session_id,claude_session_host,due_date,planned_date,defer_date,completed_date,priority,jira,mode,role,open_questions,stopped,stop_date,flag_set_by,flag_set_at,running,running_set"
 
 func (s *Source) taskInPolledSet(t Task) bool {
 	if slices.Contains(polledOpenStatuses, t.Status) {
@@ -934,12 +936,13 @@ func (s *Source) Topics(vaultName string) []Topic {
 	return filterTopics(s.topics, vaultName)
 }
 
-// TaskVolatileFields is a task's session-volatile projection: the two fields a
+// TaskVolatileFields is a task's session-volatile projection: the fields a
 // session-only source move can change, with the pending-write overlay applied.
 type TaskVolatileFields struct {
-	Title           string
-	UpdatedAt       string
-	ClaudeSessionID string
+	Title             string
+	UpdatedAt         string
+	ClaudeSessionID   string
+	ClaudeSessionHost string
 }
 
 // TaskVolatile returns each task's current `updated_at` and
@@ -960,9 +963,10 @@ func (s *Source) TaskVolatile(vaultName string) []TaskVolatileFields {
 			ClaudeSessionID: deref(t.ClaudeSessionID),
 		})
 		out = append(out, TaskVolatileFields{
-			Title:           t.Title,
-			UpdatedAt:       t.UpdatedAt,
-			ClaudeSessionID: values.ClaudeSessionID,
+			Title:             t.Title,
+			UpdatedAt:         t.UpdatedAt,
+			ClaudeSessionID:   values.ClaudeSessionID,
+			ClaudeSessionHost: sessionHost(t.ClaudeSessionID, t.ClaudeSessionHost, values.ClaudeSessionID),
 		})
 	}
 	return out
@@ -1114,6 +1118,7 @@ func (l *vaultLists) hashes() vaultHashes {
 	for i, t := range l.tasks {
 		t.UpdatedAt = ""
 		t.ClaudeSessionID = nil
+		t.ClaudeSessionHost = nil
 		pageTasks[i] = t
 	}
 	page := hashJSON(struct {
@@ -1125,9 +1130,10 @@ func (l *vaultLists) hashes() vaultHashes {
 	sessionTasks := make([]sessionTask, len(l.tasks))
 	for i, t := range l.tasks {
 		sessionTasks[i] = sessionTask{
-			Title:           t.Title,
-			UpdatedAt:       t.UpdatedAt,
-			ClaudeSessionID: t.ClaudeSessionID,
+			Title:             t.Title,
+			UpdatedAt:         t.UpdatedAt,
+			ClaudeSessionID:   t.ClaudeSessionID,
+			ClaudeSessionHost: t.ClaudeSessionHost,
 		}
 	}
 	session := hashJSON(struct {
@@ -1137,13 +1143,14 @@ func (l *vaultLists) hashes() vaultHashes {
 	return vaultHashes{page: page, session: session}
 }
 
-// sessionTask is the session-volatile projection of a task: the two fields a
+// sessionTask is the session-volatile projection of a task: the fields a
 // live session writes, plus the title so a change in the task set moves the
 // session hash as well.
 type sessionTask struct {
-	Title           string  `json:"title"`
-	UpdatedAt       string  `json:"updated_at"`
-	ClaudeSessionID *string `json:"claude_session_id"`
+	Title             string  `json:"title"`
+	UpdatedAt         string  `json:"updated_at"`
+	ClaudeSessionID   *string `json:"claude_session_id"`
+	ClaudeSessionHost *string `json:"claude_session_host"`
 }
 
 // vaultKey normalises a vault name for the per-vault revision maps. vault-ui's
