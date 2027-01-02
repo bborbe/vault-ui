@@ -206,6 +206,9 @@ export default function App() {
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [metadataOpen, setMetadataOpen] = useState<Set<string>>(new Set());
+  // stopping holds the cards whose guarded stop has no answer yet, by file key,
+  // each with the token of its latest stop click.
+  const [stopping, setStopping] = useState<Map<string, symbol>>(new Map());
   const [now, setNow] = useState(() => new Date());
   const [syncLog, setSyncLog] = useState<SyncEntry[]>([]);
   const [syncNow, setSyncNow] = useState(() => Date.now());
@@ -886,13 +889,14 @@ export default function App() {
       } catch (err) {
         addToast(api.errorText(err), true);
       } finally {
-        void loadRef.current();
+        await loadRef.current();
       }
     },
     [addToast, optimistic],
   );
 
-  // forceClose kills the session without the fleet's guards, after a confirm.
+  // forceClose kills the session without the fleet's guards. The menu entry asks
+  // first; the card's Force stop button does not, being the second press already.
   // `running: false` is written first, because a page still asking for a run has
   // its session reopened by the next tick, and then the reconcile nudge carries
   // the one-shot `now` flag: the fleet force-closes the session mid-turn and
@@ -903,9 +907,8 @@ export default function App() {
   // A failed or unconfirmed write must not keep a runaway session alive, so the
   // nudge is sent either way and the toast says so.
   const forceClose = useCallback(
-    async (viewKind: CardKind, card: CardModel) => {
-      const confirmed = await ask<boolean>({ type: "force_close", title: cardTitle(card) });
-      if (!confirmed) return;
+    async (viewKind: CardKind, card: CardModel, confirmFirst: boolean) => {
+      if (confirmFirst && !(await ask<boolean>({ type: "force_close", title: cardTitle(card) }))) return;
       const route = routeFor(viewKind);
       let writeError = "";
       try {
@@ -1060,7 +1063,7 @@ export default function App() {
         } else {
           addToast("The page write did not land in time, so the fleet was not asked to act on it", true);
         }
-        void loadRef.current();
+        await loadRef.current();
       } catch (err) {
         addToast(api.errorText(err), true);
       } finally {
@@ -1102,6 +1105,29 @@ export default function App() {
       await writeFlag(viewKind, card, write, unflagStopLanded);
     },
     [writeFlag],
+  );
+
+  // guardedStop runs the guarded stop and marks the card until the fleet answered
+  // and the board reloaded. The page write shows `running: false` at once, so
+  // without the mark the button would offer Force stop before the guarded close
+  // was even asked for.
+  const guardedStop = useCallback(
+    async (viewKind: CardKind, card: CardModel) => {
+      const key = cardFileKey(viewKind, card);
+      const token = Symbol(key);
+      setStopping((current) => new Map(current).set(key, token));
+      try {
+        await (operatorFlagged(card) ? unflagAndStop(viewKind, card) : toggleSession(viewKind, card, false));
+      } finally {
+        setStopping((current) => {
+          if (current.get(key) !== token) return current;
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [toggleSession, unflagAndStop],
   );
 
   const assign = useCallback(
@@ -1236,7 +1262,7 @@ export default function App() {
           return;
         }
         case "force_close":
-          await forceClose(viewKind, card);
+          await forceClose(viewKind, card, true);
           return;
         case "switch_mode": {
           const next = switchTarget(card);
@@ -1382,7 +1408,8 @@ export default function App() {
   const actions: CardActions = useMemo(
     () => ({
       onToggleSession: (viewKind, card, run) =>
-        void (!run && operatorFlagged(card) ? unflagAndStop(viewKind, card) : toggleSession(viewKind, card, run)),
+        void (run ? toggleSession(viewKind, card, true) : guardedStop(viewKind, card)),
+      onForceStop: (viewKind, card) => void forceClose(viewKind, card, false),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onSessionTab: sessionTab,
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
@@ -1393,7 +1420,7 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onSetMode: (viewKind, card, mode) => void setMode(viewKind, card, mode),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, sessionTab, setMode, toggleFlag, toggleSession, unflagAndStop],
+    [assign, filterByAssignee, forceClose, jump, navigateToBlocker, openTopic, sessionTab, setMode, guardedStop, toggleFlag, toggleSession],
   );
 
   const noSource =
@@ -1493,6 +1520,7 @@ export default function App() {
             actions={actions}
             now={now}
             metadataOpen={metadataOpen}
+            isStopping={(card) => stopping.has(cardFileKey(kind, card))}
             activeAssignees={state.assignees}
             onDropPhase={(itemID, vault, phase) => void dropPhase(kind, itemID, vault, phase)}
           />

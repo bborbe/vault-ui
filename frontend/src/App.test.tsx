@@ -286,10 +286,8 @@ describe("App", () => {
 
     it.each([
       ["live", true, "Stop", false],
-      ["live", false, "Stop", false],
       ["no session", true, "Stop", false],
       ["no session", false, "Start", true],
-      ["closing", false, "Stop", false],
     ])("on a %s session wanted %s, %s writes running %s and reconciles", async (session, wanted, label, next) => {
       state = session;
       running = wanted;
@@ -300,6 +298,19 @@ describe("App", () => {
       expect(calls[0]).toContain(`{"running":${next}}`);
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
     });
+
+    it.each(["live", "closing"])(
+      "on a %s session whose stop was requested, Force stop sends the forced nudge without a confirm",
+      async (session) => {
+        state = session;
+        running = false;
+        render(<App />);
+        fireEvent.click(await screen.findByRole("button", { name: "Force stop" }));
+        await waitFor(() => expect(calls).toHaveLength(2));
+        expect(calls[0]).toContain(`{"running":false}`);
+        expect(calls[1]).toMatch(/^POST .*\/reconcile.*"now":true/);
+      },
+    );
 
     it("switches the mode from the card's mode control: writes mode, then reconciles", async () => {
       state = "no session";
@@ -1819,6 +1830,37 @@ describe("the operator's flag", () => {
       response: { result, detail: "fleet said so" },
     });
     expect(await screen.findByText(/fleet said so/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Stop", { running: true }],
+    ["Unflag and stop", { flag: true, flag_set_by: "operator", running: true }],
+  ])("%s offers Force stop only once the fleet answered the guarded stop", async (name, start) => {
+    page = { ...page, ...start, session_state: "live", claude_session_id: "s" };
+    await open("tasks");
+    FakeEventSource.current!.emit("open", {});
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(queued).toHaveLength(1));
+    await settle();
+    // The page write is only queued: nothing has asked the fleet to close yet.
+    expect(nudges()).toEqual([]);
+    expect(toggle()).toHaveTextContent(/^Stop$/);
+    land();
+    await waitFor(() => expect(nudges()).toHaveLength(1));
+    await settle(50);
+    expect(nudges()[0]).not.toContain(`"now"`);
+    expect(toggle()).toHaveTextContent(/^Stop$/);
+    const { request_id } = JSON.parse(nudges()[0].slice(nudges()[0].indexOf("{"))) as { request_id: string };
+    FakeEventSource.current!.emit("reconcile_result", {
+      request_id,
+      response: { result: "refused:gate-held", detail: "holds an unanswered operator gate" },
+    });
+    await waitFor(() => expect(toggle()).toHaveTextContent("Force stop"));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(queued).toHaveLength(1));
+    land();
+    await waitFor(() => expect(nudges()).toHaveLength(2));
+    expect(nudges()[1]).toContain(`"now":true`);
   });
 
   it("force-stops an operator-flagged card without clearing its flag", async () => {

@@ -176,7 +176,12 @@ against grey status text and a blue Start.
 - **Start / Stop** — one button on every open card, always enabled. Stop while a
   session is live, closing or starting, whatever the page says, and while the
   page's `running` is `true`; else Start. A closing card never offers Start.
-  Stop always writes `running: false`. After the write, the click reads the row
+  Stop always writes `running: false`. While the page says `running: false` and
+  the session is still live or closing (`stopUnfulfilled()` in `model.ts`), the
+  button is **Force stop**: it runs the Force Close path below without the
+  confirm, because the guarded close already ran. Until the fleet has answered
+  the guarded stop the button stays Stop, and a double-click or a held Enter
+  never forces. After the write, a Stop or Start click reads the row
   back from `GET /api/{tasks,goals,topics}/{id}/running?vault=…` until it shows
   the wanted `running` value (bounded to 60 s — the write route answers 202
   before the vault file is rewritten, and a queued write was measured taking

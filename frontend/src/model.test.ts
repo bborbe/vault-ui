@@ -16,6 +16,7 @@ import {
   matchesBoardFilters,
   operationalStatus,
   operatorFlagged,
+  stopUnfulfilled,
   pageUrlFromObsidianUrl,
   priorityValue,
   sortCards,
@@ -882,5 +883,23 @@ describe("withDeferMarks", () => {
   it("keeps the identity of a card whose marks do not change", () => {
     const kept = card({ defer_at: "2027-01-20T00:00:00Z", deferred: true });
     expect(withDeferMarks("task", [kept], now, 8)[0]).toBe(kept);
+  });
+});
+
+describe("stopUnfulfilled", () => {
+  const asked = { status: "in_progress", running: false, running_set: true, session_state: "live" };
+  it.each([
+    ["live", asked, true],
+    ["closing", { ...asked, session_state: "closing" }, true],
+    ["starting", { ...asked, session_state: "starting" }, false],
+    ["no session", { ...asked, session_state: "no session" }, false],
+    ["unknown", { ...asked, session_state: "unknown" }, false],
+    ["the page wants a run", { ...asked, running: true }, false],
+    ["the page never said", { ...asked, running_set: false }, false],
+    ["operator-flagged", { ...asked, flag: true, flag_set_by: "operator" }, false],
+    ["agent-flagged", { ...asked, flag: true, flag_set_by: "agent" }, true],
+    ["completed", { ...asked, status: "completed" }, false],
+  ])("%s", (_name, card, want) => {
+    expect(stopUnfulfilled(card as unknown as Card)).toBe(want);
   });
 });

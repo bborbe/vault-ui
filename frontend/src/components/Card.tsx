@@ -18,6 +18,7 @@ import {
   switchTarget,
   operationalStatus,
   operatorFlagged,
+  stopUnfulfilled,
   pageUrlFromObsidianUrl,
   roleLabel,
   roleTitle,
@@ -29,6 +30,7 @@ import Icon from "./Icon";
 export interface CardActions {
   /** run is the wanted state the button writes: true for Start, false for Stop. */
   onToggleSession: (kind: CardKind, card: CardModel, run: boolean) => void;
+  onForceStop: (kind: CardKind, card: CardModel) => void;
   onJump: (kind: CardKind, card: CardModel) => void;
   onSessionTab: (kind: CardKind, card: CardModel, action: "attach" | "detach") => Promise<boolean>;
   onFlag: (kind: CardKind, card: CardModel) => void;
@@ -55,6 +57,7 @@ export default function Card({
   now,
   activeAssignees,
   showMetadata = false,
+  stopping = false,
   onDragStart,
   onDragEnd,
 }: {
@@ -65,6 +68,8 @@ export default function Card({
   activeAssignees: string[];
   /** Set from the card menu; reveals the metadata hidden by default. */
   showMetadata?: boolean;
+  /** The guarded stop has no answer yet, so the button must not force. */
+  stopping?: boolean;
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
 }) {
@@ -189,6 +194,7 @@ export default function Card({
   // page never asked for it or already asks for a stop.
   const sessionLive = op.key === "live" || op.key === "closing" || op.key === "starting";
   const stops = running || sessionLive;
+  const forces = !stopping && stopUnfulfilled(card);
   const showAssignee = assignee !== "";
   // A live card shows what its session really is; the page's mode only says how
   // the next Start opens the row, and the two can differ.
@@ -492,16 +498,30 @@ export default function Card({
               aria-pressed={stops}
               data-running={wantedKey}
               title={
-                unflags
+                forces
+                  ? "The session is still live after a stop request: close it now, even if it is busy or waits for an answer"
+                  : unflags
                   ? "Clear the flag, write running: false on the page and ask the fleet to close the session"
                   : stops
                   ? "Write running: false on the page and ask the fleet to close the session"
                   : "Write running: true on the page and ask the fleet to open a session"
               }
-              onClick={() => actions.onToggleSession(kind, card, !stops)}
+              onKeyDown={(event) => {
+                // Nor is Enter held down since Stop: each repeat would click again.
+                if (forces && event.repeat) event.preventDefault();
+              }}
+              onClick={(event) => {
+                if (!forces) {
+                  actions.onToggleSession(kind, card, !stops);
+                  return;
+                }
+                // The second click of a double-click on Stop is not a force stop.
+                if (event.detail > 1) return;
+                actions.onForceStop(kind, card);
+              }}
             >
               <Icon name={stops ? "stop" : "play"} />
-              {unflags ? "Unflag and stop" : stops ? "Stop" : "Start"}
+              {forces ? "Force stop" : unflags ? "Unflag and stop" : stops ? "Stop" : "Start"}
             </button>
           )}
           {(op.key === "live" || op.key === "closing") && jumpPane && (

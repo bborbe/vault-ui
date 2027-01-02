@@ -105,6 +105,21 @@ export function wantedRunning(card: Card): boolean {
   return operatorFlagged(card) || (card as { running?: boolean }).running === true;
 }
 
+// stopUnfulfilled reports a requested stop the fleet has not carried out: the page
+// says `running: false` and a session still runs. A guarded close answers the same
+// refusal every time, so the next press on such a card forces it. A starting
+// session is left out, as in the menu: there is no session to close yet.
+export function stopUnfulfilled(card: Card): boolean {
+  const row = card as { session_state?: string; running?: boolean; running_set?: boolean; status?: string };
+  return (
+    !isTerminal(row.status) &&
+    !operatorFlagged(card) &&
+    row.running_set === true &&
+    row.running !== true &&
+    (row.session_state === "live" || row.session_state === "closing")
+  );
+}
+
 // withDeferMarks sets each card's upcoming and deferred marks from its `defer_at`,
 // by the server's own rule (deferVisibility in pkg/board): past or none is
 // neither, inside the window is upcoming, beyond it is deferred. The marks a list
