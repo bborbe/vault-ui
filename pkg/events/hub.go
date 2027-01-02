@@ -12,7 +12,8 @@
 //
 // The one exception is a typed Event, for news a re-read cannot deliver: a
 // queued write the server refused leaves the file unchanged, so only an explicit
-// event tells the board to drop its optimistic value.
+// event tells the board to drop its optimistic value, and a reconcile the fleet
+// answers minutes after the click has no request left to answer on.
 package events
 
 import "sync"
@@ -20,10 +21,15 @@ import "sync"
 // WriteFailedEvent is the SSE event name for a queued write the vault refused.
 const WriteFailedEvent = "write_failed"
 
-// eventBuffer is how many typed events a subscriber may hold unread. Typed
-// events are rare (one per refused write), so a subscriber this far behind is
-// stuck rather than slow.
-const eventBuffer = 16
+// ReconcileResultEvent is the SSE event name for claude-wrapper's answer to a
+// reconcile the board asked to be told about later.
+const ReconcileResultEvent = "reconcile_result"
+
+// eventBuffer is how many typed events a subscriber may hold unread. Row
+// changes arrive in bursts, one per page, and must not push out a reconcile
+// result, which is sent only once; a subscriber this far behind is stuck rather
+// than slow.
+const eventBuffer = 256
 
 // Event is one typed notification: Name is the SSE event name, Data its
 // single-line JSON payload.
