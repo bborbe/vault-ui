@@ -120,9 +120,9 @@ func TaskListItem(source *Source, vaultName string, t Task) ops.TaskListItem {
 
 // sessionHost returns the host vault-api reported, or "" (unknown) when a
 // pending write replaced or cleared the session id it was reported with: that
-// host describes the previous session.
+// host describes the previous session. A host without an id describes none.
 func sessionHost(reportedID, reportedHost *string, currentID string) string {
-	if deref(reportedID) != currentID {
+	if currentID == "" || deref(reportedID) != currentID {
 		return ""
 	}
 	return deref(reportedHost)

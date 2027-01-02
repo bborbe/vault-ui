@@ -85,6 +85,7 @@ func (s *taskStorage) WriteTask(ctx context.Context, vaultPath string, task *dom
 	delete(fields, "flag_set_by")
 	delete(fields, "flag_set_at")
 	cleared = dropCascadedFlagProvenance(cleared)
+	cleared = dropCascadedSessionHost(fields, cleared)
 	if body, changed := changedBody(prev, string(task.Content)); changed {
 		fields["body"] = body
 	}
@@ -235,6 +236,7 @@ func (s *goalStorage) WriteGoal(ctx context.Context, goal *domain.Goal) error {
 	delete(fields, "flag_set_by")
 	delete(fields, "flag_set_at")
 	cleared = dropCascadedFlagProvenance(cleared)
+	cleared = dropCascadedSessionHost(fields, cleared)
 	id := rowID(identifierOf(goal.RawMap(), "goal_identifier"), goal.Name)
 	if approvedBy, ok := fields["approved_by"].(string); ok && approvedBy != "" {
 		return s.writer.ApproveGoal(ctx, s.vault, id, approvedBy)
@@ -328,6 +330,7 @@ func (s *topicStorage) WriteTopic(ctx context.Context, topic *domain.Topic) erro
 	delete(fields, "flag_set_by")
 	delete(fields, "flag_set_at")
 	cleared = dropCascadedFlagProvenance(cleared)
+	cleared = dropCascadedSessionHost(fields, cleared)
 	id := rowID(identifierOf(topic.RawMap(), "topic_identifier"), topic.Name)
 	for _, key := range cleared {
 		if err := s.writer.DeleteTopicField(ctx, s.vault, id, key); err != nil {
@@ -540,6 +543,25 @@ func dropCascadedFlagProvenance(cleared []string) []string {
 	return slices.DeleteFunc(cleared, func(key string) bool {
 		return key == "flag_set_by" || key == "flag_set_at"
 	})
+}
+
+// dropCascadedSessionHost removes claude_session_host from the clear list.
+//
+// The vault library drops the host whenever the session id changes or goes away.
+// vault-api does the same inside the id's own DELETE or PATCH, and it refuses a
+// DELETE of the host with 400 field_not_clearable, which would fail the whole
+// session clear. When only the host goes away, it is blanked in the PATCH, which
+// vault-api stores as a removal.
+func dropCascadedSessionHost(fields map[string]any, cleared []string) []string {
+	const hostKey = "claude_session_host"
+	if !slices.Contains(cleared, hostKey) {
+		return cleared
+	}
+	if _, replaced := fields[sessionResetField]; !replaced &&
+		!slices.Contains(cleared, sessionResetField) {
+		fields[hostKey] = ""
+	}
+	return slices.DeleteFunc(cleared, func(key string) bool { return key == hostKey })
 }
 
 // identityField reports a page's own identity keys, which a PATCH must never
