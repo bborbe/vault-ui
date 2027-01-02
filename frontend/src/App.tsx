@@ -1107,11 +1107,11 @@ export default function App() {
     [writeFlag],
   );
 
-  // stopSession runs the guarded stop and marks the card until the fleet answered
+  // guardedStop runs the guarded stop and marks the card until the fleet answered
   // and the board reloaded. The page write shows `running: false` at once, so
   // without the mark the button would offer Force stop before the guarded close
   // was even asked for.
-  const stopSession = useCallback(
+  const guardedStop = useCallback(
     async (viewKind: CardKind, card: CardModel) => {
       const key = cardFileKey(viewKind, card);
       const token = Symbol(key);
@@ -1408,7 +1408,7 @@ export default function App() {
   const actions: CardActions = useMemo(
     () => ({
       onToggleSession: (viewKind, card, run) =>
-        void (run ? toggleSession(viewKind, card, true) : stopSession(viewKind, card)),
+        void (run ? toggleSession(viewKind, card, true) : guardedStop(viewKind, card)),
       onForceStop: (viewKind, card) => void forceClose(viewKind, card, false),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onSessionTab: sessionTab,
@@ -1420,7 +1420,7 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onSetMode: (viewKind, card, mode) => void setMode(viewKind, card, mode),
     }),
-    [assign, filterByAssignee, forceClose, jump, navigateToBlocker, openTopic, sessionTab, setMode, stopSession, toggleFlag, toggleSession],
+    [assign, filterByAssignee, forceClose, jump, navigateToBlocker, openTopic, sessionTab, setMode, guardedStop, toggleFlag, toggleSession],
   );
 
   const noSource =
