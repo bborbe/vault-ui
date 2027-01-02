@@ -218,7 +218,7 @@ describe("Card operational status", () => {
 });
 
 describe("Card diagnostic popover", () => {
-  it("opens on the status click and shows the six labelled rows", () => {
+  it("opens on the status click and shows the labelled rows", () => {
     const { container } = renderCard(
       makeCard({
         claude_session_id: sessionID,
@@ -235,13 +235,48 @@ describe("Card diagnostic popover", () => {
     const popover = document.querySelector(".operational-popover");
     expect(popover).not.toBeNull();
     const labels = Array.from(popover!.querySelectorAll(".operational-popover-label")).map((el) => el.textContent);
-    expect(labels).toEqual(["Requested", "Observed", "Last activity", "Mode", "Wait reason", "Transcript"]);
+    expect(labels).toEqual(["Requested", "Observed", "Last activity", "Mode", "Wait reason", "Transcript", "Session host"]);
     const text = popover!.textContent ?? "";
     expect(text).toContain("running");
     expect(text).toContain("closing");
     expect(text).toContain("headless");
     expect(text).toContain("parked on an event");
     expect(text).toContain("present");
+  });
+});
+
+describe("Card session host", () => {
+  const details = (overrides: Record<string, unknown>) => {
+    const { container } = renderCard(makeCard(overrides));
+    const status = container.querySelector("[data-operational-status]") as HTMLElement;
+    fireEvent.click(status);
+    const rows = Array.from(document.querySelectorAll(".operational-popover-row"));
+    const row = rows.find((el) => el.querySelector(".operational-popover-label")?.textContent === "Session host");
+    return { title: status.getAttribute("title"), row: row?.querySelector(".operational-popover-value")?.textContent };
+  };
+
+  it("names the host that created the session", () => {
+    const { title, row } = details({ claude_session_id: sessionID, claude_session_host: "k8s/nukedev" });
+    expect(title).toBe("Session details · session host: k8s/nukedev");
+    expect(row).toBe("k8s/nukedev");
+  });
+
+  it("names the host on a live session too", () => {
+    const { title } = details({ claude_session_id: sessionID, claude_session_host: "burn", session_state: "live" });
+    expect(title).toContain("Session is live");
+    expect(title).toContain("session host: burn");
+  });
+
+  it("says the host is unknown when the page names none", () => {
+    const { title, row } = details({ claude_session_id: sessionID });
+    expect(title).toBe("Session details · session host: unknown");
+    expect(row).toBe("unknown");
+  });
+
+  it("names no host on a card without a session", () => {
+    const { title, row } = details({});
+    expect(title).toBe("Session details");
+    expect(row).toBe("—");
   });
 });
 

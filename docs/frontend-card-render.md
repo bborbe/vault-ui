@@ -201,7 +201,11 @@ against grey status text and a blue Start.
   acts; when it declines, the toast shows its reason. Detach and Reattach stay
   disabled after a click until the row shows the new state.
 - **Details** — a click on the status opens the diagnostic popover:
-  Requested, Observed, Last activity, Mode, Wait reason, Transcript. It is
+  Requested, Observed, Last activity, Mode, Wait reason, Transcript, Session
+  host. The session host is the page's `claude_session_host` — the machine or
+  cluster that created the session — or `unknown`; the status tooltip names it
+  too. It explains why a session cannot be resumed here and never decides it. The
+  popover is
   rendered into `document.body`, so the scrolling column cannot clip it, and
   follows its button on scroll.
 - **Force Close Session…** — in the `⋯` menu on a live or closing session; destructive

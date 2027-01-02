@@ -64,7 +64,7 @@ Both poll queries and the `aborted` on-demand query now carry vault-api's
 spaces:
 
 ```
-id,title,path,status,phase,assignee,goals,flag,vault,updated_at,blocked_by,claude_session_id,due_date,planned_date,defer_date,completed_date,priority,jira,mode,role,open_questions,stopped,stop_date,flag_set_by,flag_set_at
+id,title,path,status,phase,assignee,goals,flag,vault,updated_at,blocked_by,claude_session_id,claude_session_host,due_date,planned_date,defer_date,completed_date,priority,jira,mode,role,open_questions,stopped,stop_date,flag_set_by,flag_set_at
 ```
 
 This requires a vault-api release that serves `fields=` (v0.69.0+); an older
@@ -76,7 +76,7 @@ Per-caller field mapping:
 
 - `pkg/vaultapi/listop.go` `TaskListItem`: `title`, `status`, `assignee`,
   `priority`, `vault`, `defer_date`, `planned_date`, `due_date`,
-  `claude_session_id`, `phase`, `updated_at`, `completed_date`, `goals`, `flag`,
+  `claude_session_id`, `claude_session_host`, `phase`, `updated_at`, `completed_date`, `goals`, `flag`,
   `flag_set_by`, `flag_set_at`, `stopped`, `stop_date`, `blocked_by`.
 - `pkg/board/tasks.go` `taskPageFieldsFromSource`: `title`, `open_questions`,
   `jira`, `mode`, `role`.
@@ -90,8 +90,8 @@ Per-caller field mapping:
 - `pkg/vaultapiread/task.go` `taskShow`: `title`, `status`, `phase`,
   `assignee`, `claude_session_id`, `vault`.
 - `pkg/vaultapi/source.go` `hashVaults` hashes the whole `Task` (the page hash
-  masks `updated_at` and `claude_session_id`; the session hash carries `title`,
-  `updated_at`, `claude_session_id`).
+  masks `updated_at`, `claude_session_id` and `claude_session_host`; the session
+  hash carries `title` and those three).
 
 `task_type`, `stage` and `cluster` are on vault-api's `TaskItem` and on
 vault-ui's `Task` struct but nothing in vault-ui reads them, so they are

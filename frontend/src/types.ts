@@ -62,6 +62,11 @@ export interface TaskResponse {
   category?: string;
   recurring?: string;
   claude_session_id?: string;
+  /**
+   * ClaudeSessionHost names the machine or cluster that created
+   * ClaudeSessionID; null means unknown.
+   */
+  claude_session_host?: string;
   claude_session_started?: string;
   assignee?: string;
   blocked_by: string[];
@@ -221,6 +226,11 @@ export interface GoalResponse {
   completed_date?: string;
   vault: string;
   claude_session_id?: string;
+  /**
+   * ClaudeSessionHost names the machine or cluster that created
+   * ClaudeSessionID; null means unknown.
+   */
+  claude_session_host?: string;
   claude_session_started?: string;
   assignee?: string;
   blocked_by: string[];
@@ -353,6 +363,10 @@ export interface TopicResponse {
    * hands to `claude --resume`.
    */
   claude_session_id?: string;
+  /**
+   * ClaudeSessionHost is on the same terms as GoalResponse.ClaudeSessionHost.
+   */
+  claude_session_host?: string;
   /**
    * Location is retained for wire compatibility and is always null, on the
    * same terms as GoalResponse.Location.

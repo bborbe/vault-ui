@@ -837,12 +837,12 @@ func mustStubJSON(v any) string {
 
 // stubTaskItemFields is vault-api's full TaskItem JSON field list, matching
 // pkg/model.go in vault-api. The stub's reduced stubItem models only 12 fields,
-// so `fields=` validation must use this set to accept the 27-name poll
+// so `fields=` validation must use this set to accept the 28-name poll
 // projection and the 4-name cleanup projection and reject a misspelled name.
 var stubTaskItemFields = []string{
 	"id", "title", "path", "status", "phase", "task_type", "stage", "assignee",
 	"goals", "cluster", "flag", "vault", "updated_at", "blocked_by",
-	"claude_session_id", "due_date", "planned_date", "defer_date",
+	"claude_session_id", "claude_session_host", "due_date", "planned_date", "defer_date",
 	"completed_date", "priority", "jira", "mode", "role", "open_questions",
 	"stopped", "stop_date", "flag_set_by", "flag_set_at", "running", "running_set",
 }

@@ -81,7 +81,7 @@ var _ = Describe("Scenario: cards show one derived operational status", func() {
 		}, "15s", "500ms").Should(BeTrue(), "the sessionless toggle is unpressed and enabled")
 	})
 
-	It("opens the diagnostic popover with its six labelled rows", func() {
+	It("opens the diagnostic popover with its labelled rows", func() {
 		page := newPage("/")
 		defer func() { _ = page.Close() }()
 
@@ -96,10 +96,10 @@ var _ = Describe("Scenario: cards show one derived operational status", func() {
 
 		Expect(card.Locator("[data-operational-status]").Click()).To(Succeed())
 		Eventually(func() int { return countOf(page, ".operational-popover .operational-popover-row") }, "5s", "200ms").
-			Should(Equal(6))
+			Should(Equal(7))
 		text, err := page.Locator(".operational-popover").InnerText()
 		Expect(err).NotTo(HaveOccurred())
-		for _, label := range []string{"Requested", "Observed", "Last activity", "Mode", "Wait reason", "Transcript"} {
+		for _, label := range []string{"Requested", "Observed", "Last activity", "Mode", "Wait reason", "Transcript", "Session host"} {
 			Expect(text).To(ContainSubstring(label))
 		}
 	})

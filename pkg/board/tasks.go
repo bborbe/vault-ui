@@ -549,11 +549,12 @@ func isLiveRow(row taskSnapshotRow) bool {
 	return row.sessionState != nil && *row.sessionState == "live"
 }
 
-// sessionVolatileFields is a task's session-volatile values: the two fields a
+// sessionVolatileFields is a task's session-volatile values: the fields a
 // live session writes, which a session-only source move can change.
 type sessionVolatileFields struct {
-	updatedAt       string
-	claudeSessionID string
+	updatedAt         string
+	claudeSessionID   string
+	claudeSessionHost string
 }
 
 // sessionVolatileByTask returns each task's current `updated_at` and
@@ -571,8 +572,9 @@ func (b *board) sessionVolatileByTask(vault Vault) map[string]sessionVolatileFie
 	out := make(map[string]sessionVolatileFields, len(tasks))
 	for _, t := range tasks {
 		out[t.Title] = sessionVolatileFields{
-			updatedAt:       t.UpdatedAt,
-			claudeSessionID: t.ClaudeSessionID,
+			updatedAt:         t.UpdatedAt,
+			claudeSessionID:   t.ClaudeSessionID,
+			claudeSessionHost: t.ClaudeSessionHost,
 		}
 	}
 	return out
@@ -590,9 +592,9 @@ func (b *board) sessionVolatileByTask(vault Vault) map[string]sessionVolatileFie
 // over untouched — re-deriving those is what made a session move cost as much
 // as a page move.
 //
-// A session-only move of the vault-api source (only `updated_at` and
-// `claude_session_id` changed) lands on this same path, so each row's item is
-// first brought up to the source's current values for those two fields: the
+// A session-only move of the vault-api source (only `updated_at`,
+// `claude_session_id` and `claude_session_host` changed) lands on this same path,
+// so each row's item is first brought up to the source's current values for them: the
 // held item was captured at the last full build, and the classification below
 // reads both. Every other item field is page-derived and unchanged by such a
 // move.
@@ -622,6 +624,7 @@ func (b *board) refreshTaskRows(
 		if fields, ok := volatile[item.Name]; ok {
 			item.ModifiedDate = fields.updatedAt
 			item.ClaudeSessionID = fields.claudeSessionID
+			item.ClaudeSessionHost = fields.claudeSessionHost
 			refreshed[i].item = item
 		}
 		refreshed[i].started = b.sessionStarted(vault.Name, item.Name)
@@ -987,6 +990,7 @@ func (b *board) taskResponse(
 		Category:             strPtr(item.Category),
 		Recurring:            strPtr(item.Recurring),
 		ClaudeSessionID:      sessionID,
+		ClaudeSessionHost:    strPtr(item.ClaudeSessionHost),
 		ClaudeSessionStarted: row.started,
 		Assignee:             strPtr(item.Assignee),
 		BlockedBy:            item.BlockedBy,

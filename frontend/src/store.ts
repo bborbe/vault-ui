@@ -50,6 +50,7 @@ const ITEM_KEYS = [
   "planned_date",
   "due_date",
   "claude_session_id",
+  "claude_session_host",
   "jira",
   "mode",
   "role",

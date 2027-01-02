@@ -894,6 +894,9 @@ var _ = Describe("task-list body cache content gate", func() {
 			activity := libtime.DateTime(bodyBaseTime.Add(time.Hour))
 			row.activityDate = &activity
 		}),
+		Entry("claude_session_host", func(row *taskSnapshotRow) {
+			row.item.ClaudeSessionHost = "k8s/nukedev"
+		}),
 		Entry("claude_session_started", func(row *taskSnapshotRow) {
 			row.started = strPtr("2026-03-03T00:00:00Z")
 		}),

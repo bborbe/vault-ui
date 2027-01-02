@@ -47,13 +47,16 @@ type TaskResponse struct {
 	// DeferAt is DeferDate as one RFC3339 UTC instant, null when the page carries
 	// no readable date. An open board derives Upcoming and Deferred from it, so a
 	// card follows a changed date and the clock without a list load.
-	DeferAt              *string  `json:"defer_at"`
-	PlannedDate          *string  `json:"planned_date"`
-	DueDate              *string  `json:"due_date"`
-	Priority             any      `json:"priority"`
-	Category             *string  `json:"category"`
-	Recurring            *string  `json:"recurring"`
-	ClaudeSessionID      *string  `json:"claude_session_id"`
+	DeferAt         *string `json:"defer_at"`
+	PlannedDate     *string `json:"planned_date"`
+	DueDate         *string `json:"due_date"`
+	Priority        any     `json:"priority"`
+	Category        *string `json:"category"`
+	Recurring       *string `json:"recurring"`
+	ClaudeSessionID *string `json:"claude_session_id"`
+	// ClaudeSessionHost names the machine or cluster that created
+	// ClaudeSessionID; null means unknown.
+	ClaudeSessionHost    *string  `json:"claude_session_host"`
 	ClaudeSessionStarted *string  `json:"claude_session_started"`
 	Assignee             *string  `json:"assignee"`
 	BlockedBy            []string `json:"blocked_by"`
@@ -167,11 +170,14 @@ type GoalResponse struct {
 	// DeferAt is DeferDate as one RFC3339 UTC instant, null when the page carries
 	// no readable date. An open board derives Upcoming and Deferred from it, so a
 	// card follows a changed date and the clock without a list load.
-	DeferAt              *string  `json:"defer_at"`
-	TargetDate           *string  `json:"target_date"`
-	CompletedDate        *string  `json:"completed_date"`
-	Vault                string   `json:"vault"`
-	ClaudeSessionID      *string  `json:"claude_session_id"`
+	DeferAt         *string `json:"defer_at"`
+	TargetDate      *string `json:"target_date"`
+	CompletedDate   *string `json:"completed_date"`
+	Vault           string  `json:"vault"`
+	ClaudeSessionID *string `json:"claude_session_id"`
+	// ClaudeSessionHost names the machine or cluster that created
+	// ClaudeSessionID; null means unknown.
+	ClaudeSessionHost    *string  `json:"claude_session_host"`
 	ClaudeSessionStarted *string  `json:"claude_session_started"`
 	Assignee             *string  `json:"assignee"`
 	BlockedBy            []string `json:"blocked_by"`
@@ -261,6 +267,8 @@ type TopicResponse struct {
 	// null when the page records none. It is the id the card's Resume button
 	// hands to `claude --resume`.
 	ClaudeSessionID *string `json:"claude_session_id"`
+	// ClaudeSessionHost is on the same terms as GoalResponse.ClaudeSessionHost.
+	ClaudeSessionHost *string `json:"claude_session_host"`
 	// Location is retained for wire compatibility and is always null, on the
 	// same terms as GoalResponse.Location.
 	Location *string `json:"location"`

@@ -248,9 +248,12 @@ type Task struct {
 	UpdatedAt       string   `json:"updated_at"`
 	BlockedBy       []string `json:"blocked_by"`
 	ClaudeSessionID *string  `json:"claude_session_id"`
-	DueDate         *string  `json:"due_date"`
-	PlannedDate     *string  `json:"planned_date"`
-	DeferDate       *string  `json:"defer_date"`
+	// ClaudeSessionHost is the machine or cluster that created
+	// ClaudeSessionID; nil means unknown.
+	ClaudeSessionHost *string `json:"claude_session_host"`
+	DueDate           *string `json:"due_date"`
+	PlannedDate       *string `json:"planned_date"`
+	DeferDate         *string `json:"defer_date"`
 	// CompletedDate is the page's frontmatter completed_date as vault-api renders
 	// it — YYYY-MM-DD or RFC3339, absent when the page carries none. Distinct from
 	// UpdatedAt on purpose: UpdatedAt moves whenever a page is re-indexed, so it
@@ -290,9 +293,12 @@ type Goal struct {
 	Vault           string   `json:"vault"`
 	Flag            bool     `json:"flag"`
 	ClaudeSessionID *string  `json:"claude_session_id"`
-	Role            string   `json:"role"`
-	Mode            string   `json:"mode"`
-	FlagSetBy       string   `json:"flag_set_by"`
+	// ClaudeSessionHost is the machine or cluster that created
+	// ClaudeSessionID; nil means unknown.
+	ClaudeSessionHost *string `json:"claude_session_host"`
+	Role              string  `json:"role"`
+	Mode              string  `json:"mode"`
+	FlagSetBy         string  `json:"flag_set_by"`
 	// DeferDate is the page's frontmatter defer_date, nil when it carries
 	// none. The service emits the raw string, so an unquoted YAML date
 	// arrives in Go's time.Time form rather than RFC3339.
@@ -334,9 +340,12 @@ type Topic struct {
 	Vault           string   `json:"vault"`
 	Flag            bool     `json:"flag"`
 	ClaudeSessionID *string  `json:"claude_session_id"`
-	Role            string   `json:"role"`
-	Mode            string   `json:"mode"`
-	FlagSetBy       string   `json:"flag_set_by"`
+	// ClaudeSessionHost is the machine or cluster that created
+	// ClaudeSessionID; nil means unknown.
+	ClaudeSessionHost *string `json:"claude_session_host"`
+	Role              string  `json:"role"`
+	Mode              string  `json:"mode"`
+	FlagSetBy         string  `json:"flag_set_by"`
 	// DeferDate is the page's frontmatter defer_date, nil when it carries
 	// none, on the same terms as Goal.DeferDate.
 	DeferDate *string `json:"defer_date"`
