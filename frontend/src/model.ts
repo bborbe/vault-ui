@@ -107,7 +107,8 @@ export function wantedRunning(card: Card): boolean {
 
 // stopUnfulfilled reports a requested stop the fleet has not carried out: the page
 // says `running: false` and a session still runs. A guarded close answers the same
-// refusal every time, so the next press on such a card forces it.
+// refusal every time, so the next press on such a card forces it. A starting
+// session is left out, as in the menu: there is no session to close yet.
 export function stopUnfulfilled(card: Card): boolean {
   const row = card as { session_state?: string; running?: boolean; running_set?: boolean; status?: string };
   return (

@@ -584,6 +584,20 @@ describe("Card session safety controls", () => {
     expect(onForceStop).toHaveBeenCalledWith(kind, card);
   });
 
+  it("blocks the repeats of a held Enter on Force stop, not a single press", () => {
+    const { container } = renderCard(makeCard({ session_state: "live", running: false, running_set: true }));
+    const button = container.querySelector(".session-toggle") as HTMLButtonElement;
+    // fireEvent returns false when the handler prevented the default click.
+    expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+  });
+
+  it("keeps Stop while the guarded stop has no answer yet", () => {
+    const card = makeCard({ session_state: "live", running: false, running_set: true });
+    const { container } = renderCard(card, { stopping: true });
+    expect(container.querySelector(".session-toggle")?.textContent).toBe("Stop");
+  });
+
   it("opens the status details on a click and never takes over", () => {
     const onSetMode = vi.fn();
     const { container } = renderCard(

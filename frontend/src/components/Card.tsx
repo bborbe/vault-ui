@@ -57,6 +57,7 @@ export default function Card({
   now,
   activeAssignees,
   showMetadata = false,
+  stopping = false,
   onDragStart,
   onDragEnd,
 }: {
@@ -67,6 +68,8 @@ export default function Card({
   activeAssignees: string[];
   /** Set from the card menu; reveals the metadata hidden by default. */
   showMetadata?: boolean;
+  /** The guarded stop has no answer yet, so the button must not force. */
+  stopping?: boolean;
   onDragStart?: (id: string) => void;
   onDragEnd?: () => void;
 }) {
@@ -191,7 +194,7 @@ export default function Card({
   // page never asked for it or already asks for a stop.
   const sessionLive = op.key === "live" || op.key === "closing" || op.key === "starting";
   const stops = running || sessionLive;
-  const forces = stopUnfulfilled(card);
+  const forces = !stopping && stopUnfulfilled(card);
   const showAssignee = assignee !== "";
   // A live card shows what its session really is; the page's mode only says how
   // the next Start opens the row, and the two can differ.
@@ -503,6 +506,10 @@ export default function Card({
                   ? "Write running: false on the page and ask the fleet to close the session"
                   : "Write running: true on the page and ask the fleet to open a session"
               }
+              onKeyDown={(event) => {
+                // Nor is Enter held down since Stop: each repeat would click again.
+                if (forces && event.repeat) event.preventDefault();
+              }}
               onClick={(event) => {
                 if (!forces) {
                   actions.onToggleSession(kind, card, !stops);

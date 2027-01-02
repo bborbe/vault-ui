@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- fix: **a second press on Stop closes a session the fleet refuses to close.** After a refused stop, for example because the session holds an unanswered question, the button stayed Stop and every press repeated the same refused request. While the page says `running: false` and the session is still live or closing, the button now reads Force stop and closes the session at once, without a confirm. Change set: `frontend/src/{model.ts,App.tsx,components/Card.tsx}` and tests, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: 54c48ff8-1382-4b38-802e-c11f7172e031
+- fix: **a second press on Stop closes a session the fleet refuses to close.** After a refused stop, for example because the session holds an unanswered question, the button stayed Stop and every press repeated the same refused request. While the page says `running: false` and the session is still live or closing, the button now reads Force stop, once the fleet has answered the first press, and closes the session at once, without a confirm. Change set: `frontend/src/{model.ts,App.tsx,components/{Board,Card}.tsx}` and tests, `docs/frontend-card-render.md`, `CHANGELOG.md`. Task: 54c48ff8-1382-4b38-802e-c11f7172e031
 
 ## v0.175.0
 

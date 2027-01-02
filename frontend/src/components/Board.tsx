@@ -22,6 +22,7 @@ export default function Board({
   actions,
   now,
   metadataOpen,
+  isStopping,
   activeAssignees,
   onDropPhase,
 }: {
@@ -32,6 +33,8 @@ export default function Board({
   now: Date;
   /** Card keys whose hidden metadata is shown. */
   metadataOpen: Set<string>;
+  /** Whether the card's guarded stop still waits for the fleet's answer. */
+  isStopping?: (card: CardModel) => boolean;
   activeAssignees: string[];
   onDropPhase: (itemID: string, vault: string, phase: string) => void;
 }) {
@@ -99,6 +102,7 @@ export default function Board({
                   actions={actions}
                   now={now}
                   showMetadata={metadataOpen.has(cardKey(kind, card))}
+                  stopping={isStopping?.(card) ?? false}
                   activeAssignees={activeAssignees}
                 />
               ))}
