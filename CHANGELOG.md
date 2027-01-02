@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.175.0
 
 - fix: **flagging many cards in a row no longer freezes the board.** Each flag, Start, Stop or mode click held a browser connection until its session had started or ended, and a browser opens only six to one host, so after about five clicks every further one waited, up to minutes. The reconcile route now answers 202 at once when the board sends a `request_id`, and the result message arrives as a `reconcile_result` event; at most five session starts run at the same time. `make e2e` gains a ten-flag scenario, and `VAULT_UI_E2E_BINARY` runs the suite against an installed release. Task: 9f5d6144-d00e-4eaf-b3e2-82f8247efa3a
 
