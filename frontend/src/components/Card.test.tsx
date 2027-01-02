@@ -5,6 +5,7 @@ import type { TaskResponse } from "../types";
 
 const actions: CardActions = {
   onToggleSession: vi.fn(),
+  onForceStop: vi.fn(),
   onJump: vi.fn(),
   onSessionTab: vi.fn().mockResolvedValue(true),
   onFlag: vi.fn(),
@@ -537,16 +538,20 @@ describe("Card session safety controls", () => {
   it.each(
     states.flatMap(([state, fields]) =>
       wanted.map(([name, page, label, key]) => {
+        if (key === "stopped" && (state === "live" || state === "closing")) {
+          return [state, fields, name, page, "Force stop", key] as const;
+        }
         const stops = label === "Stop" || state === "live" || state === "closing" || state === "starting" || state === "starting state";
         return [state, fields, name, page, stops ? "Stop" : "Start", key] as const;
       }),
     ),
   )(
-    "has the one Start or Stop button, and Stop whenever a session runs: %s, %s wanted %s",
+    "has the one session button, Stop whenever a session runs, Force stop once a stop was requested: %s, %s wanted %s",
     (_state, fields, _wanted, page, label, key) => {
       const onToggleSession = vi.fn();
+      const onForceStop = vi.fn();
       const { container } = renderCard(makeCard({ ...fields, ...page }), {
-        actions: { ...actions, onToggleSession },
+        actions: { ...actions, onToggleSession, onForceStop },
       });
       const buttons = container.querySelectorAll(".card-status-actions button");
       expect(buttons).toHaveLength(1);
@@ -555,11 +560,29 @@ describe("Card session safety controls", () => {
       expect(toggle.disabled).toBe(false);
       expect(toggle.getAttribute("data-running")).toBe(key);
       toggle.click();
-      expect(toggle.getAttribute("aria-pressed")).toBe(String(label === "Stop"));
+      expect(toggle.getAttribute("aria-pressed")).toBe(String(label !== "Start"));
+      if (label === "Force stop") {
+        expect(onForceStop).toHaveBeenCalledTimes(1);
+        expect(onToggleSession).not.toHaveBeenCalled();
+        return;
+      }
+      expect(onForceStop).not.toHaveBeenCalled();
       expect(onToggleSession).toHaveBeenCalledTimes(1);
       expect(onToggleSession.mock.calls[0][2]).toBe(label === "Start");
     },
   );
+
+  it.each(["task", "goal", "topic"] as const)("offers Force stop on a %s, and not for a double-click", (kind) => {
+    const onForceStop = vi.fn();
+    const card = makeCard({ session_state: "live", running: false, running_set: true });
+    const { container } = renderCard(card, { kind, actions: { ...actions, onForceStop } });
+    const button = container.querySelector(".session-toggle") as HTMLButtonElement;
+    expect(button.textContent).toBe("Force stop");
+    fireEvent.click(button, { detail: 2 });
+    expect(onForceStop).not.toHaveBeenCalled();
+    fireEvent.click(button, { detail: 1 });
+    expect(onForceStop).toHaveBeenCalledWith(kind, card);
+  });
 
   it("opens the status details on a click and never takes over", () => {
     const onSetMode = vi.fn();

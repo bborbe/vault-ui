@@ -286,10 +286,8 @@ describe("App", () => {
 
     it.each([
       ["live", true, "Stop", false],
-      ["live", false, "Stop", false],
       ["no session", true, "Stop", false],
       ["no session", false, "Start", true],
-      ["closing", false, "Stop", false],
     ])("on a %s session wanted %s, %s writes running %s and reconciles", async (session, wanted, label, next) => {
       state = session;
       running = wanted;
@@ -300,6 +298,19 @@ describe("App", () => {
       expect(calls[0]).toContain(`{"running":${next}}`);
       expect(calls[1]).toMatch(/^POST .*\/reconcile/);
     });
+
+    it.each(["live", "closing"])(
+      "on a %s session whose stop was requested, Force stop sends the forced nudge without a confirm",
+      async (session) => {
+        state = session;
+        running = false;
+        render(<App />);
+        fireEvent.click(await screen.findByRole("button", { name: "Force stop" }));
+        await waitFor(() => expect(calls).toHaveLength(2));
+        expect(calls[0]).toContain(`{"running":false}`);
+        expect(calls[1]).toMatch(/^POST .*\/reconcile.*"now":true/);
+      },
+    );
 
     it("switches the mode from the card's mode control: writes mode, then reconciles", async () => {
       state = "no session";

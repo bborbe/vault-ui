@@ -892,7 +892,8 @@ export default function App() {
     [addToast, optimistic],
   );
 
-  // forceClose kills the session without the fleet's guards, after a confirm.
+  // forceClose kills the session without the fleet's guards. The menu entry asks
+  // first; the card's Force stop button does not, being the second press already.
   // `running: false` is written first, because a page still asking for a run has
   // its session reopened by the next tick, and then the reconcile nudge carries
   // the one-shot `now` flag: the fleet force-closes the session mid-turn and
@@ -903,9 +904,8 @@ export default function App() {
   // A failed or unconfirmed write must not keep a runaway session alive, so the
   // nudge is sent either way and the toast says so.
   const forceClose = useCallback(
-    async (viewKind: CardKind, card: CardModel) => {
-      const confirmed = await ask<boolean>({ type: "force_close", title: cardTitle(card) });
-      if (!confirmed) return;
+    async (viewKind: CardKind, card: CardModel, confirmFirst: boolean) => {
+      if (confirmFirst && !(await ask<boolean>({ type: "force_close", title: cardTitle(card) }))) return;
       const route = routeFor(viewKind);
       let writeError = "";
       try {
@@ -1236,7 +1236,7 @@ export default function App() {
           return;
         }
         case "force_close":
-          await forceClose(viewKind, card);
+          await forceClose(viewKind, card, true);
           return;
         case "switch_mode": {
           const next = switchTarget(card);
@@ -1383,6 +1383,7 @@ export default function App() {
     () => ({
       onToggleSession: (viewKind, card, run) =>
         void (!run && operatorFlagged(card) ? unflagAndStop(viewKind, card) : toggleSession(viewKind, card, run)),
+      onForceStop: (viewKind, card) => void forceClose(viewKind, card, false),
       onJump: (viewKind, card) => void jump(viewKind, card),
       onSessionTab: sessionTab,
       onFlag: (viewKind, card) => void toggleFlag(viewKind, card),
@@ -1393,7 +1394,7 @@ export default function App() {
       onBlocker: navigateToBlocker,
       onSetMode: (viewKind, card, mode) => void setMode(viewKind, card, mode),
     }),
-    [assign, filterByAssignee, jump, navigateToBlocker, openTopic, sessionTab, setMode, toggleFlag, toggleSession, unflagAndStop],
+    [assign, filterByAssignee, forceClose, jump, navigateToBlocker, openTopic, sessionTab, setMode, toggleFlag, toggleSession, unflagAndStop],
   );
 
   const noSource =
