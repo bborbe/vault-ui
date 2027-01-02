@@ -32,7 +32,7 @@ import (
 // binary. v0.84.0 is the first release whose TaskItem serves `running_set`,
 // which the board's `fields=` projection now names; v0.81.1 refuses the poll
 // with 400 unknown_field.
-const defaultVaultAPIVersion = "v0.93.3"
+const defaultVaultAPIVersion = "v0.100.0"
 
 // realAPIGoalID and realAPITopicID are the same ids in both fixture vaults:
 // the scenario proves a write aimed at the second vault leaves the primary's
