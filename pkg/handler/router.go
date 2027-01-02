@@ -117,12 +117,13 @@ func CreateHTTPRouter(
 		Handler(NewModeHandler(m, "goal"))
 	router.Methods(http.MethodPatch).Path("/api/topics/{topic_id}/mode").
 		Handler(NewModeHandler(m, "topic"))
+	background := NewBackgroundReconciler(reconciler, hub, poller)
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/reconcile").
-		Handler(NewReconcileHandler(reconciler, "task", "task_id", poller))
+		Handler(NewReconcileHandler(reconciler, "task", "task_id", poller, background))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/reconcile").
-		Handler(NewReconcileHandler(reconciler, "goal", "goal_id", poller))
+		Handler(NewReconcileHandler(reconciler, "goal", "goal_id", poller, background))
 	router.Methods(http.MethodPost).Path("/api/topics/{topic_id}/reconcile").
-		Handler(NewReconcileHandler(reconciler, "topic", "topic_id", poller))
+		Handler(NewReconcileHandler(reconciler, "topic", "topic_id", poller, background))
 	router.Methods(http.MethodPost).Path("/api/tasks/{task_id}/force-stop").
 		Handler(NewForceStopHandler(reconciler, "task", "task_id", poller))
 	router.Methods(http.MethodPost).Path("/api/goals/{goal_id}/force-stop").

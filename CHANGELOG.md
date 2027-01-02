@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- fix: **flagging many cards in a row no longer freezes the board.** Each flag, Start, Stop or mode click held a browser connection until its session had started or ended, and a browser opens only six to one host, so after about five clicks every further one waited, up to minutes. The reconcile route now answers 202 at once when the board sends a `request_id`, and the result message arrives as a `reconcile_result` event; at most five session starts run at the same time. `make e2e` gains a ten-flag scenario, and `VAULT_UI_E2E_BINARY` runs the suite against an installed release. Task: 9f5d6144-d00e-4eaf-b3e2-82f8247efa3a
+
 ## v0.174.1
 
 - chore: update github.com/bborbe/errors to v1.7.5, github.com/bborbe/http to v1.29.4, github.com/bborbe/log to v1.7.14, github.com/bborbe/run to v1.13.4, github.com/bborbe/time to v1.27.34, github.com/bborbe/validation to v1.5.16, github.com/bborbe/vault to v0.13.3, github.com/onsi/ginkgo/v2 to v2.41.2, github.com/onsi/gomega to v1.47.8

@@ -43,8 +43,12 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	repoRoot, err := filepath.Abs("..")
 	Expect(err).NotTo(HaveOccurred())
 
-	binaryPath = filepath.Join(root, "vault-ui")
-	Expect(buildBinary(ctx, repoRoot, binaryPath)).To(Succeed(), "build failed:\n%s", procStderr)
+	// VAULT_UI_E2E_BINARY runs the suite against an installed or older release
+	// instead of this checkout.
+	if binaryPath = os.Getenv("VAULT_UI_E2E_BINARY"); binaryPath == "" {
+		binaryPath = filepath.Join(root, "vault-ui")
+		Expect(buildBinary(ctx, repoRoot, binaryPath)).To(Succeed(), "build failed:\n%s", procStderr)
+	}
 
 	vaultPath = filepath.Join(root, "vault")
 	Expect(seedFixture(ctx, vaultPath)).To(Succeed())
@@ -78,6 +82,8 @@ var _ = AfterEach(func(ctx SpecContext) {
 	// A spec that slowed the folders route to hold the Goals view loading must
 	// not slow every goals read scheduled after it.
 	resetStubFoldersDelay()
+	armStubReconcileDelay(0)
+	stubStoresFlags.Store(false)
 	if stubServer == nil {
 		Expect(restartStub(ctx)).To(Succeed(), "restore the fixture stub for the next spec")
 	}

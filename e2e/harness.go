@@ -133,6 +133,74 @@ func resetStubFoldersDelay() {
 	armStubFoldersDelay(0)
 }
 
+var (
+	// stubReconcileDelayMu guards stubReconcileDelay, how long the stub holds
+	// claude-wrapper's reconcile answer: a session that is slow to start.
+	stubReconcileDelayMu sync.Mutex
+	stubReconcileDelay   time.Duration
+)
+
+// armStubReconcileDelay makes the following reconcile answers wait d.
+func armStubReconcileDelay(d time.Duration) {
+	stubReconcileDelayMu.Lock()
+	defer stubReconcileDelayMu.Unlock()
+	stubReconcileDelay = d
+}
+
+// stubStoresFlags makes an accepted task write land: the page then reads as the
+// operator's flag left it. Off, the stub accepts writes without storing them.
+var stubStoresFlags atomic.Bool
+
+// storeStubFlag writes the flagged page of the task named id, by title or slug.
+func storeStubFlag(id string) error {
+	dir := filepath.Join(stubRoot, "25 Tasks")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		title := strings.TrimSuffix(entry.Name(), ".md")
+		if title == id || vaultapi.Slugify(title) == id {
+			return os.WriteFile(
+				filepath.Join(dir, entry.Name()), []byte(operatorFlaggedTaskBody(title)), 0o600,
+			)
+		}
+	}
+	return os.ErrNotExist
+}
+
+// stubRefusedSuffix marks the fixture titles the stub's reconcile refuses; it
+// opens a session for every other one.
+const stubRefusedSuffix = " Refused"
+
+// stubReconcile is claude-wrapper's reconcile endpoint. Its detail names the
+// row, so a spec can match each toast to the card it clicked.
+func stubReconcile(w http.ResponseWriter, r *http.Request) {
+	var row struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&row); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	stubReconcileDelayMu.Lock()
+	delay := stubReconcileDelay
+	stubReconcileDelayMu.Unlock()
+	select {
+	case <-time.After(delay):
+	case <-r.Context().Done():
+		return
+	}
+	result := map[string]any{
+		"name": row.Name, "result": "opened", "detail": "created session for " + row.Name,
+	}
+	if strings.HasSuffix(row.Name, stubRefusedSuffix) {
+		result["result"] = "refused:no-slot"
+		result["detail"] = "no slot for " + row.Name
+	}
+	writeStubJSON(w, mustStubJSON(result))
+}
+
 // stubFrameBuffer holds a burst of row frames: one spec's clean-up and the next
 // spec's pages can land in the same watcher tick, one frame per file.
 const stubFrameBuffer = 1024
@@ -404,6 +472,7 @@ func stubHandler() http.Handler {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	})
+	mux.HandleFunc("/api/1.0/reconcile", stubReconcile)
 	// The event-stream routes sit above the /api/v1/pages/ prefix handler so a
 	// greedy page pattern cannot swallow them.
 	mux.HandleFunc("/api/v1/events/seq", func(w http.ResponseWriter, _ *http.Request) {
@@ -462,6 +531,13 @@ func stubHandler() http.Handler {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			writeStubJSON(w, `{"status":"starting"}`)
 			return
+		}
+		if stubStoresFlags.Load() {
+			if err := storeStubFlag(strings.TrimPrefix(r.URL.Path, "/api/v1/tasks/")); err != nil {
+				glog.Warningf("stub store flag: %v", err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 		}
 		writeStubJSON(w, `{"status":"success"}`)
 	})

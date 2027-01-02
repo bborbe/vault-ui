@@ -1507,7 +1507,12 @@ describe("the operator's flag", () => {
         const answer = (body: unknown, status = 200) =>
           Promise.resolve({ ok: status < 400, status, json: async () => body });
         if (init?.method) calls.push(`${init.method} ${path} ${init.body ?? ""}`.trim());
-        if (path.endsWith("/reconcile")) return answer({ result: "opened" });
+        if (path.endsWith("/reconcile")) {
+          // The server answers a request_id with 202; the result is an event.
+          return String(init?.body ?? "").includes("request_id")
+            ? answer({ status: "accepted" }, 202)
+            : answer({ result: "opened" });
+        }
         if (init?.method === "PATCH") {
           if (refuse) return answer({ detail: "vault-api down" }, 502);
           const body = JSON.parse(String(init.body)) as { flag?: boolean; running?: boolean };
@@ -1517,7 +1522,8 @@ describe("the operator's flag", () => {
                 ? { flag: true, flag_set_by: "operator", running: true, running_set: true }
                 : { flag: false, flag_set_by: "", ...("running" in body ? { running: body.running } : {}) },
             );
-          } else queued.push({ running: body.running, running_set: true });
+          } else if (path.endsWith("/mode")) queued.push(body);
+          else queued.push({ running: body.running, running_set: true });
           return answer({ status: "success", task_id: "x", ...body, running_set: true }, 202);
         }
         if (path.endsWith("/running")) return answer({ ...page, write_pending: queued.length > 0 });
@@ -1761,6 +1767,58 @@ describe("the operator's flag", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // With the event stream open a reconcile is answered 202 and its result comes
+  // as an event, so no click holds a connection while a session starts or ends.
+  it.each([
+    ["flag", {}, () => fireEvent.click(screen.getByTitle(/^Flag/)), "opened"],
+    ["Start", {}, () => fireEvent.click(screen.getByRole("button", { name: "Start" })), "opened"],
+    [
+      "Stop",
+      { running: true, session_state: "live", claude_session_id: "s" },
+      () => fireEvent.click(screen.getByRole("button", { name: "Stop" })),
+      "closed",
+    ],
+    [
+      "Unflag and stop",
+      { flag: true, flag_set_by: "operator", running: true },
+      () => fireEvent.click(screen.getByRole("button", { name: "Unflag and stop" })),
+      "closed",
+    ],
+    [
+      "mode switch",
+      { mode: "headless", session_state: "live", claude_session_id: "s" },
+      () => fireEvent.click(screen.getByRole("button", { name: "headless" })),
+      "switched",
+    ],
+    [
+      "force stop",
+      { running: true, session_state: "live", claude_session_id: "s" },
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: "Card menu" }));
+        fireEvent.click(screen.getByText("Force Close Session…"));
+        fireEvent.click(screen.getByRole("button", { name: "Force Close" }));
+      },
+      "refused:gate",
+    ],
+  ])("%s shows the fleet's answer when it arrives on the event stream", async (_name, start, click, result) => {
+    page = { ...page, ...start };
+    await open("tasks");
+    FakeEventSource.current!.emit("open", {});
+    click();
+    await waitFor(() => expect(queued).toHaveLength(1));
+    land();
+    await waitFor(() => expect(nudges()).toHaveLength(1));
+    const { request_id } = JSON.parse(nudges()[0].slice(nudges()[0].indexOf("{"))) as { request_id: string };
+    expect(request_id).toBeTruthy();
+    await settle(50);
+    expect(screen.queryByText(/fleet said so/)).toBeNull();
+    FakeEventSource.current!.emit("reconcile_result", {
+      request_id,
+      response: { result, detail: "fleet said so" },
+    });
+    expect(await screen.findByText(/fleet said so/)).toBeInTheDocument();
   });
 
   it("force-stops an operator-flagged card without clearing its flag", async () => {

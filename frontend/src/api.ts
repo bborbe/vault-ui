@@ -352,16 +352,82 @@ export interface ReconcileResponse {
   forced?: boolean;
 }
 
-// reconcileSession nudges claude-wrapper to reconcile one row. opts.now sends
-// the one-shot force flag: the wrapper force-closes the row's session mid-turn.
-export function reconcileSession(
+// ReconcileResult is the payload of a `reconcile_result` event: the fleet's
+// answer to the reconcile sent as request_id, or why there is none.
+interface ReconcileResult {
+  request_id: string;
+  response?: ReconcileResponse;
+  error?: string;
+}
+
+interface ReconcileWait {
+  resolve: (response: ReconcileResponse) => void;
+  reject: (err: Error) => void;
+}
+
+// reconcileWaits holds the reconciles whose answer is still to come over the
+// event stream, by request id.
+const reconcileWaits = new Map<string, ReconcileWait>();
+// streamOpen says whether an answer could arrive that way at all.
+let streamOpen = false;
+let reconcileCount = 0;
+
+function settleReconcile(result: ReconcileResult) {
+  const wait = reconcileWaits.get(result.request_id);
+  // Every open board gets the event; only the one that asked is waiting.
+  if (!wait) return;
+  reconcileWaits.delete(result.request_id);
+  if (result.response) wait.resolve(result.response);
+  else wait.reject(new Error(result.error || "The fleet gave no answer"));
+}
+
+// streamLost ends every wait: an event sent while the stream is down is never
+// replayed, so the answer may already be gone.
+function streamLost() {
+  streamOpen = false;
+  for (const wait of reconcileWaits.values()) {
+    wait.reject(new Error("The live connection dropped before the fleet answered"));
+  }
+  reconcileWaits.clear();
+}
+
+// reconcileSession nudges claude-wrapper to reconcile one row and resolves with
+// its answer. opts.now sends the one-shot force flag: the wrapper force-closes
+// the row's session mid-turn.
+//
+// Starting a session can take minutes, and the browser opens only six
+// connections to the board, so the request never stays open that long: the
+// server answers 202 and the result follows on the event stream. Without an open
+// stream there is nowhere to send it, and the request waits for the answer.
+export async function reconcileSession(
   kind: "tasks" | "goals" | "topics",
   id: string,
   vault: string,
   opts?: { now?: boolean },
-) {
-  const body = opts?.now ? { now: true } : undefined;
-  return sendJSON<ReconcileResponse>("POST", sessionURL(kind, id, "reconcile", vault), body);
+): Promise<ReconcileResponse> {
+  const url = sessionURL(kind, id, "reconcile", vault);
+  const now = opts?.now ? { now: true } : undefined;
+  if (!streamOpen) return sendJSON<ReconcileResponse>("POST", url, now);
+  // crypto.randomUUID is missing on a board opened over plain HTTP by host name.
+  const requestID = `${Date.now()}-${++reconcileCount}-${Math.random().toString(36).slice(2)}`;
+  // Registered before the request: the event can overtake the 202.
+  const answer = new Promise<ReconcileResponse>((resolve, reject) => {
+    reconcileWaits.set(requestID, { resolve, reject });
+  });
+  // The stream can drop while the POST is in flight; the await below reports it.
+  answer.catch(() => undefined);
+  try {
+    const reply = await sendJSON<Partial<ReconcileResponse>>("POST", url, { ...now, request_id: requestID });
+    // A reply that already carries the result is the answer; no event follows it.
+    if (reply.result) {
+      reconcileWaits.delete(requestID);
+      return reply as ReconcileResponse;
+    }
+  } catch (err) {
+    reconcileWaits.delete(requestID);
+    throw err;
+  }
+  return answer;
 }
 
 export function updateStatus(
@@ -428,10 +494,11 @@ export interface WriteFailure {
 // socket: the page never streams data back, and the browser reconnects on its
 // own. A `board` event is a wake-up
 // ("read the board again") rather than a data frame, so one code path builds
-// the model from the JSON endpoints. Two events carry data: `row_changed`, one
+// the model from the JSON endpoints. Three events carry data: `row_changed`, one
 // applied row the browser patches into its store without a re-read, and
 // `write_failed`, a refused write that leaves the file unchanged, so a re-read
-// alone would keep showing the optimistic value. jsdom (Vitest) has no
+// alone would keep showing the optimistic value; and `reconcile_result`, the
+// fleet's answer to a reconcileSession call. jsdom (Vitest) has no
 // EventSource, so the guard is load-bearing rather than defensive noise.
 export function subscribeBoard(
   onChange: () => void,
@@ -474,7 +541,15 @@ export function subscribeBoard(
     }
     onWriteFailed?.(failure);
   });
+  source.addEventListener("reconcile_result", (event) => {
+    try {
+      settleReconcile(JSON.parse((event as MessageEvent<string>).data) as ReconcileResult);
+    } catch {
+      return;
+    }
+  });
   source.addEventListener("open", () => {
+    streamOpen = true;
     onStatus?.(true);
     // Events emitted while the stream was down are never replayed, so a
     // reconnect re-reads the board. The first connect is skipped: the initial
@@ -483,6 +558,12 @@ export function subscribeBoard(
     hasOpened = true;
     skipConnectBoard = true;
   });
-  source.addEventListener("error", () => onStatus?.(false));
-  return () => source.close();
+  source.addEventListener("error", () => {
+    streamLost();
+    onStatus?.(false);
+  });
+  return () => {
+    streamLost();
+    source.close();
+  };
 }

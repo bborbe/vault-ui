@@ -278,6 +278,24 @@ through the close guards, and a refusal comes back verbatim as
 `refused:<token>` (the toast names it). The 2-minute flagged tick runs the same
 decision, so the nudge is only latency.
 
+Starting a session can take minutes, and a browser opens at most six HTTP/1.1
+connections to one host, one of which the event stream keeps. A nudge that
+stayed open until the session had started would block every other request after
+about five clicks. `reconcileSession` (`frontend/src/api.ts`) therefore sends a
+`request_id` while the event stream is open: the server answers 202 at once and
+the wrapper's answer follows as a `reconcile_result` event on `/api/events`:
+
+- `request_id` — the id the board sent; other open boards ignore the event.
+- `response` — the wrapper's reconcile answer, when there is one.
+- `error` — why there is none: the wrapper was unreachable, failed or timed out.
+
+The server keeps at most five such reconciles open at the wrapper; the rest wait
+in vault-ui, so a burst of flags does not start every session at once. A force
+stop (`now: true`) never waits. If the stream drops before the event, the board
+says the connection dropped, because events are not replayed. Without an open
+stream, and for any client that sends no `request_id`, the route still answers
+200 with the wrapper's answer once it has one.
+
 The card's `stopped` field is read from the page through vault-cli's `isStopped`:
 an explicit `running: false` or the legacy `stopped`/`stop_date` pair. An absent
 `running` is not stopped.
