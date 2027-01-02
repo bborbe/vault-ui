@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## v0.176.0
 
 - feat: **a card says which machine created its Claude session.** The status tooltip and the details popover name the page's `claude_session_host`, for example `k8s/nukedev`, or `unknown` when the page names none, so it is clear why a session cannot be resumed here. Replacing or clearing a session id drops the old host at once. Needs a vault-api that serves the field (v0.100.0 or later): an older one refuses the task list. Task: 8f46f9fd-0394-4bc2-9bfd-46078640db6e
 - chore: update github.com/bborbe/vault to v0.15.0
